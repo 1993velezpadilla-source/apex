@@ -71,7 +71,13 @@ void Track::setName(const juce::String& newName)
 
 void Track::setMuted(bool shouldBeMuted)
 {
-    muted_.store(shouldBeMuted, std::memory_order_relaxed);
+    manualMute_.store(shouldBeMuted, std::memory_order_relaxed);
+    applyMutePlayback(shouldBeMuted);
+}
+
+void Track::applyMutePlayback(bool value)
+{
+    muted_.store(value, std::memory_order_relaxed);
     notifyPropertyChanged();
 }
 
@@ -80,7 +86,14 @@ void Track::setSoloed(bool shouldBeSoloed)
     // Master track must NEVER be soloed — it is the final mix bus
     if (isMaster_) return;
 
-    soloed_.store(shouldBeSoloed, std::memory_order_relaxed);
+    manualSolo_.store(shouldBeSoloed, std::memory_order_relaxed);
+    applySoloPlayback(shouldBeSoloed);
+}
+
+void Track::applySoloPlayback(bool value)
+{
+    if (isMaster_) return;
+    soloed_.store(value, std::memory_order_relaxed);
     notifyPropertyChanged();
 }
 
@@ -170,8 +183,8 @@ juce::ValueTree Track::getState() const
     juce::ValueTree state(IDs::TRACK);
     state.setProperty(IDs::ID, id_, nullptr);
     state.setProperty(IDs::NAME, name_, nullptr);
-    state.setProperty(IDs::MUTED, muted_.load(std::memory_order_relaxed), nullptr);
-    state.setProperty(IDs::SOLOED, soloed_.load(std::memory_order_relaxed), nullptr);
+    state.setProperty(IDs::MUTED, manualMute(), nullptr);
+    state.setProperty(IDs::SOLOED, manualSolo(), nullptr);
     state.setProperty("polarityInverted", isPolarityInverted(), nullptr);
     state.setProperty(IDs::ARMED, armed_.load(std::memory_order_relaxed), nullptr);
     state.setProperty("recordMode", recordMode_.load(std::memory_order_relaxed), nullptr);
@@ -260,7 +273,9 @@ void Track::restoreState(const juce::ValueTree& state)
     name_ = state.getProperty(IDs::NAME, "Untitled Track");
     restorePlaylistState(state.getChildWithName("TrackPlaylists"), false);
     muted_.store((bool)state.getProperty(IDs::MUTED, false), std::memory_order_relaxed);
+    manualMute_.store(muted_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     soloed_.store((bool)state.getProperty(IDs::SOLOED, false), std::memory_order_relaxed);
+    manualSolo_.store(soloed_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     polarityInverted_.store((bool)state.getProperty("polarityInverted", false), std::memory_order_relaxed);
     armed_.store((bool)state.getProperty(IDs::ARMED, false), std::memory_order_relaxed);
     const int savedRecordMode = (int) state.getProperty("recordMode", (int) TrackRecordMode::Dry);

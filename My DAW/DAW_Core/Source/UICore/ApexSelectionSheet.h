@@ -12,12 +12,12 @@ namespace DAW::UI
 class ApexSelectionSheet final : public juce::Component, private juce::ListBoxModel, private juce::Timer
 {
 public:
-    struct Choice { int id=0; juce::String name,detail; bool native=false; };
+    struct Choice { int id=0; juce::String name,detail; bool native=false, enabled=true, ticked=false; };
     using Completion=std::function<void(int)>;
 
     static void show(juce::Component& anchor,juce::String title,
                      std::vector<Choice> choices,Completion completion,
-                     int selected=0,bool pluginFilters=false,bool actionMenu=false,juce::Component* overlayParent=nullptr)
+                     int selected=0,bool pluginFilters=false,bool actionMenu=false,juce::Component* overlayParent=nullptr,bool notifyCancel=false)
     {
         auto* root=anchor.getTopLevelComponent();
         if(auto* window=dynamic_cast<juce::ResizableWindow*>(root))
@@ -28,6 +28,7 @@ public:
         auto* sheet=new ApexSelectionSheet(std::move(title),std::move(choices),
                                             std::move(completion),selected,pluginFilters,actionMenu);
         sheet->anchor_=&anchor;
+        sheet->notifyCancel_=notifyCancel;
        #if JUCE_WINDOWS
         // Native plugin HWND children draw above JUCE siblings. A temporary
         // peer keeps the same flat sheet visible above third-party editors.
@@ -135,7 +136,7 @@ private:
         :title_(std::move(title)),choices_(std::move(choices)),completion_(std::move(completion)),selected_(selected),filters_(filters),actionMenu_(actionMenu)
     {
         setWantsKeyboardFocus(true);setLookAndFeel(&look_);
-        search_.setTextToShowWhenEmpty("Search name, vendor or format",juce::Colour(0xff898ea4));
+        search_.setTextToShowWhenEmpty(filters_ ? "Search name, vendor or format" : "Search",juce::Colour(0xff898ea4));
         search_.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff1b1e2d));
         search_.setColour(juce::TextEditor::textColourId,juce::Colour(0xffeeedf7));
         search_.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff45405b));
@@ -185,7 +186,8 @@ private:
         g.setColour(juce::Colour(selected||c.id==selected_?0xff382542:0xff1c1f2c));g.fillRoundedRectangle(r,7);
         g.setColour(c.native?juce::Colour(0xffff389e):juce::Colour(0xffae82f4));g.fillRoundedRectangle(9,12,3,20,1);
         g.setColour(juce::Colour(0xfff3f1fa));g.setFont(juce::Font(juce::FontOptions(14.0f)));
-        g.drawText(c.name,20,3,width-40,c.detail.isEmpty()?height-6:21,juce::Justification::centredLeft,true);
+        g.setOpacity(c.enabled ? 1.0f : 0.42f);
+        g.drawText((c.ticked ? juce::String::charToString(0x2713)+"  " : juce::String{})+c.name,20,3,width-40,c.detail.isEmpty()?height-6:21,juce::Justification::centredLeft,true);
         if(c.detail.isNotEmpty())
         {
             g.setFont(juce::Font(juce::FontOptions(10.5f)));g.setColour(juce::Colour(0xffa2a7bd));
@@ -196,25 +198,74 @@ private:
     {if(!e.mouseWasDraggedSinceMouseDown()&&e.getDistanceFromDragStart()<7)activate(row);}
     void returnKeyPressed(int row) override {activate(row);}
     void activate(int row)
-    {if(row>=0&&row<(int)visible_.size())finish(choices_[visible_[row]].id);}
+    {if(row>=0&&row<(int)visible_.size()&&choices_[visible_[row]].enabled)finish(choices_[visible_[row]].id);}
     void finish(int id)
     {
         if(finishing_)return;finishing_=true;stopTimer();
         auto fn=std::move(completion_);auto anchor=anchor_;
         setVisible(false);exitModalState(id);
-        juce::MessageManager::callAsync([fn=std::move(fn),id,anchor]() mutable {
-            if(id!=0){if(fn)fn(id);}
+        juce::MessageManager::callAsync([fn=std::move(fn),id,anchor,notify=notifyCancel_]() mutable {
+            if(id!=0 || notify){if(fn && anchor)fn(id);}
             else if(anchor&&anchor->isShowing())anchor->grabKeyboardFocus();
         });
     }
     juce::String title_;std::vector<Choice> choices_;std::vector<int> visible_;Completion completion_;
-    int selected_=0,filter_=0;bool filters_=false,actionMenu_=false,finishing_=false;
+    int selected_=0,filter_=0;bool filters_=false,actionMenu_=false,finishing_=false,notifyCancel_=false;
     juce::Component::SafePointer<juce::Component> anchor_;
     juce::Rectangle<int> surface_;
     juce::TextEditor search_;juce::TextButton close_;
     std::array<juce::TextButton,3> filtersButtons_;
     juce::ListBox list_;
 };
+
+// Preserve each action and its original menu ID when displaying a searchable
+// flat list. Section paths distinguish identically named plugin parameters.
+inline void showApexMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& options,
+                         std::function<void(int)> completion = {})
+{
+    auto* anchor = options.getTargetComponent();
+    if (!anchor) anchor = juce::Desktop::getInstance().findComponentAt(options.getTargetScreenArea().getCentre());
+    if (!anchor) anchor = juce::Component::getCurrentlyFocusedComponent();
+    std::vector<ApexSelectionSheet::Choice> choices;
+    struct Action { int menuId; std::function<void()> invoke; };
+    std::vector<Action> actions;
+    auto collect = [&](auto& visit, const juce::PopupMenu& level, juce::String path, bool enabled) -> bool {
+        juce::String section;
+        juce::PopupMenu::MenuItemIterator it(level);
+        while (it.next()) {
+            const auto& item=it.getItem();
+            if (item.customComponent || item.customCallback || item.commandManager) return false;
+            if (item.isSectionHeader) { section=item.text; continue; }
+            if (item.isSeparator) continue;
+            auto detail=path;
+            if (section.isNotEmpty()) detail+=(detail.isEmpty()?"":" / ")+section;
+            if (item.subMenu) {
+                if (!visit(visit,*item.subMenu,detail+(detail.isEmpty()?"":" / ")+item.text,
+                           enabled && item.isEnabled)) return false;
+            } else if (item.itemID || item.action) {
+                actions.push_back({item.itemID,item.action});
+                if (item.shortcutKeyDescription.isNotEmpty())
+                    detail+=(detail.isEmpty()?"":"  ")+item.shortcutKeyDescription;
+                choices.push_back({int(actions.size()),item.text,detail,true,enabled && item.isEnabled,item.isTicked});
+            }
+        }
+        return true;
+    };
+    if (!anchor || !collect(collect,menu,{},true) || choices.empty()) {
+        menu.showMenuAsync(options,std::move(completion));
+        return;
+    }
+    const bool compact=choices.size()<=8;
+    auto title=anchor->getTitle();
+    if (title.isEmpty()) title=anchor->getName();
+    ApexSelectionSheet::show(*anchor,title.isEmpty()?"Actions":title,std::move(choices),
+        [actions=std::move(actions),done=std::move(completion)](int id) {
+            if (id<=0) { if (done) done(0); return; }
+            const auto& entry=actions.at(size_t(id-1));
+            if (done) done(entry.menuId);
+            if (entry.invoke) entry.invoke();
+        },0,false,compact,nullptr,true);
+}
 
 class ApexChoiceBox : public juce::ComboBox
 {
@@ -223,9 +274,9 @@ public:
     {
         std::vector<ApexSelectionSheet::Choice> choices;
         for(int i=0;i<getNumItems();++i)
-            if(isItemEnabled(getItemId(i)))choices.push_back({getItemId(i),getItemText(i),{},true});
+            choices.push_back({getItemId(i),getItemText(i),{},true,isItemEnabled(getItemId(i))});
         juce::Component::SafePointer<ApexChoiceBox> safe(this);
-        ApexSelectionSheet::show(*this,getName().isNotEmpty()?getName().replace("C3 ","").replace("PRECISION ",""):"SELECT",std::move(choices),
+        ApexSelectionSheet::show(*this,getName().isNotEmpty()?getName().replace("C3 ","").replace("PRECISION ",""):(getTitle().isNotEmpty()?getTitle():"Select"),std::move(choices),
             [safe](int id){if(safe)safe->setSelectedId(id,juce::sendNotificationSync);},getSelectedId());
     }
 };

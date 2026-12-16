@@ -1,5 +1,8 @@
+#include "UICore/ApexSelectionSheet.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "MainComponent.h"
+#include "LinkAudio/Converter.h"
+#include "AutoKeyCore/LiveTuneTracksPanel.h"
 #include "StartupProgressCore.h"
 #include "KeyBindingCore/GlobalTransportSpaceHook.h"
 #include "AutomationSequence/AutomationSequenceDialogComponent.h"
@@ -28,6 +31,9 @@
 #include "RecordingCore/RecordingInputValidityCore.h"
 #include "UICore/QuickSendPopup.h"
 #include "UICore/MobilePanelGeometry.h"
+#include "ProjectCore/ProjectDocumentIO.h"
+#include "ProjectCore/PortableProjectCore.h"
+#include "UICore/ApexMessageDialog.h"
 #include <set>
 #include <algorithm>
 #include <cstdlib>
@@ -55,6 +61,47 @@ namespace
     // modest channel count rather than asking a phone for 64 inputs; USB
     // class-compliant devices still expose their actual granted channels.
     static constexpr int kMaxHardwareInputChannels = 2;
+
+    // Message thread only. Keep the verified timing independently of any
+    // plugged-in USB endpoint. A stale device ID must not break startup.
+    static juce::File androidTimingFile()
+    {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("DAW_Core").getChildFile("android-audio-v1.xml");
+    }
+
+    static juce::AudioDeviceManager::AudioDeviceSetup androidPreferredTiming()
+    {
+        juce::AudioDeviceManager::AudioDeviceSetup setup;
+        // Zero asks Oboe for its native rate and the APEX live default.
+        if (auto xml = juce::XmlDocument::parse(androidTimingFile()))
+        {
+            const int block = xml->getIntAttribute("block");
+            const int rate = xml->getIntAttribute("rate");
+            if (xml->hasTagName("ApexAndroidAudio") && block >= 16 && block <= 32768
+                && rate >= 8000 && rate <= 384000)
+            {
+                setup.bufferSize = block;
+                setup.sampleRate = (double)rate;
+            }
+        }
+        return setup;
+    }
+
+    static void saveAndroidTiming(juce::AudioDeviceManager& manager)
+    {
+        if (auto* device = manager.getCurrentAudioDevice(); device && device->isOpen()
+            && manager.getCurrentAudioDeviceType().containsIgnoreCase("Oboe"))
+        {
+            juce::XmlElement xml("ApexAndroidAudio");
+            xml.setAttribute("block", device->getCurrentBufferSizeSamples());
+            xml.setAttribute("rate", juce::roundToInt(device->getCurrentSampleRate()));
+            const auto file = androidTimingFile();
+            if (file.getParentDirectory().createDirectory().failed()
+                || !file.replaceWithText(xml.toString()))
+                juce::Logger::writeToLog("[APEX-ANDROID-AUDIO] Could not persist device timing");
+        }
+    }
    #else
     // Preserve desktop multi-input ASIO recording support on Windows.
     static constexpr int kMaxHardwareInputChannels = 64;
@@ -1095,6 +1142,17 @@ MainComponent::MainComponent()
     DAW::StartupProgressCore::reach(30);
 
     // ?? Wire autosave status callbacks into UI ????????????????????????????????
+    appCore_.openRecoveryDocument = [this](const juce::File& file, bool recovered)
+    {
+        juce::Component::SafePointer<MainComponent> safe(this);
+        openProjectFileWithOverlay(file, "Session Recovery", [safe, recovered, file](bool loaded)
+        {
+            if (!safe || !loaded || !recovered) return;
+            safe->appCore_.adoptRecoveredProject(file);
+            safe->recoveryBannerVisible_ = true;
+            safe->repaint();
+        });
+    };
     appCore_.getAutosaveManager().onAutosaveSucceeded = [this](const juce::String& timeStr)
     {
         // Message thread - safe to update UI state
@@ -1175,27 +1233,19 @@ MainComponent::MainComponent()
     };
     quitSafetyDialog_->callbacks.onQuitWithoutSaving = [this]
     {
+        appCore_.getAutosaveManager().onProjectLoaded(); // explicitly discard pending recovery
         quitSafetyDialogOpen_ = false;
         if (quitSafetyDialog_) quitSafetyDialog_->setVisible(false);
         juce::JUCEApplication::getInstance()->quit();
     };
     quitSafetyDialog_->callbacks.onSaveAndQuit = [this]
     {
-        // Match pro DAWs: Save triggers Save-As if needed, and only quits
-        // after the save operation succeeds.
-        auto& pm = appCore_.getProjectManager();
-
-        if (pm.getProjectFile() != juce::File()
-            && saveProjectToFile(pm.getProjectFile()))
+        saveCurrentProject([this]
         {
             quitSafetyDialogOpen_ = false;
             if (quitSafetyDialog_) quitSafetyDialog_->setVisible(false);
             juce::JUCEApplication::getInstance()->quit();
-            return;
-        }
-
-        // No file yet -> open Save As UI and keep DAW running.
-        DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectSaveAs);
+        });
     };
     addChildComponent(quitSafetyDialog_.get());
 
@@ -1302,6 +1352,13 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleHistory);
     });
+   #if !JUCE_IOS
+    menuBar_->setMenuAction("File", "Exit APEX", [this]
+    {
+        if (requestQuitFromWindowClose())
+            juce::JUCEApplication::getInstance()->quit();
+    });
+   #endif
     menuBar_->setMenuAction("File", "Notes", [this]
     {
         if (!songwriter_)
@@ -1339,12 +1396,20 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ImportFiles);
     });
+    menuBar_->setMenuAction("File", "Export to Other Platforms...", [this] { exportPortableProject(); });
     menuBar_->setMenuAction("File", "Export Audio / Stems...", [this]
     {
         showExportAudioDialog();
     });
 
     // Settings menu wiring
+    linkAudio_.converter = DAW::LinkAudio::convert;
+    addChildComponent(linkAudio_);
+    linkAudio_.onAdd = [this](juce::URL url) { chooseLinkTrack(url); };
+    menuBar_->setMenuAction("Settings", "Link Converter", [this] {
+        linkAudio_.setVisible(true);
+        linkAudio_.toFront(true);
+    });
     menuBar_->setMenuAction("Settings", "Audio Device...", [this]
     {
         showAudioDevicePanel();
@@ -1463,6 +1528,9 @@ MainComponent::MainComponent()
     transportBar_->sampleRateProvider = [this]() { return appCore_.getCurrentSampleRate(); };
 
     // Project Key: persist through ApplicationState (serialized with the project).
+    appCore_.getState().onProjectKeyChanged = [safe = juce::Component::SafePointer<MainComponent>(this)](juce::String text) {
+        if (safe && safe->transportBar_) safe->transportBar_->setProjectKeyText(text);
+    };
     transportBar_->onProjectKeyChanged = [this](const juce::String& newKey)
     {
         appCore_.getState().projectKey.setValue(newKey);
@@ -1515,6 +1583,11 @@ MainComponent::MainComponent()
         handleTrackSelection(id, {});
     };
 
+    trackList_->multipleSelectActive = [this]
+    {
+        return arrangement_ && arrangement_->getCore()
+            && arrangement_->getCore()->getToolState().getActiveTool() == ArrangementEditor::EditorTool::MultiSelect;
+    };
     trackList_->onTrackSelectedWithModifiers = [this](const DAW::TrackID& id, const juce::ModifierKeys& mods)
     {
         handleTrackSelection(id, mods);
@@ -2052,13 +2125,16 @@ MainComponent::MainComponent()
             }
         );
 
+       #if JUCE_ANDROID || JUCE_IOS
+        dlgComp->setSize(juce::jmax(240, getWidth() - 16), juce::jmax(240, getHeight() - 64));
+       #endif
         juce::DialogWindow::LaunchOptions opts;
         opts.content.setOwned(dlgComp);
         opts.dialogTitle            = "";
         opts.dialogBackgroundColour = juce::Colour(0xFF18121A);
         opts.useNativeTitleBar      = false;
         opts.resizable              = false;
-        opts.componentToCentreAround = trackList_.get();
+        opts.componentToCentreAround = this;
         createSequenceWindow_ = opts.launchAsync();
     };
     trackList_->hasAutomationData = [this](const DAW::TrackID& id)
@@ -2586,11 +2662,18 @@ MainComponent::MainComponent()
             trackList_->setScrollOffset(y);
     };
     arrangement_->onLaneLayoutChanged = syncTrackHeaders;
+    addChildComponent(instrumentalAnalysis_);
+    appCore_.onAutoKeyTracks = [this](juce::Component& anchor,int key) { openLiveTuneTracks(anchor,key); };
+    instrumentalAnalysis_.setupTracks = appCore_.onAutoKeyTracks;
+    instrumentalAnalysis_.sendKey = [this](int key) { return appCore_.sendAutoKey(key); };
+    instrumentalAnalysis_.applyKey = [this](int key) { appCore_.applyDetectedKey(key); };
+    instrumentalAnalysis_.applyTempo = [this](double bpm) { appCore_.applyDetectedTempo(bpm); };
     arrangement_->onPreparedAudioImport = [this](juce::Array<juce::File> files,
                                                   std::vector<DAW::AudioFileManager::PreparedAudio> preparedAudio,
                                                   DAW::TrackID selectedTrackId,
                                                   DAW::SamplePosition insertPosition)
     {
+        const juce::Component::SafePointer<MainComponent> safe(this);
         const auto sampleRate = appCore_.getCurrentSampleRate() > 0.0
             ? appCore_.getCurrentSampleRate() : 44100.0;
         DAW::CommandManager::getInstance().execute(
@@ -2602,7 +2685,15 @@ MainComponent::MainComponent()
                 std::move(selectedTrackId),
                 insertPosition,
                 sampleRate,
-                std::move(preparedAudio)));
+                std::move(preparedAudio),
+                [safe](const DAW::Clip& clip, const DAW::Track& track,
+                        const DAW::AudioFileManager::PreparedAudio& prepared) {
+                    if (!safe || track.getQuickRoleId() != "instrumental_beat") return;
+                    const auto id = clip.getID();
+                    safe->linkAudio_.setVisible(false);
+                    safe->instrumentalAnalysis_.analyze(prepared, clip.getName(), safe->analysisWorkers_,
+                        [safe,id] { return safe && safe->appCore_.getClipManager().getClip(id) != nullptr; });
+                }));
         resized();
         if (bubblegumPanel_ && bubblegumPanel_->isVisible())
             bubblegumPanel_->refresh();
@@ -3393,8 +3484,26 @@ MainComponent::MainComponent()
         { return mixerWidthGesture_.suppressControl(e); };
     mixerPanel_->sizeChannels(1.f);
     addMouseListener(&mixerWidthGesture_, true);
-    mixerPanel_->onStripsRebuilt = [this] { if (inlineMixOpen_) bindArrangerMixStrips(); };
-    trackList_->onRowsRebuilt = [this] { if (inlineMixOpen_) bindArrangerMixStrips(); };
+    auto bindTrackMenus = [this]
+    {
+        for (auto* strip : mixerPanel_->getStrips())
+            strip->onOpenTrackMenu = [this](const DAW::TrackID& id, juce::Component& anchor)
+            { return trackList_->openMixerTrackMenu(id, anchor); };
+        for (auto* row : trackList_->getTrackRows())
+        {
+            const auto id = row->getTrackID();
+            row->getMixerToolsMenu = [this, id]
+            {
+                for (auto* strip : mixerPanel_->getStrips())
+                    if (strip->getTrack().getID() == id) return strip->mixerToolsMenu();
+                return juce::PopupMenu{};
+            };
+        }
+        if (inlineMixOpen_) bindArrangerMixStrips();
+    };
+    mixerPanel_->onStripsRebuilt = bindTrackMenus;
+    trackList_->onRowsRebuilt = bindTrackMenus;
+    bindTrackMenus();
     mixerWindow_->setContent(&mixerViewport_);
     mixerWindow_->setVisible(!usesPhoneMixerPresentation());
     addChildComponent(mixerWindow_.get());
@@ -3572,6 +3681,15 @@ MainComponent::MainComponent()
     {
         handleTrackSelection(id, {});
     };
+    mixerPanel_->multipleSelectActive = trackList_->multipleSelectActive;
+    mixerPanel_->toggleMultipleSelect = [this]
+    {
+        if (arrangement_ && arrangement_->getCore())
+            arrangement_->getCore()->getToolState().toggleMultipleSelect();
+    };
+    if (arrangement_ && arrangement_->getCore())
+        mixerWindow_->bindMultipleSelect(arrangement_->getCore()->getToolState().multipleSelectEnabled,
+                                         mixerPanel_->toggleMultipleSelect);
     mixerPanel_->onTrackSelectedWithModifiers = [this](const DAW::TrackID& id,
                                                         const juce::ModifierKeys& mods)
     {
@@ -4372,6 +4490,11 @@ MainComponent::MainComponent()
     };
 
     // Mobile Tools selects the real editor modes; Blade is not a one-shot split.
+    transportBar_->onToggleMultipleSelect = [this]
+    {
+        if (arrangement_ && arrangement_->getCore())
+            arrangement_->getCore()->getToolState().toggleMultipleSelect();
+    };
     transportBar_->phoneActiveTool = [this]() -> juce::String
     {
         if (!arrangement_ || !arrangement_->getCore()) return "Select";
@@ -4385,7 +4508,7 @@ MainComponent::MainComponent()
         using Tool = ArrangementEditor::EditorTool;
         juce::Component::SafePointer<Core> core(arrangement_->getCore());
         const auto active = core->getToolState().getActiveTool();
-        for (const auto tool : {Tool::Select, Tool::Split, Tool::Eraser,
+        for (const auto tool : {Tool::Select, Tool::MultiSelect, Tool::Split, Tool::Eraser,
                                 Tool::Draw, Tool::Glue, Tool::Mute, Tool::Stretch, Tool::Zoom, Tool::TimeScrub})
         {
             if (tool == Tool::Glue)
@@ -4397,7 +4520,11 @@ MainComponent::MainComponent()
             if (tool == Tool::Draw) label = "Draw automation";
             if (tool == Tool::TimeScrub) label = "Time Scrub (seek)";
             if (active == tool) label += " (Active)";
-            entries.push_back({label, [core, tool] { if (core) core->getToolState().setActiveTool(tool); }});
+            entries.push_back({label, [core, tool] {
+                if (!core) return;
+                if (tool == Tool::MultiSelect) core->getToolState().toggleMultipleSelect();
+                else core->getToolState().setActiveTool(tool);
+            }});
         }
         entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split touch: Swipe" : "Split touch: Tap",
             [core] { if (core) { auto& state=core->getToolState(); state.setTouchBladeSwipe(!state.useTouchBladeSwipe()); } }, true});
@@ -4409,7 +4536,7 @@ MainComponent::MainComponent()
             auto& bar = core->getToolbar();
             for (int i = 0; i <= 8; ++i)
                 menu.addItem(i + 1, bar.snapLabel(i), true, i == bar.getSelectedSnapModeIndex());
-            menu.showMenuAsync(juce::PopupMenu::Options(), [core](int id)
+            ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options(), [core](int id)
             {
                 if (core && id > 0) core->getToolbar().chooseSnapMode(id - 1);
             });
@@ -4531,15 +4658,19 @@ MainComponent::MainComponent()
         auto chooser = std::make_shared<juce::FileChooser>(
             "Open Project",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.dawproj");
+           #if JUCE_ANDROID || JUCE_IOS
+            "*"
+           #else
+            "*.dawproj;*.apexzip;*.zip"
+           #endif
+            );
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safeThis, chooser](const juce::FileChooser& fc)
             {
                 if (auto* self = safeThis.getComponent())
                 {
-                    auto file = fc.getResult();
-                    if (file.existsAsFile())
-                        self->openProjectFileWithOverlay(file, "Open");
+                    const auto url = fc.getURLResult();
+                    if (!url.isEmpty()) self->openProjectDocument(url);
                 }
             });
     };
@@ -4897,6 +5028,11 @@ MainComponent::MainComponent()
     // Settings panel (floating, hidden by default)
     settingsPanel_ = std::make_unique<DAW::SettingsPanel>();
     appendMainStartupTrace("ctor.settings-panel.created");
+    settingsPanel_->onOpenLinkAudio = [this] {
+        settingsPanel_->setVisible(false);
+        linkAudio_.setVisible(true);
+        linkAudio_.toFront(true);
+    };
     settingsPanel_->setGamepadManager(&appCore_.getGamepadManager());
     settingsPanel_->setInteractionManager(&appCore_.getInteractionManager());
     settingsPanel_->getGamepadToggle()->onClick = [this](bool enabled)
@@ -5266,58 +5402,26 @@ MainComponent::MainComponent()
         auto chooser = std::make_shared<juce::FileChooser>(
             "Open Project",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.dawproj");
+           #if JUCE_ANDROID || JUCE_IOS
+            "*"
+           #else
+            "*.dawproj;*.apexzip;*.zip"
+           #endif
+            );
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safeThis, chooser](const juce::FileChooser& fc)
             {
                 if (auto* self = safeThis.getComponent())
                 {
-                    auto file = fc.getResult();
-                    if (file.existsAsFile())
-                        self->openProjectFileWithOverlay(file, "Open");
+                    const auto url = fc.getURLResult();
+                    if (!url.isEmpty()) self->openProjectDocument(url);
     appendMainStartupTrace("ctor.complete");
                 }
             });
     });
 
-    regProjectSave_ = am.scoped(DAW::ActionID::ProjectSave, [this]
-    {
-        auto& pm = appCore_.getProjectManager();
-        if (pm.getProjectFile() != juce::File())
-        {
-            saveProjectToFile(pm.getProjectFile());
-            return;
-        }
-        // No file yet - fall through to Save As
-        DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectSaveAs);
-    });
-
-    regProjectSaveAs_ = am.scoped(DAW::ActionID::ProjectSaveAs, [this]
-    {
-        auto currentFile = appCore_.getProjectManager().getProjectFile();
-        juce::Component::SafePointer<MainComponent> safeThis(this);
-        auto chooser = std::make_shared<juce::FileChooser>(
-            "Save Project As",
-            currentFile == juce::File()
-                ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-                : currentFile,
-            "*.dawproj");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode
-                             | juce::FileBrowserComponent::canSelectFiles
-                             | juce::FileBrowserComponent::warnAboutOverwriting,
-            [safeThis, chooser](const juce::FileChooser& fc)
-            {
-                if (auto* self = safeThis.getComponent())
-                {
-                    auto file = fc.getResult();
-                    if (file == juce::File())
-                        return;
-                    if (file.getFileExtension().isEmpty())
-                        file = file.withFileExtension(".dawproj");
-                    self->saveProjectToFile(file);
-                }
-            });
-    });
+    regProjectSave_ = am.scoped(DAW::ActionID::ProjectSave, [this] { saveCurrentProject(); });
+    regProjectSaveAs_ = am.scoped(DAW::ActionID::ProjectSaveAs, [this] { chooseProjectSaveLocation(); });
 
     regImportFiles_ = am.scoped(DAW::ActionID::ImportFiles, [this]
     {
@@ -5339,7 +5443,7 @@ MainComponent::MainComponent()
                 {
                     auto selectedTrackId = self->appCore_.getState().selectedTrackID.getValue().toString();
                     const auto insertPos = self->appCore_.getTransport().getPosition();
-                   #if JUCE_ANDROID
+                   #if JUCE_ANDROID || JUCE_IOS
                     auto urls = fc.getURLResults();
                     if (urls.isEmpty())
                         return;
@@ -5714,6 +5818,16 @@ MainComponent::MainComponent()
         }
     });
 
+    // The factory tracks form the initial document; user mutations start here.
+    appCore_.getProjectManager().markInitialDocumentClean();
+    appCore_.getAutosaveManager().onProjectLoaded();
+   #if JUCE_IOS && TARGET_OS_SIMULATOR
+    if (juce::SystemStats::getEnvironmentVariable("APEX_AUTOSAVE_TEST_EDIT", {}) == "1")
+    {
+        appCore_.getTrackManager().createTrack("Autosave simulator take");
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-autosave-edit-ready").create();
+    }
+   #endif
     appendMainStartupTrace("ctor.complete");
     DAW::StartupProgressCore::reach(82);
 }
@@ -5728,7 +5842,7 @@ void MainComponent::projectSaved()
     appCore_.notifyManualSave();
 
     // Clear recovery banner on first successful manual save
-    if (recoveryBannerVisible_)
+    if (appCore_.isRecoveredProject() || recoveryBannerVisible_)
     {
         recoveryBannerVisible_ = false;
         appCore_.clearRecoveredFlag();
@@ -5759,6 +5873,93 @@ bool MainComponent::augmentProjectStateForSave(juce::ValueTree& state,
     return true;
 }
 
+void MainComponent::saveCurrentProject(std::function<void()> afterSave)
+{
+    if (appCore_.isRecoveredProject())
+    {
+        chooseProjectSaveLocation(std::move(afterSave));
+        return;
+    }
+    const auto file = appCore_.getProjectManager().getProjectFile();
+    if (projectDocumentURL_ && projectDocumentLocalFile_ == file)
+    {
+        if (saveProjectToDocument(*projectDocumentURL_) && afterSave) afterSave();
+        return;
+    }
+   #if JUCE_ANDROID || JUCE_IOS
+    const auto privateProjects = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("APEX/Projects");
+    const bool needsDestination = file == juce::File() || file.isAChildOf(privateProjects);
+   #else
+    const bool needsDestination = file == juce::File();
+   #endif
+    if (needsDestination)
+        chooseProjectSaveLocation(std::move(afterSave));
+    else if (saveProjectToFile(file) && afterSave)
+        afterSave();
+}
+
+void MainComponent::chooseProjectSaveLocation(std::function<void()> afterSave)
+{
+    auto currentFile = appCore_.getProjectManager().getProjectFile();
+    juce::Component::SafePointer<MainComponent> safeThis(this);
+    auto suggested = currentFile == juce::File()
+        ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Untitled.dawproj")
+        : currentFile;
+    if (appCore_.isRecoveredProject())
+    {
+        const auto name = currentFile.getFileName().upToLastOccurrenceOf(".autosave.latest.apex", false, true);
+        suggested = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+            .getChildFile((name.isEmpty() ? juce::String("Project") : name) + " (Recovered).dawproj");
+    }
+   #if JUCE_IOS
+    // Files exports the starting file before delivering the chosen URL.
+    // Stage actual current project bytes, including on the first Save As.
+    auto staging = std::make_shared<juce::TemporaryFile>();
+    suggested = staging->getFile().getChildFile(suggested.getFileName());
+    auto& manager = appCore_.getProjectManager();
+    juce::ValueTree state;
+    juce::String error;
+    if (!manager.isProjectStateUsable() || !manager.buildAutosaveValueTree(state, error)
+        || !augmentProjectStateForSave(state, error) || staging->getFile().createDirectory().failed())
+    {
+        DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", error.isEmpty() ? "Could not prepare the project for Files." : error);
+        return;
+    }
+    DAW::ProjectMediaRelinkCore::capture(state, currentFile == juce::File() ? suggested.getParentDirectory() : currentFile.getParentDirectory());
+    auto xml = state.createXml();
+    if (!xml || !xml->writeTo(suggested) || !juce::XmlDocument::parse(suggested))
+    {
+        DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", "Could not prepare a complete project for Files.");
+        return;
+    }
+   #endif
+    auto chooser = std::make_shared<juce::FileChooser>("Save Project As", suggested, "*.dawproj");
+    chooser->launchAsync(juce::FileBrowserComponent::saveMode
+                         | juce::FileBrowserComponent::canSelectFiles
+                         | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safeThis, chooser, afterSave
+        #if JUCE_IOS
+         , staging
+        #endif
+        ](const juce::FileChooser& fc)
+        {
+            if (auto* self = safeThis.getComponent())
+            {
+                auto url = fc.getURLResult();
+                if (url.isEmpty()) return;
+               #if JUCE_ANDROID || JUCE_IOS
+                const bool saved = self->saveProjectToDocument(url);
+               #else
+                auto file = url.getLocalFile();
+                if (file.getFileExtension().isEmpty()) file = file.withFileExtension(".dawproj");
+                const bool saved = self->saveProjectToFile(file);
+               #endif
+                if (saved && afterSave) afterSave();
+            }
+        });
+}
+
 bool MainComponent::saveProjectToFile(const juce::File& file)
 {
     auto& pm = appCore_.getProjectManager();
@@ -5776,74 +5977,302 @@ bool MainComponent::saveProjectToFile(const juce::File& file)
     return saved;
 }
 
+
+bool MainComponent::saveProjectToDocument(const juce::URL& url)
+{
+    auto& pm = appCore_.getProjectManager();
+    // Same private project path for repeated saves; autosave/recovery always
+    // have a local, reopenable document even when a provider is unavailable.
+    auto local = projectDocumentURL_ && projectDocumentLocalFile_ == pm.getProjectFile()
+        && projectDocumentURL_->toString(false) == url.toString(false)
+        ? projectDocumentLocalFile_ : juce::File();
+    if (local == juce::File())
+    {
+        auto name = DAW::ProjectDocumentIO::name(url);
+        if (name.isEmpty()) name = "Untitled.dawproj";
+        auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("APEX/Projects").getChildFile(juce::Uuid().toString());
+        if (!folder.createDirectory().wasOk()) return false;
+        local = folder.getChildFile(name).withFileExtension(".dawproj");
+    }
+    const bool saved = pm.saveToFile(local,
+        [this](juce::ValueTree& state, juce::String& error) { return augmentProjectStateForSave(state, error); },
+        [url, local](const juce::File& candidate, juce::String& error)
+        {
+            if (DAW::ProjectDocumentIO::publish(candidate, url, error)) return true;
+            const auto unsent = local.getSiblingFile(local.getFileNameWithoutExtension() + ".unsent.dawproj");
+            if (candidate.copyFileTo(unsent)) error += " Recovery copy: " + unsent.getFullPathName();
+            return false;
+        });
+    if (saved)
+    {
+        projectDocumentURL_ = std::make_unique<juce::URL>(url);
+        projectDocumentLocalFile_ = local;
+    }
+    else
+        DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", pm.getLastSaveError());
+    return saved;
+}
+
+void MainComponent::openProjectDocument(const juce::URL& url)
+{
+    if (projectDocumentBusy_) return;
+    projectDocumentBusy_ = true;
+    const auto documentGeneration = loadingOverlay_ ? loadingOverlay_->showWithProjectName({})
+        : DAW::ProjectLoadingOverlay::Generation{};
+    juce::Component::SafePointer<MainComponent> safe(this);
+    projectDocumentWorkers_.addJob([safe, url, documentGeneration]
+    {
+        const auto name = DAW::ProjectDocumentIO::name(url);
+        juce::File file;
+        juce::String error;
+        auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("APEX/Projects").getChildFile(juce::Uuid().toString());
+       #if JUCE_ANDROID || JUCE_IOS
+        file = folder.getChildFile(name.isEmpty() ? "Imported.dawproj" : name);
+        if (!DAW::ProjectDocumentIO::importDocument(url, file, error)) file = juce::File();
+       #else
+        file = url.getLocalFile();
+       #endif
+        bool package = false;
+        if (file.existsAsFile())
+        {
+            auto in = file.createInputStream();
+            package = in && in->readByte() == 'P' && in->readByte() == 'K';
+            if (package)
+            {
+                juce::File extracted;
+                if (DAW::PortableProjectCore::unpack(file, folder.getSiblingFile(folder.getFileName()+"-unpacked"), extracted, error))
+                    file = extracted;
+                else file = juce::File();
+               #if JUCE_ANDROID || JUCE_IOS
+                // The verified working project is in the sibling extraction
+                // directory. Release the temporary copy of the provider ZIP.
+                in.reset();
+                folder.deleteRecursively();
+               #endif
+            }
+            else if (file.getSize() == 0)
+            { error = "The selected project is empty (0 bytes). Try Recover Previous Session or an autosave."; file = juce::File(); }
+        }
+        else if (error.isEmpty()) error = "The selected project could not be read.";
+        juce::MessageManager::callAsync([safe, url, file, error, package, name, documentGeneration]
+        {
+            if (!safe) return;
+            if (!file.existsAsFile())
+            {
+                safe->projectDocumentBusy_ = false;
+                auto report=[safe,error]
+                { if (safe) DAW::UI::ApexMessageDialog::show(*safe, "APEX - Project Not Loaded", error); };
+                if (safe->loadingOverlay_) safe->loadingOverlay_->dismissAfterMinimumVisible(documentGeneration,report);
+                else report();
+                return;
+            }
+            if (safe->loadingOverlay_) safe->loadingOverlay_->setProjectName(name);
+            safe->openProjectFileWithOverlay(file, "Open", [safe, url, file, package](bool loaded)
+            {
+                if (!safe) return;
+                safe->projectDocumentBusy_ = false;
+                if (!loaded) return;
+                safe->projectDocumentURL_.reset();
+               #if JUCE_ANDROID || JUCE_IOS
+                // A transferred archive opens as a new editable local project;
+                // saving must not overwrite the archive with plain XML.
+                if (!package)
+                {
+                    safe->projectDocumentURL_ = std::make_unique<juce::URL>(url);
+                    safe->projectDocumentLocalFile_ = file;
+                }
+               #endif
+            }, documentGeneration);
+        });
+    });
+}
+
+void MainComponent::exportPortableProject()
+{
+    if (projectDocumentBusy_) return;
+    auto& pm = appCore_.getProjectManager();
+    juce::ValueTree snapshot;
+    juce::String error;
+    if (!pm.isProjectStateUsable() || !pm.buildAutosaveValueTree(snapshot, error)
+        || !augmentProjectStateForSave(snapshot, error))
+    {
+        DAW::UI::ApexMessageDialog::show(*this, "Export Failed", error.isEmpty() ? "Project state is unavailable." : error);
+        return;
+    }
+    auto staging = std::make_shared<juce::TemporaryFile>();
+    const auto name = juce::File::createLegalFileName(pm.getProjectName());
+    const auto package = staging->getFile().getChildFile((name.isEmpty() ? juce::String("Untitled") : name) + ".apexzip");
+    projectDocumentBusy_ = true;
+    const auto generation = loadingOverlay_ ? loadingOverlay_->showWithProjectName("Packing project and audio")
+        : DAW::ProjectLoadingOverlay::Generation{};
+    juce::Component::SafePointer<MainComponent> safe(this);
+    projectDocumentWorkers_.addJob([safe, snapshot = snapshot.createCopy(), staging, package, generation]
+    {
+        juce::String failure;
+        const bool packed = DAW::PortableProjectCore::pack(snapshot, package, failure);
+        juce::MessageManager::callAsync([safe, staging, package, packed, failure, generation]
+        {
+            if (!safe) return;
+            auto choose = [safe, staging, package, packed, failure]
+            {
+                if (!safe) return;
+                if (!packed)
+                {
+                    safe->projectDocumentBusy_ = false;
+                    DAW::UI::ApexMessageDialog::show(*safe, "Export Failed", failure);
+                    return;
+                }
+               #if JUCE_IOS
+                // UIDocumentPicker copies these verified bytes to Files itself.
+                const auto initial = package;
+               #else
+                const auto initial = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(package.getFileName());
+               #endif
+                auto chooser = std::make_shared<juce::FileChooser>("Export to Other Platforms", initial, "*.apexzip");
+                chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                    | juce::FileBrowserComponent::warnAboutOverwriting, [safe, chooser, staging, package](const juce::FileChooser& fc)
+                {
+                    if (!safe) return;
+                    const auto url = fc.getURLResult();
+                    if (url.isEmpty()) { safe->projectDocumentBusy_ = false; return; }
+                    safe->projectDocumentWorkers_.addJob([safe, staging, package, url]
+                    {
+                        juce::String message;
+                       #if JUCE_IOS
+                        auto original = package.createInputStream();
+                        auto result = DAW::ProjectDocumentIO::read(url);
+                        const bool saved = original && result && DAW::ProjectDocumentIO::equal(*original, *result);
+                        if (!saved) message = "Files did not return a complete copy of the exported package.";
+                       #elif JUCE_ANDROID
+                        const bool saved = DAW::ProjectDocumentIO::publish(package, url, message);
+                       #else
+                        auto destination = url.getLocalFile();
+                        if (destination.getFileExtension().isEmpty()) destination = destination.withFileExtension(".apexzip");
+                        juce::TemporaryFile candidate(destination);
+                        const bool saved = package.copyFileTo(candidate.getFile())
+                            && DAW::publishFileTransactionally(candidate.getFile(), destination, message);
+                        if (!saved && message.isEmpty()) message = "Could not write the package to the selected folder.";
+                       #endif
+                        juce::MessageManager::callAsync([safe, saved, message]
+                        {
+                            if (!safe) return;
+                            safe->projectDocumentBusy_ = false;
+                            DAW::UI::ApexMessageDialog::show(*safe, saved ? "Project Exported" : "Export Failed",
+                                saved ? "Open the .apexzip file in Apex on the other device. Audio, tracks, automation and plugin settings are included. External plugins must be available on that device." : message);
+                        });
+                    });
+                });
+            };
+            if (safe->loadingOverlay_) safe->loadingOverlay_->dismissAfterMinimumVisible(generation, choose);
+            else choose();
+        });
+    });
+}
+
 void MainComponent::openProjectFileWithOverlay(const juce::File& file,
                                                const juce::String& failureContext,
-                                               std::function<void(bool)> onComplete)
+                                               std::function<void(bool)> onComplete,
+                                               DAW::ProjectLoadingOverlay::Generation existingGeneration)
 {
     jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
-    if (!file.existsAsFile())
-        return;
 
     startupPanelMayBeShown_ = false;
     if (startupPanel_)
         startupPanel_->setVisible(false);
 
-    const auto generation = loadingOverlay_
+    const auto generation = existingGeneration != 0 ? existingGeneration : loadingOverlay_
         ? loadingOverlay_->showWithProjectName(file.getFileNameWithoutExtension())
         : DAW::ProjectLoadingOverlay::Generation{};
+    if (loadingOverlay_)
+        loadingOverlay_->setProgress("Reading project", file.getFileName(), 0.02, true);
 
     juce::Component::SafePointer<MainComponent> safeThis(this);
-    juce::MessageManager::callAsync([safeThis, file, generation, failureContext, onComplete]
+    projectDocumentWorkers_.addJob([safeThis, file, generation, failureContext, onComplete]
     {
-        auto* self = safeThis.getComponent();
-        if (self == nullptr)
-            return;
-
-        const bool loaded = self->appCore_.getProjectManager().loadFromFile(file);
-        const auto loadError = self->appCore_.getProjectManager().getLastLoadError();
-        if (!loaded)
-            juce::Logger::writeToLog("[PROJECT] " + failureContext + " failed: " + loadError);
-        // Do not advertise 100% until restoreFromState, audio decode, plugin
-        // rehydration and projectLoaded() listeners have actually completed.
-        if (self->loadingOverlay_ && generation != 0)
-            self->loadingOverlay_->markLoadResult(loaded, loadError);
-
-        auto completeVisibility = [safeThis, loaded, loadError, onComplete]
+        auto prepared = std::make_shared<DAW::ProjectManager::PreparedFile>();
+        try
         {
-            if (auto* owner = safeThis.getComponent())
-            {
-                if (loaded)
+            *prepared = DAW::ProjectManager::readProjectFile(file);
+            if (prepared->error.isEmpty())
+                DAW::ProjectManager::prepareProjectMedia(*prepared, [safeThis, generation](int done, int total)
                 {
-                    owner->startupPanelMayBeShown_ = false;
-                    if (owner->startupPanel_)
-                        owner->startupPanel_->dismiss();
-                }
-                else
-                {
-                    owner->startupPanelMayBeShown_ = true;
-                    if (owner->startupPanel_)
+                   #if JUCE_ANDROID
+                    if (done == 0)
+                        __android_log_print(ANDROID_LOG_INFO, "APEX_PROJECT_OPEN", "preparing sources=%d", total);
+                   #endif
+                    juce::MessageManager::callAsync([safeThis, generation, done, total]
                     {
-                        owner->startupPanel_->setVisible(true);
-                        owner->startupPanel_->toFront(false);
-                    }
-                    juce::AlertWindow::showMessageBoxAsync(
-                        juce::MessageBoxIconType::WarningIcon,
-                        "APEX — Project Not Loaded",
-                        loadError.isNotEmpty() ? loadError
-                                              : juce::String("Could not restore the project. "
-                                                             "Your current project was not opened."));
-                }
+                        if (auto* owner = safeThis.getComponent())
+                            if (auto* overlay = owner->loadingOverlay_.get(); overlay && overlay->isCurrent(generation))
+                                overlay->setProgress("Preparing project audio", juce::String(done + 1) + " / " + juce::String(total),
+                                                     0.06 + 0.54 * done / total, true);
+                    });
+                });
+        }
+        catch (const std::exception& e) { prepared->error = "Could not prepare project: " + juce::String(e.what()); }
+        catch (...) { prepared->error = "Could not prepare project."; }
+        juce::MessageManager::callAsync([safeThis, file, generation, failureContext, onComplete, prepared]
+        {
+            auto* self = safeThis.getComponent();
+            if (self == nullptr)
+                return;
+            if (self->loadingOverlay_ && !self->loadingOverlay_->isCurrent(generation))
+            {
+                if (onComplete) onComplete(false);
+                return;
             }
 
-            if (onComplete)
-                onComplete(loaded);
-        };
+            const bool loaded = self->appCore_.getProjectManager().applyProjectFile(file, *prepared, true);
+            const auto loadError = self->appCore_.getProjectManager().getLastLoadError();
+           #if JUCE_ANDROID
+            const auto decoded = std::count_if(prepared->audio.begin(), prepared->audio.end(),
+                [](const auto& entry) { return entry.second.result.success; });
+            __android_log_print(ANDROID_LOG_INFO, "APEX_PROJECT_OPEN", "restore=%s tracks=%d clips=%d decoded=%d",
+                loaded ? "ready" : "failed", self->appCore_.getTrackManager().getNumTracks(),
+                (int) self->appCore_.getClipManager().getAllClips().size(), (int) decoded);
+           #endif
+            if (!loaded)
+                juce::Logger::writeToLog("[PROJECT] " + failureContext + " failed: " + loadError);
+            // Do not advertise 100% until restoreFromState, audio decode, plugin
+            // rehydration and projectLoaded() listeners have actually completed.
+            if (self->loadingOverlay_ && generation != 0)
+                self->loadingOverlay_->markLoadResult(loaded, loadError);
 
-        if (self->loadingOverlay_ && generation != 0)
-            self->loadingOverlay_->dismissAfterMinimumVisible(generation,
-                                                               std::move(completeVisibility));
-        else
-            completeVisibility();
+            auto completeVisibility = [safeThis, loaded, loadError, onComplete]
+            {
+                if (auto* owner = safeThis.getComponent())
+                {
+                    if (loaded)
+                    {
+                        owner->startupPanelMayBeShown_ = false;
+                        if (owner->startupPanel_)
+                            owner->startupPanel_->dismiss();
+                    }
+                    else
+                    {
+                        owner->startupPanelMayBeShown_ = true;
+                        if (owner->startupPanel_)
+                        {
+                            owner->startupPanel_->setVisible(true);
+                            owner->startupPanel_->toFront(false);
+                        }
+                        DAW::UI::ApexMessageDialog::show(*owner, "APEX - Project Not Loaded",
+                            loadError.isNotEmpty() ? loadError : juce::String("Could not restore the project."));
+                    }
+                }
+
+                if (onComplete)
+                    onComplete(loaded);
+            };
+
+            if (self->loadingOverlay_ && generation != 0)
+                self->loadingOverlay_->dismissAfterMinimumVisible(generation,
+                                                                   std::move(completeVisibility));
+            else
+                completeVisibility();
+        });
     });
 }
 
@@ -5947,6 +6376,8 @@ void MainComponent::resetCurrentProjectToRawMix()
 
 void MainComponent::projectLoaded()
 {
+    appCore_.clearRecoveredFlag();
+    recoveryBannerVisible_ = false;
     if (songwriter_) songwriter_->load(appCore_.getProjectManager());
     // A playlist panel may refer to clips/tracks from the previous session.
     if (arrangement_) arrangement_->setInlinePlaylistPanel(nullptr, {});
@@ -6473,7 +6904,7 @@ void MainComponent::showFolderDropModePopup(const DAW::TrackID& draggedId, const
     menu.addItem(1, "Create New Folder Bus");
     menu.addItem(2, "Convert Destination Track to Folder Bus");
 
-    menu.showMenuAsync(juce::PopupMenu::Options(),
+    ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options(),
         [this, draggedId, targetId](int result)
         {
             if (result == 1)
@@ -6989,7 +7420,7 @@ void MainComponent::handlePreFaderTogglePressed(const DAW::TrackID& sourceId)
             self->refreshBubblegumFeedback();
         });
     }
-    menu.showMenuAsync(juce::PopupMenu::Options().withMinimumWidth(220)
+    ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withMinimumWidth(220)
                            .withTargetScreenArea(juce::Rectangle<int>(juce::Desktop::getMousePosition(), juce::Desktop::getMousePosition())));
 }
 
@@ -7326,10 +7757,6 @@ void MainComponent::bindArrangerMixStrips()
         if (!inlineMixOpen_ || found == strips.end()) { row->setInlineMixer(nullptr); continue; }
         auto* strip = found->second;
         strips.erase(found);
-        strip->onOpenTrackMenu = [this](const DAW::TrackID& id, juce::Component& anchor)
-        {
-            return trackList_->openMixerTrackMenu(id, anchor);
-        };
         strip->onScrollArranger = [this](int dy)
         {
             if (trackList_->onReorderAutoScroll) trackList_->onReorderAutoScroll(dy);
@@ -7512,6 +7939,118 @@ void MainComponent::trackAdded(DAW::Track*)
     if (bubblegumPanel_ && bubblegumPanel_->isVisible()) bubblegumPanel_->refresh();
     refreshBubblegumOffscreenState();
     cableOverlay_.repaint();
+}
+
+void MainComponent::openLiveTuneTracks(juce::Component& anchor,int key)
+{
+    if (key<0 || key>=24) return;
+    using Panel=APEX::AutoKey::LiveTuneTracksPanel;
+    std::vector<Panel::Row> rows;
+    auto& tracks=appCore_.getTrackManager();
+    for (int i=0;i<tracks.getNumTracks();++i) {
+        auto* t=tracks.getTrack(i);
+        if (t && !t->isMaster() && t->getRole()==DAW::TrackRole::Audio)
+            rows.push_back({t->getID(),t->getName()});
+    }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    if (!quickWorkflow_) return;
+    auto panel=std::make_unique<Panel>(rows,*quickWorkflow_,
+        [safe,key](juce::StringArray ids,const Panel::Requests& requests) {
+        if (!safe || !safe->quickWorkflow_) return false;
+        auto& app=safe->appCore_;
+        auto& manager=app.getProjectManager();
+        const auto before=manager.buildState();
+        auto batch=safe->quickWorkflow_->apply(DAW::QuickWorkflowTab::QuickTrack,requests);
+        for (const auto& created:batch.created) ids.addIfNotAlreadyThere(created.trackId);
+        juce::StringArray errors;
+        if (batch.error.isNotEmpty()) errors.add(batch.error);
+        for (const auto& id:ids) {
+            juce::String error;
+            if (!app.tuneTrack(id,key,error))
+                errors.addIfNotAlreadyThere(error.isEmpty()?"A selected track is no longer available.":error);
+        }
+        const auto after=manager.buildState();
+        if (!before.isEquivalentTo(after)) {
+            DAW::CommandManager::getInstance().execute(std::make_unique<ProjectTopologyStateCommand>(
+                manager,before,after,"Set up Live Tune tracks",true));
+            app.markProjectDirty("live_tune_tracks");
+        }
+        if (!errors.isEmpty())
+            DAW::UI::ApexMessageDialog::show(*safe,"Live Tune",errors.joinIntoString("\n"));
+        // Completed creations stay committed, including when an insert reported an error.
+        return !batch.created.empty() || errors.isEmpty();
+    });
+    auto* root=anchor.getTopLevelComponent();
+    if (!root) return;
+    panel->setSize(juce::jlimit(160,480,root->getWidth()-24),juce::jlimit(145,560,root->getHeight()-50));
+    auto& popup=juce::CallOutBox::launchAsynchronously(std::move(panel),root->getLocalArea(&anchor,anchor.getLocalBounds()),root);
+    popup.setDismissalMouseClicksAreAlwaysConsumed(true);
+}
+
+void MainComponent::importLinkOnTrack(const juce::URL& url, const DAW::TrackID& id)
+{
+    if (!arrangement_ || !appCore_.getTrackManager().getTrack(id)) return;
+    const auto position = appCore_.getTransport().getPosition();
+   #if JUCE_ANDROID || JUCE_IOS
+    const bool queued = arrangement_->queueAndroidAudioURLs({url}, id, position);
+   #else
+    const bool queued = arrangement_->queueAudioFilesForImport({url.getLocalFile()}, id, position);
+   #endif
+    if (queued) linkAudio_.setVisible(false);
+    else DAW::UI::ApexMessageDialog::show(*this, "Import audio", "Another import is running. Try again when it finishes.");
+}
+
+void MainComponent::chooseLinkTrack(juce::URL url)
+{
+    using Sheet = DAW::UI::ApexSelectionSheet;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    Sheet::show(linkAudio_, "Add to project", {{1,"Available tracks",{}},{2,"Create new track",{}}},
+        [safe,url](int choice) {
+            if (!safe) return;
+            std::vector<Sheet::Choice> items;
+            if (choice == 1) {
+                juce::StringArray ids;
+                auto& tracks = safe->appCore_.getTrackManager();
+                for (int i=0; i<tracks.getNumTracks(); ++i) {
+                    auto* track = tracks.getTrack(i);
+                    if (!track || track->isMaster() || track->getRole()!=DAW::TrackRole::Audio) continue;
+                    ids.add(track->getID());
+                    items.push_back({ids.size(),track->getName(),{}});
+                }
+                if (items.empty()) {
+                    DAW::UI::ApexMessageDialog::show(*safe,"Available tracks","Create an audio track to import this audio file.");
+                    return;
+                }
+                Sheet::show(safe->linkAudio_,"Available tracks",std::move(items),[safe,url,ids](int i) {
+                    if (safe && i>0 && i<=ids.size()) safe->importLinkOnTrack(url,ids[i-1]);
+                });
+            } else if (choice == 2) {
+                items={{1,"Instrumental",{}},{2,"Beat",{}}};
+                const auto& roles=DAW::QuickWorkflowRoleCatalog::trackRoles();
+                for (size_t i=1;i<roles.size();++i) items.push_back({int(i)+2,roles[i].displayName,{}});
+                Sheet::show(safe->linkAudio_,"Create new track",std::move(items),[safe,url](int i) {
+                    const auto& catalog=DAW::QuickWorkflowRoleCatalog::trackRoles();
+                    if (!safe || i<1 || i>int(catalog.size())+1) return;
+                    const auto* role=&catalog[i<=2?0:size_t(i-2)];
+                    const juce::String name=i==1?"Instrumental":i==2?"Beat":role->displayName;
+                    DAW::UI::ApexMessageDialog::show(*safe,"Create new track","Create "+name+" and import this audio file?",
+                        "Create","Cancel",[safe,url,role,name](int answer) {
+                            if (!safe || answer!=1 || !safe->quickWorkflow_) return;
+                            auto& manager=safe->appCore_.getProjectManager();
+                            const auto before=manager.buildState();
+                            auto result=safe->quickWorkflow_->apply(DAW::QuickWorkflowTab::QuickTrack,{{role,1,name}});
+                            if (!result.ok() || result.created.empty()) {
+                                DAW::UI::ApexMessageDialog::show(*safe,"Create new track",result.error);
+                                return;
+                            }
+                            DAW::CommandManager::getInstance().execute(std::make_unique<ProjectTopologyStateCommand>(
+                                manager,before,manager.buildState(),"Create import track",true));
+                            safe->appCore_.markProjectDirty("link_audio_track");
+                            safe->importLinkOnTrack(url,result.created.front().trackId);
+                        });
+                });
+            }
+        });
 }
 
 void MainComponent::openQuickWorkflow(DAW::QuickWorkflowTab tab,
@@ -7860,9 +8399,8 @@ void MainComponent::dockMixer()
 
 void MainComponent::initializeSafeStartupAudio()
 {
-   #if ! JUCE_ANDROID
-    // The Windows ASIO/SEH device wrapper is deliberately not compiled on
-    // Android. JUCE's AudioDeviceManager supplies Android/USB routing.
+   #if JUCE_WINDOWS
+    // JUCE registers native Core Audio and Android device types itself.
     DAW::installSafeAudioDeviceTypes(getOwnedDeviceManager());
    #endif
     selectSafeStartupAudioDeviceType();
@@ -8367,12 +8905,19 @@ void MainComponent::showAudioDevicePanel()
     {
         const bool willShowPanel = stagedAudioDevicePanel_ == nullptr
                                 || ! stagedAudioDevicePanel_->isVisible();
+       #if JUCE_ANDROID
+        // Inspect the running stream without closing it, losing the user's
+        // timing, resetting XRuns, or interrupting a take. Suspend on Apply
+        // only, after DeviceSessionCore has checked the recording guard.
+        juce::ignoreUnused(willShowPanel);
+       #else
         if (willShowPanel)
         {
             suspendAudioForDevicePanel();
             if (! repairInvalidCurrentAudioDevice())
                 selectSafeStartupAudioDeviceType();
         }
+       #endif
 
         if (!stagedDeviceSession_)
         {
@@ -8388,7 +8933,11 @@ void MainComponent::showAudioDevicePanel()
                 [safeThis]
                 {
                     if (auto* self = safeThis.getComponent())
+                       #if JUCE_ANDROID
+                        self->suspendAudioForDevicePanel();
+                       #else
                         self->prepareForAudioDeviceMutation();
+                       #endif
                 });
         }
 
@@ -8417,6 +8966,9 @@ void MainComponent::showAudioDevicePanel()
             {
                 if (auto* self = safeThis.getComponent())
                 {
+                   #if JUCE_ANDROID
+                    saveAndroidTiming(self->getOwnedDeviceManager());
+                   #endif
                     self->cachedEnabledAudioInputChannels_.store(self->getEnabledAudioInputChannelCount(), std::memory_order_release);
                     self->appCore_.setHardwareInputChannelCount(self->cachedEnabledAudioInputChannels_.load(std::memory_order_acquire));
                     self->resumeAudioAfterDevicePanel();
@@ -8509,6 +9061,8 @@ void MainComponent::enableAndroidGpuPresentation()
 
 MainComponent::~MainComponent()
 {
+    appCore_.onAutoKeyTracks = {};
+    projectDocumentWorkers_.removeAllJobs(true, -1);
     removeMouseListener(&mixerWidthGesture_);
     if (trackList_) trackList_->onRowsRebuilt = {};
     if (mixerPanel_) mixerPanel_->onStripsRebuilt = {};
@@ -8535,6 +9089,7 @@ MainComponent::~MainComponent()
     appCore_.getRoutingGraph().removeListener(this);
     appCore_.getTrackManager().removeListener(this);
     appCore_.getTransport().removeListener(this);
+    appCore_.openRecoveryDocument = {};
     appCore_.getAutosaveManager().onAutosaveSucceeded = {};
     appCore_.getAutosaveManager().onAutosaveFailed = {};
     appCore_.setBeforeClipFxProjectReset({});
@@ -9069,7 +9624,22 @@ void MainComponent::setAudioChannels(int numInputChannels, int numOutputChannels
     }
     else
     {
+       #if JUCE_ANDROID
+        const auto timing = androidPreferredTiming();
+        auto openAndroid = [&](int inputs)
+        {
+            auto& manager = getOwnedDeviceManager();
+            auto error = manager.initialise(inputs, numOutputChannels, nullptr, false, {}, &timing);
+            // A different USB endpoint may reject a previously verified pair.
+            // Retry with the native rate and live default before losing input.
+            if (error.isNotEmpty() && timing.bufferSize > 0)
+                error = manager.initialise(inputs, numOutputChannels, nullptr, false);
+            return error;
+        };
+        audioError = openAndroid(numInputChannels);
+       #else
         audioError = getOwnedDeviceManager().initialise(numInputChannels, numOutputChannels, nullptr, true);
+       #endif
 
         // Same guarantee on cold start: if the default input endpoint blocks
         // the combined open, bring the engine up output-only instead of dead.
@@ -9077,7 +9647,11 @@ void MainComponent::setAudioChannels(int numInputChannels, int numOutputChannels
         {
             juce::Logger::writeToLog("[AudioDevice] setAudioChannels: initialise with inputs failed ["
                 + audioError + "] - retrying output-only so playback keeps working");
+           #if JUCE_ANDROID
+            audioError = openAndroid(0);
+           #else
             audioError = getOwnedDeviceManager().initialise(0, numOutputChannels, nullptr, true);
+           #endif
         }
 
         if (audioError.isEmpty())
@@ -9572,6 +10146,13 @@ void MainComponent::paint(juce::Graphics& g)
 
 void MainComponent::resized()
 {
+    const auto cardArea = getLocalBounds().reduced(8);
+    linkAudio_.setBounds(cardArea.withSizeKeepingCentre(juce::jmin(480,cardArea.getWidth()),juce::jmin(240,cardArea.getHeight())));
+    instrumentalAnalysis_.setBounds(cardArea.withSizeKeepingCentre(juce::jmin(440,cardArea.getWidth()),juce::jmin(210,cardArea.getHeight())));
+   #if JUCE_ANDROID || JUCE_IOS
+    if (createSequenceWindow_)
+        createSequenceWindow_->setBounds(getScreenBounds().reduced(8));
+   #endif
     if (songwriter_ && songwriter_->isVisible())
     {
         const auto safe = getLocalBounds().reduced(8).withTrimmedTop(52).withTrimmedBottom(64);
@@ -9596,6 +10177,9 @@ void MainComponent::resized()
         startupPanel_->setBounds(getLocalBounds());
     if (loadingOverlay_)
         loadingOverlay_->setBounds(getLocalBounds());
+
+    if (quitSafetyDialog_)
+        quitSafetyDialog_->setBounds(getLocalBounds());
 
     // Desktop and iPad keep their original layout. Phone transport stays at
     // the bottom for thumb reach and leaves the Arrangement dominant.
@@ -9896,8 +10480,6 @@ void MainComponent::resized()
     if (settingsPanel_ && settingsPanel_->isVisible())
         settingsPanel_->setBounds(getLocalBounds().reduced(120, 70));
 
-    if (quitSafetyDialog_)
-        quitSafetyDialog_->setBounds(getLocalBounds());
 
     cableOverlay_.setBounds(getLocalBounds());
     offscreenEndpoint_.setBounds(getLocalBounds());
@@ -10697,7 +11279,7 @@ void MainComponent::showExportAudioDialog()
     menu.addSubMenu("Stems - Tracks + Folder Buses (Pre-Master)", makeFormatMenu(300));
 
     juce::Component::SafePointer<MainComponent> safeThis(this);
-    menu.showMenuAsync(juce::PopupMenu::Options(), [safeThis](int choice)
+    ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options(), [safeThis](int choice)
     {
         auto* self = safeThis.getComponent();
         if (self == nullptr || choice <= 0)

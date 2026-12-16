@@ -4,6 +4,7 @@
 // Incluye knobs de Pitch / Time Stretch / Formant del sistema pro.
 // ===========================================================================
 #pragma once
+#include "../../../Source/UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "ArrangementClipModel.h"
 #include "ClipAutomationPanel.h"
@@ -549,11 +550,11 @@ namespace ArrangementEditor
         // Sistema pro pitch/time
         juce::Label  pitchLbl_, fineTuneLbl_, stretchLbl_, formantLbl_, modeLbl_;
         juce::Slider pitchSlider_, fineTuneSlider_, stretchSlider_, formantSlider_;
-        juce::ComboBox   modeBox_;
+        ::DAW::UI::ApexChoiceBox   modeBox_;
         juce::TextButton preserveFormantBtn_;
 
         juce::Label voiceTransformLbl_, voicePresetLbl_, ultraDemonLbl_;
-        juce::ComboBox voicePresetBox_;
+        ::DAW::UI::ApexChoiceBox voicePresetBox_;
         juce::Slider ultraDemonSlider_;
         juce::TextButton reactiveBtn_;
 

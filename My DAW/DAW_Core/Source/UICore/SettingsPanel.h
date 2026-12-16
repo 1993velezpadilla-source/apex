@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include <array>
 #include "../ThemeCore/Theme.h"
@@ -337,6 +338,9 @@ public:
         bubblegumTabBtn_->onClick = [this]() { setCurrentTab(Tab::Bubblegum); };
         workflowTabBtn_->onClick = [this]() { setCurrentTab(Tab::Workflow); };
         shortcutsTabBtn_->onClick = [this]() { setCurrentTab(Tab::Shortcuts); };
+        linkTabBtn_ = std::make_unique<SettingsTabButton>("Link Converter", SettingsTabButton::Icon::Workflow);
+        addAndMakeVisible(linkTabBtn_.get());
+        linkTabBtn_->onClick = [this] { if (onOpenLinkAudio) onOpenLinkAudio(); };
         aboutTabBtn_->onClick = [this]() { setCurrentTab(Tab::About); };
 
         addAndMakeVisible(generalTabBtn_.get());
@@ -402,7 +406,7 @@ public:
         contextMenuStyleLabel_->setText("Right-click Menu Style  |  Radial / Classic Windows", juce::dontSendNotification);
         contextMenuStyleLabel_->setColour(juce::Label::textColourId, t.colors.text);
         addContentComponent(contextMenuStyleLabel_.get());
-        contextMenuStyleCombo_ = std::make_unique<juce::ComboBox>();
+        contextMenuStyleCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         contextMenuStyleCombo_->addItem("APEX Radial Wheel (default)", 1);
         contextMenuStyleCombo_->addItem("Classic Windows / macOS Menu", 2);
         contextMenuStyleCombo_->setSelectedId(
@@ -503,7 +507,7 @@ public:
         };
         addContentComponent(bubblegumAppearancePanel_.get());
 
-        folderDropModeCombo_ = std::make_unique<juce::ComboBox>();
+        folderDropModeCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         folderDropModeCombo_->addItem("Always convert destination track", 1);
         folderDropModeCombo_->addItem("Create a new folder bus (currently active)", 2);
         folderDropModeCombo_->addItem("Always ask on drop", 3);
@@ -521,7 +525,7 @@ public:
         };
         addContentComponent(autoFadeOnSplitToggle_.get());
 
-        profileCombo_ = std::make_unique<juce::ComboBox>();
+        profileCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         auto profileNames = KeyBindingManager::getInstance().getProfileNames();
         for (int i = 0; i < profileNames.size(); ++i)
             profileCombo_->addItem(profileNames[i], i + 1);
@@ -552,7 +556,7 @@ public:
         styleActionButton(*shortcutHelpBtn_);
         addContentComponent(shortcutHelpBtn_.get());
 
-        shortcutStyleCombo_ = std::make_unique<juce::ComboBox>();
+        shortcutStyleCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         shortcutStyleCombo_->addItem("Windows", 1);
         shortcutStyleCombo_->addItem("Apple", 2);
         shortcutStyleCombo_->setSelectedItemIndex(0, juce::dontSendNotification);
@@ -566,7 +570,7 @@ public:
         styleComboBox(*shortcutStyleCombo_);
         addContentComponent(shortcutStyleCombo_.get());
 
-        guiStyleCombo_ = std::make_unique<juce::ComboBox>();
+        guiStyleCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         guiStyleCombo_->addItem("Windows", 1);
         guiStyleCombo_->addItem("Apple", 2);
         guiStyleCombo_->setSelectedItemIndex(0, juce::dontSendNotification);
@@ -745,7 +749,7 @@ public:
         tabFrame.removeFromTop(6);
         auto bottomTabs = tabFrame.removeFromTop(34);
         const int topW = (topTabs.getWidth() - gap * 2) / 3;
-        const int bottomW = (bottomTabs.getWidth() - gap) / 2;
+        const int bottomW = (bottomTabs.getWidth() - gap * 2) / 3;
 
         generalTabBtn_->setBounds(topTabs.removeFromLeft(topW));
         topTabs.removeFromLeft(gap);
@@ -755,7 +759,9 @@ public:
 
         shortcutsTabBtn_->setBounds(bottomTabs.removeFromLeft(bottomW));
         bottomTabs.removeFromLeft(gap);
-        aboutTabBtn_->setBounds(bottomTabs);
+        aboutTabBtn_->setBounds(bottomTabs.removeFromLeft(bottomW));
+        bottomTabs.removeFromLeft(gap);
+        linkTabBtn_->setBounds(bottomTabs);
 
         auto contentArea = shell.reduced(2, 8);
         contentViewport_.setBounds(contentArea);
@@ -944,6 +950,7 @@ public:
     std::function<void()> onOpenShortcutHelp;
 
     /** Callback fired after Apply button applies a profile (grab focus). */
+    std::function<void()> onOpenLinkAudio;
     std::function<void()> onProfileApplied;
 
     void mouseMove(const juce::MouseEvent&) override { repaint(); }
@@ -1387,7 +1394,7 @@ private:
     std::unique_ptr<juce::TextEditor> searchEditor_;
     juce::String searchQuery_;
     Tab currentTab_ = Tab::General;
-    std::unique_ptr<SettingsTabButton> generalTabBtn_, bubblegumTabBtn_, workflowTabBtn_, shortcutsTabBtn_, aboutTabBtn_;
+    std::unique_ptr<SettingsTabButton> generalTabBtn_, bubblegumTabBtn_, workflowTabBtn_, shortcutsTabBtn_, aboutTabBtn_, linkTabBtn_;
     std::array<bool, (size_t) SectionId::Count> collapsedSections_ {};
 
     // Gamepad

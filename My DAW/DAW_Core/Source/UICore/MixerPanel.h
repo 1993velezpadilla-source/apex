@@ -218,7 +218,8 @@ if (&p == volumeParameter_)
         if (&p == muteParameter_)
         {
             const bool muted = clampedNorm >= 0.5f;
-            track_.setMuted (muted);
+            if (source == apex::automation::ChangeSource::Automation) track_.applyMutePlayback(muted);
+            else track_.setMuted(muted);
             muteBtn_.active = muted;
             muteBtn_.repaint();
             return;
@@ -227,7 +228,8 @@ if (&p == volumeParameter_)
         if (&p == soloParameter_)
         {
             const bool soloed = clampedNorm >= 0.5f;
-            track_.setSoloed (soloed);
+            if (source == apex::automation::ChangeSource::Automation) track_.applySoloPlayback(soloed);
+            else track_.setSoloed(soloed);
             soloBtn_.active = soloed;
             soloBtn_.repaint();
             return;
@@ -445,6 +447,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     // Callbacks wired by MixerPanel
     std::function<void()>      onClicked;
     std::function<void(const TrackID&, const juce::ModifierKeys&)> onSelectedWithModifiers;
+    std::function<bool()> multipleSelectActive;
+    std::function<void()> toggleMultipleSelect;
     std::function<bool(const TrackID&)> onQueryIsMultiSelected;
     std::function<void(bool)>  onMuteToggled;
     std::function<void()>      onExclusiveMuteRequested;
@@ -477,12 +481,17 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         for (auto* child : getChildren())
             child->setBounds({});
         panKnob_.externalLabel = enabled;
-        panKnob_.setViewportIgnoreDragFlag(enabled);
+        panKnob_.setViewportIgnoreDragFlag(true);
         meter_.setHorizontal(enabled);
         clipIndicator_.compact = enabled;
         quickMenu_.setVisible(enabled);
         resized();
         repaint();
+    }
+
+    void setMeterWakeCallback(std::function<void()> callback)
+    {
+        clipIndicator_.wakeMeters = std::move(callback);
     }
 
     void tickMeter()
@@ -500,7 +509,9 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     bool needsMeterPresentationTick() const noexcept
     {
         return meter_.needsAnimationTick()
-            || track_.hasPendingPeakLevel();
+            || track_.hasPendingPeakLevel()
+            || track_.isArmed()
+            || track_.getMonitoringState().getMode() == InputMonitorMode::On;
     }
 
     bool needsLavaPresentationTick() const noexcept
@@ -549,6 +560,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     void trackPropertyChanged(Track*) override
     {
         label_.setText(track_.getName(), juce::dontSendNotification);
+        if (muteParameter_) muteParameter_->setManualSwitchValue(track_.manualMute());
+        if (soloParameter_) soloParameter_->setManualSwitchValue(track_.manualSolo());
         muteBtn_.active = track_.isMuted();
         soloBtn_.active = track_.isSoloed();
         polarityBtn_.active = track_.isPolarityInverted();
@@ -845,6 +858,11 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     void paintOverChildren(juce::Graphics& g) override
     {
+        if (selectionVisual_.isSelected() && !quickSendModeActive_)
+        {
+            g.setColour(Theme::getInstance().apex.color.magentaBright);
+            g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f), quickMix_ ? 8.f : 4.f, 2.5f);
+        }
         // Master strip uses different fader visuals; suppress the regular
         // fader scale overlay (numeric ticks beside the rail) for master.
         if (quickMix_ || track_.isMaster()) return;
@@ -1013,7 +1031,7 @@ muteBtn_.setBounds(nextButtonBounds());
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (blockedByPinch(e)) return;
+        if (blockedByPinch(e)) { groupTap_.invalidate(); return; }
         // Keep a fader gesture owned by the finger that grabbed its handle.
         if (draggingFader_ && activeFaderPointerIndex_ >= 0
             && e.source.getIndex() != activeFaderPointerIndex_)
@@ -1056,7 +1074,8 @@ muteBtn_.setBounds(nextButtonBounds());
         {
             stripContextScreenPoint_ = e.getScreenPosition();
             notifySelectionForInteraction(e.mods);
-            showStripContextMenu();
+            if (!onOpenTrackMenu || !onOpenTrackMenu(track_.getID(), *this))
+                showStripContextMenu();
             return;
         }
         if (e.mods.isRightButtonDown()) return;
@@ -1071,12 +1090,18 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // Notify panel that this strip was clicked (for selection).  A plain
         // click on an existing multi-selected strip is intentionally ignored
         // here so a drag can begin without collapsing the canonical set.
-        notifySelectionForInteraction(e.mods);
         const bool isTouch = e.source.isTouch();
         const auto cap = getFaderThumbBounds();
         const auto target = isTouch && !cap.isEmpty()
             ? cap.withSizeKeepingCentre(juce::jmax(48.f, cap.getWidth()), juce::jmax(48.f, cap.getHeight()))
             : cap;
+        if (!target.contains(e.position) && multipleSelectActive && multipleSelectActive())
+        {
+            groupTap_.begin(1, e.source.getIndex());
+            groupTapLast_ = e.getScreenPosition();
+            return;
+        }
+        notifySelectionForInteraction(e.mods);
         if (target.contains(e.position))
         {
             dragStartPosition_ = e.getScreenPosition();
@@ -1122,7 +1147,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         }
     }
 
-    void showQuickMixMenu()
+    juce::PopupMenu mixerToolsMenu()
     {
         juce::Component::SafePointer<MixerStrip> safe(this);
         auto action = [safe](auto fn)
@@ -1134,6 +1159,8 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         };
 
         juce::PopupMenu menu;
+        menu.addItem("Multiple Select", bool(toggleMultipleSelect), multipleSelectActive && multipleSelectActive(),
+                     action([](MixerStrip& s) { if (s.toggleMultipleSelect) s.toggleMultipleSelect(); }));
         if (!track_.isMaster())
         {
             menu.addItem("Record Arm", bool(onArmToggled), track_.isArmed(), action([](MixerStrip& s)
@@ -1179,12 +1206,13 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             menu.addItem("Track Lens", action([](MixerStrip& s) { s.onTrackLensRequested(s.track_.getID()); }));
         if (BeatMakingFeaturePolicy::kPianoRollEnabled && onPianoRollRequested)
             menu.addItem("Piano Roll", action([](MixerStrip& s) { s.onPianoRollRequested(); }));
-        menu.addItem("Track Options", action([](MixerStrip& s)
-        {
-            if (s.onOpenTrackMenu && s.onOpenTrackMenu(s.track_.getID(), s.quickMenu_)) return;
-            s.showStripContextMenu();
-        }));
-        ApexRadialContextMenu::show(std::move(menu), &quickMenu_, stripContextScreenPoint_);
+        return menu;
+    }
+
+    void showQuickMixMenu()
+    {
+        if (onOpenTrackMenu && onOpenTrackMenu(track_.getID(), quickMenu_)) return;
+        showStripContextMenu();
     }
 
     void showStripContextMenu()
@@ -1261,6 +1289,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             menu.addItem(del);
         }
 
+        menu.addSubMenu("Mixer", mixerToolsMenu());
         ApexRadialContextMenu::show(std::move(menu), this,
             stripContextScreenPoint_.isOrigin() ? getScreenBounds().getCentre()
                                                 : stripContextScreenPoint_);
@@ -1268,7 +1297,20 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (blockedByPinch(e)) return;
+        if (blockedByPinch(e)) { groupTap_.invalidate(); return; }
+        if (groupTap_.activeCount > 0)
+        {
+            groupTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            const auto now = e.getScreenPosition();
+            if (!groupTap_.eligible && !groupTap_.blocked && e.source.isTouch())
+            {
+                if (quickMix_ && onScrollArranger) onScrollArranger(groupTapLast_.y - now.y);
+                else if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+                    vp->setViewPosition(vp->getViewPositionX() + groupTapLast_.x - now.x, vp->getViewPositionY());
+            }
+            groupTapLast_ = now;
+            return;
+        }
         if ((touchBodyReorderPending_ || touchBodyScrollActive_)
             && touchBodyPointerIndex_ != e.source.getIndex())
             return;
@@ -1379,7 +1421,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (e.mods.isRightButtonDown())
             return;
 
-        if (blockedByPinch(e)) return;
+        if (blockedByPinch(e) || (multipleSelectActive && multipleSelectActive())) return;
         notifySelectionForInteraction(e.mods);
 
         if (!e.source.isTouch() && getFaderThumbBounds().contains(e.position))
@@ -1430,6 +1472,14 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (groupTap_.activeCount > 0)
+        {
+            const bool tap = groupTap_.release(e.source.getIndex(), getLocalBounds().contains(e.getPosition()) ? 1 : 0,
+                                               e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            if (tap && !blockedByPinch(e) && multipleSelectActive && multipleSelectActive())
+                notifySelectionForInteraction(e.mods.withFlags(juce::ModifierKeys::ctrlModifier));
+            return;
+        }
         if (draggingFader_ && activeFaderPointerIndex_ != e.source.getIndex())
             return;
         if ((touchBodyReorderPending_ || touchBodyScrollActive_)
@@ -1487,7 +1537,8 @@ private:
         const auto card = getLocalBounds().toFloat().reduced(2);
         const auto pink = juce::Colour(0xffff168d);
         const auto accent = track_.isMaster() ? pink : track_.getColor();
-        g.setColour(juce::Colour(0xff101019));
+        g.setColour(selectionVisual_.isSelected() && !quickSendModeActive_
+            ? juce::Colour(0xff361629) : juce::Colour(0xff101019));
         g.fillRoundedRectangle(card, 8);
         g.setColour(track_.isMaster() || selectionVisual_.isSelected() ? pink : juce::Colour(0xff484654));
         g.drawRoundedRectangle(card, 8, 1);
@@ -1723,9 +1774,10 @@ private:
     {
         bool externalLabel = false;
         float value = 0.0f;  // -1..+1
-        int   dragStartY_ = 0;
+        int activePointer_ = -1;
+        bool horizontal_ = false;
         float dragStartVal_ = 0.0f;
-        bool panGesture_ = false, navigating_ = false;
+        bool panGesture_ = false;
         std::function<void(float,float)> onChanged;
         std::function<void()> onGestureBegin;
         std::function<void()> onGestureEnd;
@@ -1788,20 +1840,18 @@ private:
             g.setColour(a.color.textPrimary.withAlpha(0.14f));
             g.drawEllipse(outer.reduced(2.5f), 0.8f);
 
+            const float angle = value * juce::MathConstants<float>::pi * 0.75f;
             // Thin luminous pan arc (cyan = signal precision)
             {
-                const float panA = value * juce::MathConstants<float>::pi * 0.75f;
                 juce::Path arc;
                 arc.addCentredArc(c.x, c.y, r - 1.2f, r - 1.2f, 0.0f,
-                                  juce::MathConstants<float>::halfPi,
-                                  juce::MathConstants<float>::halfPi + panA, true);
+                                  0.0f, angle, true);
                 g.setColour(a.color.cyan.withAlpha(0.75f));
                 g.strokePath(arc, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved,
                                                        juce::PathStrokeType::rounded));
             }
 
             // Pointer with cyan tip
-            float angle = value * juce::MathConstants<float>::pi * 0.75f;
             {
                 float pr = juce::jmax(2.0f, r - 4.5f);
                 float lx = c.x + pr * std::sin(angle);
@@ -1826,29 +1876,29 @@ private:
 
         void mouseDown(const juce::MouseEvent& e) override
         {
-            dragStartY_   = e.getScreenPosition().y;
+            if (activePointer_ >= 0) return;
+            activePointer_ = e.source.getIndex();
             dragStartVal_ = value;
-            navigating_ = false;
+            horizontal_ = false;
             panGesture_ = !e.source.isTouch();
             if (panGesture_ && onGestureBegin) onGestureBegin();
         }
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
+            if (activePointer_ != e.source.getIndex()) return;
             if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
-            if (e.source.isTouch() && !panGesture_)
+            const int dx = e.getDistanceFromDragStartX();
+            const int dy = -e.getDistanceFromDragStartY();
+            if (!panGesture_)
             {
-                if (e.getDistanceFromDragStart() < 6) return;
-                if (e.getLengthOfMousePress() < 240 ||
-                    std::abs(e.getDistanceFromDragStartX()) > std::abs(e.getDistanceFromDragStartY()))
-                    navigating_ = true;
-                if (navigating_) return;
+                if (juce::jmax(std::abs(dx), std::abs(dy)) < 3) return;
+                horizontal_ = std::abs(dx) >= std::abs(dy);
                 panGesture_ = true;
                 if (onGestureBegin) onGestureBegin();
             }
-            int dy = dragStartY_ - e.getScreenPosition().y;
-            float newVal = juce::jlimit(-1.0f, 1.0f,
-                dragStartVal_ + (float)dy / 80.f);
+            const float newVal = juce::jlimit(-1.0f, 1.0f,
+                dragStartVal_ + static_cast<float>(horizontal_ ? dx : dy) / 80.0f);
             float old = value;
             value = newVal;
             if (onChanged) onChanged(old, value);
@@ -1865,8 +1915,10 @@ private:
             repaint();
         }
 
-        void mouseUp(const juce::MouseEvent&) override
+        void mouseUp(const juce::MouseEvent& e) override
         {
+            if (e.source.getIndex() != activePointer_) return;
+            activePointer_ = -1;
             if (panGesture_ && onGestureEnd) onGestureEnd();
             panGesture_ = false;
         }
@@ -1904,10 +1956,11 @@ private:
             range.isStepped = true;
             range.numSteps = 2;
 
+            range.useManualBeforeFirstPoint = true;
             muteParameter_ = sys.createNativeParameter (id, "Mute: " + track_.getName(), range);
             if (muteParameter_ != nullptr)
             {
-                muteParameter_->setValueProgrammatic (track_.isMuted() ? 1.0f : 0.0f);
+                muteParameter_->setValueProgrammatic (track_.manualMute() ? 1.0f : 0.0f);
                 muteParameter_->addListener (this);
             }
         }
@@ -1922,10 +1975,11 @@ private:
             range.isStepped = true;
             range.numSteps = 2;
 
+            range.useManualBeforeFirstPoint = true;
             soloParameter_ = sys.createNativeParameter (id, "Solo: " + track_.getName(), range);
             if (soloParameter_ != nullptr)
             {
-                soloParameter_->setValueProgrammatic (track_.isSoloed() ? 1.0f : 0.0f);
+                soloParameter_->setValueProgrammatic (track_.manualSolo() ? 1.0f : 0.0f);
                 soloParameter_->addListener (this);
             }
         }
@@ -2088,6 +2142,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
 
         bool compact = false;
         std::function<void()> onClear;
+        std::function<void()> wakeMeters;
 
         void setEnabledForStrip(bool shouldBeEnabled)
         {
@@ -2127,6 +2182,11 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     private:
         void timerCallback() override
         {
+            // A stopped transport may have released the shared presentation
+            // clock before the first mic block. Wake it from this existing UI
+            // timer, never from the audio callback.
+            if (isShowing() && wakeMeters)
+                wakeMeters();
             const bool latched = meter_ != nullptr && meter_->isClipLatched();
             const float overDb = latched ? meter_->getClipOverDb() : 0.0f;
             if (latched != lastLatched_ || std::abs(overDb - lastClipOverDb_) > 0.04f)
@@ -2174,6 +2234,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     int   depth_           = 0;
     juce::Point<int> dragStartPosition_;
     juce::Point<int> stripContextScreenPoint_;
+    mobile::PhoneTransportTapState groupTap_;
+    juce::Point<int> groupTapLast_;
     int sendTapPointer_ = -1;
     bool faderAxisLocked_ = false;
     float dragStartVolumeDb_ = 0.f;
@@ -3162,6 +3224,7 @@ inputBtn_.onClick = [this]
                 track_.setPan(newV);
             if (onPanChanged) onPanChanged(oldV, newV);
         };
+        panKnob_.setViewportIgnoreDragFlag(true);
         addAndMakeVisible(panKnob_);
 
         // TrackLens toggle (tiny button to the right of pan)
@@ -4182,6 +4245,8 @@ public:
     // Callbacks wired by MainComponent
     std::function<void(const TrackID&)>                      onTrackSelected;
     std::function<void(const TrackID&, const juce::ModifierKeys&)> onTrackSelectedWithModifiers;
+    std::function<bool()> multipleSelectActive;
+    std::function<void()> toggleMultipleSelect;
     std::function<bool(const TrackID&)>                       onGetIsMultiSelected;
     std::function<void(const TrackID&)>                      onTrackLensRequested;
     std::function<void(const TrackID&)>                      onOpenTrackPianoRoll;
@@ -5406,6 +5471,12 @@ private:
             if (!track) continue;
             if (isTrackHiddenByCollapsedFolder(*track)) continue;
             auto strip = std::make_unique<MixerStrip>(*track, faderRange_);
+            strip->setMeterWakeCallback([this, track]
+            {
+                if (!presentationUpdateActive_ && !paused_ && !stripsInArranger
+                    && track->hasPendingPeakLevel())
+                    updatePresentationDemand();
+            });
             strip->setSelected(selectedTrackIds_.count(track->getID()) > 0);
             strip->setAccentColour(track->getColor());
             auto parentColour = juce::Colours::transparentBlack;
@@ -5461,6 +5532,8 @@ private:
                 else if (onTrackSelected)
                     onTrackSelected(id);
             };
+            strip->multipleSelectActive = [this] { return multipleSelectActive && multipleSelectActive(); };
+            strip->toggleMultipleSelect = [this] { if (toggleMultipleSelect) toggleMultipleSelect(); };
             strip->onQueryIsMultiSelected = [this](const TrackID& id) -> bool
             {
                 return onGetIsMultiSelected ? onGetIsMultiSelected(id) : false;

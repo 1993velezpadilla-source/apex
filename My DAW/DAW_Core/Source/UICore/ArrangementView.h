@@ -130,12 +130,20 @@ public:
             const auto samples = (SamplePosition)std::llround(timeSeconds * juce::jmax(1.0, core_->m_engineSampleRate));
             transport_.setPosition(samples);
         };
+        core_->onClipGroupSelected = [this](const std::vector<juce::String>& ids)
+        {
+            if (onBoxSelectionCommitted) onBoxSelectionCommitted(ids, false);
+        };
         core_->onEngineClipSelected = [this](Clip& clip)
         {
             state_.selectedClipID.setValue(clip.getID());
             state_.selectedTrackID.setValue(clip.getTrackID());
             if (onBoxSelectionCommitted)
-                onBoxSelectionCommitted({ clip.getID() }, false);
+            {
+                auto ids = core_->selectedEngineClipIds(clip.getID());
+                if (ids.empty()) ids.push_back(clip.getID());
+                onBoxSelectionCommitted(ids, false);
+            }
         };
         core_->onEngineClipSelectionCleared = [this]()
         {
@@ -295,6 +303,7 @@ trackManager_.addListener(this);
         transport_.removeListener(this);
         if (core_ != nullptr)
         {
+            core_->onClipGroupSelected = nullptr;
             core_->onEngineClipSelected = nullptr;
             core_->onEngineClipSelectionCleared = nullptr;
             core_->onEngineClipDoubleClicked = nullptr;
@@ -592,7 +601,7 @@ trackManager_.addListener(this);
         return beginPreparedAudioImport(files, std::move(targetTrackId), insertSample, "Importing audio files...");
     }
 
-   #if JUCE_ANDROID
+   #if JUCE_ANDROID || JUCE_IOS
     bool queueAndroidAudioURLs(const juce::Array<juce::URL>& urls,
                                TrackID targetTrackId, SamplePosition insertSample)
     {
@@ -1052,7 +1061,7 @@ private:
         std::function<void(AudioFileManager::PreparedAudio)> completion_;
     };
 
-   #if JUCE_ANDROID
+   #if JUCE_ANDROID || JUCE_IOS
     class AndroidAudioCopyJob final : public juce::ThreadPoolJob
     {
     public:
@@ -1077,8 +1086,12 @@ private:
                     auto file = url.getLocalFile();
                     if (file.existsAsFile() && file.getSize() > 0 && file.isAChildOf(root)) { files.add(file); continue; }
                 }
+                #if JUCE_ANDROID
                 auto document = juce::AndroidDocument::fromDocument(url);
                 auto name = juce::File::createLegalFileName(document.getInfo().getName());
+               #else
+                auto name = juce::File::createLegalFileName(url.getFileName());
+               #endif
                 if (name.isEmpty())
                     name = juce::File::createLegalFileName(url.getFileName());
                 auto folder = root.getChildFile(juce::Uuid().toString());
@@ -1089,10 +1102,14 @@ private:
                 // A content URI may map to a filesystem path in JUCE, but
                 // Android scoped storage can still deny access to that path.
                 // Always prefer ContentResolver for content:// documents.
+               #if JUCE_ANDROID
                 if (url.getScheme() == "content")
                     input = document.createInputStream();
+               #endif
+               #if !JUCE_IOS
                 if (input == nullptr && url.getScheme() == "file")
                     input = url.getLocalFile().createInputStream();
+               #endif
                 if (input == nullptr)
                     input = url.createInputStream(juce::URL::InputStreamOptions(
                         juce::URL::ParameterHandling::inAddress));
@@ -1171,7 +1188,7 @@ private:
                                   juce::String title)
     {
         if (isImportingDroppedFiles_ || audioFiles_ == nullptr || files.isEmpty()
-           #if JUCE_ANDROID
+           #if JUCE_ANDROID || JUCE_IOS
             || androidImportCopyInFlight_
            #endif
             )

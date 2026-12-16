@@ -209,10 +209,6 @@ namespace ArrangementEditor
         if (headerVisible && ArrangementClipLodPolicy::drawClipName(getWidth(), getHeight()))
             drawClipName(g);
 
-        // Layer 9: Pitch/rate badges (at the right edge of the clip)
-        if (headerVisible && ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
-            drawPitchRateBadges(g);
-
         // Layer 9b: status badges live near the clip's bottom-left.
         // The offline HQ "Rendering..." banner alone spans the full width,
         // so keep its visual during a center-of-clip horizontal pan.
@@ -260,7 +256,7 @@ namespace ArrangementEditor
         {
             const auto accent = juce::Colour(Col::accent);
             g.setColour(accent); g.drawVerticalLine(bladeX,0.f,(float)getHeight());
-            auto marker = juce::Rectangle<float>(juce::jlimit(0.f,juce::jmax(0.f,(float)getWidth()-30.f),(float)bladeX-15.f),0.f,30.f,30.f);
+            const auto marker = bladeHandleRect();
             g.setColour(juce::Colour(Col::bg)); g.fillRoundedRectangle(marker,6.f);
             DAW::phoneui::drawGlyph(g,DAW::phoneui::Glyph::Split,marker.reduced(5.f),accent);
         }
@@ -272,6 +268,37 @@ namespace ArrangementEditor
             g.fillRoundedRectangle(b, 3.0f);
         }
 
+    }
+
+    juce::Rectangle<float> ClipRenderCore::bladeHandleRect() const
+    {
+        return {juce::jlimit(0.f, juce::jmax(0.f, float(getWidth()-30)),
+                             float(m_bladePreviewX.load(std::memory_order_relaxed))-15.f),
+                float(m_bladePreviewY.load(std::memory_order_relaxed)), 30.f, 30.f};
+    }
+
+    void ClipRenderCore::aimTouchBlade(int screenX)
+    {
+        auto* view = findParentComponentOfClass<ArrangementViewCore>();
+        if (!view || !m_model) return;
+        const auto p = view->getLocalPoint(nullptr, juce::Point<int>(screenX, 0));
+        const double end = m_model->startTime + m_model->visualLength();
+        if (end <= m_model->startTime) return;
+        // Exact edges stay exact. The split command rejects them instead of
+        // turning an edge snap into a one-sample fragment.
+        m_bladeTime = juce::jlimit(m_model->startTime, end,
+                                   view->snapTimeToGrid(view->screenXToTime(p.x)));
+        const int x = juce::roundToInt((m_bladeTime-m_model->startTime)*m_zoom.getPixelsPerSecond());
+        m_bladePreviewX.store(juce::jlimit(0, juce::jmax(0,getWidth()-1), x), std::memory_order_relaxed);
+    }
+
+    void ClipRenderCore::clearTouchBlade()
+    {
+        m_touchBlade.cancel();
+        m_bladeSource.reset();
+        m_bladeTime = -1.0;
+        m_bladePreviewX.store(-1, std::memory_order_relaxed);
+        m_bladePreviewY.store(0, std::memory_order_relaxed);
     }
 
     void ClipRenderCore::resized()
@@ -289,6 +316,12 @@ namespace ArrangementEditor
             m_pianoRollBtn->setBounds(showPianoRollButton
                 ? juce::Rectangle<int>(getWidth() - 24, 1, 22, 14)
                 : juce::Rectangle<int>());
+        }
+
+        if (m_bladeTime >= 0.0 && m_model)
+        {
+            const int x = juce::roundToInt((m_bladeTime-m_model->startTime)*m_zoom.getPixelsPerSecond());
+            m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
         }
 
         // Zoom changes the projection of the source peaks. The arrangement's
@@ -315,7 +348,7 @@ namespace ArrangementEditor
         int fadePx = juce::jlimit(0, juce::jmax(0, getWidth() - 1),
                                    (int)std::lround(m_model->fadeInLength * pps));
         const int x = juce::jmax(0, fadePx - kHandleSize);
-        return { x, clipHeaderHeight(), kHandleSize, kHandleSize };
+        return { x, clipHeaderHeight(), juce::jmin(kHandleSize, getWidth()), fadeBandRect().getHeight() };
     }
 
     juce::Rectangle<int> ClipRenderCore::fadeOutHandleRect() const
@@ -326,14 +359,14 @@ namespace ArrangementEditor
                                    (int)std::lround(m_model->fadeOutLength * pps));
         const int x = juce::jlimit(0, juce::jmax(0, getWidth() - kHandleSize),
                                     getWidth() - fadePx);
-        return { x, clipHeaderHeight(), kHandleSize, kHandleSize };
+        return { x, clipHeaderHeight(), juce::jmin(kHandleSize, getWidth()), fadeBandRect().getHeight() };
     }
 
     // The full fade band (header bottom â†’ green divider line). Hit-testing in
     // this band is reserved exclusively for fades.
     juce::Rectangle<int> ClipRenderCore::fadeBandRect() const
     {
-        return { 0, clipHeaderHeight(), getWidth(), kHandleSize };
+        return { 0, clipHeaderHeight(), getWidth(), juce::jmin(m_selected ? 26 : kHandleSize, juce::jmax(0, getHeight() - clipHeaderHeight())) };
     }
 
     juce::Rectangle<int> ClipRenderCore::leftEdgeRect() const
@@ -342,16 +375,49 @@ namespace ArrangementEditor
         // the band directly under the header is reserved exclusively for the
         // fade in/out handles. This stops the edge zone from stealing grabs
         // meant for the fade triangles.
-        const int top = clipHeaderHeight() + kHandleSize;
-        return { 0, top, kEdgeWidth,
+        const int top = fadeBandRect().getBottom();
+        return { 0, top, m_selected ? juce::jmin(22, getWidth() / 4) : kEdgeWidth,
                  juce::jmax(0, getHeight() - top) };
     }
 
     juce::Rectangle<int> ClipRenderCore::rightEdgeRect() const
     {
-        const int top = clipHeaderHeight() + kHandleSize;
-        return { getWidth() - kEdgeWidth, top, kEdgeWidth,
+        const int top = fadeBandRect().getBottom();
+        const int width = m_selected ? juce::jmin(22, getWidth() / 4) : kEdgeWidth;
+        return { getWidth() - width, top, width,
                  juce::jmax(0, getHeight() - top) };
+    }
+
+    juce::Rectangle<int> ClipRenderCore::moveGripRect() const
+    {
+        if (!m_selected || !m_model || m_model->locked) return {};
+        const auto header=getLocalBounds().withHeight(clipHeaderHeight());
+        const int right=m_pianoRollBtn && m_pianoRollBtn->isVisible()
+                          ? m_pianoRollBtn->getX() : header.getRight();
+        return header.withLeft(headerLayout().nameX).withRight(right);
+    }
+
+    juce::Rectangle<int> ClipRenderCore::moveDotsRect() const
+    {
+        if (moveGripRect().isEmpty() || getWidth()<68 || getHeight()-clipHeaderHeight()<14) return {};
+        return juce::Rectangle<int>(26,10).withCentre({getWidth()/2,clipHeaderHeight()+5});
+    }
+
+    bool ClipRenderCore::isMoveHandle(juce::Point<int> pos) const
+    {
+        if (moveGripRect().contains(pos)) return true;
+        return moveDotsRect().contains(pos)
+            && !fadeInHandleRect().expanded(8,0).contains(pos)
+            && !fadeOutHandleRect().expanded(8,0).contains(pos);
+    }
+
+    juce::Rectangle<float> ClipRenderCore::trimMarkerRect(bool left) const
+    {
+        if (!m_selected || !m_model || m_model->locked || getWidth()<24 || getHeight()<24) return {};
+        const float width=5.5f;
+        const float roomBelowFade=float(getHeight()-2*(clipHeaderHeight()+12));
+        const float height=juce::jlimit(6.f,28.f,roomBelowFade);
+        return {left ? 0.75f : getWidth()-width-0.75f,(getHeight()-height)*0.5f,width,height};
     }
 
     juce::Rectangle<int> ClipRenderCore::volumeButtonRect() const
@@ -382,16 +448,34 @@ namespace ArrangementEditor
         // The fade band (header bottom â†’ green divider line) is reserved
         // exclusively for fade in/out. The left half grows fade-in, the right
         // half grows fade-out. Edges never steal grabs from this band.
+        if (isMoveHandle(pos)) return Zone::None;
+        // In short lanes the geometric centre can overlap the fade band.
+        // Only the painted trim grip takes priority there. Header buttons above already won.
+        if (trimMarkerRect(true).contains(pos.toFloat())) return Zone::ResizeLeft;
+        if (trimMarkerRect(false).contains(pos.toFloat())) return Zone::ResizeRight;
         const auto fadeBand = fadeBandRect();
-        const int grip = juce::jmin(direct ? 18 : 10, getWidth() / 4);
-        const bool atEdge = pos.x < grip || pos.x >= getWidth() - grip;
-        if (fadeBand.contains(pos) || (direct && atEdge && pos.y >= fadeBand.getY()
-            && pos.y < juce::jmin(getHeight() / 2, fadeBand.getBottom() + 5)))
+        const int grip = juce::jmin(m_selected ? 22 : direct ? 18 : 10, getWidth() / 4);
+        if (fadeBand.contains(pos))
         {
+            const int padding = direct ? 8 : 3;
+            const auto in = fadeInHandleRect().expanded(padding, 0);
+            const auto out = fadeOutHandleRect().expanded(padding, 0);
+            const bool hitsIn = in.contains(pos), hitsOut = out.contains(pos);
+            if (hitsIn && hitsOut)
+                return std::abs(pos.x - in.getCentreX()) <= std::abs(pos.x - out.getCentreX())
+                    ? Zone::FadeIn : Zone::FadeOut;
+            if (hitsIn) return Zone::FadeIn;
+            if (hitsOut) return Zone::FadeOut;
             return (pos.x < getWidth() / 2) ? Zone::FadeIn : Zone::FadeOut;
         }
 
         // Below the green line: edges do trim / stretch.
+        if (direct && m_selected && pos.y >= fadeBand.getBottom())
+        {
+            const int reach = juce::jmin(36, getWidth() / 3);
+            if (pos.x < reach) return Zone::ResizeLeft;
+            if (pos.x >= getWidth() - reach) return Zone::ResizeRight;
+        }
         if (direct && pos.y >= fadeBandRect().getBottom())
         {
             if (pos.x < grip) return Zone::ResizeLeft;
@@ -422,6 +506,8 @@ namespace ArrangementEditor
         m_hovered = true;
         m_hoveredZone = hitTestZone(e.getPosition(), e.source.isTouch());
         updateCursorForZone(m_hoveredZone);
+        if (isMoveHandle(e.getPosition()))
+            setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::DraggingHandCursor));
         repaint();
     }
 
@@ -436,10 +522,13 @@ namespace ArrangementEditor
     void ClipRenderCore::mouseMove(const juce::MouseEvent& e)
     {
         const Zone z = hitTestZone(e.getPosition(), e.source.isTouch());
+        if (z == Zone::None)
+            setMouseCursor(DAW::CursorThemeCore::getStandard(isMoveHandle(e.getPosition())
+                ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor));
         if (z != m_hoveredZone)
         {
             m_hoveredZone = z;
-            updateCursorForZone(z);
+            if (z != Zone::None) updateCursorForZone(z);
             repaint();
         }
     }
@@ -448,13 +537,13 @@ namespace ArrangementEditor
     {
         const bool editing = m_gainDragActive || getActiveGroupEditKind() != ClipGroupEditCore::Kind::None;
         const bool visibleGesture = editing || m_toolTapPending || m_headerTouchPending
-            || m_touchMenuPending || m_showTrimTooltip || m_activeZone != Zone::None;
+            || m_touchMenuPending || m_showTrimTooltip || m_activeZone != Zone::None
+            || m_bladePreviewX.load(std::memory_order_relaxed) >= 0;
         m_cancelledPointerEdit = true;
         m_zoomGuideFraction.store(-1.f, std::memory_order_relaxed);
         m_toolTapPending = false;
         m_toolTapCancelled = true;
-        m_touchBlade.cancel();
-        m_bladePreviewX.store(-1, std::memory_order_relaxed);
+        clearTouchBlade();
         m_touchMenuPending = false;
         m_headerTouchPending = false;
         m_touchPanFromUnselected = false;
@@ -473,13 +562,17 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseDown(const juce::MouseEvent& e)
     {
+        if (m_touchBlade.active)
+        {
+            cancelPointerEdit();
+            return;
+        }
         m_cancelledPointerEdit = false;
         m_touchPanFromUnselected = false;
         m_touchMenuPending = false;
         m_headerTouchPending = false;
         m_toolTapPending = m_toolTapCancelled = false;
         m_touchBlade.cancel();
-        m_bladePreviewX.store(-1, std::memory_order_relaxed);
         repaint();
         if (!m_model)
         {
@@ -516,10 +609,13 @@ namespace ArrangementEditor
         if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
         {
             const auto tool = view->getToolState().getActiveTool();
-            const bool header = z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn;
+            const bool bladeHandle = tool == EditorTool::Split && view->getToolState().useTouchBladeSwipe()
+                && m_bladePreviewX.load(std::memory_order_relaxed) >= 0
+                && bladeHandleRect().expanded(8.f).contains(e.position);
+            const bool header = !bladeHandle && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn);
             if (!header && tool != EditorTool::Select && tool != EditorTool::Stretch)
             {
-                if (DAW::ApexPointerPolicy::isDirect(e))
+                if (tool == EditorTool::MultiSelect || DAW::ApexPointerPolicy::isDirect(e))
                 {
                     if (tool == EditorTool::Split && m_model->locked) return;
                     if (tool == EditorTool::Split && DAW::ApexPointerPolicy::shouldKineticPan(e)
@@ -528,10 +624,21 @@ namespace ArrangementEditor
                         m_toolTapPending = true;
                         m_toolTapEpoch = view->getTouchGestureEpoch();
                         m_toolTapMode = (int)tool;
-                        m_touchBlade.begin(e.source.getIndex(), e.getScreenX(), e.getScreenY());
-                        const auto time = view->snapTimeToGrid(view->screenXToTime(e.getEventRelativeTo(view).x));
-                        const int x = juce::roundToInt((time-m_model->startTime)*view->getZoom().getPixelsPerSecond());
-                        m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
+                        // A stationary marker survives finger-up. Only a press on
+                        // that visible scissors handle can enter the cut animation.
+                        const bool onHandle = m_bladePreviewX.load(std::memory_order_relaxed) >= 0
+                            && bladeHandleRect().expanded(8.f).contains(e.position);
+                        auto visible = getLocalBounds();
+                        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+                            visible = visible.getIntersection(getLocalArea(vp, vp->getLocalBounds()));
+                        m_bladeTop = juce::jmin(juce::jmax(0,visible.getBottom()-30),
+                                               juce::jmax(clipHeaderHeight()+2,visible.getY()));
+                        const int bottom = juce::jmax(m_bladeTop + 1, visible.getBottom() - 30);
+                        m_bladePreviewY.store(m_bladeTop, std::memory_order_relaxed);
+                        m_touchBlade.begin(e.source.getIndex(), e.getScreenX(), e.getScreenY(),
+                                           onHandle, bottom-m_bladeTop);
+                        if (!onHandle) aimTouchBlade(e.getScreenX());
+                        m_bladeSource = *m_model;
                         repaint();
                         return;
                     }
@@ -562,16 +669,6 @@ namespace ArrangementEditor
                 view->mouseDown(e.getEventRelativeTo(view));
                 return;
             }
-        }
-
-        // Preset curve toggle: the pitch/stretch/mode badges in the name bar
-        // act as the button. Consume the click so it does not start a drag.
-        if (onPresetCurveToggle && !presetBadgeHitArea_.isEmpty()
-            && presetBadgeHitArea_.contains(e.getPosition()))
-        {
-            onPresetCurveToggle();
-            m_activeZone = Zone::VolumeBtn; // marks the gesture as consumed
-            return;
         }
 
         if (DAW::ApexPointerPolicy::isDirect(e) && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn))
@@ -630,22 +727,16 @@ namespace ArrangementEditor
             return;
         }
 
-        // TOUCHSCREEN FINGERS ONLY: once selected, a second short tap opens
-        // the radial/classic menu. Mouse left clicks (even double-clicks) and
-        // pen clicks must NEVER enter this path; mouse double-click instead
-        // opens Clip Properties, and mouse right-click opens the context menu.
-        // A held/moved touch can still pan or edit without opening a menu.
-        if (z == Zone::None
-            && e.source.getType() == juce::MouseInputSource::InputSourceType::touch
-            && !e.mods.isRightButtonDown())
+        // A second stationary body press opens the clip menu for every input.
+        // The explicit move grip is reserved for dragging.
+        if (z == Zone::None && !isMoveHandle(e.getPosition())
+            && e.mods.isLeftButtonDown() && !e.mods.isAnyModifierKeyDown())
         {
             if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
             {
                 m_touchMenuPending = view->getToolState().getActiveTool() == EditorTool::Select;
                 m_touchMenuGestureEpoch = view->getTouchGestureEpoch();
                 m_touchMenuDownScreen = e.getScreenPosition();
-                // Short tap only. No long-hold ring or countdown.
-                // Mouse and pen retain their normal clip editing behavior.
             }
         }
 
@@ -698,17 +789,15 @@ namespace ArrangementEditor
             {
                 auto* view = findParentComponentOfClass<ArrangementViewCore>();
                 if (!view || view->getTouchGestureEpoch() != m_toolTapEpoch || view->getToolState().getActiveTool() != EditorTool::Split
-                    || s_viewOnlyMode.load(std::memory_order_relaxed))
+                    || !view->getToolState().useTouchBladeSwipe() || s_viewOnlyMode.load(std::memory_order_relaxed))
                     m_touchBlade.cancel();
                 else m_touchBlade.move(e.source.getIndex(),e.getScreenX(),e.getScreenY());
                 if (m_touchBlade.active && m_model && view)
                 {
-                    const auto p = view->getLocalPoint(nullptr,juce::Point<int>(m_touchBlade.aimX,e.getScreenY()));
-                    const auto time = view->snapTimeToGrid(view->screenXToTime(p.x));
-                    const int x = juce::roundToInt((time-m_model->startTime)*view->getZoom().getPixelsPerSecond());
-                    m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
+                    if (!m_touchBlade.armed) aimTouchBlade(m_touchBlade.aimX);
+                    m_bladePreviewY.store(m_bladeTop + m_touchBlade.travel, std::memory_order_relaxed);
                 }
-                else { m_toolTapCancelled = true; m_bladePreviewX.store(-1,std::memory_order_relaxed); }
+                else { m_toolTapCancelled = true; clearTouchBlade(); }
                 repaint(); return;
             }
             if (m_toolTapMode == (int)EditorTool::TimeScrub)
@@ -980,18 +1069,29 @@ namespace ArrangementEditor
             if (m_zoomGuideFraction.exchange(-1.f, std::memory_order_relaxed) >= 0.f) repaint();
             if (m_toolTapMode == (int)EditorTool::Split && m_touchBlade.active)
             {
-                const int aim = m_touchBlade.aimX;
-                const bool cut = m_touchBlade.release(e.source.getIndex(),e.getScreenY());
-                m_bladePreviewX.store(-1,std::memory_order_relaxed); repaint();
+                m_touchBlade.move(e.source.getIndex(), e.getScreenX(), e.getScreenY());
+                if (m_touchBlade.active && !m_touchBlade.armed) aimTouchBlade(m_touchBlade.aimX);
+                const bool cut = m_touchBlade.release(e.source.getIndex(), e.getScreenX(), e.getScreenY());
+                m_bladePreviewY.store(m_bladeTop, std::memory_order_relaxed);
+                repaint();
                 auto* view = findParentComponentOfClass<ArrangementViewCore>();
-                if (cut && view && m_model && !m_model->locked && !s_viewOnlyMode.load(std::memory_order_relaxed)
-                    && view->getTouchGestureEpoch() == m_toolTapEpoch && view->getToolState().getActiveTool() == EditorTool::Split)
+                if (cut && view && m_model && m_bladeSource && !m_model->locked
+                    && !s_viewOnlyMode.load(std::memory_order_relaxed)
+                    && view->getTouchGestureEpoch() == m_toolTapEpoch
+                    && view->getToolState().getActiveTool() == EditorTool::Split
+                    && view->getToolState().useTouchBladeSwipe())
                 {
-                    const auto p = view->getLocalPoint(nullptr,juce::Point<int>(aim,e.getScreenY()));
-                    const auto time = view->snapTimeToGrid(view->screenXToTime(p.x));
-                    const auto snapshot = *m_model;
-                    juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ArrangementViewCore>(view),snapshot,time]
-                    { if (safe) safe->performSplit(snapshot,time); });
+                    const auto snapshot = *m_bladeSource;
+                    const auto time = m_bladeTime;
+                    const auto epoch = m_toolTapEpoch;
+                    clearTouchBlade();
+                    juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ArrangementViewCore>(view),snapshot,time,epoch]
+                    {
+                        if (safe && safe->getTouchGestureEpoch() == epoch
+                            && safe->getToolState().getActiveTool() == EditorTool::Split
+                            && safe->getToolState().useTouchBladeSwipe())
+                            safe->performSplit(snapshot,time);
+                    });
                 }
                 return;
             }
@@ -1032,9 +1132,8 @@ namespace ArrangementEditor
         const auto* touchView = findParentComponentOfClass<ArrangementViewCore>();
         const bool requestTouchMenu = m_touchMenuPending
             && touchView != nullptr && touchView->getTouchGestureEpoch() == m_touchMenuGestureEpoch
-            && DAW::ApexPointerPolicy::isDirect(e)
-            && TouchNavigationMath::selectedSecondTapReady(
-                e.source.getType() == juce::MouseInputSource::InputSourceType::touch,
+            && !e.mods.isPopupMenu()
+            && TouchNavigationMath::selectedClipTapReady(
                 true, e.getLengthOfMousePress(),
                 m_touchMenuDownScreen.x, m_touchMenuDownScreen.y,
                 e.getScreenPosition().x, e.getScreenPosition().y)
@@ -1104,15 +1203,9 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseDoubleClick(const juce::MouseEvent& e)
     {
-        // JUCE may synthesize mouseDoubleClick during touch interaction.
-        // Only actual mouse/pen double-clicks open Clip Properties. Finger
-        // second-tap opens the context menu; mouse right-click is contextual.
-        if (!TouchNavigationMath::mouseDoubleClickMayOpenProperties(
-                e.source.getType() == juce::MouseInputSource::InputSourceType::touch,
-                e.mods.isRightButtonDown()))
-            return;
-        if (auto* parent = getParentComponent())
-            parent->mouseDoubleClick(e.getEventRelativeTo(parent));
+        // Selected-body presses open the menu on release. Header controls
+        // and edit grips keep their own gestures on rapid repeated presses.
+        juce::ignoreUnused(e);
     }
 
     // -----------------------------------------------------------------------
@@ -1457,7 +1550,7 @@ namespace ArrangementEditor
         const int  bx  = b.getX();
         const int  bw  = b.getWidth();
         const int  textX = bx + headerLayout().nameX;
-        const int  textW = bw - (textX - bx) - 5;
+        const int textW = bw - (textX - bx) - 5;
 
         if (textW <= 0)
             return;
@@ -1496,99 +1589,6 @@ namespace ArrangementEditor
         g.setFont(font);
         g.drawText(name, textX, 1, labelWidth, clipHeaderHeight() - 2,
                    juce::Justification::centredLeft, true);
-    }
-
-    void ClipRenderCore::drawPitchRateBadges(juce::Graphics& g)
-    {
-        if (!ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
-            return;
-
-        // Badges live inside the name bar at the right edge. The broad
-        // 300px guard covers even multiple long pitch/stretch labels; do
-        // not set up typefaces for an offscreen edge of a long clip.
-        const auto rightEdge = juce::jmax(0, getWidth() - 300);
-        if (!g.clipRegionIntersects({ rightEdge, 0, getWidth() - rightEdge, clipHeaderHeight() }))
-            return;
-
-        const auto& tp   = m_model->timePitch;
-        const int   mode = static_cast<int>(tp.mode);
-
-        // Collect badge strings
-        char pitchBuf[20]  = "";
-        char stretchBuf[20]= "";
-        char modeBuf[20]   = "";
-
-        // Pitch badge: show if any pitch shift
-        const double totalSt = tp.pitchSemitones + tp.fineTuneCents / 100.0;
-        if (std::abs(totalSt) > 0.05)
-            snprintf(pitchBuf, sizeof(pitchBuf), "%+.0fst", tp.pitchSemitones);
-
-        // Stretch badge
-        if (mode == 0) // Resample
-        {
-            // Show rate as multiplier if pitch is set (duration changes)
-            if (std::abs(totalSt) > 0.05)
-            {
-                const double rate = std::pow(2.0, totalSt / 12.0);
-                snprintf(stretchBuf, sizeof(stretchBuf), "%.2fx", rate);
-            }
-        }
-        else
-        {
-            if (std::abs(tp.stretchRatio - 1.0) > 0.01)
-                snprintf(stretchBuf, sizeof(stretchBuf), "%.0f%%",
-                         tp.stretchRatio * 100.0);
-        }
-
-        // Mode badge (only show if not default Resample)
-        if (mode > 0)
-        {
-            static const char* const kModeLabels[] =
-                { "", "STR", "PCH", "VOC", "PRC", "TEX", "HQ" };
-            if (mode < 7)
-                snprintf(modeBuf, sizeof(modeBuf), "%s", kModeLabels[mode]);
-        }
-
-        g.setFont(juce::Font("Segoe UI", 7.5f, juce::Font::bold));
-        const int bx = getLocalBounds().getX();
-        // Reserve room for the Piano Roll only in a future beat-making
-        // release. For audio-first APEX, badges use the freed header space.
-        const bool pianoRollVisible = DAW::BeatMakingFeaturePolicy::kPianoRollEnabled
-            && getWidth() >= 40;
-        int x = bx + getWidth() - (pianoRollVisible ? 28 : 4);
-        const int badgeRight = x;
-        const int minBadgeX = headerLayout().nameX;
-        const int badgeY = 1;
-        const int badgeH = clipHeaderHeight() - 2;
-
-        auto drawBadge = [&](const char* txt, juce::Colour col)
-        {
-            if (txt[0] == '\0') return;
-            const juce::String s(txt);
-            const int tw = g.getCurrentFont().getStringWidth(s) + 6;
-            if (x - tw < minBadgeX) return;
-            x -= tw;
-            // pill background
-            g.setColour(col.withAlpha(0.82f));
-            g.fillRoundedRectangle((float)x, (float)badgeY,
-                                   (float)tw, (float)badgeH, 2.f);
-            // label
-            g.setColour(juce::Colours::white);
-            g.drawText(s, x, badgeY, tw, badgeH,
-                       juce::Justification::centred);
-            x -= 3;
-        };
-
-        // Right-to-left: mode, stretch, pitch
-        drawBadge(modeBuf,    fromU32(0xFF5588BB));
-        drawBadge(stretchBuf, fromU32(Col::accent));
-        drawBadge(pitchBuf,   fromU32(Col::accent).brighter(0.3f));
-
-        // The badges double as the preset-curve visibility toggle. Remember
-        // the drawn area (local coords) so mouseDown can hit-test it.
-        presetBadgeHitArea_ = (x < badgeRight)
-            ? juce::Rectangle<int>(x, badgeY, badgeRight - x, badgeH)
-            : juce::Rectangle<int>();
     }
 
     void ClipRenderCore::drawTimePitchStatus(juce::Graphics& g)
@@ -1659,7 +1659,7 @@ namespace ArrangementEditor
     {
         auto b = getLocalBounds().toFloat();
         g.setColour(fromU32(Col::accent));
-        g.drawRoundedRectangle(b.reduced(1.f), 3.f, 2.f);
+        g.drawRoundedRectangle(b.reduced(.8f), 3.f, 1.6f);
     }
 
     void ClipRenderCore::drawHoverGlow(juce::Graphics& g)
@@ -1685,54 +1685,49 @@ namespace ArrangementEditor
 
         const juce::Colour handleCol = juce::Colours::white;
 
-        // Fade-in wedge (top-left). On a long clip, do not construct paths
-        // for handles outside the visible damage strip.
-        if (g.clipRegionIntersects(fadeInHandleRect().expanded(2)))
+        for (auto zone : { Zone::FadeIn, Zone::FadeOut })
         {
-            auto r = fadeInHandleRect().toFloat();
-            const float a = highlight(Zone::FadeIn);
-            juce::Path p;
-            p.startNewSubPath(r.getX(),     r.getBottom());
-            p.lineTo         (r.getRight(), r.getY());
-            p.lineTo         (r.getX(),     r.getY());
-            p.closeSubPath();
-            g.setColour(juce::Colours::black.withAlpha(0.45f * a + 0.15f));
-            g.strokePath(p, juce::PathStrokeType(1.5f));
-            g.setColour(handleCol.withAlpha(juce::jmax(0.5f, a)));
-            g.fillPath(p);
+            const bool incoming = zone == Zone::FadeIn;
+            const auto handle = incoming ? fadeInHandleRect() : fadeOutHandleRect();
+            if (!g.clipRegionIntersects(handle)) continue;
+            const auto r=handle.toFloat();
+            const float size=juce::jmin(11.f,r.getHeight()-1.f,r.getWidth()-1.f);
+            if (size<4.f) continue;
+            const float x=r.getCentreX()-size*.5f, y=r.getY()+1.f;
+            juce::Rectangle<float> tile(x,y,size,size);
+            g.setColour(juce::Colour(0xff26303b));
+            g.fillRoundedRectangle(tile,2.f);
+            g.setColour(handleCol.withAlpha(.78f+.21f*highlight(zone)));
+            const float dot = size * .25f;
+            for (const float t : { .32f, .68f })
+            {
+                const float cy = y + size * (incoming ? 1.f - t : t);
+                g.fillEllipse(x + t * size - dot * .5f, cy - dot * .5f, dot, dot);
+            }
         }
 
-        // Fade-out wedge (top-right) — mirror of the fade-in handle.
-        if (g.clipRegionIntersects(fadeOutHandleRect().expanded(2)))
+        if (m_selected && !m_model->locked)
         {
-            auto r = fadeOutHandleRect().toFloat();
-            const float a = highlight(Zone::FadeOut);
-            juce::Path p;
-            p.startNewSubPath(r.getRight(), r.getBottom());
-            p.lineTo         (r.getX(),     r.getY());
-            p.lineTo         (r.getRight(), r.getY());
-            p.closeSubPath();
-            g.setColour(juce::Colours::black.withAlpha(0.45f * a + 0.15f));
-            g.strokePath(p, juce::PathStrokeType(1.5f));
-            g.setColour(handleCol.withAlpha(juce::jmax(0.5f, a)));
-            g.fillPath(p);
-        }
-
-        // Edge resize hints â€” always show a faint vertical grip bar so the
-        // user can find the trim edge, and brighten it on hover/active.
-        const float leftAlpha  = highlight(Zone::ResizeLeft);
-        const float rightAlpha = highlight(Zone::ResizeRight);
-        if (g.clipRegionIntersects(leftEdgeRect()))
-        {
-            auto r = leftEdgeRect().toFloat();
-            g.setColour(handleCol.withAlpha(leftAlpha * 0.5f + 0.12f));
-            g.fillRect(r.withWidth(juce::jmin(3.0f, r.getWidth())));
-        }
-        if (g.clipRegionIntersects(rightEdgeRect()))
-        {
-            auto r = rightEdgeRect().toFloat();
-            g.setColour(handleCol.withAlpha(rightAlpha * 0.5f + 0.12f));
-            g.fillRect(r.removeFromRight(juce::jmin(3.0f, r.getWidth())));
+            for (auto zone : { Zone::ResizeLeft, Zone::ResizeRight })
+            {
+                const auto marker=trimMarkerRect(zone==Zone::ResizeLeft);
+                if (marker.isEmpty() || !g.clipRegionIntersects(marker.getSmallestIntegerContainer())) continue;
+                g.setColour(juce::Colour(0xff101b26));
+                g.fillRoundedRectangle(marker,2.6f);
+                g.setColour(juce::Colour(0xffffda4d).withAlpha(.94f+.06f*highlight(zone)));
+                g.fillRoundedRectangle(marker.reduced(.7f),2.f);
+            }
+            const auto dots=moveDotsRect();
+            if (!dots.isEmpty() && isMoveHandle(dots.getCentre()) && g.clipRegionIntersects(dots))
+            {
+                const auto centre=dots.getCentre().toFloat();
+                for (float dx : { -4.f,0.f,4.f }) {
+                    g.setColour(juce::Colour(0xff151b25));
+                    g.fillEllipse(centre.x+dx-1.7f,centre.y-1.7f,3.4f,3.4f);
+                    g.setColour(juce::Colour(0xffd8d6e3));
+                    g.fillEllipse(centre.x+dx-1.f,centre.y-1.f,2.f,2.f);
+                }
+            }
         }
 
         // Curve handles removed â€” fades are straight ramps now.

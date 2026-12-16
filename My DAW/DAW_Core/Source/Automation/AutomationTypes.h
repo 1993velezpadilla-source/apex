@@ -79,6 +79,8 @@ namespace apex::automation
         bool  isStepped    = false;
         int   numSteps     = 0;      // only meaningful if isStepped
 
+        bool useManualBeforeFirstPoint = false; // Track mute/solo only.
+
         float denormalize (float n) const noexcept
         {
             n = std::clamp (n, 0.0f, 1.0f);

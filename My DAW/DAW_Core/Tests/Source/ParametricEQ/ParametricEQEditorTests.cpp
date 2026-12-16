@@ -70,6 +70,7 @@ public:
     {
         testApexQ4CleanRoomProductionEditor();
         testManualGraphCreationAndModifierModes();
+        testOffCentreNodeDrag();
         testNativeMultiSelectionRelativeGroupedDragAndHistory();
         testTouchModeGroupLinkingAndOuterDynamicRing();
         testGainDialDynamicRingAndBandLimitedTriggerWorkflow();
@@ -952,6 +953,34 @@ private:
         expect (processor->getParametricEQParameter (
             dynamicParameterIndex (0, DynamicBandOffset::Enable))->getBool(),
             "closing dynamic controls never erases active dynamic processing");
+    }
+
+    void testOffCentreNodeDrag()
+    {
+        beginTest ("Off-centre grabs preserve frequency on vertical drags and gain on horizontal drags");
+        for (const auto size : { juce::Point<int> { 350, 680 }, { 740, 340 }, { 1080, 700 } })
+        {
+            auto processor = std::make_unique<Processor>();
+            processor->prepareToPlay (48000.0, 128);
+            enableBell (*processor, 0, 930.0f, 2.0f, 2.0f);
+            auto editor = std::make_unique<ApexQ4Editor> (*processor);
+            editor->setSize (size.x, size.y);
+            editor->selectBandForTesting (0);
+            const auto origin = editor->nodeHitAreaForTesting (0).getCentre().toFloat().translated (8.0f, 3.0f);
+            const auto* hz = processor->getParametricEQParameter (parameterIndex (0, BandParameterOffset::Frequency));
+            const auto* gain = processor->getParametricEQParameter (parameterIndex (0, BandParameterOffset::Gain));
+            const float initialHz = hz->getUnitsValue(), initialGain = gain->getUnitsValue();
+            editor->injectGraphPointerForTesting (origin, 0);
+            editor->injectGraphPointerForTesting (origin.translated (0, -18), 1);
+            expectWithinAbsoluteError (hz->getUnitsValue(), initialHz, 0.02f);
+            expect (gain->getUnitsValue() > initialGain);
+            const auto target = origin.translated (24, 0);
+            editor->injectGraphPointerForTesting (target, 1);
+            expectWithinAbsoluteError (hz->getUnitsValue(),
+                initialHz * std::pow (1500.0f, 24.0f / size.x), 0.1f);
+            expectWithinAbsoluteError (gain->getUnitsValue(), initialGain, 0.01f);
+            editor->injectGraphPointerForTesting (target, 2);
+        }
     }
 
     void testNativeMultiSelectionRelativeGroupedDragAndHistory()

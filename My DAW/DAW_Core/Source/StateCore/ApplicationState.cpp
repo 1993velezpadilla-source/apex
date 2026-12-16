@@ -183,6 +183,9 @@ void ApplicationState::valueTreePropertyChanged(juce::ValueTree& tree, const juc
     // This is where you can add logging or broadcast state changes
     DBG("State changed: " + property.toString() + " = " + tree[property].toString());
 
+    if (tree == state_ && property == IDs::PROJECT_KEY && onProjectKeyChanged)
+        onProjectKeyChanged(projectKey.getValue().toString());
+
     if (property == IDs::TEMPO)
     {
         const double newTempo = (double) tree.getProperty(IDs::TEMPO, 120.0);

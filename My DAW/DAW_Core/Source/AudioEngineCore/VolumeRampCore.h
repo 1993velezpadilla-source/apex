@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <vector>
@@ -30,6 +31,7 @@ public:
     {
         sampleRate_     = juce::jmax(1.0, sampleRate);
         maxBlockSize_   = juce::jmax(1, maxBlockSize);
+        validSamples_ = 0;
         smoothingCoeff_ = computeSmoothingCoefficient();
 
         leftRamp_.resize ((size_t) maxBlockSize_, 0.0f);
@@ -43,6 +45,7 @@ public:
 
     void reset()
     {
+        validSamples_ = 0;
         smoothedVolume_ = targetVolume_.load(std::memory_order_relaxed);
         smoothedPan_    = targetPan_   .load(std::memory_order_relaxed);
         std::fill(leftRamp_ .begin(), leftRamp_ .end(), 0.0f);
@@ -72,7 +75,8 @@ public:
         // Defensive clamp: if the device delivers more samples than the
         // prepared capacity (ASIO4ALL can exceed the reported block size),
         // process only the prepared range instead of writing out of bounds.
-        const int safeSamples = juce::jmin(numSamples, (int) leftRamp_.size());
+        const int safeSamples = juce::jlimit(0, (int) leftRamp_.size(), numSamples);
+        validSamples_ = safeSamples;
         jassert(safeSamples == numSamples);
 
         const float vTarget = targetVolume_.load(std::memory_order_relaxed);
@@ -115,11 +119,27 @@ public:
     {
         generateRamps(numSamples);
 
-        for (int s = 0; s < numSamples; ++s)
+        for (int s = 0; s < validSamples_; ++s)
         {
             leftChannel [s] *= leftRamp_ [s];
             rightChannel[s] *= rightRamp_[s];
         }
+    }
+
+    struct StereoPeaks { float left, right; };
+
+    // Measure exactly the stereo samples sent to the next stage. The
+    // capacity may be 8192 even when only 32 samples are rendered.
+    StereoPeaks applyAndMeasure(float* left, float* right, int frames)
+    {
+        applyToStereoBuffer(left, right, frames);
+        StereoPeaks peak { 0.0f, 0.0f };
+        for (int i = 0; i < validSamples_; ++i)
+        {
+            peak.left  = std::max(peak.left,  std::abs(left[i]));
+            peak.right = std::max(peak.right, std::abs(right[i]));
+        }
+        return peak;
     }
 
     // Read-only accessors for metering after applying gain
@@ -130,12 +150,12 @@ public:
     // Returns the LAST sample value of the ramp — useful for metering display
     float getCurrentLeftGain() const noexcept
     {
-        return leftRamp_.empty() ? 0.0f : leftRamp_.back();
+        return validSamples_ == 0 ? 0.0f : leftRamp_[(size_t) validSamples_ - 1];
     }
 
     float getCurrentRightGain() const noexcept
     {
-        return rightRamp_.empty() ? 0.0f : rightRamp_.back();
+        return validSamples_ == 0 ? 0.0f : rightRamp_[(size_t) validSamples_ - 1];
     }
 
 private:
@@ -150,6 +170,7 @@ private:
 
     double sampleRate_     = 44100.0;
     int    maxBlockSize_   = 512;
+    int    validSamples_ = 0;
     double smoothingCoeff_ = 1.0;
 
     // UI-thread-writable, audio-thread-readable

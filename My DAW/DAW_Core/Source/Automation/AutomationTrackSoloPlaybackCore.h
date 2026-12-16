@@ -53,8 +53,9 @@ namespace apex::automation
         const auto upper = std::upper_bound(
             points->begin(), points->end(), ppq,
             [] (double t, const Breakpoint& bp) { return t < bp.timePPQ; });
-        const float value = (upper == points->begin()
-                               ? points->front() : *(upper - 1)).normalizedValue;
+        if (upper == points->begin())
+            return live && live->getRange().useManualBeforeFirstPoint ? live->manualSwitchValue() : manualSolo;
+        const float value = (upper - 1)->normalizedValue;
         return std::isfinite(value) ? value >= 0.5f : manualSolo;
     }
 

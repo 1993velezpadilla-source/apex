@@ -1,14 +1,14 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../PreampCore/ApexPreampProcessor.h"
-#include "../PluginHostCore/ApexSpaceLookAndFeel.h"
+#include "../PluginHostCore/ApexInstrumentEffectLook.h"
 #include "../UICore/ApexPresentationClock.h"
 #include <array>
 
 namespace APEX::Preamp {
 class Visual final : public juce::Component,private DAW::ApexPresentationClock::TickReceiver {
 public:
-    explicit Visual(Processor& p):processor_(p){DAW::ApexPresentationClock::instance().addReceiver(this);}
+    explicit Visual(Processor& p,const SpaceUI::InstrumentEffectLook& look):processor_(p),skin(look){DAW::ApexPresentationClock::instance().addReceiver(this);}
     ~Visual() override {DAW::ApexPresentationClock::instance().removeReceiver(this);}
     void setActive(bool active){if(active==active_)return;active_=active;auto& c=DAW::ApexPresentationClock::instance();if(active)c.requestContinuousUpdate(this);else c.releaseContinuousUpdate(this);}
     bool isActive() const noexcept {return active_;}
@@ -24,19 +24,19 @@ public:
     }
     void paint(juce::Graphics& g) override {
         using namespace APEX::SpaceUI;
-        surface(g,getLocalBounds());
+        skin.screen(g,getLocalBounds());
         auto top=getLocalBounds().reduced(12,8);auto heading=top.removeFromTop(16);
-        text(g,"COLOUR STAGE",heading.removeFromLeft(heading.getWidth()-70),10,muted());
-        text(g,clipHold_>0?"CLIP":idle_>.2f?"IDLE":"SIGNAL",heading,10,clipHold_>0?accent():juce::Colour(0xff65dfd2),juce::Justification::centredRight);
+        text(g,"COLOUR STAGE",heading.removeFromLeft(heading.getWidth()-70),10,skin.paper.withAlpha(.8f));
+        text(g,clipHold_>0?"CLIP":idle_>.2f?"IDLE":"SIGNAL",heading,10,clipHold_>0?juce::Colours::coral:skin.trace,juce::Justification::centredRight);
         auto levels=top.removeFromTop(24);
-        text(g,"IN "+juce::String(input_,1)+" dB",levels.removeFromLeft(levels.getWidth()/2),12,juce::Colour(0xff65dfd2));
-        text(g,"OUT "+juce::String(output_,1)+" dB",levels,12,violet(),juce::Justification::centredRight);
+        text(g,"IN "+juce::String(input_,1)+" dB",levels.removeFromLeft(levels.getWidth()/2),12,skin.trace);
+        text(g,"OUT "+juce::String(output_,1)+" dB",levels,12,skin.paper,juce::Justification::centredRight);
         auto plot=getLocalBounds().toFloat().reduced(18,10).withTrimmedTop(42).withTrimmedBottom(16);
         if(plot.getHeight()<5)return;
-        g.setColour(juce::Colour(0xff31273d));
+        g.setColour(skin.paper.withAlpha(.16f));
         g.drawHorizontalLine((int)plot.getCentreY(),plot.getX(),plot.getRight());
         g.drawVerticalLine((int)plot.getCentreX(),plot.getY(),plot.getBottom());
-        g.setColour(juce::Colour(0xff65516d));g.drawLine(plot.getX(),plot.getBottom(),plot.getRight(),plot.getY(),.7f);
+        g.setColour(skin.paper.withAlpha(.38f));g.drawLine(plot.getX(),plot.getBottom(),plot.getRight(),plot.getY(),.7f);
         auto settings=processor_.settings();juce::Path curve;
         for(int i=0;i<=160;++i){
             const float x=-1+2*i/160.0f,y=Engine::transfer(x,settings);
@@ -44,22 +44,23 @@ public:
             const float py=plot.getCentreY()-juce::jlimit(-1.0f,1.0f,y)*plot.getHeight()*.5f;
             if(i==0)curve.startNewSubPath(px,py);else curve.lineTo(px,py);
         }
-        g.setColour(violet().withAlpha(.12f));g.strokePath(curve,juce::PathStrokeType(7));
-        g.setColour(accent());g.strokePath(curve,juce::PathStrokeType(2));
-        text(g,"Input / output transfer",{12,getHeight()-22,getWidth()-24,16},9,muted(),juce::Justification::centred);
+        g.setColour(skin.paper.withAlpha(.12f));g.strokePath(curve,juce::PathStrokeType(7));
+        g.setColour(skin.trace);g.strokePath(curve,juce::PathStrokeType(2));
+        text(g,"Input / output transfer",{12,getHeight()-22,getWidth()-24,16},9,skin.paper.withAlpha(.8f),juce::Justification::centred);
     }
 private:
     void onPresentationTick(double d) override {advance(d);}
-    Processor& processor_;float input_=-90,output_=-90,idle_=1,clipHold_=0;uint32_t sequence_=0;bool active_=false;
+    Processor& processor_;
+    const SpaceUI::InstrumentEffectLook& skin;float input_=-90,output_=-90,idle_=1,clipHold_=0;uint32_t sequence_=0;bool active_=false;
 };
 
 class Editor final : public juce::AudioProcessorEditor,private juce::Timer {
 public:
-    explicit Editor(Processor& p):juce::AudioProcessorEditor(&p),processor_(p),visual_(p){
+    explicit Editor(Processor& p):juce::AudioProcessorEditor(&p),processor_(p),visual_(p,skin_){
         setOpaque(true);setLookAndFeel(&skin_);addAndMakeVisible(content_);content_.addAndMakeVisible(visual_);
         for(int i=0;i<6;++i){
             auto& knob=knobs_[(size_t)i];knob.setName(labels_[i]);knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-            APEX::SpaceUI::styleDial(knob);knob.setViewportIgnoreDragFlag(true);content_.addAndMakeVisible(knob);
+            skin_.prepareDial(knob);knob.setViewportIgnoreDragFlag(true);content_.addAndMakeVisible(knob);
             attachments_[(size_t)i]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters(),Processor::ids[i],knob);
             knob.textFromValueFunction=[i](double v){
                 if(i==3)return v<1?juce::String("OFF"):juce::String(v,0)+" Hz";
@@ -93,7 +94,7 @@ public:
     Visual& getVisual() noexcept {return visual_;}
     juce::Component& getContent() noexcept {return content_;}
     juce::ToggleButton& getToggle(int i){return toggles_[(size_t)juce::jlimit(0,2,i)];}
-    void paint(juce::Graphics& g) override {g.fillAll(juce::Colour(0xff0b0a12));}
+    void paint(juce::Graphics& g) override {g.fillAll(skin_.paper);}
     void resized() override {
         content_.setBounds(getLocalBounds());const int w=getWidth(),h=getHeight();
         const bool narrow=w<600,shortView=!narrow&&h<480;
@@ -125,13 +126,13 @@ public:
 private:
     class Content final : public juce::Component {
     public:explicit Content(Editor& e):editor_(e){}
-        void paint(juce::Graphics& g) override {APEX::SpaceUI::header(g,{0,0,getWidth(),editor_.headerHeight_},"Preamp");for(int i=0;i<6;++i)APEX::SpaceUI::dialLabel(g,editor_.knobs_[(size_t)i],labels_[i]);}
+        void paint(juce::Graphics& g) override {editor_.skin_.heading(g,{0,0,getWidth(),editor_.headerHeight_},"Preamp");for(int i=0;i<6;++i)editor_.skin_.caption(g,editor_.knobs_[(size_t)i],labels_[i]);}
     private:Editor& editor_;
     };
     void sync(){const int style=processor_.settings().character;for(int i=0;i<3;++i)characters_[(size_t)i].setToggleState(i==style,juce::dontSendNotification);auto name=processor_.getProgramName(processor_.getCurrentProgram());if(processor_.modified())name+=" *";name+="  "+juce::String::charToString(0x2304);if(preset_.getButtonText()!=name)preset_.setButtonText(name);visual_.repaint();}
     void timerCallback() override {sync();}
     inline static constexpr const char* labels_[6]={"INPUT","DRIVE","TONE","LOW CUT","OUTPUT","COLOUR MIX"};
-    Processor& processor_;APEX::SpaceUI::LookAndFeel skin_;Content content_{*this};Visual visual_;
+    Processor& processor_;SpaceUI::InstrumentEffectLook skin_{SpaceUI::preampFinish};Content content_{*this};Visual visual_;
     std::array<juce::Slider,6> knobs_;std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,6> attachments_;
     std::array<juce::ToggleButton,3> characters_,toggles_;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,3> flagAttachments_;

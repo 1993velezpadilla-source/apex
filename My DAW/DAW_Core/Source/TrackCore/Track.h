@@ -120,9 +120,13 @@ public:
     
     // State
     bool isMuted() const { return muted_.load(std::memory_order_relaxed); }
+    bool manualMute() const noexcept { return manualMute_.load(std::memory_order_relaxed); }
+    void applyMutePlayback(bool value);
     void setMuted(bool shouldBeMuted);
     
     bool isSoloed() const { return soloed_.load(std::memory_order_relaxed); }
+    bool manualSolo() const noexcept { return manualSolo_.load(std::memory_order_relaxed); }
+    void applySoloPlayback(bool value);
     void setSoloed(bool shouldBeSoloed);
 
     // Ø polarity invert is independent of native parameter automation.
@@ -242,6 +246,13 @@ public:
         const float safeRight = std::isfinite(right) && right > 0.0f ? right : 0.0f;
         peakLevelLeft_.store(safeLeft, std::memory_order_relaxed);
         peakLevelRight_.store(safeRight, std::memory_order_relaxed);
+        publishMixerPeaks(safeLeft, safeRight);
+    }
+
+    // Feed the UI peak hold from either audible output or an armed,
+    // monitor-off input. Never feed the meter-only signal into the graph.
+    void publishMixerPeaks(float safeLeft, float safeRight) noexcept
+    {
         publishPeak(pendingPeakLevelLeft_, safeLeft);
         publishPeak(pendingPeakLevelRight_, safeRight);
         const float over = juce::jmax(safeLeft, safeRight);
@@ -381,7 +392,9 @@ private:
     uint64_t playlistVisibilityRevision_=0;
     TrackID id_;
     juce::String name_;
+    std::atomic<bool> manualMute_{false};
     std::atomic<bool> muted_{false};
+    std::atomic<bool> manualSolo_{false};
     std::atomic<bool> soloed_{false};
     std::atomic<bool> polarityInverted_{false};
     TrackPolarityCore::TransitionState polarityTransition_;

@@ -191,13 +191,19 @@ class QuickWorkflowRoleCard final : public juce::Component
 public:
     QuickWorkflowRoleCard(QuickWorkflowCore& core,
                           const QuickTrackRole& role,
-                          QuickWorkflowTab tab)
-        : core_(core), role_(role), tab_(tab), colorButton_(core, role),
+                          QuickWorkflowTab tab, juce::String variant = {})
+        : core_(core), role_(role), tab_(tab), variant_(std::move(variant)), colorButton_(core, role),
           minusButton_(), plusButton_(), trashButton_(),
           createButton_("CREATE")
     {
-        hasVariants_ = QuickWorkflowRoleCatalog::roleHasVariants(juce::String(role.roleId));
+        hasVariants_ = variant_.isEmpty() && QuickWorkflowRoleCatalog::roleHasVariants(juce::String(role.roleId));
         addAndMakeVisible(colorButton_);
+        if (hasVariants_) {
+            expandButton_.setName("Show variants of " + juce::String(role.displayName));
+            expandButton_.setTooltip("Show or hide track variants");
+            expandButton_.onClick = [this] { if (onExpand) onExpand(); };
+            addAndMakeVisible(expandButton_);
+        }
         addAndMakeVisible(minusButton_);
         addAndMakeVisible(plusButton_);
         addAndMakeVisible(trashButton_);
@@ -229,7 +235,8 @@ public:
                 const int requested = (tab_ == QuickWorkflowTab::QuickRoute)
                                     ? count_
                                     : juce::jmax(1, count_);
-                if (onCreate(role_, requested))
+                if (variant_.isEmpty() ? onCreate(role_, requested)
+                                       : (onCreateVariant && onCreateVariant(role_, variant_, requested)))
                 {
                     count_ = 0;
                     notifyCountChanged();
@@ -254,29 +261,12 @@ public:
 
         g.setColour(a.color.textPrimary);
         g.setFont(Theme::getInstance().fonts.bold.withHeight(12.0f));
-        g.drawText(role_.displayName, 46, 0, juce::jmax(1, minusButton_.getX() - 48), getHeight(),
-                   juce::Justification::centredLeft);
-
-        g.setColour(a.color.textPrimary);
-        g.setFont(Theme::getInstance().fonts.bold.withHeight(12.0f));
-        g.drawText(juce::String(count_), countBounds_, juce::Justification::centred);
-
-        // Variant dropdown arrow (Vocal FX): clicking the arrow opens the
-        // list of common vocal chains. Creation and routing are unchanged —
-        // the chosen chain only overrides the track's display name.
-        variantArrowBounds_ = {};
-        if (hasVariants_)
-        {
-            const auto nameFont = Theme::getInstance().fonts.bold.withHeight(12.0f);
-            const int nameX = 46;
-            const int nameWidth = juce::roundToInt(
-                juce::GlyphArrangement::getStringWidth(nameFont, role_.displayName));
-            variantArrowBounds_ = juce::Rectangle<int>(nameX + nameWidth + 3, 0, 16, getHeight());
-            g.setColour(a.color.textSecondary);
-            g.setFont(nameFont);
-            g.drawText(juce::CharPointer_UTF8("\xE2\x96\xBE"), variantArrowBounds_,
-                       juce::Justification::centred);
+        if (!hasVariants_) {
+            const auto label = variant_.isEmpty() ? juce::String(role_.displayName) : variant_;
+            g.drawFittedText(label, 42, 0, juce::jmax(1, minusButton_.getX() - 44), getHeight(),
+                             juce::Justification::centredLeft, 2);
         }
+        g.drawText(juce::String(count_), countBounds_, juce::Justification::centred);
     }
 
     void resized() override
@@ -292,14 +282,14 @@ public:
         plusButton_.setBounds(trashButton_.getX() - 30, y, 28, h);
         countBounds_ = juce::Rectangle<int>(plusButton_.getX() - 28, 0, 28, getHeight());
         minusButton_.setBounds(countBounds_.getX() - 30, y, 28, h);
+        expandButton_.setBounds(40, 2, juce::jmax(1, minusButton_.getX()-42), getHeight()-4);
     }
 
-    void mouseUp(const juce::MouseEvent& e) override
-    {
-        if (hasVariants_ && variantArrowBounds_.contains(e.getPosition()))
-            showVariantMenu();
+    void setExpanded(bool expanded) {
+        expandButton_.setText(juce::String(expanded ? "-  " : "+  ") + role_.displayName);
     }
-
+    const juce::String& variantName() const noexcept { return variant_; }
+    std::function<void()> onExpand;
     const QuickTrackRole& getRole() const noexcept { return role_; }
     int getCount() const noexcept { return count_; }
     void setCount(int count) noexcept
@@ -320,39 +310,6 @@ public:
     std::function<void()> onCountChanged;
 
 private:
-    void showVariantMenu()
-    {
-        if (! onCreateVariant)
-            return;
-
-        juce::PopupMenu menu;
-        juce::StringArray idToName;
-        QuickWorkflowRoleCatalog::buildVariantMenu(menu, juce::String(role_.roleId), idToName);
-        if (idToName.isEmpty())
-            return;
-
-        juce::Component::SafePointer<QuickWorkflowRoleCard> safeThis(this);
-        menu.showMenuAsync(juce::PopupMenu::Options()
-                               .withTargetComponent(this)
-                               .withTargetScreenArea(getScreenBounds()),
-            [safeThis, idToName](int result)
-            {
-                auto* card = safeThis.getComponent();
-                if (card == nullptr || result <= 0 || result > idToName.size())
-                    return;
-
-                const int requested = (card->tab_ == QuickWorkflowTab::QuickRoute)
-                                    ? card->count_
-                                    : juce::jmax(1, card->count_);
-                if (card->onCreateVariant
-                    && card->onCreateVariant(card->role_, idToName[result - 1], requested))
-                {
-                    card->count_ = 0;
-                    card->notifyCountChanged();
-                }
-            });
-    }
-
     void notifyCountChanged()
     {
         repaint();
@@ -363,13 +320,14 @@ private:
     QuickWorkflowCore& core_;
     const QuickTrackRole& role_;
     QuickWorkflowTab tab_;
+    juce::String variant_;
     QuickWorkflowColorButton colorButton_;
     QuickTrackMinusButton minusButton_;
     QuickTrackPlusButton plusButton_;
     QuickWorkflowTrashButton trashButton_;
     QuickWorkflowFlatButton createButton_;
     juce::Rectangle<int> countBounds_;
-    juce::Rectangle<int> variantArrowBounds_;
+    QuickWorkflowFlatButton expandButton_{""};
     bool hasVariants_ = false;
     int count_ = 0;
 };
@@ -385,11 +343,29 @@ public:
         cards_.clear();
         tab_ = tab;
 
+        expanded_.clear();
         for (const auto* role : roles)
         {
-            if (role == nullptr)
-                continue;
-            auto card = std::make_unique<QuickWorkflowRoleCard>(core_, *role, tab);
+            if (role == nullptr) continue;
+            addCard(*role, {});
+            for (const auto& variant : QuickWorkflowRoleCatalog::vocalFxVariantCatalog())
+                if (juce::String(role->roleId) == variant.roleId || juce::String(role->roleId) == "vocal_fx")
+                    addCard(*role, variant.name);
+        }
+        rebuildLayout();
+    }
+
+private:
+    void addCard(const QuickTrackRole& role, const juce::String& variant)
+    {
+            auto card = std::make_unique<QuickWorkflowRoleCard>(core_, role, tab_, variant);
+            card->setExpanded(false);
+            card->onExpand = [this, id=juce::String(role.roleId), parent=card.get()] {
+                if (expanded_.contains(id)) expanded_.removeString(id); else expanded_.add(id);
+                parent->setExpanded(expanded_.contains(id));
+                rebuildLayout();
+                repaint();
+            };
             card->onCreate = [this](const QuickTrackRole& r, int count)
             {
                 return onCreate ? onCreate(r, count) : false;
@@ -410,10 +386,9 @@ public:
             };
             addAndMakeVisible(*card);
             cards_.push_back(std::move(card));
-        }
-        rebuildLayout();
     }
 
+public:
     void resized() override { rebuildLayout(); }
 
     void paint(juce::Graphics& g) override
@@ -424,7 +399,7 @@ public:
         juce::String lastSection;
         for (const auto& card : cards_)
         {
-            if (card == nullptr)
+            if (card == nullptr || !card->isVisible())
                 continue;
             const juce::String section(card->getRole().section);
             if (section != lastSection)
@@ -444,12 +419,12 @@ public:
     QuickWorkflowRoleCard* getCardForRoleId(const juce::String& roleId) const
     {
         for (const auto& card : cards_)
-            if (card != nullptr && roleId == card->getRole().roleId)
+            if (card != nullptr && card->variantName().isEmpty() && roleId == card->getRole().roleId)
                 return card.get();
         return nullptr;
     }
 
-    int getNumCards() const noexcept { return (int) cards_.size(); }
+    int getNumCards() const noexcept { return (int) std::count_if(cards_.begin(), cards_.end(), [](const auto& c){ return c->variantName().isEmpty(); }); }
 
     int totalQueued() const noexcept
     {
@@ -494,7 +469,11 @@ private:
                 lastSection = section;
                 y += kSectionH;
             }
-            card->setBounds(kPad, y, juce::jmax(1, getWidth() - 2 * kPad), kCardH);
+            const bool variant = card->variantName().isNotEmpty();
+            card->setVisible(!variant || expanded_.contains(card->getRole().roleId));
+            if (!card->isVisible()) continue;
+            const int indent = variant ? 7 : 0;
+            card->setBounds(kPad+indent, y, juce::jmax(1, getWidth()-2*kPad-indent), kCardH);
             y += kCardH + kGap;
         }
         setSize(juce::jmax(1, getWidth()), juce::jmax(1, y + kPad));
@@ -503,6 +482,7 @@ private:
     QuickWorkflowCore& core_;
     QuickWorkflowTab tab_ = QuickWorkflowTab::QuickTrack;
     std::vector<std::unique_ptr<QuickWorkflowRoleCard>> cards_;
+    juce::StringArray expanded_;
 };
 
 class QuickWorkflowSendCard final : public juce::Component
@@ -951,9 +931,9 @@ private:
         {
             if (card == nullptr)
                 continue;
-            if (tab_ == QuickWorkflowTab::QuickTrack && card->getCount() <= 0)
+            if ((tab_ == QuickWorkflowTab::QuickTrack || card->variantName().isNotEmpty()) && card->getCount() <= 0)
                 continue;
-            requests.push_back({ &card->getRole(), card->getCount() });
+            requests.push_back({ &card->getRole(), card->getCount(), card->variantName() });
         }
         if (requests.empty())
             return;

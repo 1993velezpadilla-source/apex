@@ -6,6 +6,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "EditorToolCore.h"
+#include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include <functional>
 
 namespace ArrangementEditor
@@ -133,6 +134,7 @@ namespace ArrangementEditor
             bool hovered = false;
         };
 
+        DAW::phoneui::MultipleSelectButton m_multiSelectButton;
         std::vector<ToolButton> m_buttons;
         juce::Rectangle<int> m_snapButtonBounds;
         juce::Rectangle<int> m_metronomeBounds;

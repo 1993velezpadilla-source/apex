@@ -28,7 +28,12 @@ public:
                              {"Save As...", nullptr, ActionID::ProjectSaveAs},
                              {"Notes", nullptr},
                              {"---"}, {"Import Audio...", nullptr, ActionID::ImportFiles},
-                             {"---"}, {"Export Audio / Stems...", nullptr} } },
+                             {"---"}, {"Export Audio / Stems...", nullptr},
+                             {"Export to Other Platforms...", nullptr}
+                            #if !JUCE_IOS
+                             , {"Exit APEX", nullptr}
+                            #endif
+                             } },
             { "Edit",     { {"Undo", nullptr, ActionID::EditUndo},
                              {"Redo", nullptr, ActionID::EditRedo},
                              {"---"}, {"Cut", nullptr}, {"Copy", nullptr}, {"Paste", nullptr},
@@ -63,6 +68,7 @@ public:
                              {"---"},
                              {"Keybinding Profile", nullptr},
                              {"---"},
+                             {"Link Converter", nullptr},
                              {"Preferences...", nullptr},
                              {"Tools: Show Zoom In / Out", nullptr},
                              {"Tools: Hide Zoom In / Out", nullptr},
@@ -464,7 +470,7 @@ private:
             if (page == "Settings" && item.label == "Project Settings")
                 action = [safe] { if (safe) safe->showPhoneMenu("Project Settings"); };
             if (!action || (!project && (page == "Settings"
-                    ? item.label != "Audio Device..." && item.label != "Project Settings"
+                    ? item.label != "Audio Device..." && item.label != "Link Converter" && item.label != "Project Settings"
                     : item.label != "Reset Project...")))
                 continue;
 
@@ -745,7 +751,7 @@ private:
         }
 
         auto rect = menuRects_[menuIdx];
-        pm.showMenuAsync(juce::PopupMenu::Options()
+        ::DAW::UI::showApexMenu(pm, juce::PopupMenu::Options()
                              .withTargetComponent(this)
                              .withTargetScreenArea(localAreaToGlobal(rect)));
         openMenu_ = -1;

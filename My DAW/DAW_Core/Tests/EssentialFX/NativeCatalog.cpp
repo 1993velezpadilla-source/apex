@@ -14,7 +14,7 @@ int testEssentialNativeCatalog()
     require(manager.getNumFormats()==1&&format->getName()=="APEX Native","native format registered more than once");
     juce::OwnedArray<juce::PluginDescription> catalog;
     format->findAllTypesForFile(catalog,{});
-    require(catalog.size()==15,"native catalog must expose fifteen effects");
+    require(catalog.size()==19,"native catalog must expose nineteen effects");
     const char* legacy[]={"APEX::G10","APEX::ParametricEQ","APEX::Opto2A","APEX::PrecisionC3",
         "APEX::BubblegumLimiter","APEX::PrecisionG","APEX::BubblegumDelay","APEX::ReverieReverb",
         "APEX::LiveTuneV3","APEX::Preamp","APEX::DeEsser"};
@@ -62,6 +62,13 @@ int testEssentialNativeCatalog()
         instance->releaseResources();
     }
     juce::String error;
+    for(const auto& design:APEX::Restoration::designs) {
+        const auto& d=*catalog[++index];
+        require(APEX::Restoration::match(d)==&design,"restoration catalog entry mismatch");
+        require(format->fileMightContainThisPluginType(d.fileOrIdentifier) && format->doesPluginStillExist(d),"restoration recall failed");
+        auto effect=manager.createPluginInstance(d,48000,128,error);
+        require(effect && effect->getName()==d.name,"native restoration instance missing");
+    }
     auto hidden=manager.createPluginInstance(APEX::C4::C4NativePluginFormat::createC4Description(),48000,128,error);
     require(hidden!=nullptr,"hidden legacy C4 no longer restorable");
     std::cout<<"Unified native catalog: eleven existing identities preserved, four appended, real host DSP/state/editor PASS\n";

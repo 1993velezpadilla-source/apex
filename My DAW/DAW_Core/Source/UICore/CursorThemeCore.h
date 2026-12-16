@@ -506,6 +506,29 @@ private:
 class ApexCursorLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
+    ApexCursorLookAndFeel()
+    {
+        setColour(juce::PopupMenu::backgroundColourId,juce::Colour(0xff151621));
+        setColour(juce::PopupMenu::textColourId,juce::Colour(0xfff3eff9));
+        setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(0xff513153));
+        setColour(juce::PopupMenu::highlightedTextColourId,juce::Colours::white);
+        setColour(juce::PopupMenu::headerTextColourId,juce::Colour(0xffed80bb));
+    }
+
+    void drawPopupMenuBackground(juce::Graphics& g,int width,int height) override
+    {
+        g.fillAll(findColour(juce::PopupMenu::backgroundColourId));
+        g.setColour(juce::Colour(0xff543758));
+        g.drawRoundedRectangle(juce::Rectangle<float>(0.5f,0.5f,width-1.0f,height-1.0f),7.0f,1.0f);
+    }
+
+    void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int standardHeight,
+                                   int& width,int& height) override
+    {
+        juce::LookAndFeel_V4::getIdealPopupMenuItemSize(text,separator,standardHeight,width,height);
+        if (!separator) height=juce::jmax(height,38);
+    }
+
     juce::MouseCursor getMouseCursorFor(juce::Component& component) override
     {
         auto cursor = juce::LookAndFeel::getMouseCursorFor(component);

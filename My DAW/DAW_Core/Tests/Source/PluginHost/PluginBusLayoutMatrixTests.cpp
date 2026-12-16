@@ -3525,6 +3525,30 @@ public:
                          "later plugin original index persists");
         }
 
+        beginTest("portable project retains unavailable insert and following slot indices");
+        auto transferred = project.createCopy();
+        auto missing = transferred.getChild(1);
+        missing.setProperty("portableSlot", true, nullptr);
+        missing.getChildWithName("Description").setProperty("pluginFormatName", "UnavailableFormat", nullptr);
+        DAW::PluginChainCore foreign;
+        foreign.prepare(kRate, 128);
+        expect(!foreign.restoreState(transferred, formats, error), "missing plugin must remain visible in the load report");
+        expect(foreign.isRecoveryDeferredSlot(1) && foreign.hasPlugin(2));
+        expect(foreign.getState().getChild(1).isEquivalentTo(missing), "portable state must survive saving on a device without the plugin");
+
+        beginTest("portable VST3 resolves a scanned class on another platform");
+        auto remote = suspectDesc;
+        remote.pluginFormatName = "VST3";
+        remote.manufacturerName = "Matrix";
+        remote.fileOrIdentifier = "C:/QA/portable-matrix.vst3";
+        auto local = remote;
+        local.fileOrIdentifier = "/Library/Audio/Plug-Ins/VST3/portable-matrix.vst3";
+        juce::KnownPluginList registry;
+        registry.addType(local);
+        expectEquals(DAW::PluginDescriptionPersistenceCore::resolvePortableClass(remote, &registry).fileOrIdentifier, local.fileOrIdentifier);
+        remote.uniqueId += 1;
+        expectEquals(DAW::PluginDescriptionPersistenceCore::resolvePortableClass(remote, &registry).fileOrIdentifier, remote.fileOrIdentifier);
+
         beginTest("remove/reorder deferred slots keeps project recovery map synchronized");
         expect(recovered.moveSlot(1, 2), "safe-mode placeholder may be reordered");
         expect(recovered.isRecoveryDeferredSlot(2), "deferred slot follows reorder");

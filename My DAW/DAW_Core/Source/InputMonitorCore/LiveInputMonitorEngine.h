@@ -134,8 +134,9 @@ public:
             std::memcpy(scratchR_.data(), hwR, sizeof(float) * (size_t) numSamples);
             track->getInputTrim().applyTargetGainToStereoBuffer(
                 scratchL_.data(), scratchR_.data(), numSamples);
-            track->getInputMeter().processBlock(
+            const auto peaks = track->getInputMeter().processBlockWithPeaks(
                 scratchL_.data(), scratchR_.data(), numSamples);
+            track->publishMixerPeaks(peaks[0], peaks[1]);
         }
     }
 

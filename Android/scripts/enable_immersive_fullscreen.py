@@ -55,6 +55,85 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
             applyApexImmersiveMode();
     }
 
+    // Called on the APEX conversion worker. Both extraction and encoding run in this app.
+    public String generateLinkAudio(String url, String directory, String[] encoderArguments) {
+        try {
+            com.yausername.youtubedl_android.YoutubeDL extractor =
+                com.yausername.youtubedl_android.YoutubeDL.getInstance();
+            extractor.init(getApplicationContext());
+            com.yausername.ffmpeg.FFmpeg.getInstance().init(getApplicationContext());
+            com.yausername.youtubedl_android.YoutubeDLRequest request =
+                new com.yausername.youtubedl_android.YoutubeDLRequest(url);
+            request.addOption("--no-playlist");
+            request.addOption("--socket-timeout", "25");
+            request.addOption("--retries", "2");
+            request.addOption("-f", "bestaudio/best");
+            request.addOption("-o", directory + "/source.media");
+            request.addOption("-N", "4");
+            request.addOption("--newline");
+            request.addOption("--progress");
+            request.addOption("--no-simulate");
+            request.addCommands(java.util.Arrays.asList("--print-to-file",
+                "before_dl:%(.{title,duration,filesize,filesize_approx,acodec})j", directory+"/media.json"));
+            final java.io.File progress = new java.io.File(directory,"download.pct");
+            final int[] lastPct = {-1};
+            request.addOption("--progress-template", "download:APEXDL %(progress._percent_str)s");
+            request.addOption("--cache-dir", new java.io.File(getCacheDir(),"apex-media-cache").getAbsolutePath());
+            extractor.execute(request, null, true, (pct, eta, line) -> {
+                if (!line.startsWith("APEXDL ")) return kotlin.Unit.INSTANCE;
+                String percent = line.substring(7).trim();
+                if (!percent.endsWith("%")) return kotlin.Unit.INSTANCE;
+                int value;
+                try { value = (int) Float.parseFloat(percent.substring(0,percent.length()-1).trim()); }
+                catch (NumberFormatException ignored) { return kotlin.Unit.INSTANCE; }
+                if (value > lastPct[0]) {
+                    lastPct[0] = value;
+                    try (java.io.FileWriter out = new java.io.FileWriter(progress)) {
+                        out.write(Integer.toString(value));
+                    } catch (java.io.IOException ignored) { }
+                }
+                return kotlin.Unit.INSTANCE;
+            });
+
+            java.util.ArrayList<String> command = new java.util.ArrayList<>();
+            command.add(new java.io.File(getApplicationInfo().nativeLibraryDir, "libffmpeg.so").getAbsolutePath());
+            java.util.Collections.addAll(command, encoderArguments);
+            int codecIndex=command.indexOf("-codec:a")+1;
+            if (codecIndex>0) {
+                java.io.File metadata=new java.io.File(directory,"media.json");
+                if (metadata.isFile()) {
+                    String json=new String(java.nio.file.Files.readAllBytes(metadata.toPath()),java.nio.charset.StandardCharsets.UTF_8);
+                    String codec=new org.json.JSONObject(json).optString("acodec");
+                    String requested=command.get(codecIndex);
+                    if ((requested.equals("libmp3lame") && codec.equals("mp3"))
+                            || (requested.equals("libopus") && codec.equals("opus"))
+                            || (requested.equals("libvorbis") && codec.equals("vorbis"))
+                            || (requested.equals("aac") && (codec.equals("aac") || codec.startsWith("mp4a.40.")))
+                            || (requested.equals("flac") && codec.equals("flac"))) {
+                        command.set(codecIndex,"copy");
+                        if (command.size()>codecIndex+3) {command.remove(codecIndex+1);command.remove(codecIndex+1);}
+                    }
+                }
+            }
+            ProcessBuilder encoder = new ProcessBuilder(command);
+            java.io.File packages = new java.io.File(getNoBackupFilesDir(), "youtubedl-android/packages");
+            encoder.environment().put("LD_LIBRARY_PATH", new java.io.File(packages, "ffmpeg/usr/lib").getAbsolutePath()
+                    + ":" + new java.io.File(packages, "python/usr/lib").getAbsolutePath());
+            encoder.redirectErrorStream(true);
+            encoder.redirectOutput(new java.io.File(directory,"encode.log"));
+            Process process = encoder.start();
+            if (!process.waitFor(30, java.util.concurrent.TimeUnit.MINUTES)) {
+                process.destroyForcibly();
+                return "Encoding timed out.";
+            }
+            if (process.exitValue() != 0) return "Could not encode the selected audio format.";
+            return "";
+        } catch (Exception failure) {
+            android.util.Log.w("APEX", "Link audio conversion failed", failure);
+            return "Could not read audio from this link. Check the connection and whether the media is publicly playable.";
+        }
+    }
+
     private void applyApexImmersiveMode() {
         final View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -128,6 +207,13 @@ def main() -> int:
     if len(launcher) != 1:
         raise RuntimeError(f"Expected exactly one launcher Activity, found {len(launcher)}")
     activity = launcher[0]
+    app = root.find("application")
+    app.set(f"{{{ANDROID_NS}}}extractNativeLibs", "true")
+    if not any(node.get(f"{{{ANDROID_NS}}}name") == "android.permission.INTERNET"
+               for node in root.findall("uses-permission")):
+        ET.SubElement(root, "uses-permission", {f"{{{ANDROID_NS}}}name": "android.permission.INTERNET"})
+    app.set(f"{{{ANDROID_NS}}}icon", "@mipmap/apex_launcher")
+    app.set(f"{{{ANDROID_NS}}}roundIcon", "@mipmap/apex_launcher")
     # JUCE 8/modern Android Gradle Plugin may omit the manifest's package
     # attribute entirely. Read the generated .jucer bundleIdentifier instead;
     # never guess a package or silently accept a mismatch.
@@ -144,6 +230,11 @@ def main() -> int:
                        "com.xziel.apex.zoomrewrite", "com.xziel.apex.framecache",
                        "com.xziel.apex.tunelivepreview"):
         raise RuntimeError("Unexpected APEX Android package: " + package)
+    # Preview application IDs can differ from their Java namespace. Bind JUCE's
+    # share provider to the installed package so the legacy app can coexist.
+    for provider in root.findall("./application/provider"):
+        if provider.get(f"{{{ANDROID_NS}}}name") == "com.rmsl.juce.JuceSharingContentProvider":
+            provider.set(f"{{{ANDROID_NS}}}authorities", "${applicationId}.sharingcontentprovider")
     android_activity = package + "." + ACTIVITY_SIMPLE_NAME
     old = activity.get(f"{{{ANDROID_NS}}}name", "")
     if old not in ("com.rmsl.juce.JuceActivity", android_activity,

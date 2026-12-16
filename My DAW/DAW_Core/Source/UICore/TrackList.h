@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexMessageDialog.h"
 #include <JuceHeader.h>
 #include <cmath>
 #include <climits>
@@ -344,6 +345,7 @@ public:
     std::function<bool(int)> onPhoneRowScroll;
 
     // Multi-selection context callbacks (set by TrackList)
+    std::function<bool()> multipleSelectActive;
     std::function<bool(const TrackID&)> onGetIsMultiSelected;
     std::function<void(const TrackID&)> onMultiRenameRequested;
     std::function<void(const TrackID&)> onMultiDeleteRequested;
@@ -351,6 +353,8 @@ public:
     std::function<void(const TrackID&)> onMultiSoloRequested;
     std::function<void(const TrackID&)> onMultiArmRequested;
     std::function<void(const TrackID&)> onMultiColorRequested;
+
+    std::function<juce::PopupMenu()> getMixerToolsMenu;
 
     bool isMasterRow() const { return track_.isMaster(); }
     void openMixerTrackMenu(juce::Component& anchor)
@@ -492,7 +496,7 @@ public:
             g.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
             g.drawText(track_.isMaster() ? juce::String("M") : juce::String(foldedNumber_), lane,
                        juce::Justification::centred);
-            if (selected_) { g.setColour(c.magenta); g.drawRect(lane, 1); }
+            if (selected_ && !quickSendModeActive_) { g.setColour(c.magenta); g.drawRect(lane, 3); }
             return;
         }
         // Real mixer/track controls cannot extend over virtual take rows.
@@ -548,7 +552,12 @@ public:
         }
 
         // Selection depth + one-shot sweep (no looping animation).
-        selectionVisual_.paintInto(g, getLocalBounds().toFloat());
+        selectionVisual_.paintInto(g, bounds);
+        if (selected_ && !quickSendModeActive_)
+        {
+            g.setColour(a.color.magenta.withAlpha(0.16f));
+            g.fillRect(bounds);
+        }
 
         // Master-selected seal — same palette as a regular selected track
         // (near-black body + magenta), so the master matches the rest of the
@@ -801,6 +810,11 @@ public:
             g.setColour(master ? a.color.magenta.withAlpha(0.38f)
                                : a.color.borderSoftA.withAlpha(0.55f));
             g.drawRect(r, master ? 1.5f : 1.0f);
+            if (selected_ && !quickSendModeActive_)
+            {
+                g.setColour(a.color.magentaBright);
+                g.drawRect(getLocalBounds().toFloat().withHeight((float)primaryHeight), 2.5f);
+            }
         }
         g.restoreState();
         if (playlistExtraHeight_ > 0 && !master)
@@ -1240,6 +1254,11 @@ public:
                 onFolderToggled(track_.getID(), folderExpanded_);
             return;
         }
+        if (colorStripBounds_.contains(e.position) && multipleSelectActive && multipleSelectActive())
+        {
+            beginGroupRowTap(e);
+            return;
+        }
         if (colorStripBounds_.contains(e.position))
         {
             if (onColorChanged)
@@ -1301,6 +1320,11 @@ public:
         }
         else
         {
+            if (multipleSelectActive && multipleSelectActive())
+            {
+                beginGroupRowTap(e);
+                return;
+            }
             // Master is selectable but NOT reorderable
             if (!track_.isMaster())
             {
@@ -1392,7 +1416,7 @@ public:
             takeTouchLastScreen_=now;
             return;
         }
-        if (phoneRowTracking_ && (foldedNumber_ >= 0 || ApexPointerPolicy::isDirect(e)))
+        if (phoneRowTracking_)
         {
             phoneRowTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             const auto now = e.getScreenPosition();
@@ -1459,9 +1483,11 @@ public:
                 handleTrackPress(e);
             return;
         }
-        if (phoneRowTracking_ && (foldedNumber_ >= 0 || ApexPointerPolicy::isDirect(e)))
+        if (phoneRowTracking_)
         {
-            const int control = phoneControlAt(e.position);
+            int control = phoneControlAt(e.position);
+            if (phoneRowTap_.pressed == 6 && control == 0 && getLocalBounds().contains(e.getPosition()))
+                control = 6;
             const bool activate = phoneRowTap_.release(e.source.getIndex(), control,
                 e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             phoneRowTracking_ = phoneRowTap_.activeCount > 0 || phoneRowTap_.overflowCount > 0;
@@ -1762,7 +1788,7 @@ private:
                 else InputTrimFloatingPanel::showForTrack(safeThis->track_, safeThis->getTopLevelComponent());
             });
 
-        if (compactPhoneRow_)
+        if (!track_.isMaster())
         {
             if (track_.getRole() == TrackRole::Audio)
                 menu.addItem("Input source...", true, false, [safeThis] { if (safeThis) safeThis->showInputSourceMenu(); });
@@ -1915,6 +1941,7 @@ private:
             menu.addItem(del);
         }
 
+        if (getMixerToolsMenu) menu.addSubMenu("Mixer", getMixerToolsMenu());
         ApexRadialContextMenu::show(std::move(menu), anchor != nullptr ? anchor : this,
             contextScreenPoint_.isOrigin() ? getScreenBounds().getCentre() : contextScreenPoint_);
     }
@@ -1952,15 +1979,9 @@ private:
         clearCurrentItem.action = [safeThis, activeParamId]
         {
             if (!safeThis) return;
-            auto options = juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle("Clear Current Automation")
-                .withMessage("Delete automation for the current target only?")
-                .withButton("Delete")
-                .withButton("Cancel")
-                .withAssociatedComponent(safeThis.getComponent());
-
-            juce::AlertWindow::showAsync(options, [safeThis, activeParamId](int result)
+            DAW::UI::ApexMessageDialog::show(*safeThis, "Clear Current Automation",
+                "Delete automation for the current target only?", "Delete", "Cancel",
+                [safeThis, activeParamId](int result)
             {
                 if (safeThis && result == 1 && safeThis->onAutomationTargetClearRequested)
                     safeThis->onAutomationTargetClearRequested(safeThis->track_.getID(), activeParamId);
@@ -2230,6 +2251,13 @@ public:
         if (armBounds_.contains(p)) return 4;
         return 0;
     }
+    void beginGroupRowTap(const juce::MouseEvent& e)
+    {
+        phoneRowLastScreen_ = e.getScreenPosition();
+        phoneRowTracking_ = true;
+        phoneRowTap_.begin(6, e.source.getIndex());
+    }
+
     void activatePhoneControl(int control, const juce::ModifierKeys& mods)
     {
         switch (control)
@@ -2245,7 +2273,14 @@ public:
             case 3:
                 if (onToggleSolo) onToggleSolo(track_.getID()); else track_.setSoloed(!track_.isSoloed());
                 break;
-            case 5: notifySelectionForInteraction(mods); break;
+            case 6:
+                if (multipleSelectActive && multipleSelectActive())
+                    notifySelectionForInteraction(mods.withFlags(juce::ModifierKeys::ctrlModifier));
+                break;
+            case 5:
+                notifySelectionForInteraction(multipleSelectActive && multipleSelectActive()
+                    ? mods.withFlags(juce::ModifierKeys::ctrlModifier) : mods);
+                break;
             case 4:
                 if (onToggleArm) onToggleArm(track_.getID()); else track_.setArmed(!track_.isArmed());
                 break;
@@ -2496,6 +2531,7 @@ public:
     void drawMonitorButton(juce::Graphics& g, const juce::Rectangle<float>& bounds,
                            bool isOn, bool hovered)
     {
+        if (bounds.isEmpty()) return;
         auto& t = Theme::getInstance();
         auto& a = t.apex;
         auto color = a.color.cyan;
@@ -3449,6 +3485,7 @@ public:
     std::function<bool(const TrackID&)>    onIsFolderBus;
 
     // Multi-selection bulk callbacks (wired from MainComponent)
+    std::function<bool()> multipleSelectActive;
     std::function<bool(const TrackID&)>  onGetIsMultiSelectedCallback;
     std::function<void(const TrackID&)>  onMultiRenameCallback;
     std::function<void(const TrackID&)>  onMultiDeleteCallback;
@@ -3965,6 +4002,7 @@ private:
             {
                 updatePresentationDemand();
             };
+            masterRow->multipleSelectActive = [this] { return multipleSelectActive && multipleSelectActive(); };
             masterRow->onGetIsMultiSelected = [this](const TrackID& id) -> bool
             {
                 return onGetIsMultiSelectedCallback
@@ -4173,6 +4211,7 @@ private:
                     if (onSetColorRequested)
                         onSetColorRequested(r->getTrackID(), c);
                 };
+                row->multipleSelectActive = [this] { return multipleSelectActive && multipleSelectActive(); };
                 row->onGetIsMultiSelected = [this](const TrackID& id) -> bool
                 {
                     if (!onGetIsMultiSelectedCallback) return false;

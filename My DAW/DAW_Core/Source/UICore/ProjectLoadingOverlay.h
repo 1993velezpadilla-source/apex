@@ -105,6 +105,18 @@ public:
             juce::Timer::callAfterDelay(delayMs, std::move(finish));
     }
 
+    void setProjectName(const juce::String& name) { projectName_ = name; repaint(); }
+
+    bool isCurrent(Generation generation) const noexcept { return generation != 0 && generation == activeGeneration_; }
+
+    static juce::Rectangle<int> panelBounds(juce::Rectangle<int> bounds)
+    {
+        const auto inset = juce::jmin(12, bounds.getWidth() / 16, bounds.getHeight() / 16);
+        const auto available = bounds.reduced(inset);
+        return available.withSizeKeepingCentre(juce::jmin(480, available.getWidth()),
+                                                juce::jmin(190, available.getHeight()));
+    }
+
     bool hasActiveLoad() const noexcept { return activeGeneration_ != 0; }
 
     void paint(juce::Graphics& g) override
@@ -113,12 +125,13 @@ public:
         auto& a = theme.apex;
         g.fillAll(a.color.deepestA.withAlpha(0.88f));
 
-        auto box = getLocalBounds().withSizeKeepingCentre(480, 190).toFloat();
+        auto box = panelBounds(getLocalBounds()).toFloat();
         ApexPrimitives::drawGlow(g, box.reduced(2.0f), true, a.color.violet);
         ApexPrimitives::drawPanel(g, box, ApexPrimitives::PanelDepth::raised, true, a.color.magenta);
         ApexPrimitives::drawSlashFlow(g, slashFlow_, a.color.magenta, a.color.cyan, 0.12f);
 
-        auto inner = box.reduced(28.0f);
+        auto inner = box.reduced(juce::jmin(28.0f, box.getWidth() / 15.0f),
+                                 juce::jlimit(0.0f, 28.0f, (box.getHeight() - 120.0f) * 0.5f));
         g.setColour(a.color.textPrimary);
         g.setFont(theme.fonts.bold.withHeight(17.0f));
         g.drawText("LOADING PROJECT", inner.removeFromTop(24.0f), juce::Justification::centredLeft);
@@ -154,7 +167,7 @@ public:
 
     void resized() override
     {
-        const auto box = getLocalBounds().withSizeKeepingCentre(480, 190).toFloat();
+        const auto box = panelBounds(getLocalBounds()).toFloat();
         slashFlow_ = ApexPrimitives::buildSlashFlowPaths(box.reduced(8.0f), 0xA9E12026u, 8);
     }
 
@@ -193,7 +206,7 @@ private:
         if (hwnd == nullptr)
             return;
 
-        const auto panel = getLocalBounds().withSizeKeepingCentre(480, 190);
+        const auto panel = panelBounds(getLocalBounds());
         const auto snapshot = createComponentSnapshot(panel, false);
         if (snapshot.isNull() || snapshot.getFormat() != juce::Image::ARGB)
             return;

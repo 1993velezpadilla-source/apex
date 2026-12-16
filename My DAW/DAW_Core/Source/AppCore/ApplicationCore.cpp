@@ -1,6 +1,8 @@
 #include "../AudioEngineCore/AudioImportFormatsCore.h"
 #include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
+#include "../StateCore/ProjectKeyName.h"
+#include "../AutoKeyCore/AutoKeySession.h"
 #include "../TransportCore/LoopPlaybackBlock.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
 #include "../PluginHostCore/AndroidPluginFullscreen.h"
@@ -324,7 +326,58 @@ namespace
 }
 
 ApplicationCore::ApplicationCore()
+    : pluginScanner_([this](int tonality) { return sendAutoKey(tonality); },
+                     [this](double bpm) { applyDetectedTempo(bpm); },
+                     [this](int key) { applyDetectedKey(key); },
+                     [this](juce::Component& anchor,int key) { if(onAutoKeyTracks) onAutoKeyTracks(anchor,key); })
 {
+}
+
+void ApplicationCore::applyDetectedKey(int index)
+{
+    auto key = projectKeyName(index);
+    if (key.isEmpty() || getState().projectKey.getValue().toString() == key) return;
+    getState().projectKey.setValue(key);
+    markProjectDirty("detected_key");
+}
+
+void ApplicationCore::applyDetectedTempo(double bpm)
+{
+    if (!transport_ || !std::isfinite(bpm) || bpm < 20 || bpm > 999) return;
+    transport_->setTempo(bpm);
+    markProjectDirty("detected_tempo");
+}
+
+bool ApplicationCore::tuneTrack(const TrackID& id, int key, juce::String& error)
+{
+    auto* track=trackManager_ ? trackManager_->getTrack(id) : nullptr;
+    if (!track || track->getRole()!=TrackRole::Audio || track->isMaster() || key<0 || key>=24)
+        return false;
+    auto* chain=getPluginChain(id);
+    using LiveTune = apex::v3::native::Processor;
+    bool found=false;
+    for (int i=0;i<chain->getNumSlots();++i)
+        if (auto* slot=chain->getSlot(i))
+            if (auto* tune=dynamic_cast<LiveTune*>(slot->getProcessor())) {
+                tune->applyAutoKey(key); found=true;
+            }
+    if (found) return true;
+    juce::PluginDescription desc;
+    LiveTune::describe(desc);
+    const int i=chain->appendPlugin(desc,pluginScanner_.getFormatManager(),error);
+    if (i<0) return false;
+    auto* tune=dynamic_cast<LiveTune*>(chain->getSlot(i)->getProcessor());
+    if (!tune) { chain->removePlugin(i); error="Could not initialize Live Tune."; return false; }
+    tune->applyAutoKey(key);
+    return true;
+}
+
+int ApplicationCore::sendAutoKey(int tonality)
+{
+    if (!trackManager_) return 0;
+    const int receivers = sendAutoKeyToSession(tonality, *trackManager_, pluginChains_, clipRegionPluginCore_);
+    if (receivers > 0) markProjectDirty("live_tune_auto_key");
+    return receivers;
 }
 
 ApplicationCore::~ApplicationCore()
@@ -398,6 +451,10 @@ void ApplicationCore::initialize()
 
     // ── Autosave manager — wire to project manager ────────────────────────────
     autosaveManager_->prepare(*projectManager_, recoverySession_.get());
+    projectManager_->onProjectEdited = [this](const juce::String& reason)
+    {
+        if (autosaveManager_) autosaveManager_->markDirty(reason);
+    };
     appendStartupTrace("initialize.autosave.ready");
 
     // Wire query lambdas so autosave gates poll live state without callbacks
@@ -594,7 +651,8 @@ void ApplicationCore::shutdown()
                 "publication authority was revoked");
         }
     }
-    if (recoverySession_) recoverySession_->markCleanShutdown();
+    if (recoverySession_ && !(autosaveManager_ && autosaveManager_->shouldKeepRecoveryOnShutdown()))
+        recoverySession_->markCleanShutdown();
 
     if (trackManager_)
     {
@@ -1332,18 +1390,17 @@ void ApplicationCore::showAutosaveRecoveryPromptIfNeeded()
 
     // Capture references for callbacks
     auto* pm   = projectManager_.get();
-    auto* asMgr = autosaveManager_.get();
     auto* rec  = crashRecovery_.get();
 
     recoveryDialogWindow_ = CrashRecoveryDialogComponent::showAsync(
         info,
         /* onRecoverAutosave */
-        [this, pm, asMgr](const juce::File& autosaveFile)
+        [this, pm](const juce::File& autosaveFile)
         {
+            if (openRecoveryDocument) { openRecoveryDocument(autosaveFile, true); return; }
             if (pm && pm->loadFromFile(autosaveFile))
             {
-                isRecoveredProject_ = true;
-                if (asMgr) asMgr->markDirty("recovered_project");
+                adoptRecoveredProject(autosaveFile);
                 juce::Logger::writeToLog("[Autosave] Recovered from autosave: "
                                          + autosaveFile.getFullPathName());
             }
@@ -1354,8 +1411,9 @@ void ApplicationCore::showAutosaveRecoveryPromptIfNeeded()
             }
         },
         /* onOpenOriginal */
-        [pm](const juce::File& origFile)
+        [this, pm](const juce::File& origFile)
         {
+            if (openRecoveryDocument) { openRecoveryDocument(origFile, false); return; }
             if (pm && origFile.existsAsFile())
                 if (!pm->loadFromFile(origFile))
                     juce::Logger::writeToLog("[Autosave] Failed to open original project: "
@@ -1427,8 +1485,7 @@ void ApplicationCore::trackAdded(Track* track)
 
     if (trackManager_ == nullptr || !trackManager_->isTopologyMutationActive())
     {
-        if (autosaveManager_) autosaveManager_->markDirty("track_added");
-        if (projectManager_)  projectManager_->markDirty();
+        markProjectDirty("track_added");
     }
 }
 
@@ -1479,8 +1536,7 @@ void ApplicationCore::trackRemoved(const TrackID& trackID)
 
     if (trackManager_ == nullptr || !trackManager_->isTopologyMutationActive())
     {
-        if (autosaveManager_) autosaveManager_->markDirty("track_removed");
-        if (projectManager_)  projectManager_->markDirty();
+        markProjectDirty("track_removed");
     }
 }
 
@@ -1522,8 +1578,7 @@ void ApplicationCore::transportStateChanged()
         {
             autosaveManager_->onRecordingStarted();
             // Also mark dirty so the post-record autosave will fire
-            autosaveManager_->markDirty("recording_started");
-            if (projectManager_) projectManager_->markDirty();
+            markProjectDirty("recording_started");
         }
     }
 
@@ -1582,8 +1637,7 @@ void ApplicationCore::trackPropertyChanged(Track* track)
         return;
 
     // Mark project dirty (track rename, recolor, mute, solo, arm, etc.)
-    if (autosaveManager_) autosaveManager_->markDirty("track_property");
-    if (projectManager_)  projectManager_->markDirty();
+    markProjectDirty("track_property");
 }
 
 void ApplicationCore::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -2330,7 +2384,8 @@ void ApplicationCore::logOfflinePluginChains(double sampleRate, int samplesPerBl
 }
 
 void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress,
-                                       juce::StringArray* mediaIssues)
+                                       juce::StringArray* mediaIssues,
+                                       const AudioFileManager::PreparedSources* preparedAudio)
 {
     audioFileManager_.clearAll();
     if(mediaIssues) mediaIssues->clear();
@@ -2355,9 +2410,9 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
         if (auto* ac = dynamic_cast<AudioClip*>(clip))
         {
             const auto source = ac->getSourceFile();
-            if (source.existsAsFile())
+            const auto key = AudioFileManager::sourceIdentityKey(source);
+            if (preparedAudio ? preparedAudio->count(key) != 0 : source.existsAsFile())
             {
-                const auto key = AudioFileManager::sourceIdentityKey(source);
                 auto [it, inserted] = sourceIndices.emplace(key, uniqueSources.size());
                 if (inserted)
                     uniqueSources.push_back(source);
@@ -2373,7 +2428,12 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
     // already owns the realtime suspension gate. Publication remains on the
     // message thread after every immutable worker result is complete.
     std::vector<AudioFileManager::PreparedAudio> prepared(uniqueSources.size());
-    if (uniqueSources.size() == 1)
+    if (preparedAudio != nullptr)
+    {
+        for (size_t i = 0; i < uniqueSources.size(); ++i)
+            prepared[i] = preparedAudio->at(AudioFileManager::sourceIdentityKey(uniqueSources[i]));
+    }
+    else if (uniqueSources.size() == 1)
     {
         prepared[0] = audioFileManager_.prepareAudioFile(uniqueSources[0], true);
     }
@@ -2591,7 +2651,8 @@ bool ApplicationCore::restorePluginChainsState(const juce::ValueTree& chains,
             if (! chain->restoreState(pluginChainTree,
                                       pluginScanner_.getFormatManager(),
                                       chainError,
-                                      recoverySkip.valid ? &recoverySkip : nullptr))
+                                      recoverySkip.valid ? &recoverySkip : nullptr,
+                                      &pluginScanner_.getKnownPlugins()))
             {
                 appendRestoreDiagnostic(
                     "Track '" + trackId + "' plugin restore had rejected slot(s)"

@@ -1,3 +1,4 @@
+#include "../UICore/ApexSelectionSheet.h"
 #include "ParametricEQEditor.h"
 #include "../ParametricEQCore/ParametricEQSketchCore.h"
 #include "../ParametricEQCore/ParametricEQSpectrumGrabCore.h"
@@ -827,7 +828,7 @@ public:
         menu.addSeparator();
         menu.addItem (7, "Restore previous EQ", undoAvailable_);
         juce::Component::SafePointer<TopBarComponent> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options()
             .withTargetComponent (&presetButton_),
             [safe] (int id) {
                 if (auto* bar = safe.getComponent())
@@ -843,7 +844,7 @@ public:
         menu.addItem (2, "EQ Only", true, viewMode_ == 1);
         menu.addItem (3, "Analyzer Only", true, viewMode_ == 2);
         juce::Component::SafePointer<TopBarComponent> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options()
             .withTargetComponent (&viewButton_), [safe] (int id)
             {
                 if (auto* bar = safe.getComponent())
@@ -867,7 +868,7 @@ public:
         menu.addItem (3, "Post EQ", true, mode == 2);
         menu.addItem (4, "Pre + Post", true, mode == 3);
         juce::Component::SafePointer<TopBarComponent> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options()
             .withTargetComponent (&analyzerButton_), [safe] (int id)
             {
                 if (auto* bar = safe.getComponent())
@@ -896,7 +897,7 @@ public:
                 static_cast<ChannelPlacement> (placement)), true,
                 current == placement);
         juce::Component::SafePointer<TopBarComponent> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options()
             .withTargetComponent (&stereoButton_), [safe] (int id)
             {
                 if (auto* bar = safe.getComponent())
@@ -935,7 +936,7 @@ public:
         menu.addItem (12, "Post EQ", true, current == 2);
         menu.addItem (13, "Pre + Post", true, current == 3);
         juce::Component::SafePointer<TopBarComponent> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options()
             .withTargetComponent (&utilityButton_),
             [safe] (int id) {
                 if (auto* bar = safe.getComponent())
@@ -1614,7 +1615,7 @@ private:
         menu.addItem (4, "Load shared reference",
                       sharedMatchReference().valid && ! grabArmed_);
         juce::Component::SafePointer<EqGraphComponent> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options()
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options()
             .withTargetComponent (&toolsButton_),
             [safe] (int id)
             {
@@ -3196,13 +3197,13 @@ private:
     juce::TextButton enableButton_ { "On" };
     juce::TextButton bypassButton_ { "In Path" };
     juce::TextButton closeButton_ { "X" };
-    juce::ComboBox shapeCombo_;
+    ::DAW::UI::ApexChoiceBox shapeCombo_;
     juce::Slider frequencySlider_;
     juce::Slider gainSlider_;
     juce::Slider qSlider_;
     juce::Slider slopeSlider_;
     juce::Label placementLabel_;
-    juce::ComboBox placementCombo_;
+    ::DAW::UI::ApexChoiceBox placementCombo_;
     std::unique_ptr<HoldButton> auditionButton_;
     std::vector<std::unique_ptr<juce::TextButton>> placementButtons_;
 

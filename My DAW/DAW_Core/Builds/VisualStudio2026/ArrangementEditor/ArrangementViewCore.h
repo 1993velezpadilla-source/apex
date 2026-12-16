@@ -464,6 +464,9 @@ namespace ArrangementEditor
 
         // Live clip trim/fade/level details for the pinned TRACKS info band.
         std::function<void(const juce::String&)> onClipEditInfoChanged;
+        std::vector<juce::String> selectedEngineClipIds(const juce::String& preferred = {}) const;
+        void toggleTappedClip(const juce::Uuid& id);
+        std::function<void(const std::vector<juce::String>&)> onClipGroupSelected;
         std::function<void(DAW::Clip&)> onEngineClipSelected;
         std::function<void()> onEngineClipSelectionCleared;
         std::function<void(DAW::Clip&)> onEngineClipDoubleClicked;

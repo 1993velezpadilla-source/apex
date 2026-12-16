@@ -1,8 +1,12 @@
-APEX approved cinematic startup, wordmark A, six seconds at 24 fps.
-Embedded JPEG frame sequence and 22050 Hz stereo PCM, derived from the
-approved APEX-Boot-Wordmark-A-PC.mp4. Art and animation created for APEX.
+APEX three-second cinematic startup, 84 frames at 28 fps per orientation.
+Frames are derived from the approved APEX-Sin-Hats-3s-PC.mp4 and
+APEX-Sin-Hats-3s-Mobile.mp4. The embedded master is APEX-Sin-Hats-3s.wav,
+48 kHz stereo PCM. Art, animation and final mix prepared for APEX.
 
-Recorded audio excerpts, edited and mixed into the original APEX sound design:
+Orchestral sample source: Versilian Studios Chamber Orchestra 2 Community Edition.
+https://github.com/sgossner/VSCO-2-CE
+
+Audio sources credited in the original boot design:
 Jacob's ladder.wav, jensfelger, Freesound 367456
 https://freesound.org/people/jensfelger/sounds/367456/
 Jacob's ladder 2.wav, jensfelger, Freesound 367455

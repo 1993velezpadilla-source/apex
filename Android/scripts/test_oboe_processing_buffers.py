@@ -23,10 +23,38 @@ def main():
     # Every pinned edit must be applied, including the Android-only queue getter.
     for relative, edits in (("native/juce_Oboe_android.cpp", patch.OBOE_EDITS),
                             ("audio_io/juce_AudioDeviceManager.cpp", patch.MANAGER_EDITS),
-                            ("audio_io/juce_AudioIODevice.h", patch.DEVICE_EDITS)):
+                            ("audio_io/juce_AudioIODevice.h", patch.DEVICE_EDITS),
+                            ("audio_io/juce_AudioDeviceManager.h", patch.MANAGER_HEADER_EDITS)):
         text = (devices / relative).read_text()
         if not all(after in text for _, after in edits):
             raise RuntimeError(f"Missing Oboe buffer patch in {relative}")
+
+    callback = source.split("oboe::DataCallbackResult onAudioReady (oboe::AudioStream* stream,", 1)[1]
+    callback = callback.split("return oboe::DataCallbackResult::Continue;\n        }", 1)[0]
+    if any(token in callback for token in ("getTimestamp", "calculateLatencyMillis", "getLatencyFor", "latencyProbe.",
+                                            "getXRunCount", "setBufferSizeInFrames", "openCapture", "openStream")):
+        raise RuntimeError("Timing probes must stay off the callback thread")
+    if "liveShortReads.fetch_add" not in callback or "stream->getFramesPerBurst()" not in callback:
+        raise RuntimeError("Missing live input diagnostics or hardware burst information")
+    if "startupInput.delivered (received)" not in callback:
+        raise RuntimeError("Startup trim must stop after first delivered sample")
+    if "&& ! (apex_oboe::nativeCadence (newBufferSize) && builder.willUseAAudio())" not in source:
+        raise RuntimeError("Live AAudio microphone capacity must be negotiated by the endpoint")
+    if "const bool probe = ! captureConfigured && owner.autoMic" not in source:
+        raise RuntimeError("Capture fallback must not change channels after allocation or on USB")
+    teardown = source.split("void destroyStreams()", 1)[1]
+    if teardown.index("latencyProbe.shutdown()") >= teardown.index("inputStream = nullptr"):
+        raise RuntimeError("Timing probe outlives its streams")
+
+    # Keep the microphone path identical on clean and previously patched SDKs.
+    base = (devices / "native/oboe/include/oboe/AudioStreamBase.h").read_text()
+    if "mInputPreset = InputPreset::VoiceRecognition;" not in base:
+        raise RuntimeError("Pinned Oboe default capture preset changed")
+    if "setInputPreset" in source or source.count(patch.STANDARD_OPEN) != 1:
+        raise RuntimeError("Unexpected capture preset override or second stream open")
+    previous = source.replace(patch.STANDARD_OPEN, patch.LEGACY_LIVE_OPEN)
+    if patch.patch(previous, patch.OBOE_EDITS) != source:
+        raise RuntimeError("94301 capture override survived reapplying SDK patch")
 
     # Never regress to reporting queue size as the processing buffer; fixed
     # callback configuration must take effect before the stream is opened.
@@ -35,6 +63,23 @@ def main():
         raise RuntimeError("Processing-size readback is using the hardware queue")
     if source.index("builder.setFramesPerDataCallback (newBufferSize)") > source.index("openResult = builder.openStream (stream)"):
         raise RuntimeError("Fixed callback size was set after open")
+    if "&& ! apex_oboe::nativeCadence (newBufferSize)" not in source or "apex_oboe::nativeCadence (bufferSize)" not in getter:
+        raise RuntimeError("Live requests must not pin Android to fixed packets")
+    if "return apex_oboe::defaultLiveBlock;" not in source or "lastCallbackFrames.store (numFrames" not in callback:
+        raise RuntimeError("Missing live default or observed callback telemetry")
+    if "AndroidHighPerformanceAudioHelpers::getDefaultBufferSize" in source:
+        raise RuntimeError("Oboe fell back to the 40/100 ms playback default")
+    manager = (devices / "audio_io/juce_AudioDeviceManager.cpp").read_text()
+    start = manager.split("void AudioDeviceManager::audioDeviceAboutToStartInt", 1)[1].split("sendChangeMessage();", 1)[0]
+    if "tempBuffer.setSize" not in start:
+        raise RuntimeError("Android mix scratch must be reserved before first callback")
+    # A microphone can produce in bursts larger than one selected callback.
+    # Its queue must hold the next complete read plus producer headroom.
+    if "direction == oboe::Direction::Output && newBufferSize != 0" not in source:
+        raise RuntimeError("Output queue size is also being imposed on input")
+    if source.index("builder.setBufferCapacityInFrames") > source.index("openResult = builder.openStream (stream)"):
+        raise RuntimeError("Input capacity requested after open")
+    capacity = source.split("builder.setBufferCapacityInFrames (", 1)[1].split(");", 1)[0]
     snapshot = native.read_bytes()
     subprocess.run([sys.executable, str(root / "Android/scripts/enable_oboe_low_buffer_requests.py"), str(sdk)], check=True)
     if native.read_bytes() != snapshot:
@@ -44,6 +89,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="apex-oboe-buffers-") as directory:
         queue_request = source.split("// APEX OUTPUT QUEUE BEGIN\n", 1)[1].split("// APEX OUTPUT QUEUE END", 1)[0]
         (Path(directory) / "ApexOboeQueueRequest.inc").write_text(queue_request)
+        (Path(directory) / "ApexOboeInputCapacity.inc").write_text(capacity)
         queue_binary = Path(directory) / "oboe-output-queue"
         subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-I", directory, str(root / "Android/Tests/OboeOutputQueueTests.cpp"),

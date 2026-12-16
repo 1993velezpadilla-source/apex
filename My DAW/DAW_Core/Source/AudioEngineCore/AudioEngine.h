@@ -2338,7 +2338,7 @@ private:
             return *it->second;
 
         auto core = std::make_unique<VolumeRampCore>();
-        core->prepare(sampleRate_, blockSize_);
+        core->prepare(sampleRate_, juce::jmax(8192, blockSize_));
         auto* corePtr = core.get();
         trackVolumeRampMap_[trackId] = std::move(core);
         return *corePtr;
@@ -3329,14 +3329,14 @@ private:
             graphPdcRejectedBlocks_.fetch_add(1,std::memory_order_relaxed);
         bool routeRenderAllowed=matches &&
             graphPdcRenderEnabled_.load(std::memory_order_acquire);
-        // C6 monitoring gate: any record-armed track forces the existing
+        // C6 monitoring gate: armed and explicitly monitored tracks force the existing
         // per-track monitored master-PDC path for the WHOLE graph block.
         // Never mix two different programme compensation authorities.
         if(routeRenderAllowed && tracks_!=nullptr)
             for(const auto& meta:snap->nodes)
                 if(meta.type==RoutingNodeType::Track && meta.active)
                     if(auto* source=tracks_->getTrack(meta.trackId))
-                        if(source->isArmed()) {
+                        if(source->isArmed() || shouldMonitorLiveInputForTrack(*source)) {
                             routeRenderAllowed=false;
                             graphPdcMonitoringFallbackBlocks_.fetch_add(
                                 1,std::memory_order_relaxed);
@@ -3785,32 +3785,17 @@ private:
         }
 #endif
 
-        const float leftGain  = volumeRamp.getCurrentLeftGain();
-        const float rightGain = volumeRamp.getCurrentRightGain();
-
-        float leftPeak  = trackBuf.getMagnitude(0, 0, numSamples) * leftGain;
-        float rightPeak = trackBuf.getMagnitude(
-            juce::jmin(1, trackBuf.getNumChannels() - 1), 0, numSamples) * rightGain;
-        track->setPeakLevels(leftPeak, rightPeak);
-
-        // ── TrackLens: post-plugin, post-fader metering ───────────────────
-        if (trackPeakMeterManager_ != nullptr)
+        // The mixer and TrackLens share the actual post-FX, post-fader
+        // block. Pre-fader sends must see the original signal first.
+        auto* tbL = trackBuf.getWritePointer(0);
+        auto* tbR = trackBuf.getWritePointer(juce::jmin(1, trackBuf.getNumChannels() - 1));
+        const auto applyFaderAndMeter = [&]
         {
-            const float* mL = trackBuf.getReadPointer(0);
-            const float* mR = trackBuf.getReadPointer(
-                juce::jmin(1, trackBuf.getNumChannels() - 1));
-            // Apply fader gain inline — reuse pdcScratchL_/R_, no allocation
-            const int ns = numSamples;
-            jassert((int)pdcScratchL_.size() >= ns);
-            jassert((int)pdcScratchR_.size() >= ns);
-            for (int s = 0; s < ns; ++s)
-            {
-                pdcScratchL_[(size_t)s] = mL[s] * leftGain;
-                pdcScratchR_[(size_t)s] = mR[s] * rightGain;
-            }
-            trackPeakMeterManager_->processTrackBlock(
-                track->getID(), pdcScratchL_.data(), pdcScratchR_.data(), ns);
-        }
+            const auto peak = volumeRamp.applyAndMeasure(tbL, tbR, numSamples);
+            track->setPeakLevels(peak.left, peak.right);
+            if (trackPeakMeterManager_ != nullptr)
+                trackPeakMeterManager_->processTrackBlock(track->getID(), tbL, tbR, numSamples);
+        };
 
         // Mute/solo
         bool audible;
@@ -3844,7 +3829,11 @@ private:
 
         auto& muteFade = getOrCreateMuteFade(track->getID());
         const float* muteRamp = muteFade.generate(!audible, numSamples);
-        if (!audible && muteFade.isFullyMuted()) return;
+        if (!audible && muteFade.isFullyMuted())
+        {
+            applyFaderAndMeter(); // The strip still meters before mute.
+            return;
+        }
 
         const auto outgoing = snap->outgoingEdges(nodeMeta->id);
         // ── Pre-fader sends (indexed snapshot edges) ───────────────────────
@@ -3872,9 +3861,7 @@ private:
         }
 
         // ── Apply gain to trackBuffer for post-fader routing ─────────────
-        auto* tbL = trackBuf.getWritePointer(0);
-        auto* tbR = trackBuf.getWritePointer(juce::jmin(1, trackBuf.getNumChannels() - 1));
-        volumeRamp.applyToStereoBuffer(tbL, tbR, numSamples);
+        applyFaderAndMeter();
         SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(tbL, tbR, muteRamp, numSamples);
 
         // Record mode taps the already-processed channel output. This is a
@@ -3917,11 +3904,11 @@ private:
                 std::memcpy(masterPdcScratchL_.data(), tbL, sizeof(float) * (size_t)numSamples);
                 std::memcpy(masterPdcScratchR_.data(), tbR, sizeof(float) * (size_t)numSamples);
 
-                // C6: monitoring-PDC mode for record-armed live-monitored
+                // C6: monitoring-PDC mode for all live-monitored
                 // tracks — Bypass skips compensation (performer latency),
                 // Reduced caps it, Full keeps previous behaviour.
                 int pdcDelayOverride = -1;
-                if (liveInputWasAdded && track->isArmed())
+                if (liveInputWasAdded)
                 {
                     using MonMode = DAW::LiveMonitoringBypassCore::Mode;
                     const auto monMode = (MonMode) monitoringPdcMode_.load(std::memory_order_acquire);
@@ -4285,15 +4272,9 @@ private:
             auto& volumeRamp = getOrCreateVolumeRamp(track->getID());
             volumeRamp.setTargetVolume(resolveNativeFaderGainRT(*track, track->getVolume()));
             volumeRamp.setTargetPan(resolveNativePanRT(*track, track->getPan()));
-            volumeRamp.generateRamps(numSamples);
-
-            const float leftGain  = volumeRamp.getCurrentLeftGain();
-            const float rightGain = volumeRamp.getCurrentRightGain();
-
-            float leftPeak  = trackBuffer_.getMagnitude(0, 0, numSamples) * leftGain;
-            float rightPeak = trackBuffer_.getMagnitude(
-                juce::jmin(1, trackBuffer_.getNumChannels() - 1), 0, numSamples) * rightGain;
-            track->setPeakLevels(leftPeak, rightPeak);
+            const auto peak = volumeRamp.applyAndMeasure(trackBuffer_.getWritePointer(0),
+                                                         trackBuffer_.getWritePointer(1), numSamples);
+            track->setPeakLevels(peak.left, peak.right);
 
             auto& muteFade = getOrCreateMuteFade(track->getID());
             const float* muteRamp = muteFade.generate(!audible, numSamples);
@@ -4307,13 +4288,10 @@ private:
                     juce::jmin(1, output.buffer->getNumChannels() - 1), output.startSample);
                 auto* srcL = trackBuffer_.getReadPointer(0);
                 auto* srcR = trackBuffer_.getReadPointer(juce::jmin(1, trackBuffer_.getNumChannels() - 1));
-                const float* leftRamp  = volumeRamp.getLeftRamp();
-                const float* rightRamp = volumeRamp.getRightRamp();
-
                 for (int s = 0; s < numSamples; ++s)
                 {
-                    outL[s] += srcL[s] * leftRamp[s] * muteRamp[s];
-                    outR[s] += srcR[s] * rightRamp[s] * muteRamp[s];
+                    outL[s] += srcL[s] * muteRamp[s];
+                    outR[s] += srcR[s] * muteRamp[s];
                 }
             }
         }

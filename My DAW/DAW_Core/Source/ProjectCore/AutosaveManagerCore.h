@@ -76,6 +76,12 @@ public:
     /** Optional: set a query lambda that returns true when export is in progress. */
     void setIsExportingQuery(std::function<bool()> fn) { isExportingQuery_ = std::move(fn); }
 
+    // Requests coalesce with any write in flight. A platform may keep a
+    // background execution grant alive until publication and lock update.
+    void applicationSuspended(std::shared_ptr<void> executionGrant = {});
+    void applicationResumed();
+    bool shouldKeepRecoveryOnShutdown() const noexcept { return suspended_ && isUserDirty(); }
+
     // ── Manual trigger ───────────────────────────────────────────────────
 
     /** Force an autosave attempt now, regardless of timer. */
@@ -112,6 +118,11 @@ private:
 
     // Kicks off background write. Must be called from message thread.
     void performAutosaveAsync();
+    void trySuspensionCheckpoint();
+    void clearSuspensionRequest();
+    bool suspended_ = false;
+    bool suspensionRequest_ = false;
+    std::shared_ptr<void> executionGrant_;
 
     // Limit plugin-only bookkeeping frequency; never suppress autosave-dirty.
     static constexpr int kPluginThrottleSecs = 10;
@@ -126,7 +137,11 @@ private:
     std::shared_ptr<AutosavePublicationAuthority> publicationAuthority_;
     // ── Config ───────────────────────────────────────────────────────────
     bool   enabled_          = true;
+   #if JUCE_ANDROID || JUCE_IOS
+    int    intervalSeconds_  = 30;
+   #else
     int    intervalSeconds_  = 120;
+   #endif
     int    keepCount_        = 10;
 
     // ── Runtime state ────────────────────────────────────────────────────

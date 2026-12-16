@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 
 #include "../TrackCore/Track.h"
@@ -412,7 +413,7 @@ private:
     BubblegumPanelReadoutBox   currentReadout_;
     BubblegumPanelReadoutBox   peakMaxReadout_;
     BubblegumPanelReadoutBox   vuCurrentReadout_, vuMaxReadout_;
-    juce::ComboBox             reference_;
+    ::DAW::UI::ApexChoiceBox             reference_;
     juce::TextButton           resetMeters_;
     juce::Label                help_;
 

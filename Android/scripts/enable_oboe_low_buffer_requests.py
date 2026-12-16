@@ -8,6 +8,51 @@ OBOE_EDITS = json.loads("[[\"        // either invalid device was requested or i
 MANAGER_EDITS = json.loads("[[\"    if (bufferSize > 0 && currentAudioDevice->getAvailableBufferSizes().contains (bufferSize))\",\"    // APEX: Oboe negotiates the queue size itself. Enumeration is advisory;\\n    // a previously negotiated non-ladder size must not revert to the default.\\n    if (currentAudioDevice->getTypeName().containsIgnoreCase (\\\"Oboe\\\")\\n        && bufferSize > 0 && bufferSize <= 32768)\\n        return bufferSize;\\n\\n    if (bufferSize > 0 && currentAudioDevice->getAvailableBufferSizes().contains (bufferSize))\"]]")
 
 
+# Full duplex capture is pulled in fixed-size blocks by the output callback.
+# Give input room for a whole callback plus producer burst jitter; limiting
+# its queue to the output selection can discard samples before the next read.
+OBOE_EDITS.extend([
+    ("            builder.setDirection (direction);",
+     "            builder.setDirection (direction);\n"
+     "            if (direction == oboe::Direction::Input && newBufferSize > 0)\n"
+     "                builder.setBufferCapacityInFrames (newBufferSize + jmax (newBufferSize, 2 * AndroidHighPerformanceAudioHelpers::getNativeBufferSizeHint()));"),
+    ("            if (stream != nullptr && newBufferSize != 0)",
+     "            if (stream != nullptr && direction == oboe::Direction::Output && newBufferSize != 0)"),
+])
+
+# Restore 94101 capture on both a clean SDK and one patched for 94301.
+# Keep Oboe's VoiceRecognition default. VoicePerformance can select a
+# different device-specific microphone gain / processing chain.
+LEGACY_LIVE_OPEN = """            const auto originalPreset = builder.getInputPreset();
+            const bool liveCapture = direction == oboe::Direction::Input;
+            if (liveCapture)
+                builder.setInputPreset (oboe::InputPreset::VoicePerformance);
+            openResult = builder.openStream (stream);
+            if (liveCapture && openResult != oboe::Result::OK)
+            {
+                stream.reset();
+                builder.setInputPreset (originalPreset);
+                openResult = builder.openStream (stream);
+            }"""
+STANDARD_OPEN = "            openResult = builder.openStream (stream);"
+
+OBOE_EDITS.extend([
+    ("        void start() override\n        {\n            if (inputStream != nullptr)",
+     """        void start() override
+        {
+            startupInput.reset();
+            if (inputStream != nullptr)"""),
+    ("        bool isLatencyDetectionSupported (OboeStream* stream)",
+     """        apex_oboe::StartupInput startupInput;
+
+        bool isLatencyDetectionSupported (OboeStream* stream)"""),
+    ("                    auto result = nativeInputStream->read (inputStreamNativeBuffer.data(), numFrames, 0);",
+     """                    if (numInputChannels > 0)
+                        startupInput.prime (*nativeInputStream, inputStreamNativeBuffer.data(),
+                                            static_cast<int> (inputStreamNativeBuffer.size() / static_cast<size_t> (numInputChannels)), numFrames);
+                    auto result = nativeInputStream->read (inputStreamNativeBuffer.data(), numFrames, 0);"""),
+])
+
 # Android-only diagnostics; the desktop SDK contract is unchanged. Zero means
 # the backend does not expose its output queue separately from callback size.
 DEVICE_EDITS = [(
@@ -19,9 +64,376 @@ DEVICE_EDITS = [(
     '   #endif'
 )]
 
+# Accept both a clean pinned SDK and a cached Preview 94401 checkout.
+# Rewrite the final forms as well as the migration path for overlapping edits.
+MIGRATIONS = []
+def revise(edits, token, old, new):
+    index, = [i for i, (_, result) in enumerate(edits) if token in result]
+    original, previous = edits[index]
+    assert previous.count(old) == 1
+    current = previous.replace(old, new)
+    MIGRATIONS.append((edits, previous, current))
+    edits[index] = (original, current)
+
+
+revise(OBOE_EDITS, 'startupInput.reset();', '            startupInput.reset();',
+       '            startupInput.reset();\n            liveShortReads.store (0, std::memory_order_relaxed);')
+revise(OBOE_EDITS, 'startupInput.prime', ')), numFrames);',
+       ')), numFrames, stream->getFramesPerBurst());')
+revise(OBOE_EDITS, 'latencyFramesUntilPoll -=', """                latencyFramesUntilPoll -= numFrames;
+                const bool pollLatency = latencyFramesUntilPoll <= 0;
+                if (pollLatency)
+                    latencyFramesUntilPoll = jmax (1, sampleRate / 10);
+""", "")
+revise(OBOE_EDITS, 'int maxNativeCallbackFrames', ', latencyFramesUntilPoll = 0',
+       ';\n        bool captureReady = false')
+revise(OBOE_EDITS, 'void destroyStreams()', '            latencyFramesUntilPoll = 0;',
+       """            latencyProbe.shutdown();
+            captureReady = false;
+            inputLatency.store (-1);
+            outputLatency.store (-1);""")
+revise(OBOE_EDITS, '++inputShortReads;', '                    if (received < numFrames)',
+       """                    if (received == numFrames)
+                        captureReady = true;
+                    if (received < numFrames)""")
+revise(OBOE_EDITS, '++inputShortReads;', '                        ++inputShortReads;',
+       """                        ++inputShortReads;
+                        if (captureReady)
+                            liveShortReads.fetch_add (1, std::memory_order_relaxed);""")
+revise(OBOE_EDITS, 'pollLatency && isInput', """                    if (pollLatency && isInputLatencyDetectionSupported)
+                        inputLatency = getLatencyFor (*inputStream);""",
+       "                    // No hardware timestamp queries in the input callback.")
+revise(OBOE_EDITS, 'pollLatency && isOutput', """                if (pollLatency && isOutputLatencyDetectionSupported)
+                    outputLatency = getLatencyFor (*outputStream);""",
+       "                // No hardware timestamp queries in the output callback.")
+revise(DEVICE_EDITS, 'getOutputQueueSizeSamples', '   #endif',
+       """    /** Incomplete microphone reads since the first complete callback. */
+    virtual int getLiveInputShortReads() const noexcept { return -1; }
+   #endif""")
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override', ' : 0; }',
+       """ : 0; }
+    int getLiveInputShortReads() const noexcept override
+    {
+        return session != nullptr ? session->liveShortReads.load (std::memory_order_relaxed) : -1;
+    }""")
+
+# The pinned AAudio timestamp and counter getters acquire shared locks.
+# Run them on a normal priority thread; only publish atomic snapshots. Join
+# before either stream is released on stop or disconnect. Never acquire
+# audioCallbackMutex or streamRestartMutex from this worker.
+OBOE_EDITS.extend([
+    ("        virtual int getInputLatencyInSamples() = 0;",
+     """        virtual int getInputLatencyInSamples() = 0;
+        std::atomic<int> liveShortReads { 0 };"""),
+    ("""            isInputLatencyDetectionSupported  = isLatencyDetectionSupported (inputStream.get());
+            isOutputLatencyDetectionSupported = isLatencyDetectionSupported (outputStream.get());""",
+     """            if (outputStream->openedOk())
+                (void) latencyProbe.startThread();"""),
+    ("""        bool isInputLatencyDetectionSupported = false;
+        int inputLatency = -1;
+
+        bool isOutputLatencyDetectionSupported = false;
+        int outputLatency = -1;""",
+     """        std::atomic<int> inputLatency { -1 }, outputLatency { -1 };
+
+        struct LatencyProbe final : public juce::Thread
+        {
+            explicit LatencyProbe (OboeSessionImpl& target)
+                : juce::Thread ("APEX I/O timing"), sessionRef (target) {}
+            ~LatencyProbe() override { shutdown(); }
+
+            void shutdown()
+            {
+                if (isThreadRunning())
+                    stopThread (-1);
+            }
+
+            void run() override
+            {
+                while (! threadShouldExit())
+                {
+                    if (sessionRef.inputStream != nullptr)
+                        sessionRef.inputLatency.store (sessionRef.getLatencyFor (*sessionRef.inputStream));
+                    if (sessionRef.outputStream != nullptr)
+                        sessionRef.outputLatency.store (sessionRef.getLatencyFor (*sessionRef.outputStream));
+                    if (! threadShouldExit())
+                        wait (250);
+                }
+            }
+            OboeSessionImpl& sessionRef;
+        };
+        LatencyProbe latencyProbe { *this };"""),
+    ("""            auto nativeStream = stream.getNativeStream();
+
+            if (auto latency = nativeStream->calculateLatencyMillis())""",
+     """            auto nativeStream = stream.getNativeStream();
+            if (nativeStream == nullptr)
+                return -1;
+
+            if (auto latency = nativeStream->calculateLatencyMillis())"""),
+])
+
+# Live capture: a 128-frame engine limit is not a request to collect a
+# fixed 128-frame packet from a 192-frame endpoint. The existing Apex
+# audio-device adapter consumes every frame immediately in bounded slices.
+revise(OBOE_EDITS, 'return AndroidHighPerformanceAudioHelpers::getDefaultBufferSize',
+       """return AndroidHighPerformanceAudioHelpers::getDefaultBufferSize (
+            jmax (1, AndroidHighPerformanceAudioHelpers::getNativeBufferSizeHint()), getCurrentSampleRate());""",
+       "return apex_oboe::defaultLiveBlock;")
+revise(OBOE_EDITS, 'builder.setFramesPerDataCallback',
+       """            // The processing quantum is independent of Android's burst-aligned queue.
+            // Oboe adapts fixed callbacks without allocating on the audio thread.
+            if (newCallback != nullptr && newBufferSize > 0)""",
+       """            // The engine limit is independent of hardware cadence.
+            if (newCallback != nullptr && newBufferSize > 0 && ! apex_oboe::nativeCadence (newBufferSize))""")
+revise(OBOE_EDITS, 'output->getFramesPerCallback() != bufferSize',
+       '|| output->getFramesPerCallback() != bufferSize)',
+       '|| (! apex_oboe::nativeCadence (bufferSize) && output->getFramesPerCallback() != bufferSize))')
+revise(OBOE_EDITS, 'int getOutputCallbackSize() const',
+       """        int getOutputCallbackSize() const
+        {""",
+       """        int getOutputCallbackSize() const
+        {
+            // JUCE prepares the graph for this maximum, not the queue
+            // depth or a larger, varying native callback.
+            if (apex_oboe::nativeCadence (bufferSize))
+                return bufferSize;""")
+
+# Do not resize JUCE multi-client scratch on the first/largest burst.
+# The Oboe backend bounds native blocks by its preallocated planar storage.
+MANAGER_EDITS.extend([
+    ("        tempBuffer.setSize (jmax (1, numOutputChannels), jmax (1, numSamples), false, false, true);",
+     """       #if JUCE_ANDROID
+        if (numOutputChannels > tempBuffer.getNumChannels() || numSamples > tempBuffer.getNumSamples())
+        {
+            for (int ch = 0; ch < numOutputChannels; ++ch)
+                if (outputChannelData[ch] != nullptr)
+                    zeromem (outputChannelData[ch], sizeof (float) * (size_t) numSamples);
+            return;
+        }
+       #else
+        tempBuffer.setSize (jmax (1, numOutputChannels), jmax (1, numSamples), false, false, true);
+       #endif"""),
+    ("void AudioDeviceManager::audioDeviceAboutToStartInt (AudioIODevice* const device)\n{",
+     """void AudioDeviceManager::audioDeviceAboutToStartInt (AudioIODevice* const device)
+{
+   #if JUCE_ANDROID
+    tempBuffer.setSize (jmax (2, device->getActiveOutputChannels().countNumberOfSetBits()),
+                        jmax (8192, device->getCurrentBufferSizeSamples()));
+   #endif"""),
+])
+
+# Publish actual callback size and granted Android performance modes to the
+# UI. Only the control thread/worker queries native stream descriptors.
+revise(DEVICE_EDITS, 'getLiveInputShortReads', '   #endif',
+       """    virtual int getObservedCallbackFrames() const noexcept { return 0; }
+    virtual String getDuplexPerformanceModes() const { return {}; }
+   #endif""")
+revise(OBOE_EDITS, 'std::atomic<int> liveShortReads',
+       '        std::atomic<int> liveShortReads { 0 };',
+       """        std::atomic<int> liveShortReads { 0 };
+        std::atomic<int> lastCallbackFrames { 0 }, grantedModes { 0 };
+        std::atomic<int> sampledQueue { 0 }, sampledXRuns { 0 };""")
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       'session->getOutputQueueSizeSamples() : 0; }',
+       """session->sampledQueue.load() : 0; }
+    int getObservedCallbackFrames() const noexcept override
+    {
+        return session != nullptr ? session->lastCallbackFrames.load (std::memory_order_relaxed) : 0;
+    }
+    String getDuplexPerformanceModes() const override
+    {
+        const int bits = session != nullptr ? session->grantedModes.load() : 0;
+        if (bits == 0) return {};
+        return String ((bits & 1) ? "AA " : "SL ")
+             + ((bits & 2) ? ((bits & 4) ? "LL/" : "Std/") : "--/")
+             + ((bits & 8) ? "LL" : "Std");
+    }""")
+revise(OBOE_EDITS, 'maxNativeCallbackFrames = jmax',
+       '                maxNativeCallbackFrames = jmax (maxNativeCallbackFrames, numFrames);',
+       """                maxNativeCallbackFrames = jmax (maxNativeCallbackFrames, numFrames);
+                lastCallbackFrames.store (numFrames, std::memory_order_relaxed);""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            startupInput.reset();',
+       """            startupInput.reset();
+            lastCallbackFrames.store (0);
+            sampledXRuns.store (0);
+            sampledQueue.store (getOutputQueueSizeSamples());
+            const auto out = outputStream->getNativeStream();
+            const auto in = inputStream != nullptr ? inputStream->getNativeStream() : nullptr;
+            if (out != nullptr)
+                grantedModes.store (16 | (out->getAudioApi() == oboe::AudioApi::AAudio ? 1 : 0)
+                    | (in != nullptr ? 2 : 0)
+                    | (in != nullptr && in->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? 4 : 0)
+                    | (out->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? 8 : 0));""")
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                    if (sessionRef.inputStream != nullptr)',
+       """                    sessionRef.sampledQueue.store (sessionRef.getOutputQueueSizeSamples());
+                    sessionRef.sampledXRuns.store (sessionRef.getXRunCount());
+                    if (sessionRef.inputStream != nullptr)""")
+OBOE_EDITS.append((
+    "    int getXRunCount() const noexcept override          { return session->getXRunCount(); }",
+    "    int getXRunCount() const noexcept override          { return session != nullptr ? session->sampledXRuns.load() : 0; }"
+))
+
+# AAudio can pick the capture capacity for its native low-latency route.
+# JUCE 8.0.12's bundled Oboe workaround rounds *explicit* small requests to 4096.
+revise(OBOE_EDITS, 'builder.setBufferCapacityInFrames',
+       'if (direction == oboe::Direction::Input && newBufferSize > 0)',
+       """if (direction == oboe::Direction::Input && newBufferSize > 0
+                && ! (apex_oboe::nativeCadence (newBufferSize) && builder.willUseAAudio()))""")
+revise(OBOE_EDITS, 'const auto received = result',
+       '                    if (received > 0)',
+       """                    startupInput.delivered (received);
+                    if (received > 0)""")
+
+# Keep the existing built-in microphone name. Offer the full original channel
+# set explicitly too. Never change the layout of an external audio interface.
+OBOE_EDITS.extend([
+    ("        devices.add ({ name, id, sampleRates, numChannels });",
+     """        if (isInput && deviceTypeString == "built-in microphone" && numChannels > 1)
+        {
+            devices.add ({ name, id, sampleRates, 2 });
+            devices.add ({ name + " (all channels)", id, sampleRates, numChannels });
+            return;
+        }
+        devices.add ({ name, id, sampleRates, numChannels });"""),
+    ("                       int maxNumOutputChannelsToUse)",
+     "                       int maxNumOutputChannelsToUse, bool autoMicToUse)"),
+    ("          maxNumOutputChannels (maxNumOutputChannelsToUse)",
+     """          maxNumOutputChannels (maxNumOutputChannelsToUse),
+          autoMic (autoMicToUse)"""),
+    ("    int maxNumOutputChannels;", "    int maxNumOutputChannels;\n    const bool autoMic;"),
+    ("                                      outputDeviceInfo.numChannels);",
+     """                                      outputDeviceInfo.numChannels,
+                                      inputDeviceInfo.name.endsWith ("built-in microphone"));"""),
+    ("                if (devices.getReference (i).id == oboeDeviceId)",
+     """                if (devices.getReference (i).id == oboeDeviceId
+                    && (! asInput || devices.getReference (i).name.endsWith ("built-in microphone") == oboeDevice->autoMic))"""),
+    ("        std::unique_ptr<OboeStream> inputStream, outputStream;",
+     """        bool captureConfigured = false;
+        std::unique_ptr<OboeStream> inputStream, outputStream;"""),
+    ("""            inputStream = std::make_unique<OboeStream> (inputDeviceId,
+                                                        oboe::Direction::Input,
+                                                        oboe::SharingMode::Exclusive,
+                                                        numInputChannels,
+                                                        streamFormat,
+                                                        sampleRate,
+                                                        bufferSize,
+                                                        nullptr);""",
+     """            // Negotiate only while constructing the session, before the
+            // channel buffers exist. Reconnects must keep their layout.
+            const bool probe = ! captureConfigured && owner.autoMic
+                               && apex_oboe::nativeCadence (bufferSize) && outputStream->openedOk();
+            numInputChannels = apex_oboe::openCapture (numInputChannels, probe, [this] (int channels)
+            {
+                inputStream.reset();
+                inputStream = std::make_unique<OboeStream> (inputDeviceId, oboe::Direction::Input,
+                    oboe::SharingMode::Exclusive, channels, streamFormat, sampleRate, bufferSize, nullptr);
+                if (! inputStream->openedOk())
+                    return apex_oboe::CaptureResult::failed;
+                const auto mic = inputStream->getNativeStream();
+                if (mic == nullptr || mic->getSampleRate() != sampleRate || mic->getChannelCount() != channels)
+                    return apex_oboe::CaptureResult::failed;
+                return mic->getPerformanceMode() == oboe::PerformanceMode::LowLatency
+                    ? apex_oboe::CaptureResult::lowLatency : apex_oboe::CaptureResult::standard;
+            });
+            captureConfigured = true;"""),
+    ("""            openStreams();
+            start();""",
+     """            openStreams();
+            if (openedOk())
+                start();""")
+])
+revise(OBOE_EDITS, 'if (input == nullptr || input->getSampleRate()',
+       'input == nullptr || input->getSampleRate() != sampleRate',
+       'input == nullptr || input->getSampleRate() != sampleRate || input->getChannelCount() != numInputChannels')
+revise(OBOE_EDITS, 'const auto negotiated = session->getOutputCallbackSize();',
+       '            const auto negotiated = session->getOutputCallbackSize();',
+       """            if (session->getOpenedInputChannels() != numInputChans)
+            {
+                activeInputChans.clear();
+                activeInputChans.setRange (0, session->getOpenedInputChannels(), true);
+            }
+            const auto negotiated = session->getOutputCallbackSize();""")
+revise(OBOE_EDITS, 'std::atomic<int> liveShortReads',
+       '        std::atomic<int> liveShortReads { 0 };',
+       """        int getOpenedInputChannels() const noexcept { return numInputChannels; }
+        std::atomic<int> inputErrors { -1 }, outputErrors { -1 }, micBurst { 0 }, micCapacity { 0 };
+        std::atomic<int> liveShortReads { 0 };""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            if (out != nullptr)',
+       """            inputErrors.store (-1);
+            outputErrors.store (-1);
+            micBurst.store (in != nullptr ? in->getFramesPerBurst() : 0);
+            micCapacity.store (in != nullptr ? in->getBufferCapacityInFrames() : 0);
+            if (out != nullptr)""")
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                while (! threadShouldExit())',
+       """                apex_oboe::OutputGuard guard;
+                const auto readErrors = [] (const auto& endpoint) -> int
+                {
+                    if (endpoint == nullptr) return -1;
+                    const auto stream = endpoint->getNativeStream();
+                    if (stream == nullptr || ! stream->isXRunCountSupported()) return -1;
+                    const auto count = stream->getXRunCount();
+                    return count ? count.value() : -1;
+                };
+                while (! threadShouldExit())""")
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                    sessionRef.sampledXRuns.store (sessionRef.getXRunCount());',
+       """                    const int inErrors = readErrors (sessionRef.inputStream);
+                    const int outErrors = readErrors (sessionRef.outputStream);
+                    sessionRef.inputErrors.store (inErrors);
+                    sessionRef.outputErrors.store (outErrors);
+                    sessionRef.sampledXRuns.store (jmax (0, inErrors) + jmax (0, outErrors));
+                    if (sessionRef.outputStream != nullptr && apex_oboe::nativeCadence (sessionRef.bufferSize))
+                    {
+                        const auto sink = sessionRef.outputStream->getNativeStream();
+                        if (sink != nullptr && sink->getAudioApi() == oboe::AudioApi::AAudio
+                            && sink->getPerformanceMode() == oboe::PerformanceMode::LowLatency)
+                        {
+                            const auto hw = sink->getHardwareSampleRate();
+                            const int target = guard.observe (outErrors, sessionRef.sampledQueue.load(),
+                                sink->getFramesPerBurst(), sink->getBufferCapacityInFrames(),
+                                hw > 0 ? hw : sink->getSampleRate());
+                            if (target > 0 && ! threadShouldExit())
+                            {
+                                const auto adjusted = sink->setBufferSizeInFrames (target);
+                                if (adjusted)
+                                    sessionRef.sampledQueue.store (adjusted.value());
+                            }
+                        }
+                    }""")
+revise(DEVICE_EDITS, 'getLiveInputShortReads', '   #endif',
+       """    virtual int getCaptureXRuns() const noexcept { return -1; }
+    virtual int getPlaybackXRuns() const noexcept { return -1; }
+    virtual int getCaptureBurst() const noexcept { return 0; }
+    virtual int getCaptureCapacity() const noexcept { return 0; }
+   #endif""")
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       '    String getDuplexPerformanceModes() const override',
+       """    int getCaptureXRuns() const noexcept override { return session != nullptr ? session->inputErrors.load() : -1; }
+    int getPlaybackXRuns() const noexcept override { return session != nullptr ? session->outputErrors.load() : -1; }
+    int getCaptureBurst() const noexcept override { return session != nullptr ? session->micBurst.load() : 0; }
+    int getCaptureCapacity() const noexcept override { return session != nullptr ? session->micCapacity.load() : 0; }
+    String getDuplexPerformanceModes() const override""")
+MANAGER_HEADER_EDITS = [(
+    '    int getXRunCount() const noexcept;',
+    """    int getXRunCount() const noexcept;
+   #if JUCE_ANDROID
+    int getCallbackOverruns() const noexcept { return loadMeasurer.getXRunCount(); }
+   #endif"""
+)]
+
 PREVIOUS_QUEUE_POLICY = '                // A one-burst queue is especially vulnerable to scheduling jitter.\n                // Start at two bursts, or the requested size if larger.\n                const auto safeRequest = jmax (newBufferSize, 2 * stream->getFramesPerBurst());\n                stream->setBufferSizeInFrames (safeRequest);'
 
 def patch(source, edits):
+    for target, previous, current in MIGRATIONS:
+        if target is edits and current not in source and source.count(previous) == 1:
+            source = source.replace(previous, current)
+    if edits is OBOE_EDITS and LEGACY_LIVE_OPEN in source:
+        source = source.replace(LEGACY_LIVE_OPEN, STANDARD_OPEN)
     if PREVIOUS_QUEUE_POLICY in source:
         source = source.replace(PREVIOUS_QUEUE_POLICY, '                // APEX OUTPUT QUEUE BEGIN\n                // Submit the selected size unchanged. Oboe/Android retain their\n                // device-specific limits; never add an APEX two-burst floor.\n                const auto queueResult = stream->setBufferSizeInFrames (newBufferSize);\n                if (! queueResult)\n                    JUCE_OBOE_LOG ("Output queue request rejected: " + getOboeString (queueResult.error()));\n                // APEX OUTPUT QUEUE END')
     for before, after in edits:
@@ -38,15 +450,18 @@ if __name__ == "__main__":
         (root / "native/juce_Oboe_android.cpp", OBOE_EDITS),
         (root / "audio_io/juce_AudioDeviceManager.cpp", MANAGER_EDITS),
         (root / "audio_io/juce_AudioIODevice.h", DEVICE_EDITS),
+        (root / "audio_io/juce_AudioDeviceManager.h", MANAGER_HEADER_EDITS),
     ]
     changes = []
     for path, edits in targets:
         source = path.read_text(encoding="utf-8")
-        if all(after in source for _, after in edits):
-            continue
-        changes.append((path, patch(source, edits)))
+        updated = patch(source, edits)
+        if edits is OBOE_EDITS and ("builder.setInputPreset" in updated or updated.count(STANDARD_OPEN) != 1):
+            raise SystemExit("Unexpected Oboe capture configuration; check microphone routing")
+        if source != updated:
+            changes.append((path, updated))
     for path, source in changes:
         path.write_text(source, encoding="utf-8")
     helper = Path(__file__).resolve().parent.parent / "Source/ApexOboeInputContinuity.h"
     (root / "native/ApexOboeInputContinuity.h").write_bytes(helper.read_bytes())
-    print("APEX Oboe fixed processing blocks, separate output queue and callback hardening enabled")
+    print("APEX Oboe native live cadence, bounded DSP blocks and separate output queue enabled")

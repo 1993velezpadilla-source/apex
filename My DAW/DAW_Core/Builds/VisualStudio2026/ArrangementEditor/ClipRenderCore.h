@@ -122,9 +122,6 @@ namespace ArrangementEditor
     // tap on a selected region exposes the same actions as right-click.
     std::function<void(juce::Point<int>, juce::Point<int>)> onTouchContextMenu;
     std::function<void()> onPianoRollClick;
-    // Clicking the pitch/stretch/mode badges toggles the preset curve
-    // (clip pitch/stretch automation lane rows) visibility.
-    std::function<void()> onPresetCurveToggle;
     // Global Free View flag, set by the arrangement view on toggle. Every
     // renderer checks it live on press/drag, so no creation path can miss the
     // wiring and leave a clip editable while the mode is on.
@@ -219,10 +216,6 @@ namespace ArrangementEditor
         juce::Point<int> m_touchMenuDownScreen;
         Zone m_hoveredZone  = Zone::None; // under cursor (drives cursor + paint)
 
-        // Drawn pitch/stretch/mode badge area (local coords), refreshed by
-        // drawPitchRateBadges(). Clicking it toggles the preset curve.
-        juce::Rectangle<int> presetBadgeHitArea_;
-
         // Drag state for handle interaction
         double  m_lastEditDeltaSeconds = 0.0;
         double  m_dragStartX        = 0.0; // mouse SCREEN x at mouseDown (frame-stable)
@@ -254,6 +247,10 @@ namespace ArrangementEditor
         juce::Rectangle<int> fadeInHandleRect()  const;
         juce::Rectangle<int> fadeOutHandleRect() const;
         juce::Rectangle<int> fadeBandRect()      const;
+        juce::Rectangle<int> moveGripRect()      const;
+        juce::Rectangle<int> moveDotsRect()      const;
+        juce::Rectangle<float> trimMarkerRect(bool left) const;
+        bool isMoveHandle(juce::Point<int>) const;
         juce::Rectangle<int> leftEdgeRect()      const;
         juce::Rectangle<int> rightEdgeRect()     const;
         juce::Rectangle<int> volumeButtonRect()  const;
@@ -298,7 +295,13 @@ namespace ArrangementEditor
         }
         // Explicit edit mode owns the gesture, not Select's first-tap guard.
         DAW::mobile::TouchBladeGesture m_touchBlade;
-        std::atomic<int> m_bladePreviewX {-1};
+        std::atomic<int> m_bladePreviewX {-1}, m_bladePreviewY {0};
+        double m_bladeTime = -1.0;
+        int m_bladeTop = 0;
+        std::optional<ArrangementClipModel> m_bladeSource;
+        juce::Rectangle<float> bladeHandleRect() const;
+        void aimTouchBlade(int screenX);
+        void clearTouchBlade();
         bool m_cancelledPointerEdit = false;
         bool m_toolTapPending = false;
         bool m_toolTapCancelled = false;
@@ -320,7 +323,6 @@ namespace ArrangementEditor
         void drawMuteOverlay(juce::Graphics& g);
         void drawLockIcon(juce::Graphics& g);
         void drawClipName(juce::Graphics& g);
-        void drawPitchRateBadges(juce::Graphics& g);
         void drawTimePitchStatus(juce::Graphics& g);
         void drawSelectionHighlight(juce::Graphics& g);
         void drawHoverGlow(juce::Graphics& g);

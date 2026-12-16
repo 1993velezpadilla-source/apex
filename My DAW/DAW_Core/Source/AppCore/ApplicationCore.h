@@ -83,6 +83,11 @@ public:
     // Subsystem access (read-only getters)
     ApplicationState& getState() { return appState_; }
     const ApplicationState& getState() const { return appState_; }
+    void applyDetectedKey(int index);
+    void applyDetectedTempo(double bpm);
+    int sendAutoKey(int tonality);
+    std::function<void(juce::Component&,int)> onAutoKeyTracks;
+    bool tuneTrack(const TrackID&, int tonality, juce::String& error);
     TransportController& getTransport() { return *transport_; }
     const TransportController& getTransport() const { return *transport_; }
     TrackManager& getTrackManager() { return *trackManager_; }
@@ -165,8 +170,7 @@ public:
     /** Mark project dirty for autosave (call from any subsystem event on message thread). */
     void markProjectDirty(const juce::String& reason)
     {
-        if (autosaveManager_) autosaveManager_->markDirty(reason);
-        if (projectManager_)  projectManager_->markDirty();
+        if (projectManager_) projectManager_->markDirty(reason);
     }
 
     /** Call after a successful manual Save to clear userDirty and status. */
@@ -184,6 +188,13 @@ public:
         native plugin, THEN show the existing autosave recovery dialog. */
     void checkAndShowRecoveryPromptIfNeeded(juce::Component* parent);
     void showAutosaveRecoveryPromptIfNeeded();
+    std::function<void(const juce::File&, bool)> openRecoveryDocument;
+    void adoptRecoveredProject(const juce::File& file)
+    {
+        isRecoveredProject_ = true;
+        if (recoverySession_) recoverySession_->updateCurrentProject({}, file, true);
+        markProjectDirty("recovered_project");
+    }
 
     /** Rebuild and publish the FolderBus mute/solo snapshot. Call after any mute/solo/topology change. */
     void rebuildFolderBusSnapshot()
@@ -437,7 +448,8 @@ public:
 
     /** Reload audio buffers for all AudioClips from their source files. */
     void reloadAudioFiles(std::function<void(int, int, const juce::String&)> progress = {},
-                          juce::StringArray* mediaIssues = nullptr);
+                          juce::StringArray* mediaIssues = nullptr,
+                          const AudioFileManager::PreparedSources* preparedAudio = nullptr);
 
     // ── Plugin chain serialization (called by ProjectManager during save/load) ──────
 
@@ -549,6 +561,7 @@ private:
     ClickStateModel clickState_;
     ClickEngineCore clickEngine_;
     juce::AudioBuffer<float> preservedHardwareInput_;
+
     PluginScannerCore pluginScanner_;
     PluginPlayheadInfoCore pluginPlayheadInfoCore_;
     ClipRegionPluginCore clipRegionPluginCore_;

@@ -4,6 +4,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "AppCore/ApplicationCore.h"
+#include "AutoKeyCore/InstrumentalAnalysisPanel.h"
+#include "LinkAudio/LinkAudioPanel.h"
 #include "UICore/DAWMenuBar.h"
 #include "UICore/SongwriterNotepad.h"
 #include "UICore/TransportBar.h"
@@ -133,6 +135,7 @@ public:
    #if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
     void enableAndroidGpuPresentation();
    #endif
+    void openProjectURL(const juce::URL& url) { openProjectDocument(url); }
     MainComponent();
     ~MainComponent() override;
 
@@ -214,6 +217,12 @@ private:
     std::unique_ptr<DAW::QuickSendPopup>   quickSendPopup_;  // (removed from UI — see MainComponent.cpp)
     // APEX Quick Workflow — one shared Track / Route / Send presentation shell
     // over the canonical TrackManager, RoutingGraph, and color state.
+    juce::ThreadPool analysisWorkers_{1};
+    APEX::AutoKey::InstrumentalAnalysisPanel instrumentalAnalysis_;
+    DAW::LinkAudioPanel linkAudio_;
+    void chooseLinkTrack(juce::URL);
+    void openLiveTuneTracks(juce::Component&, int key);
+    void importLinkOnTrack(const juce::URL&, const DAW::TrackID&);
     std::unique_ptr<DAW::QuickWorkflowCore> quickWorkflow_;
     void openQuickWorkflow(DAW::QuickWorkflowTab tab = DAW::QuickWorkflowTab::QuickTrack,
                            const juce::Rectangle<int>& anchorOverride = {},
@@ -371,7 +380,8 @@ private:
     void registerActions();
     void resetCurrentProjectToRawMix();
     void openProjectFileWithOverlay(const juce::File& file, const juce::String& failureContext,
-                                    std::function<void(bool)> onComplete = {});
+                                    std::function<void(bool)> onComplete = {},
+                                    DAW::ProjectLoadingOverlay::Generation existingGeneration = 0);
 
     /** Opens an old project, runs the full repair chain, saves it back with a
      *  timestamped backup and shows exactly what was upgraded. */
@@ -479,7 +489,16 @@ private:
     bool deleteTracksAsOneTopologyTransaction(const std::vector<DAW::TrackID>& requestedIds);
     void beginContinuousTopologyGesture(const juce::String& description);
     void commitContinuousTopologyGesture(const juce::String& description);
+    void saveCurrentProject(std::function<void()> afterSave = {});
+    void chooseProjectSaveLocation(std::function<void()> afterSave = {});
     bool saveProjectToFile(const juce::File& file);
+    bool saveProjectToDocument(const juce::URL& url);
+    void openProjectDocument(const juce::URL& url);
+    void exportPortableProject();
+    juce::ThreadPool projectDocumentWorkers_ { 1 };
+    bool projectDocumentBusy_ = false;
+    std::unique_ptr<juce::URL> projectDocumentURL_;
+    juce::File projectDocumentLocalFile_;
     bool augmentProjectStateForSave(juce::ValueTree& state, juce::String& error);
     void refreshBubblegumFeedback();
     void refreshPreFaderStates();

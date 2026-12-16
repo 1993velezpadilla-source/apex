@@ -16,7 +16,7 @@ namespace DAW {
  *
  * Lives in UICore only. No ProjectCore headers other than RecoveryInfo.
  */
-class CrashRecoveryDialogComponent : public juce::Component
+class CrashRecoveryDialogComponent : public juce::Component, private juce::Timer
 {
 public:
     explicit CrashRecoveryDialogComponent(const RecoveryInfo& info);
@@ -44,6 +44,9 @@ public:
         std::function<void()>                  onDiscard);
 
 private:
+    void timerCallback() override;
+    juce::Component body_;
+    juce::Viewport viewport_;
     RecoveryInfo info_;
 
     juce::Label  titleLabel_;

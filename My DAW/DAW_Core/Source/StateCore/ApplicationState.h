@@ -13,6 +13,7 @@ public:
     ~ApplicationState() override;
 
     std::function<void(double)> onTempoChanged;
+    std::function<void(juce::String)> onProjectKeyChanged;
     
     // Transport state
     juce::Value isPlaying;

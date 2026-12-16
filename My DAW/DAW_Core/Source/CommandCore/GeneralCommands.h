@@ -799,7 +799,8 @@ public:
                             TrackID selectedTrackId,
                             SamplePosition insertPosition,
                             double engineSampleRate,
-                            std::vector<AudioFileManager::PreparedAudio> preparedAudio = {})
+                            std::vector<AudioFileManager::PreparedAudio> preparedAudio = {},
+                            std::function<void(const Clip&, const Track&, const AudioFileManager::PreparedAudio&)> imported = {})
         : trackManager_(trackManager),
           clipManager_(clipManager),
           audioFileManager_(audioFileManager),
@@ -807,7 +808,7 @@ public:
           selectedTrackId_(std::move(selectedTrackId)),
           insertPosition_(insertPosition),
           engineSampleRate_(engineSampleRate),
-          preparedAudio_(std::move(preparedAudio)) {}
+          preparedAudio_(std::move(preparedAudio)), imported_(std::move(imported)) {}
 
     juce::String getDescription() const override { return files_.size() > 1 ? "Import Audio Files" : "Import Audio File"; }
     juce::String getCategory() const override { return "Clip"; }
@@ -858,7 +859,13 @@ public:
 
             Track* targetTrack = nullptr;
             const int trackIdx = baseTrackIdx + destinationOffset;
-            if (trackIdx < trackManager_.getNumTracks())
+            // A batch creates one new track per source; existing music is never
+            // reused merely because a track happens to occupy the next row.
+            if (files_.size() == 1 && selectedTrackId_.isNotEmpty()
+                && trackIdx < trackManager_.getNumTracks()
+                && trackManager_.getTrack(trackIdx)->getID() == selectedTrackId_
+                && !trackManager_.getTrack(trackIdx)->isMaster()
+                && trackManager_.getTrack(trackIdx)->getRole() != TrackRole::FolderBus)
             {
                 targetTrack = trackManager_.getTrack(trackIdx);
             }
@@ -899,6 +906,8 @@ clip->setTrackID(targetTrack->getID());
                 clip->setSourceEndSample((int64_t) result.numSamples);
                 createdClipStates_.add(clip->getState());
                 preparedClipAudio_.push_back(prepared);
+                if (imported_ && prepared.decodedSource)
+                    imported_(*clip, *targetTrack, prepared);
                 ++destinationOffset;
             }
             else
@@ -936,6 +945,7 @@ private:
     juce::Array<juce::ValueTree> createdClipStates_;
     std::vector<AudioFileManager::PreparedAudio> preparedAudio_;
     std::vector<AudioFileManager::PreparedAudio> preparedClipAudio_;
+    std::function<void(const Clip&, const Track&, const AudioFileManager::PreparedAudio&)> imported_;
 };
 
 class ProjectTopologyStateCommand : public Command

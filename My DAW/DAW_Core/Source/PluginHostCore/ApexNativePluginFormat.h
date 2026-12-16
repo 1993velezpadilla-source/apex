@@ -1,5 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../RestorationCore/RestorationProcessor.h"
+#include "../AutoKeyCore/ApexAutoKeyProcessor.h"
 #include "../EssentialFX/ApexEssentialProcessors.h"
 
 #include "../G10Core/G10NativePluginFormat.h"
@@ -40,6 +42,7 @@ namespace DAW {
 class ApexNativePluginFormat final : public juce::AudioPluginFormat
 {
 public:
+    explicit ApexNativePluginFormat(APEX::AutoKey::Send send = {}, APEX::AutoKey::ApplyTempo tempo = {}, APEX::AutoKey::ApplyKey key = {}, APEX::AutoKey::TrackSetup tracks = {}) : sendAutoKey_(std::move(send)), applyAutoTempo_(std::move(tempo)), applyProjectKey_(std::move(key)), setupTracks_(std::move(tracks)) {}
     static constexpr const char* kFormatName = "APEX Native";
 
     static juce::PluginDescription createTuneLiveDescription (
@@ -114,6 +117,9 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             results.add(new juce::PluginDescription(APEX::EssentialFX::descriptionFor(kind)));
+        results.add(new juce::PluginDescription(APEX::AutoKey::description()));
+        for(const auto& design:APEX::Restoration::designs)
+            results.add(new juce::PluginDescription(APEX::Restoration::description(design)));
     }
 
     /** The manager matches on getName() AND this predicate; accept every
@@ -123,7 +129,7 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier) return true;
-        return fileOrIdentifier.isEmpty()
+        return APEX::Restoration::find(fileOrIdentifier) || fileOrIdentifier == APEX::AutoKey::identifier || fileOrIdentifier.isEmpty()
             || fileOrIdentifier == APEX::G10::G10NativePluginFormat::createG10Description().fileOrIdentifier
             || fileOrIdentifier == APEX::C4::C4NativePluginFormat::createC4Description().fileOrIdentifier
             || fileOrIdentifier == APEX::ParametricEQ::Processor::kFileOrIdentifier
@@ -146,6 +152,8 @@ public:
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier)
                 return APEX::EssentialFX::profile(kind).name;
+        if(auto* d=APEX::Restoration::find(fileOrIdentifier)) return APEX::Restoration::description(*d).name;
+        if (fileOrIdentifier == APEX::AutoKey::identifier) return APEX::AutoKey::description().name;
         if (fileOrIdentifier == APEX::G10::G10NativePluginFormat::createG10Description().fileOrIdentifier)
             return APEX::G10::G10NativePluginFormat::createG10Description().name;
         if (fileOrIdentifier == APEX::C4::C4NativePluginFormat::createC4Description().fileOrIdentifier)
@@ -187,7 +195,7 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (APEX::EssentialFX::isDescription(desc, kind)) return true;
-        return APEX::G10::G10NativePluginFormat::isG10Description (desc)
+        return APEX::Restoration::match(desc) || APEX::AutoKey::matches(desc) || APEX::G10::G10NativePluginFormat::isG10Description (desc)
             || APEX::C4::C4NativePluginFormat::isC4Description (desc)
             || APEX::ParametricEQ::NativePluginFormat::isDescription (desc)
             || (desc.uniqueId == APEX::Compressor::OptoProcessor::kUniqueId
@@ -230,6 +238,11 @@ public:
     }
 
 protected:
+    const APEX::AutoKey::Send sendAutoKey_;
+    const APEX::AutoKey::ApplyTempo applyAutoTempo_;
+    const APEX::AutoKey::ApplyKey applyProjectKey_;
+    const APEX::AutoKey::TrackSetup setupTracks_;
+
     void createPluginInstance (const juce::PluginDescription& description,
                                double initialSampleRate,
                                int initialBufferSize,
@@ -243,7 +256,8 @@ protected:
 
         try
         {
-            if ((instance = APEX::EssentialFX::create(description)) != nullptr) {}
+            if(auto* d=APEX::Restoration::match(description)) instance=std::make_unique<APEX::Restoration::Processor>(*d);
+            else if ((instance = APEX::EssentialFX::create(description)) != nullptr) {}
             else if (APEX::C4::C4NativePluginFormat::isC4Description (description))
                 instance = std::make_unique<APEX::C4::C4Processor>();
             else if (APEX::G10::G10NativePluginFormat::isG10Description (description))
@@ -276,6 +290,8 @@ protected:
                 && description.pluginFormatName.equalsIgnoreCase(kFormatName)
                 && description.fileOrIdentifier == APEX::Reverie::Processor::kFileOrIdentifier)
                 instance = std::make_unique<APEX::Reverie::Processor>();
+            else if (APEX::AutoKey::matches(description))
+                instance = std::make_unique<APEX::AutoKey::Processor>(sendAutoKey_, applyAutoTempo_, applyProjectKey_, setupTracks_);
             else if (isEvo6Description(description) || isTuneLiveDescription(description))
                 instance = std::make_unique<apex::v3::native::Processor>();
             else

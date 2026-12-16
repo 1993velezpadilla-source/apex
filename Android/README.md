@@ -1,5 +1,28 @@
 # APEX Android — Port / Phase 1 (2026-10-30)
 
+## Full DAW Android preview updates
+
+The `APEX Preview` channel uses the Android application ID `com.xziel.apex.preview`.
+Build the intended DAW revision on `feature/android-port-project-documents` with the
+`APEX Android Original Optimized Release Preview` workflow. Its run number and attempt
+supply an increasing Android version code. The workflow verifies coexistence with
+the legacy provider and a package upgrade that preserves private project and audio files.
+
+Download the `APEX-Preview-ARM64-Signing-Input` artifact and extract its aligned
+`.unsigned` file. Use the existing preview keystore from its private recovery backup.
+The signer below verifies the pinned public certificate before producing the APK.
+
+```sh
+python3 Android/scripts/sign_stable_preview.py APEX-Preview-ARM64.unsigned \
+  APEX-Preview-ARM64.apk --keystore /private/apex-preview.p12 \
+  --password-file /private/keystore-password.txt
+```
+
+Keep the keystore and password in private storage. To migrate once from a legacy
+installation, use **Project → Export to Other Platforms…** there and open the
+resulting `.apexzip` in APEX Preview. Subsequent APEX Preview updates use Android's
+regular in-place installation and retain the app's private audio.
+
 ## Scope and source of truth
 
 The production Windows DAW remains in `My DAW/DAW_Core/` and **is not replaced**.

@@ -254,6 +254,8 @@ jobs:
           name: apex-test-evidence-${{ matrix.configuration }}-${{ github.sha }}
           path: My DAW/DAW_Core/evidence/runs/
           if-no-files-found: warn
+      - name: Bundle on-device audio converter
+        run: python "$env:GITHUB_WORKSPACE/tools/link_audio/package_tools.py" windows "Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/LinkTools"
       - name: Publish verified application build
         uses: actions/upload-artifact@v4
         with:
@@ -261,6 +263,7 @@ jobs:
           path: |
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.exe
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/DAW_Core.pdb
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/LinkTools/**
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/ApexImportOpus.dll
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/${{ matrix.configuration }}/App/codec-licenses/*.txt
           if-no-files-found: error

@@ -74,6 +74,8 @@
                 resource="0" file="Source/Diagnostics/ProjectPersistenceTransactionTests.cpp"/>
            <FILE id="DI_CPP17" name="AutosaveManagerCore.cpp" compile="1"
                  resource="0" file="../Source/ProjectCore/AutosaveManagerCore.cpp"/>
+           <FILE id="DI_REC_SESSION" name="RecoverySessionCore.cpp" compile="1"
+                 resource="0" file="../Source/ProjectCore/RecoverySessionCore.cpp"/>
            <FILE id="DI_CPP18" name="MixerResponsiveTests.cpp" compile="1"
                  resource="0" file="Source/Diagnostics/MixerResponsiveTests.cpp"/>
          </GROUP>

@@ -797,11 +797,22 @@ public:
             if (! settings.enabled || settings.bypassed)
                 continue;
             const auto colour = bandColour (band);
-            g.setColour (colour.withAlpha (0.07f));
+            const bool focused = selectedMask_[static_cast<std::size_t> (band)];
+            g.setColour (colour.withAlpha (focused ? 0.14f : 0.07f));
             g.fillPath (bandFills_[static_cast<std::size_t> (band)]);
-            g.setColour (colour.withAlpha (0.34f));
+            g.setColour (colour.withAlpha (focused ? 0.85f : 0.34f));
             g.strokePath (bandCurves_[static_cast<std::size_t> (band)],
-                          juce::PathStrokeType (1.2f));
+                          juce::PathStrokeType (focused ? 1.8f : 1.2f));
+        }
+        if (graphDragging_ && dragBand_ >= 0)
+        {
+            const auto centre = nodePoint (dragBand_).toFloat();
+            const float dash[] = { 3.0f, 5.0f };
+            g.setColour (bandColour (dragBand_).withAlpha (0.46f));
+            g.drawDashedLine ({ static_cast<float> (graph_.getX()), centre.y,
+                                static_cast<float> (graph_.getRight()), centre.y }, dash, 2);
+            g.drawDashedLine ({ centre.x, static_cast<float> (graph_.getY()),
+                                centre.x, static_cast<float> (graph_.getBottom()) }, dash, 2);
         }
         drawRangePreview (g);
         g.setColour (juce::Colour (0xffca72ff).withAlpha (0.19f));
@@ -1257,12 +1268,11 @@ public:
             if (dx > dy) pt.y = dragOrigin_.y;
             else pt.x = dragOrigin_.x;
         }
-        const float newHz = static_cast<float> (xToHz (pt.x));
+        const double frequencyRatio = std::exp ((pt.x - dragOrigin_.x)
+            * std::log (1500.0) / std::max (1, getWidth()));
         const float newGain = std::clamp (dragStartGain_
             + (dragOrigin_.y - pt.y) * 2.0f * rangeDb_ / std::max (1, graph_.getHeight() - 56),
-            -rangeDb_, rangeDb_);
-        const double frequencyRatio = newHz
-            / std::max (20.0f, dragStartHz_);
+            std::min (-rangeDb_, dragStartGain_), std::max (rangeDb_, dragStartGain_));
         const float gainDelta = newGain - dragStartGain_;
         // Use a frequency RATIO, not an additive Hz offset. Selected bands
         // shift by equivalent musical octaves while preserving intervals.
@@ -2706,9 +2716,7 @@ private:
         dragBand_ = band;
         dragOrigin_ = at;
         createdDuringGesture_ = false;
-        auto* hz = param (parameterIndex (band, BandParameterOffset::Frequency));
         auto* gain = param (parameterIndex (band, BandParameterOffset::Gain));
-        dragStartHz_ = hz->getUnitsValue();
         dragStartGain_ = gain->getUnitsValue();
         gestureMask_.fill (false);
         for (int other = 0; other < kMaxBands; ++other)
@@ -2902,13 +2910,13 @@ private:
         const auto rate = std::max (8000.0, processor_.getSampleRate());
         const auto mode = param (kDesignModeParameter)->getBool()
             ? DesignMode::AnalogMatched : DesignMode::Realtime;
-        std::array<CascadeCoefficients, kMaxBands> filters;
+        std::array<ResponseCore::PreparedBandResponse, kMaxBands> filters;
         for (int i = 0; i < kMaxBands; ++i)
         {
             auto& band = cachedBands_[static_cast<std::size_t> (i)];
             band = settingsForBand (i);
-            if (band.enabled && ! band.bypassed && ! isCutShape (band.shape))
-                filters[i] = FilterDesigner::designBand (band, rate, mode);
+            if (band.enabled && ! band.bypassed)
+                filters[i] = ResponseCore::prepareBandResponse (band, mode, rate);
         }
 
         // Sample the exact centre and shoulders of every narrow peak as
@@ -2935,9 +2943,7 @@ private:
             {
                 const auto& s = cachedBands_[static_cast<std::size_t> (b)];
                 if (! s.enabled || s.bypassed) continue;
-                const double amp = std::abs (isCutShape (s.shape)
-                    ? ResponseCore::bandResponse (s, mode, rate, hz)
-                    : filters[b].response (hz, rate));
+                const double amp = std::abs (filters[b].response (hz, rate));
                 const double db = 20.0 * std::log10 (std::max (1.0e-8, amp));
                 result += db;
                 auto& path = bandCurves_[static_cast<std::size_t> (b)];
@@ -3788,7 +3794,7 @@ private:
     float rangeDb_ = 12.0f;
     bool syncing_ = false, curveDirty_ = true;
     juce::Point<float> dragOrigin_;
-    float dragStartHz_ = 1000.0f, dragStartGain_ = 0.0f;
+    float dragStartGain_ = 0.0f;
     std::array<float, 510 + 5 * kMaxBands> responseXs_ {};
     int responseSampleCount_ = 0;
     juce::Path response_, rangePreview_;

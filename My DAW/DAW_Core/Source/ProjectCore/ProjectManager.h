@@ -8,6 +8,7 @@
 #include "../MixerScaleCore/FaderRangeCore.h"
 #include "../StateCore/ApplicationState.h"
 #include "FilePublicationCore.h"
+#include "../AudioEngineCore/AudioFileManager.h"
 #include "ProjectUpgradeReport.h"
 #include "ProjectMediaRelinkCore.h"
 
@@ -71,7 +72,13 @@ public:
     {
         if (lyrics_ != lyrics) { lyrics_ = lyrics; markDirty(); }
     }
-    void         markDirty()                   { dirty_ = true; }
+    void markDirty(const juce::String& reason = "project_edit")
+    {
+        dirty_ = true;
+        if (onProjectEdited) onProjectEdited(reason);
+    }
+    std::function<void(const juce::String&)> onProjectEdited;
+    void markInitialDocumentClean() noexcept { dirty_ = false; }
 
     /** Optional message-thread-only augmentation for one manual-save snapshot.
      *  The callback runs after the complete state is built and before XML is
@@ -122,7 +129,8 @@ public:
      *  file remains intact and the candidate is never authoritative.
      */
     bool saveToFile(const juce::File& file,
-                    const SaveStateAugmenter& augmentState)
+                    const SaveStateAugmenter& augmentState,
+                    const std::function<bool(const juce::File&, juce::String&)>& publishDocument = {})
     {
         lastSaveError_.clear();
         if (!projectStateUsable_)
@@ -199,6 +207,9 @@ public:
                 juce::Logger::writeToLog("[PROJECT] optional backup failed: " + backupError);
         }
 
+        if (publishDocument && !publishDocument(temporary.getFile(), lastSaveError_))
+            return false;
+
         if (!DAW::publishFileTransactionally(temporary.getFile(), file, lastSaveError_))
         {
             if (lastSaveError_.isEmpty())
@@ -213,6 +224,19 @@ public:
         listeners_.call([](Listener& l) { l.projectSaved(); });
         return true;
     }
+
+    struct PreparedFile
+    {
+        juce::ValueTree state;
+        AudioFileManager::PreparedSources audio;
+        int relinkedMedia = 0;
+        juce::String error;
+    };
+
+    // No live model access. Call from the document worker for interactive opens.
+    static PreparedFile readProjectFile(const juce::File& file);
+    static void prepareProjectMedia(PreparedFile& file, const std::function<void(int, int)>& progress);
+    bool applyProjectFile(const juce::File& file, const PreparedFile& prepared, bool mediaPrepared);
 
     /** Load project state from the specified file. */
     bool loadFromFile(const juce::File& file);
@@ -233,7 +257,7 @@ public:
     bool buildState(juce::ValueTree& state, juce::String& error) const;
 
     /** Restore all subsystems from a ValueTree snapshot. */
-    bool restoreFromState(const juce::ValueTree& state);
+    bool restoreFromState(const juce::ValueTree& state, const AudioFileManager::PreparedSources* preparedAudio = nullptr);
 
     bool isProjectStateUsable() const noexcept { return projectStateUsable_; }
     juce::String getLastLoadError() const { return lastLoadError_; }

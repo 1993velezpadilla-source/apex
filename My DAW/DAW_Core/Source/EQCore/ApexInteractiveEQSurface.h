@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 
 namespace APEX {
@@ -1358,7 +1359,7 @@ public:
                 // Anchor the menu BESIDE the Bell/cursor (never the bottom-left
                 // of the component) — single authority: contextMenuAnchorAt.
                 const juce::Rectangle<int> anchor = contextMenuAnchorAt (e);
-                menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (anchor),
+                ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea (anchor),
                     [this, hit] (int result)
                     {
                         switch (result)

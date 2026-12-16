@@ -179,6 +179,7 @@
     <ClCompile Include="..\..\Source\Diagnostics\ProjectPersistenceTransactionTests.cpp"/>
     <ClCompile Include="..\..\Source\Project\ProjectSampleRateReconcileTests.cpp"/>
     <ClCompile Include="..\..\..\Source\ProjectCore\AutosaveManagerCore.cpp"/>
+    <ClCompile Include="..\..\..\Source\ProjectCore\RecoverySessionCore.cpp"/>
     <ClCompile Include="..\..\Source\Diagnostics\MixerResponsiveTests.cpp"/>
     <ClCompile Include="..\..\Source\Device\DeviceCapabilityTests.cpp"/>
     <ClCompile Include="..\..\Source\PluginHost\SidechainRoutingRegressionTests.cpp"/>

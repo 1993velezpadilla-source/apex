@@ -249,8 +249,9 @@ public:
             expect (scanner.getCache().hasCachedEntry ("APEX::PrecisionG"), "scanner seeded Precision G");
             expect (scanner.getCache().hasCachedEntry ("APEX::Preamp"), "scanner seeded native Preamp");
             expect(scanner.getCache().hasCachedEntry("APEX::DeEsser"));
-            expectEquals (apexNativeCount, 11,
-                          "eleven visible native effects");
+            for (const auto* id : { "APEX::HaloWide", "APEX::FluxFlanger", "APEX::DeClick", "APEX::BloomChorus" })
+                expect (scanner.getCache().hasCachedEntry (id), juce::String ("scanner seeded ") + id);
+            expectEquals (apexNativeCount, 15, "all fifteen native effects appear once");
             expect (scanner.getCache().getCount() >= 10, "other cached entries preserved");
         }
     }
@@ -360,7 +361,7 @@ public:
                         "track insert must be the real Tune Live instance");
                 if (dynamic_cast<Evo*> (processor) != nullptr)
                 {
-                    expectEquals (processor->getLatencySamples(), 1200,
+                    expectEquals (processor->getLatencySamples(), 36,
                                   "PluginChain must receive the fixed latency of the selected insert");
 
                     int automationBound = 0;
@@ -379,7 +380,7 @@ public:
                             && automation.getRegistry().find (id) != nullptr)
                             ++automationBound;
                     }
-                    expectEquals (automationBound, 8,
+                    expectEquals (automationBound, 9,
                                   "all Tune Live parameters must be APEX automation-bound");
 
                     // The hosted signal is processed through the ACTUAL chain.
@@ -442,7 +443,7 @@ public:
                             "restored DAW session must use Evo 6");
                     if (dynamic_cast<Evo*> (reopened) != nullptr)
                     {
-                        expectEquals (reopened->getLatencySamples(), 1200);
+                        expectEquals (reopened->getLatencySamples(), 36);
                         auto* savedRetune = find(*reopened, "retune");
                         auto* savedHumanize = find(*reopened, "humanize");
                         auto* savedFlex = find(*reopened, "flex");

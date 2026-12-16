@@ -142,35 +142,56 @@ public:
         return drops_.load (std::memory_order_relaxed);
     }
 
-    static std::complex<double> bandResponse (const BandSettings& rawSettings,
-                                               DesignMode mode,
-                                               double sampleRate,
-                                               double frequencyHz) noexcept
+    struct PreparedBandResponse
     {
+        CascadeCoefficients lower, upper;
+        double mix = 0.0;
+
+        std::complex<double> response (double frequencyHz, double sampleRate) const noexcept
+        {
+            const auto h = lower.response (frequencyHz, sampleRate);
+            if (mix == 0.0)
+                return h;
+            return h + mix * (upper.response (frequencyHz, sampleRate) - h);
+        }
+    };
+
+    static PreparedBandResponse prepareBandResponse (const BandSettings& rawSettings,
+                                                     DesignMode mode,
+                                                     double sampleRate) noexcept
+    {
+        PreparedBandResponse result;
         const auto settings = sanitise (rawSettings, sampleRate);
         if (! settings.enabled || settings.bypassed)
-            return { 1.0, 0.0 };
+            return result;
 
         if (! isCutShape (settings.shape))
-            return FilterDesigner::designBand (settings, sampleRate, mode)
-                .response (frequencyHz, sampleRate);
+        {
+            result.lower = FilterDesigner::designBand (settings, sampleRate, mode);
+            return result;
+        }
 
         const auto exactOrder = settings.slopeDbPerOctave / 6.0;
         const auto lowerOrder = std::clamp (
             static_cast<int> (std::floor (exactOrder)), 0, kMaxCutOrder);
         const auto upperOrder = std::min (kMaxCutOrder, lowerOrder + 1);
-        const auto mix = upperOrder == lowerOrder
-                       ? 0.0 : std::clamp (exactOrder - lowerOrder, 0.0, 1.0);
+        result.mix = upperOrder == lowerOrder
+                   ? 0.0 : std::clamp (exactOrder - lowerOrder, 0.0, 1.0);
         const bool highPass = settings.shape == FilterShape::LowCut;
-        const auto lower = FilterDesigner::designButterworthCut (
-            highPass, lowerOrder, settings.frequencyHz, sampleRate, mode)
-                .response (frequencyHz, sampleRate);
-        if (mix <= 0.0)
-            return lower;
-        const auto upper = FilterDesigner::designButterworthCut (
-            highPass, upperOrder, settings.frequencyHz, sampleRate, mode)
-                .response (frequencyHz, sampleRate);
-        return lower + mix * (upper - lower);
+        result.lower = FilterDesigner::designButterworthCut (
+            highPass, lowerOrder, settings.frequencyHz, sampleRate, mode);
+        if (result.mix > 0.0)
+            result.upper = FilterDesigner::designButterworthCut (
+                highPass, upperOrder, settings.frequencyHz, sampleRate, mode);
+        return result;
+    }
+
+    static std::complex<double> bandResponse (const BandSettings& settings,
+                                             DesignMode mode,
+                                             double sampleRate,
+                                             double frequencyHz) noexcept
+    {
+        return prepareBandResponse (settings, mode, sampleRate).response (frequencyHz, sampleRate);
     }
 
     // Per-band transfer matrix for a scalar component response H.

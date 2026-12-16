@@ -1,0 +1,98 @@
+name: APEX Apple project app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feature/android-port-project-documents, feature/apple-project-transfer-validation]
+    paths:
+      - 'Apple/**'
+      - 'My DAW/DAW_Core/Assets/Brand/Apex.png'
+      - '.github/workflows/apex-apple-project-app.yml'
+      - 'My DAW/DAW_Core/Source/Main.cpp'
+      - 'My DAW/DAW_Core/Source/MainComponent.*'
+      - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioImportFormatsCore.cpp'
+      - 'My DAW/DAW_Core/Dependencies/AudioImportCodecs/**'
+      - 'My DAW/DAW_Core/Source/ProjectCore/AutosaveManagerCore.*'
+      - 'My DAW/DAW_Core/Source/ProjectCore/RecoverySessionCore.*'
+      - 'My DAW/DAW_Core/Source/ProjectCore/ProjectManagerCore.*'
+      - 'My DAW/DAW_Core/Source/AppCore/ApplicationCore.*'
+      - 'My DAW/DAW_Core/Source/ProjectCore/ProjectDocumentIO.h'
+      - 'My DAW/DAW_Core/Source/ProjectCore/PortableProjectCore.h'
+concurrency:
+  group: apex-apple-project-app-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 'My DAW/DAW_Core/Scripts/create_audio_import_fixtures.py' --platform android --output fixtures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Apple-audio-fixtures
+          path: fixtures/
+          if-no-files-found: error
+  apple-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [iphonesimulator, macosx]
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure original DAW sources for the Apple SDK
+        shell: bash
+        run: |
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          args=(-DCMAKE_OSX_ARCHITECTURES="$(uname -m)")
+          if [[ "${{ matrix.sdk }}" == iphonesimulator ]]; then
+            args+=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+          fi
+          cmake -S Apple -B apple-build -G Xcode -DCMAKE_OSX_SYSROOT="${{ matrix.sdk }}" -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE" "${args[@]}"
+      - name: Build application and inspect its registered document types
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build apple-build --config Release --target APEX --parallel 3 -- -sdk "${{ matrix.sdk }}" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/apple-build.log" 2>&1 || { tail -100 "$RUNNER_TEMP/apple-build.log"; exit 1; }
+          app=$(python3 Apple/project_bundle.py locate apple-build "${{ matrix.sdk }}" Apple/ProjectDocuments.plist)
+          ditto -c -k --keepParent "$app" APEX-${{ matrix.sdk }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Apple-${{ matrix.sdk }}
+          path: APEX-*.zip
+          if-no-files-found: error
+      - name: Exercise background autosave and relaunch on iPhone and iPad
+        if: matrix.sdk == 'iphonesimulator'
+        shell: bash
+        run: |
+          bundle=$(python3 Apple/project_bundle.py locate apple-build iphonesimulator Apple/ProjectDocuments.plist)
+          codesign --force --deep --sign - "$bundle"
+          python3 Apple/test_mobile_autosave.py "$bundle" iPhone
+          python3 Apple/test_mobile_autosave.py "$bundle" iPad
+
+  mac-audio:
+    runs-on: macos-15
+    needs: fixtures
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v4
+        with:
+          name: Apple-audio-fixtures
+          path: fixtures
+      - name: Verify native audio imports and sample-accurate seeking
+        run: |
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          cmake -S Apple -B apple-build -G Xcode -DCMAKE_OSX_SYSROOT=macosx -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+          cmake --build apple-build --config Release --target ApexAppleAudioProbe --parallel 3
+          probe=$(find apple-build -type f -name ApexAppleAudioProbe | head -1)
+          "$probe" "$GITHUB_WORKSPACE/fixtures"

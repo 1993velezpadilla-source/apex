@@ -4,6 +4,7 @@
 #include "../UtilityCore/Types.h"
 #include <memory>
 #include <list>
+#include <map>
 
 namespace DAW {
 
@@ -131,6 +132,8 @@ public:
         std::shared_ptr<CachedAudio> decodedSource;
         juce::String failureReason;
     };
+
+    using PreparedSources = std::map<std::string, PreparedAudio>;
 
     /** Decode and optionally build peaks without publishing a clip-cache entry.
         Safe for a bounded import worker after format registration is complete. */

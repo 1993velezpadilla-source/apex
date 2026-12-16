@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "StepSequencerModel.h"
 #include "StepSequencerLookAndFeel.h"
@@ -20,7 +21,7 @@ public:
 private:
     StepSequencerModel& model_;
     juce::Rectangle<int> gridArea_;
-    juce::ComboBox patternSelector_;
+    ::DAW::UI::ApexChoiceBox patternSelector_;
     juce::TextButton prevPatternBtn_{"<"};
     juce::TextButton nextPatternBtn_{">"};
     juce::TextButton addPatternBtn_{"+"};
@@ -28,8 +29,8 @@ private:
     juce::TextButton addChannelBtn_{"+"};
     juce::TextButton removeChannelBtn_{"-"};
     juce::Slider swingSlider_;
-    juce::ComboBox stepsPerBeatCombo_;
-    juce::ComboBox barsCombo_;
+    ::DAW::UI::ApexChoiceBox stepsPerBeatCombo_;
+    ::DAW::UI::ApexChoiceBox barsCombo_;
 
     void refreshPatternSelector();
     void patternChanged();

@@ -12,6 +12,8 @@ on:
       - "My DAW/DAW_Core/Dependencies/AudioImportCodecs/**"
       - "My DAW/DAW_Core/Scripts/build_audio_import_codecs.py"
       - "Android/scripts/fix_mp3_frame_lengths.py"
+      - "Android/scripts/enable_document_truncation.py"
+      - "Android/scripts/tests/test_document_truncation.py"
       - "Android/scripts/test_oboe_processing_buffers.py"
       - "Android/Tests/OboeProcessingBufferTests.cpp"
       - "Android/Tests/OboeOutputQueueTests.cpp"
@@ -84,6 +86,8 @@ jobs:
           git clone --quiet --depth 1 --branch 8.0.12 \
             https://github.com/juce-framework/JUCE.git third_party/JUCE
           python3 Android/scripts/enable_oboe_low_buffer_requests.py third_party/JUCE
+          python3 Android/scripts/tests/test_document_truncation.py third_party/JUCE
+          python3 Android/scripts/enable_document_truncation.py third_party/JUCE
           python3 Android/scripts/fix_mp3_frame_lengths.py third_party/JUCE
           python3 Android/scripts/test_oboe_processing_buffers.py third_party/JUCE
 

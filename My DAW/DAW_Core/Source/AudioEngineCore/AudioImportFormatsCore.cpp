@@ -5,6 +5,10 @@
 #include <limits>
 #include <vector>
 
+#if defined(APEX_LINKED_OPUSFILE)
+ #include <opusfile.h>
+#endif
+
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
   #define NOMINMAX
@@ -56,6 +60,9 @@ struct Decoded
 
 // The public libopusfile C ABI. The packaged DLL/.so contains the pinned
 // libopusfile, libopus and libogg implementations; no shell process is used.
+#if defined(APEX_LINKED_OPUSFILE)
+using OpusCallbacks = OpusFileCallbacks;
+#else
 struct OpusCallbacks
 {
     int (*read)(void*, unsigned char*, int);
@@ -63,6 +70,7 @@ struct OpusCallbacks
     int64_t (*tell)(void*);
     int (*close)(void*);
 };
+#endif
 
 bool decodeOpus(juce::InputStream& input, Decoded& audio)
 {
@@ -73,6 +81,13 @@ bool decodeOpus(juce::InputStream& input, Decoded& audio)
     if (std::memcmp(signature, "OggS", 4) != 0)
         return false;
 
+   #if defined(APEX_LINKED_OPUSFILE)
+    const auto open = &op_open_callbacks;
+    const auto free = &op_free;
+    const auto channels = &op_channel_count;
+    const auto total = &op_pcm_total;
+    const auto read = &op_read_float;
+   #else
     juce::DynamicLibrary library;
    #if JUCE_WINDOWS
     const auto path = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
@@ -95,6 +110,7 @@ bool decodeOpus(juce::InputStream& input, Decoded& audio)
     const auto read = reinterpret_cast<int (*)(void*, float*, int, int*)>(library.getFunction("op_read_float"));
     if (!open || !free || !channels || !total || !read)
         return false;
+   #endif
     const OpusCallbacks callbacks {
         [](void* stream, unsigned char* destination, int bytes) { return static_cast<juce::InputStream*>(stream)->read(destination, bytes); },
         [](void* stream, int64_t offset, int origin)
@@ -371,8 +387,15 @@ private:
 class ExtendedFormat final : public juce::AudioFormat
 {
 public:
-    ExtendedFormat() : juce::AudioFormat("APEX extended audio", ".wave .opus .ogg .oga .m4a .aac .adts .mp4 .3gp .3gpp .amr .wma .webm") {}
-    bool canHandleFile(const juce::File&) override { return true; } // Inspect bytes, including extensionless provider files.
+    explicit ExtendedFormat(bool opusOnly = false)
+        : juce::AudioFormat(opusOnly ? "APEX Opus" : "APEX extended audio",
+                            opusOnly ? ".opus" : ".wave .opus .ogg .oga .m4a .aac .adts .mp4 .3gp .3gpp .amr .wma .webm"),
+          opusOnly_(opusOnly) {}
+
+    bool canHandleFile(const juce::File& file) override
+    {
+        return !opusOnly_ || file.hasFileExtension("opus;ogg;oga") || file.getFileExtension().isEmpty();
+    }
     juce::Array<int> getPossibleSampleRates() override { return {}; }
     juce::Array<int> getPossibleBitDepths() override { return {16, 24, 32}; }
     bool canDoStereo() override { return true; }
@@ -388,6 +411,11 @@ public:
             Decoded audio;
             if (decodeOpus(*input, audio))
                 return new Reader(input, std::move(audio));
+            if (opusOnly_)
+            {
+                if (deleteOnFailure) delete input;
+                return nullptr;
+            }
             // Sniff known containers explicitly. Blindly trying an MP3 parser
             // on Ogg/Opus bytes can find a false MPEG sync word in a packet.
             std::array<char, 512> signature {};
@@ -434,6 +462,9 @@ public:
             delete input;
         return nullptr;
     }
+
+private:
+    const bool opusOnly_;
 };
 }
 
@@ -456,6 +487,11 @@ void registerFormats(juce::AudioFormatManager& formats)
      formats.registerFormat(new juce::OggVorbisAudioFormat(), false);
     #endif
    #else
+    #if JUCE_MAC || JUCE_IOS
+     // Core Audio can open Opus, but its seek output can differ from sequential PCM.
+     // Try the pinned decoder first for Opus, while keeping the native AAC/MP3 readers.
+     formats.registerFormat(new ExtendedFormat(true), false);
+    #endif
     formats.registerBasicFormats();
    #endif
     formats.registerFormat(new ExtendedFormat(), false);

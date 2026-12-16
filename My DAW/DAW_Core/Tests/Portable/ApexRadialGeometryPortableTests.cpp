@@ -21,6 +21,16 @@ int main()
     assert(ApexRadialGeometry::sectorAt(100, 40, 100, 100, 20, 80, 0) == -1);
     assert(ApexRadialGeometry::isCentre(100, 100, 100, 100, 20));
     assert(!ApexRadialGeometry::isCentre(160, 100, 100, 100, 20));
+    for (double radius : { 58.0, 95.0, 105.0, 146.0, 172.0 })
+        for (int slots = 1; slots <= 8; ++slots)
+            for (int slot = 0; slot < slots; ++slot)
+            {
+                auto box = ApexRadialGeometry::labelBox(slot, slots, radius, radius >= 105 && slots >= 3);
+                assert(box.width > 0 && box.height > 0);
+                for (int y = box.y; y <= box.y + box.height; ++y)
+                    for (int x = box.x; x <= box.x + box.width; ++x)
+                        assert(ApexRadialGeometry::safeSectorAt(x, y, 0, 0, radius * 0.34, radius, slots) == slot);
+            }
     using G=DAW::ApexRadialGesture;
     G gesture;
     for(int cycle=0;cycle<128;++cycle)
@@ -69,5 +79,5 @@ int main()
             assert(hit==slot);
             assert(ApexRadialGeometry::actionAtSlot(hit,playlistActions,page)==page*7+slot);
         }
-    std::cout << "APEX Flow radial geometry, gesture ownership and playlist layout: 1709 assertions passed\n";
+    std::cout << "APEX Flow radial geometry, label containment, gesture ownership and playlist layout passed\n";
 }

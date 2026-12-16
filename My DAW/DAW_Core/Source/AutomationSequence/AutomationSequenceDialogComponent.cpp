@@ -2,6 +2,7 @@
 // AutomationSequenceDialogComponent.cpp  — v3 (Playground edition)
 // APEX · Create Sequence  |  Source/AutomationSequence/
 // ============================================================
+#include "../UICore/ApexSelectionSheet.h"
 #include "AutomationSequenceDialogComponent.h"
 #include <random>
 
@@ -594,6 +595,86 @@ juce::Rectangle<int> AutomationSequenceDialogComponent::rightPanel() const {
 }
 
 void AutomationSequenceDialogComponent::resized() {
+    const bool stacked = getWidth() < 600;
+    const bool compactLandscape = !stacked && (getWidth() < 880 || getHeight() < 600);
+    const bool scrollControls = stacked || compactLandscape;
+    if (mobileControlsViewport_.getParentComponent() == nullptr)
+    {
+        addChildComponent(mobileControlsViewport_);
+        mobileControlsViewport_.setViewedComponent(&mobileControls_, false);
+        mobileControlsViewport_.setScrollBarsShown(true, false);
+        mobileControlsViewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::nonHover);
+    }
+    mobileControlsViewport_.setVisible(scrollControls);
+    auto reparent = [&](juce::Component& c)
+    {
+        auto* parent = scrollControls ? &mobileControls_ : this;
+        if (c.getParentComponent() != parent) parent->addAndMakeVisible(c);
+    };
+    reparent(*catBrowser_);
+    barView_->setViewportIgnoreDragFlag(true);
+    for (auto* c : { static_cast<juce::Component*>(barTabs_.get()), static_cast<juce::Component*>(barView_.get()) })
+    {
+        auto* parent = compactLandscape ? &mobileControls_ : this;
+        if (c->getParentComponent() != parent) parent->addAndMakeVisible(*c);
+    }
+    for (auto* k : { &knobTimeMul_, &knobSwing_, &knobAttack_, &knobDecay_,
+                     &knobSustain_, &knobGate_, &knobChaos_, &knobRepeat_ })
+    { reparent(*k->slider); reparent(*k->label); k->slider->setViewportIgnoreDragFlag(true); }
+    if (stacked)
+    {
+        auto a = getLocalBounds().reduced(8).withTrimmedTop(28);
+        btnAccept_->setBounds(a.removeFromBottom(44)); a.removeFromBottom(6);
+        auto buttons = a.removeFromBottom(44);
+        for (auto* b : { btnReset_.get(), btnRandomize_.get(), btnLibrary_.get(), btnSave_.get() })
+            b->setBounds(buttons.removeFromLeft((getWidth()-16)/4).reduced(2,0));
+        a.removeFromBottom(4);
+        stepGrid_->setBounds(a.removeFromTop(40)); a.removeFromTop(4);
+        curvePreview_->setBounds(a.removeFromTop(juce::jmax(90, a.getHeight()*42/100)));
+        a.removeFromTop(4);
+        barTabs_->setBounds(a.removeFromTop(28));
+        barView_->setBounds(a.removeFromTop(44)); a.removeFromTop(4);
+        mobileControlsViewport_.setBounds(a);
+        const int width = juce::jmax(1, a.getWidth()-mobileControlsViewport_.getScrollBarThickness());
+        mobileControls_.setSize(width, 286);
+        catBrowser_->setBounds(0,0,width,134);
+        LabeledKnob* knobs[] = { &knobTimeMul_, &knobSwing_, &knobAttack_, &knobDecay_,
+                                 &knobSustain_, &knobGate_, &knobChaos_, &knobRepeat_ };
+        for (int i=0;i<8;++i)
+        {
+            auto cell = juce::Rectangle<int>((i%4)*width/4,138+(i/4)*74,width/4,74).reduced(2);
+            knobs[i]->label->setBounds(cell.removeFromBottom(18));
+            knobs[i]->slider->setBounds(cell);
+        }
+        return;
+    }
+
+    if (compactLandscape)
+    {
+        auto left=leftArea();
+        auto buttons=left.removeFromBottom(44);
+        const int bw=buttons.getWidth()/4;
+        for (auto* b : { btnReset_.get(), btnRandomize_.get(), btnLibrary_.get(), btnSave_.get() })
+            b->setBounds(buttons.removeFromLeft(bw).reduced(2,0));
+        left.removeFromBottom(6);
+        stepGrid_->setBounds(left.removeFromTop(40)); left.removeFromTop(4);
+        curvePreview_->setBounds(left);
+        auto right=rightPanel();
+        btnAccept_->setBounds(right.removeFromBottom(44)); right.removeFromBottom(6);
+        mobileControlsViewport_.setBounds(right);
+        const int width=juce::jmax(1,right.getWidth()-mobileControlsViewport_.getScrollBarThickness());
+        mobileControls_.setSize(width,538);
+        catBrowser_->setBounds(0,0,width,130);
+        LabeledKnob* knobs[]={ &knobTimeMul_, &knobSwing_, &knobAttack_, &knobDecay_,
+                               &knobSustain_, &knobGate_, &knobChaos_, &knobRepeat_ };
+        for (int i=0;i<8;++i)
+        {
+            auto cell=juce::Rectangle<int>((i%2)*width/2,136+(i/2)*70,width/2,70).reduced(3,2);
+            knobs[i]->label->setBounds(cell.removeFromBottom(18)); knobs[i]->slider->setBounds(cell);
+        }
+        barTabs_->setBounds(0,420,width,28); barView_->setBounds(0,452,width,80);
+        return;
+    }
     auto left  = leftArea();
     auto right = rightPanel();
 
@@ -671,13 +752,13 @@ void AutomationSequenceDialogComponent::paint(juce::Graphics& g) {
     // Right side of title bar: unique seed counter
     g.setColour(SequenceLAF::colSubtext());
     g.setFont(juce::Font("Inter", 10.0f, juce::Font::plain));
-    g.drawText(juce::String(HistoryCore::getUniqueSeedCount()) + " unique patterns generated",
+    if (getWidth() >= 600) g.drawText(juce::String(HistoryCore::getUniqueSeedCount()) + " unique patterns generated",
                title.toNearestInt().reduced(10, 0),
                juce::Justification::centredRight);
 
     // Right panel separator
     g.setColour(SequenceLAF::colGridLight());
-    g.drawVerticalLine(getWidth() - 240, 36.0f, (float)(getHeight() - 8));
+    if (getWidth() >= 600) g.drawVerticalLine(getWidth() - 240, 36.0f, (float)(getHeight() - 8));
 
     // Outer border
     g.setColour(SequenceLAF::colPinkDim().withAlpha(0.55f));
@@ -775,7 +856,7 @@ void AutomationSequenceDialogComponent::showRandomizeMenu() {
         HistoryCore::clearSeedHistory();
         repaint();   // counter in title updates
     });
-    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(btnRandomize_.get()));
+    ::DAW::UI::showApexMenu(m, juce::PopupMenu::Options().withTargetComponent(btnRandomize_.get()));
 }
 
 void AutomationSequenceDialogComponent::applyRandomizedParams(const SequenceParams& p) {

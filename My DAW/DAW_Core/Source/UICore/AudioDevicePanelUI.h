@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include <thread>
 #include "../DeviceCore/DeviceSessionCore.h"
@@ -10,6 +11,9 @@
 namespace DAW {
 
 class AudioDevicePanelUI : public juce::Component
+                       #if JUCE_ANDROID
+                         , private juce::Timer
+                       #endif
 {
 public:
     AudioDevicePanelUI(DeviceSessionCore& session,
@@ -90,8 +94,45 @@ public:
         // one-scan-per-open refresh, avoiding a double device scan on first show.
     }
 
+   #if JUCE_ANDROID
+    // The processing limit, observed callback and driver queue are separate.
+    // I/O is a timestamp estimate, not a physical loopback measurement.
+    static juce::String captureIoSummary(juce::AudioDeviceManager& manager)
+    {
+        auto* device = manager.getCurrentAudioDevice();
+        if (device == nullptr || !device->isOpen()) return {};
+        const auto rate = device->getCurrentSampleRate();
+        if (rate <= 0) return {};
+        const auto ms = [rate](int samples) -> juce::String
+        {
+            if (samples <= 0) return "--";
+            return juce::String(1000.0 * samples / rate, 1);
+        };
+        const auto frames = device->getCurrentBufferSizeSamples();
+        const auto queue = device->getOutputQueueSizeSamples();
+        const auto shortReads = device->getLiveInputShortReads();
+        const auto count = [](int n) { return n >= 0 ? juce::String(n) : juce::String("--"); };
+        const auto observed = device->getObservedCallbackFrames();
+        const auto modes = device->getDuplexPerformanceModes();
+        return "Max " + juce::String(frames) + "   CB "
+            + (observed > 0 ? juce::String(observed) : juce::String("--"))
+            + "   Q " + (queue > 0 ? juce::String(queue) : juce::String("--"))
+            + "   " + modes
+            + "\nI/O ~" + ms(device->getInputLatencyInSamples()) + "/"
+            + ms(device->getOutputLatencyInSamples()) + " ms   "
+            + juce::String(device->getActiveInputChannels().countNumberOfSetBits()) + "ch  B"
+            + juce::String(device->getCaptureBurst()) + "  Cap" + juce::String(device->getCaptureCapacity())
+            + "\nGaps " + count(shortReads) + "   XRuns In " + count(device->getCaptureXRuns())
+            + "  Out " + count(device->getPlaybackXRuns()) + "   CPU " + count(manager.getCallbackOverruns());
+    }
+
+   #endif
+
     void visibilityChanged() override
     {
+       #if JUCE_ANDROID
+        stopTimer();
+       #endif
         if (isVisible())
         {
             // One fresh scan per panel-open: picks up hot-plugged/removed
@@ -215,7 +256,7 @@ public:
         // Full-width status row — the old 88px sliver truncated "Applying…"
         // and every error message, making Apply feedback look broken.
        #if JUCE_ANDROID
-        statusLabel_.setBounds(16, getHeight() - 76, getWidth() - 32, 34);
+        statusLabel_.setBounds(16, getHeight() - 80, getWidth() - 32, 44);
        #else
         statusLabel_.setBounds(16, getHeight() - 66, getWidth() - 32, 22);
        #endif
@@ -272,8 +313,28 @@ private:
             ? juce::String(pendingRequest_.bufferSize) + " (experimental)"
             : DAW::DevicePanelModelCore::formatBufferSizeLabel(pendingRequest_.bufferSize), true);
 
-        updateStatusFromValidation();
+        const bool valid = updateStatusFromValidation();
+       #if JUCE_ANDROID
+        if (isVisible() && valid
+            && DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(pendingRequest_.typeName))
+        {
+            timerCallback();
+            startTimerHz(2);
+        }
+       #else
+        juce::ignoreUnused(valid);
+       #endif
     }
+
+   #if JUCE_ANDROID
+    void timerCallback() override
+    {
+        if (!isVisible() || applyInFlight_) return;
+        const auto text = captureIoSummary(deviceManager_);
+        if (text.isNotEmpty() && statusLabel_.getText() != text)
+            statusLabel_.setText(text, juce::dontSendNotification);
+    }
+   #endif
 
     void setComboItems(juce::ComboBox& box, const juce::StringArray& items)
     {
@@ -551,8 +612,11 @@ private:
         pendingRequest_.outputChannels.clear();
     }
 
-    void updateStatusFromValidation()
+    bool updateStatusFromValidation()
     {
+       #if JUCE_ANDROID
+        stopTimer();
+       #endif
         const auto validation = session_.validate(pendingRequest_);
         if (validation.ok)
             statusLabel_.setText("Ready to apply.", juce::dontSendNotification);
@@ -563,6 +627,7 @@ private:
         // reason loudly instead of a mysteriously dead button.
         applyButton_.setEnabled(!applyInFlight_);
         updateConfigureButtonVisibility();
+        return validation.ok;
     }
 
     void updateConfigureButtonVisibility()
@@ -736,6 +801,9 @@ private:
         if (applyInFlight_)
             return;
 
+       #if JUCE_ANDROID
+        stopTimer();
+       #endif
         applyInFlight_ = true;
         applyProgress_ = 0.0f;
 
@@ -809,20 +877,6 @@ private:
 
         model_.invalidateDeviceCache();
         refreshFromSnapshot();
-        if (DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(activeType))
-        {
-            juce::String queueText;
-           #if JUCE_ANDROID
-            if (device != nullptr)
-                if (const auto queue = device->getOutputQueueSizeSamples(); queue > 0)
-                    queueText = "\nOutput: " + juce::String(queue) + " smp ("
-                        + juce::String(1000.0 * queue / activeRate, 2) + " ms)"
-                        + (queue != request.bufferSize ? " - Android adjusted" : "");
-           #endif
-            statusLabel_.setText("Processing: " + juce::String(activeBuffer) + " smp ("
-                + juce::String(1000.0 * activeBuffer / activeRate, 2) + " ms)" + queueText,
-                juce::dontSendNotification);
-        }
         applyButton_.setButtonText("Apply");
         setControlsEnabled(true);
 
@@ -902,12 +956,12 @@ private:
     juce::Label sampleRateLabel_;
     juce::Label bufferLabel_;
 
-    juce::ComboBox backendBox_;
-    juce::ComboBox outputBox_;
-    juce::ComboBox outputChannelsBox_;
-    juce::ComboBox inputBox_;
-    juce::ComboBox sampleRateBox_;
-    juce::ComboBox bufferBox_;
+    ::DAW::UI::ApexChoiceBox backendBox_;
+    ::DAW::UI::ApexChoiceBox outputBox_;
+    ::DAW::UI::ApexChoiceBox outputChannelsBox_;
+    ::DAW::UI::ApexChoiceBox inputBox_;
+    ::DAW::UI::ApexChoiceBox sampleRateBox_;
+    ::DAW::UI::ApexChoiceBox bufferBox_;
 
     juce::TextButton applyButton_;
     juce::TextButton advancedButton_;

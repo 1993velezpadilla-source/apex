@@ -384,13 +384,16 @@ public:
                    juce::Justification::centredLeft);
 
         // Source label
-        g.setColour(juce::Colour(0xCCFFFFFF));
-        g.setFont(juce::Font(10.f, juce::Font::plain));
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::Font(juce::FontOptions(fullScreenMode_ ? 11.f : 17.f,
+            fullScreenMode_ ? juce::Font::plain : juce::Font::bold)));
         juce::String srcLabel = fullScreenMode_
             ? "All tracks: manage sends + sidechains without selecting a track"
             : "Source: " + (sourceName_.isEmpty() ? juce::String("<none>") : sourceName_);
-        g.drawText(srcLabel, header.reduced(14.f, 0.f).withTrimmedTop(22.f).removeFromTop(18.f),
-                   juce::Justification::centredLeft);
+        auto sourceArea = header.reduced(14.f, 0.f).withTrimmedTop(21.f).removeFromTop(25.f);
+        const auto firstAction = phonePresentation_ ? closeBtnBounds() : eyeBtnBounds();
+        sourceArea.setRight(juce::jmax(sourceArea.getX(), firstAction.getX() - (masterSelected_ ? 32.f : 6.f)));
+        g.drawText(srcLabel, sourceArea, juce::Justification::centredLeft, true);
 
         if (!fullScreenMode_)
         {

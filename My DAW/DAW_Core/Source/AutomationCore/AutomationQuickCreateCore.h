@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "AutomationManagerCore.h"
 #include "AutomationClipRegionCore.h"
@@ -188,7 +189,7 @@ struct AutomationQuickCreateCore
         menu.addSeparator();
         menu.addItem(kMidiLearnTodo, "MIDI Learn later TODO", false);
 
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
             [target, callbacks](int result)
             {
                 if (result == kCreateAutomation && callbacks.createAutomation) callbacks.createAutomation(target);

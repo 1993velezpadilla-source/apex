@@ -1,4 +1,6 @@
 #pragma once
+#include "ApexSelectionSheet.h"
+#include "../StateCore/ProjectKeyName.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "../ControlsCore/ModernControls.h"
@@ -7,6 +9,7 @@
 #include "../ActionCore/ActionManager.h"
 #include "../ActionCore/ActionID.h"
 #include "ClickToolbarStrip.h"
+#include "TempoEntryPanel.h"
 #include "MobileTransportPortrait.h"
 #include "ApexPhoneToolsVisuals.h"
 #include "MobilePanelGeometry.h"
@@ -18,12 +21,14 @@ namespace DAW {
 
 // ─── TempoDisplay ──────────────────────────────────────────────────────────
 // LED-style BPM readout — drag vertically or scroll wheel to change,
-// tap repeatedly for tap-tempo
-class TempoDisplay : public juce::Component
+// double click or double tap for exact entry and tap tempo
+class TempoDisplay : public juce::Component, private TransportController::Listener
 {
 public:
     explicit TempoDisplay(TransportController& transport)
-        : transport_(transport) { setSize(140, 44); }
+        : transport_(transport) { transport_.addListener(this); setSize(140, 44); }
+    ~TempoDisplay() override { transport_.removeListener(this); }
+    void tempoChanged(double) override { repaint(); }
 
     void setShowLabel(bool shouldShow) { showLabel_ = shouldShow; repaint(); }
     void setCompactPhoneStyle(bool compact) { if (compactPhone_ != compact) { compactPhone_ = compact; repaint(); } }
@@ -38,7 +43,7 @@ public:
             auto value = b.removeFromTop(b.getHeight()*0.62f);
             g.setFont(juce::Font(juce::FontOptions(16.f, juce::Font::bold)));
             g.setColour(a.color.textPrimary);
-            g.drawFittedText(juce::String(transport_.getTempo(),1), value.toNearestInt(),juce::Justification::centred,1,0.8f);
+            g.drawFittedText(TempoEntryPanel::formatBpm(transport_.getTempo()), value.toNearestInt(),juce::Justification::centred,1,0.8f);
             g.setColour(a.color.textSecondary);
             g.setFont(juce::Font(juce::FontOptions(10.f)));
             g.drawText("BPM",b,juce::Justification::centred);
@@ -59,7 +64,7 @@ public:
             labelArea = b.removeFromRight(36.f);
         }
 
-        auto tempStr = juce::String(transport_.getTempo(), 1);
+        auto tempStr = TempoEntryPanel::formatBpm(transport_.getTempo());
         g.setFont(juce::Font(juce::Font::getDefaultMonospacedFontName(), 18.f, juce::Font::bold));
         g.setColour(a.color.cyan.withAlpha(0.18f));
         g.drawText(tempStr, valArea.translated(0, 1), juce::Justification::centredRight);
@@ -84,27 +89,37 @@ public:
     void mouseDown(const juce::MouseEvent&) override
     {
         dragStartTempo_ = transport_.getTempo();
-        juce::int64 now = juce::Time::currentTimeMillis();
-        if (tapCount_ > 0 && (now - lastTapMs_) > 2000) tapCount_ = 0;
-        if (tapCount_ > 0)
-            transport_.setTempo(60000.0 / double(now - lastTapMs_));
-        lastTapMs_ = now;
-        ++tapCount_;
-        repaint();
+    }
+
+    void mouseDoubleClick(const juce::MouseEvent&) override
+    {
+        if (popup_ != nullptr) return;
+        juce::Component::SafePointer<TempoDisplay> owner(this);
+        auto panel = std::make_unique<TempoEntryPanel>(transport_.getTempo(), [owner](double bpm) {
+            if (owner != nullptr)
+            {
+                owner->transport_.setTempo(bpm);
+                owner->repaint();
+            }
+        });
+        auto* parent = getTopLevelComponent();
+        auto& popup = juce::CallOutBox::launchAsynchronously(std::move(panel),
+            parent->getLocalArea(this, getLocalBounds()), parent);
+        popup.setDismissalMouseClicksAreAlwaysConsumed(true);
+        popup_ = &popup;
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        transport_.setTempo(dragStartTempo_
-            - e.getDistanceFromDragStartY() * 0.3);
+        if (popup_ != nullptr || !e.mouseWasDraggedSinceMouseDown()) return;
+        transport_.setTempo(dragStartTempo_ - e.getDistanceFromDragStartY() * 0.3);
         repaint();
     }
 
 private:
     TransportController& transport_;
-    double       dragStartTempo_ = 120.0;
-    int          tapCount_  = 0;
-    juce::int64  lastTapMs_ = 0;
+    juce::Component::SafePointer<juce::CallOutBox> popup_;
+    double dragStartTempo_ = 120.0;
     bool         showLabel_ = true;
     bool         compactPhone_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TempoDisplay)
@@ -131,12 +146,8 @@ public:
         keyBox_.setJustificationType(juce::Justification::centred);
         keyBox_.setTextWhenNothingSelected("Key");
 
-        const juce::StringArray roots{ "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
-        int itemId = 1;
-        for (auto& r : roots)
-            keyBox_.addItem(r + " Maj", itemId++);
-        for (auto& r : roots)
-            keyBox_.addItem(r + " Min", itemId++);
+        for (int index=0; index<24; ++index)
+            keyBox_.addItem(projectKeyName(index), index+1);
 
         keyBox_.onChange = [this]()
         {
@@ -206,7 +217,7 @@ public:
 
 private:
     phoneui::KeyLook keyLook_;
-    juce::ComboBox keyBox_;
+    ::DAW::UI::ApexChoiceBox keyBox_;
     bool showLabel_ = true;
     bool compactPhone_ = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ProjectKeyDisplay)
@@ -236,6 +247,7 @@ public:
         if (phoneToolsOverlay_) phoneToolsOverlay_->setVisible(false);
     }
     std::function<std::vector<PhoneToolEntry>()> phoneEditingTools;
+    std::function<void()> onToggleMultipleSelect;
     std::function<juce::String()> phoneActiveTool;
     std::function<std::vector<PhoneToolEntry>()> phoneTransportTools;
 
@@ -284,6 +296,7 @@ public:
             parent.addAndMakeVisible(phoneHeader_);
         if (tempo_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(tempo_);
         if (projectKey_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(projectKey_);
+        if (multiSelect_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(multiSelect_);
         if (phoneTools_.getParentComponent() != &phoneHeader_) phoneHeader_.addAndMakeVisible(phoneTools_);
         if (phoneToolsOverlay_ && (phoneHeader_.getBounds() != bounds || phoneToolsParentBounds_ != parent.getLocalBounds())) phoneToolsOverlay_->setVisible(false);
         phoneHeader_.setBounds(bounds);
@@ -408,6 +421,11 @@ public:
         addChildComponent(position_);
         addChildComponent(undoBtn_);
         addChildComponent(redoBtn_);
+        multiSelect_.onClick = [this] {
+            if (!multiSelect_.allowCommand()) return;
+            if (onToggleMultipleSelect) onToggleMultipleSelect();
+            multiSelect_.setToggleState(phoneActiveTool && phoneActiveTool() == "Multiple Select", juce::dontSendNotification);
+        };
         phoneTools_.setButtonText("Tools");
         phoneTools_.compactHeader = true;
         phoneTools_.onClick = [this]{ openPhoneTools(); };
@@ -816,6 +834,7 @@ public:
         if (premiumPhone_)
         {
             updatePhoneHistoryState();
+            multiSelect_.setToggleState(phoneActiveTool && phoneActiveTool() == "Multiple Select", juce::dontSendNotification);
             if (phoneActiveTool) phoneTools_.setActiveToolLabel(landscapePhone_ ? "Transport" : phoneActiveTool());
             if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible() && ++phoneToolsRefreshTick_ >= 12)
             { phoneToolsRefreshTick_ = 0; phoneToolsOverlay_->refreshLabels(); }
@@ -1222,6 +1241,9 @@ private:
     {
         auto b = phoneHeader_.getLocalBounds().reduced(3, 0);
         phoneTools_.setBounds(b.removeFromRight(juce::jmin(52, b.getWidth())));
+        const bool showMulti = phoneHeader_.getWidth() >= 315;
+        multiSelect_.setVisible(showMulti);
+        if (showMulti) multiSelect_.setBounds(b.removeFromRight(40));
         const int clockW = juce::jmin(112, juce::jmax(0, b.getWidth() / 2));
         headerClockBounds_ = b.removeFromLeft(clockW);
         tempo_.setBounds(b.removeFromLeft(b.getWidth() / 2));
@@ -1480,6 +1502,7 @@ private:
     SamplePosition dragEnd_ = 0;
     ClickStateModel* clickState_ = nullptr;
     PhoneHeader phoneHeader_;
+    phoneui::MultipleSelectButton multiSelect_;
     phoneui::ToolButton phoneTools_;
     std::unique_ptr<PhoneToolsOverlay> phoneToolsOverlay_;
     bool phoneToolsPinned_ = false, phoneZoomButtonsVisible_ = false;

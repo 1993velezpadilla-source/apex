@@ -31,6 +31,11 @@ public:
     /** Call on clean shutdown (ApplicationCore destructor or systemRequestedQuit). */
     void markCleanShutdown();
 
+    void dismissPreviousRecovery() const
+    {
+        getLockFilePath().getSiblingFile("session.lock.previous").deleteFile();
+    }
+
     juce::String getSessionId() const noexcept { return sessionId_; }
 
     /** Path to the session lock file. */

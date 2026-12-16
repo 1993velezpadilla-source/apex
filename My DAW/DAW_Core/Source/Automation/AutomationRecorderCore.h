@@ -492,7 +492,8 @@ namespace apex::automation
             }
             else
             {
-                s.priorLaneValue = param.getNormalizedValue();
+                s.priorLaneValue = param.getRange().useManualBeforeFirstPoint
+                    ? gestureStartValue : param.getNormalizedValue();
                 if (armState.isAutoCreateLaneOnTouchEnabled())
                     (void) lanes.getOrCreateLane (param.getID());
             }

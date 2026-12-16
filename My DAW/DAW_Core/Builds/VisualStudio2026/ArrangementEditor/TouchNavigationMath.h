@@ -120,18 +120,23 @@ namespace ArrangementEditor
             return durationMs >= 320 && withinTapSlop(x0, y0, x1, y1);
         }
 
-        // Only a real touchscreen FINGER can use second-tap-to-context-menu.
-        // Physical mouse clicks (including a double-click) and pen taps must
-        // never be misclassified as this gesture. This is also checked before
-        // forwarding JUCE's mouseDoubleClick callback to Clip Properties.
+        // Shared selected-clip body tap policy for mouse, touch and pen.
+        static bool selectedClipTapReady(bool selectedAtPointerDown,
+                                         int durationMs, double x0, double y0,
+                                         double x1, double y1) noexcept
+        {
+            return selectedAtPointerDown && durationMs >= 0 && durationMs <= 280
+                && withinTapSlop(x0, y0, x1, y1);
+        }
+
+        // Retain the finger-only policy for callers that explicitly request it.
         static bool selectedSecondTapReady(bool isFingerInput,
                                            bool selectedAtPointerDown,
                                            int durationMs, double x0, double y0,
                                            double x1, double y1) noexcept
         {
-            return isFingerInput && selectedAtPointerDown && durationMs >= 0
-                && durationMs <= 280
-                && withinTapSlop(x0, y0, x1, y1);
+            return isFingerInput && selectedClipTapReady(selectedAtPointerDown,
+                durationMs, x0, y0, x1, y1);
         }
 
         // Clip Properties belongs to a desktop mouse/pen double-click, NOT

@@ -3,6 +3,7 @@
 // the professional limiter WORKFLOW, not FabFilter branding or proprietary art.
 // The UI never enters the realtime audio callback. All graph data comes from
 // atomically published DSP readings; there are no simulated meter values.
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "ApexLimiterProcessor.h"
 #include <array>
@@ -835,7 +836,7 @@ private:
     Processor& processor_;
     LimiterLookAndFeel skin_;
     juce::Slider gain_,ceiling_,lookahead_,attack_,release_,link_,releaseLink_;
-    juce::ComboBox style_,detector_,audioOs_,dither_,bits_,preset_;
+    ::DAW::UI::ApexChoiceBox style_,detector_,audioOs_,dither_,bits_,preset_;
     juce::ToggleButton tp_,bypass_,unity_,audition_,dc_,autoRelease_;
     juce::TextButton bankA_,bankB_,copy_,resetMeter_,advanced_,previousPreset_;
     std::array<Snapshot,2> banks_{};

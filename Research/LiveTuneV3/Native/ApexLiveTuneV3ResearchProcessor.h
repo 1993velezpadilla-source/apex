@@ -2,13 +2,14 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "../Prototype/PitchShifter.h"
 #include "ResearchEditor.h"
+#include "../../../My DAW/DAW_Core/Source/PluginHostCore/BypassInputHistory.h"
 #include <memory>
 
-// Isolated JUCE research insert. Not registered in APEX Native.
+// APEX Native Evo insert.
 // The reported latency is the nominal unity-ratio transport delay;
 // variable-delay pitch shifting still requires host/PDC certification.
 namespace apex::v3::native {
-class Processor final : public juce::AudioPluginInstance {
+class Processor final : public juce::AudioPluginInstance, public apex::BypassInputHistory {
 public:
     static constexpr int uniqueId=0x41544c33;
     // Evo manual specifies detune +/-100 cents around concert A440.
@@ -19,6 +20,7 @@ public:
         .withOutput("Output",juce::AudioChannelSet::mono(),true)),
         state(*this,nullptr,"APEXLiveTuneV3",layout()),
         engine(std::make_unique<VocalCorrectionPrototype>()) {
+        tracking=state.getRawParameterValue("tracking");
         speed=state.getRawParameterValue("retune");
         human=state.getRawParameterValue("humanize");
         flex=state.getRawParameterValue("flex");
@@ -29,8 +31,9 @@ public:
         noteMask=state.getRawParameterValue("noteMask");
     }
     const juce::String getName() const override {return "APEX Live Tune V3 (Research)";}
-    void fillInPluginDescription(juce::PluginDescription& d) const override {
-        d.name=d.descriptiveName=getName();
+    void fillInPluginDescription(juce::PluginDescription& d) const override { describe(d); }
+    static void describe(juce::PluginDescription& d) {
+        d.name=d.descriptiveName="APEX Live Tune V3 (Research)";
         d.fileOrIdentifier=identifier;d.pluginFormatName="APEX Native";
         d.manufacturerName="APEX";d.category="Pitch Shift";d.version="0.3.0-research";
         d.uniqueId=d.deprecatedUid=uniqueId;d.isInstrument=false;
@@ -47,13 +50,33 @@ public:
         setLatencySamples(ready?engine->nominalDelaySamples():0);
     }
     void reset() override{
-        ready=engine->prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms);
+        ready=engine->prepare(sr,TransportProfile::Live750us,AcquisitionProfile::ExperimentalRecent10ms);
         visual.peak.store(0.f,std::memory_order_relaxed);
         visual.notes.store(0,std::memory_order_relaxed);
         bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;
     }
     void releaseResources() override{ready=false;visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,false);}
+    void ingestDryInput(const float* left,const float* right,int frames) noexcept override {
+        if(!ready||!left||frames<=0)return;
+        std::array<float,256> mono;
+        for(int offset=0;offset<frames;){
+            const int n=std::min(256,frames-offset);
+            for(int i=0;i<n;++i){
+                const int t=offset+i;
+                const float x=right?.5f*(left[t]+right[t]):left[t];
+                mono[i]=std::isfinite(x)?x:0.f;
+                bypassHistory[bypassWrite]=mono[i];
+                bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
+            }
+            engine->ingestBypassed(mono.data(),n);
+            offset+=n;
+        }
+        // The slot owns this crossfade. Do not apply a second fade on resume.
+        bypassInitialized=false;
+        visual.peak.store(0.f,std::memory_order_relaxed);
+        visual.notes.store(0,std::memory_order_relaxed);
+    }
     void processBlockBypassed(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,true);}
     double getTailLengthSeconds() const override{return .06;}
     bool acceptsMidi() const override{return false;}
@@ -65,6 +88,20 @@ public:
     const juce::String getProgramName(int) override{return {};}
     void changeProgramName(int,const juce::String&) override{}
     // UI telemetry only. Exposed to the isolated native acceptance harness.
+    void applyAutoKey(int tonality) {
+        jassert(tonality >= 0 && tonality < 24);
+        const auto setChoice = [this](const char* id, float units) {
+            auto* param = state.getParameter(id);
+            const float value = param->convertTo0to1(units);
+            if (value == param->getValue()) return;
+            param->beginChangeGesture();
+            param->setValueNotifyingHost(value);
+            param->endChangeGesture();
+        };
+        setChoice("key", float(tonality % 12));
+        setChoice("scale", tonality < 12 ? 1.f : 2.f);
+        setChoice("noteMask", 0.f);
+    }
     VoiceVisualSignal& visualSignal() noexcept{return visual;}
     bool hasEditor() const override{return true;}
     juce::AudioProcessorEditor* createEditor() override{return new ResearchEditor(*this,state,visual);}
@@ -86,16 +123,18 @@ private:
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("key",1),"Key",juce::StringArray{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},0));
         p.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID("noteMask",1),"Custom Notes",0,4095,0));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("scale",1),"Scale",juce::StringArray{"Chromatic","Major","Minor"},0));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("tracking",1),"Tracking",
+            juce::NormalisableRange<float>{0.f,100.f,1.f},50.f));
         return p;
     }
     VoiceVisualSignal visual;
     juce::AudioProcessorValueTreeState state;
     std::unique_ptr<VocalCorrectionPrototype> engine;
-    std::atomic<float>* speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr,*noteMask=nullptr;
+    std::atomic<float>* tracking=nullptr,*speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr,*noteMask=nullptr;
     std::array<float,4096> bypassHistory{};
     int bypassWrite=0;
     bool bypassInitialized=false;
-    double bypassBlend=0;
+    int bypassBlend=0;
     double sr=0;
     bool ready=false;
     static float read(const std::atomic<float>* p,float fallback,float lo,float hi) noexcept{
@@ -106,6 +145,7 @@ private:
         if(!ready||buffer.getNumChannels()!=1){buffer.clear();return;}
         Controls c{};
         c.retuneMs=read(speed,20,0,400);c.humanize=read(human,0,0,1);c.flexTune=read(flex,0,0,1);c.a4=read(a4,440,a4Min,a4Max);
+        c.tracking=read(tracking,50,0,100);
         c.vocalRange=static_cast<VocalRange>(int(std::lround(read(range,0,0,3))));
         c.root=unsigned(std::lround(read(key,0,0,11)));
         const int mode=int(std::lround(read(scale,0,0,2)));
@@ -118,14 +158,15 @@ private:
         // Fixed-size chunks; no allocation or per-sample engine dispatch.
         // Initial bypass state is immediate after reset. Subsequent changes
         // crossfade over 5 ms; only the transition mixes wet and delayed dry.
-        const double target=bypass?1.:0.;
+        const int fadeSamples=std::max(1,int(std::round(sr*.005)));
+        const int target=bypass?fadeSamples:0;
         if(!bypassInitialized){bypassBlend=target;bypassInitialized=true;}
-        const double step=1./std::max(1,int(std::round(sr*.005)));
         const bool meter=visual.enabled.load(std::memory_order_relaxed)&&!bypass;
         float inputPeak=0.f;
         std::array<float,256> delayed{};
         for(int offset=0;offset<buffer.getNumSamples();){
-            const int count=std::min(256,buffer.getNumSamples()-offset);
+            int count=std::min(256,buffer.getNumSamples()-offset);
+            if (bypass && bypassBlend < target) count=std::min(count,target-bypassBlend);
             for(int i=0;i<count;++i){
                 float& sample=x[offset+i];
                 if(!std::isfinite(sample))sample=0;
@@ -134,12 +175,21 @@ private:
                 bypassHistory[bypassWrite]=sample;
                 bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
             }
+            if (bypass && bypassBlend == fadeSamples) {
+                engine->ingestBypassed(x + offset, count);
+                std::copy_n(delayed.data(), count, x + offset);
+                offset += count;
+                continue;
+            }
             engine->process(x+offset,x+offset,count);
             for(int i=0;i<count;++i){
-                if(bypassBlend<target)bypassBlend=std::min(target,bypassBlend+step);
-                else if(bypassBlend>target)bypassBlend=std::max(target,bypassBlend-step);
-                if(bypassBlend>=1.)x[offset+i]=delayed[i];
-                else if(bypassBlend>0.)x[offset+i]=float((1.-bypassBlend)*x[offset+i]+bypassBlend*delayed[i]);
+                if(bypassBlend<target)++bypassBlend;
+                else if(bypassBlend>target)--bypassBlend;
+                if(bypassBlend==fadeSamples)x[offset+i]=delayed[i];
+                else if(bypassBlend>0) {
+                    const float dry=float(bypassBlend)/float(fadeSamples);
+                    x[offset+i]+=(delayed[i]-x[offset+i])*dry;
+                }
             }
             offset+=count;
         }

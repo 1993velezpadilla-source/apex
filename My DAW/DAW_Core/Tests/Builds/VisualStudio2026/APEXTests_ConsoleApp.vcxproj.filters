@@ -799,6 +799,9 @@
     <ClCompile Include="..\..\..\Source\ProjectCore\AutosaveManagerCore.cpp">
       <Filter>APEXTests\Source\Diagnostics</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\..\Source\ProjectCore\RecoverySessionCore.cpp">
+      <Filter>APEXTests\Source\Diagnostics</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\Source\Diagnostics\MixerResponsiveTests.cpp">
       <Filter>APEXTests\Source\Diagnostics</Filter>
     </ClCompile>

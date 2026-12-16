@@ -13,94 +13,123 @@ struct PitchEstimate { bool voiced; double hz; double confidence; };
 class PitchDetector {
     static constexpr int maxLag = 2048;
     std::array<double, maxLag + 2> corr{};
-    static constexpr int fftCapacity=16384;
+    static constexpr int fftCapacity=8192;
     std::array<double,fftCapacity> real{}, imag{};
-    std::array<double,fftCapacity/2> twiddleReal{}, twiddleImag{};
-    std::array<int,fftCapacity> reversal{};
+    // Unit roots depend only on butterfly width. One immutable table for
+    // every track and rate, ordered by stage to allow contiguous SIMD loads.
+    // No function-local static guard or trigonometry in the processing loop.
+    struct Roots {
+        std::array<double,fftCapacity> re, im;
+        Roots() noexcept {
+            for(int half=1;half<fftCapacity;half*=2){
+                for(int j=0;j<half;++j){
+                    const double angle=-6.2831853071795864769*j/(2*half);
+                    re[half+j]=std::cos(angle);
+                    im[half+j]=std::sin(angle);
+                }
+            }
+        }
+    };
+    inline static const Roots roots{};
     int planned=0;
     bool fftEnabled=true;
-    static int transformSize(int n,int span) noexcept {
+    static int transformSize(int n) noexcept {
         int size=1;
-        while(size<n+span-1)size*=2;
+        // Only lags up to n - span are used. For this prefix window,
+        // the last sample in each dot product is still inside the frame.
+        while(size<n)size*=2;
         return size;
-    }
-    void plan(int size) noexcept {
-        if(size==planned)return;
-        planned=size;
-        int bits=0;
-        for(int k=size;k>1;k/=2)++bits;
-        reversal[0]=0;
-        for(int k=1;k<size;++k)
-            reversal[k]=(reversal[k>>1]>>1)|((k&1)<<(bits-1));
-        for(int k=0;k<size/2;++k){
-            const double angle=-6.2831853071795864769*k/size;
-            twiddleReal[k]=std::cos(angle);twiddleImag[k]=std::sin(angle);
-        }
     }
     // Forward DIF leaves frequencies in bit-reversed order. Inverse DIT
     // consumes that order directly, avoiding two full permutation passes.
+    // Width two has a unit twiddle for every pair, in both directions.
+    void pairs() noexcept {
+        for(int i=0;i<planned;i+=2){
+            const double ar=real[i],ai=imag[i],br=real[i+1],bi=imag[i+1];
+            real[i]=ar+br;imag[i]=ai+bi;
+            real[i+1]=ar-br;imag[i+1]=ai-bi;
+        }
+    }
     void forward() noexcept {
         const int n=planned;
-        for(int width=n;width>=2;width/=2){
-            const int half=width/2,stride=n/width;
+        for(int width=n;width>=4;width/=2){
+            const int half=width/2;
             for(int base=0;base<n;base+=width){
                 for(int j=0;j<half;++j){
-                    const int a=base+j,b=a+half,k=j*stride;
+                    const int a=base+j,b=a+half,k=half+j;
                     const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
-                    const double dr=ar-br,di=ai-bi,wr=twiddleReal[k],wi=twiddleImag[k];
+                    const double dr=ar-br,di=ai-bi,wr=roots.re[k],wi=roots.im[k];
                     real[a]=ar+br;imag[a]=ai+bi;
                     real[b]=dr*wr-di*wi;imag[b]=dr*wi+di*wr;
                 }
             }
         }
+        pairs();
     }
     void inverse() noexcept {
         const int n=planned;
-        for(int width=2;width<=n;width*=2){
-            const int half=width/2,stride=n/width;
+        pairs();
+        for(int width=4;width<n;width*=2){
+            const int half=width/2;
             for(int base=0;base<n;base+=width){
                 for(int j=0;j<half;++j){
-                    const int a=base+j,b=a+half,k=j*stride;
+                    const int a=base+j,b=a+half,k=half+j;
                     const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
-                    const double wr=twiddleReal[k],wi=twiddleImag[k];
+                    const double wr=roots.re[k],wi=roots.im[k];
                     const double tr=br*wr+bi*wi,ti=bi*wr-br*wi;
                     real[a]=ar+tr;imag[a]=ai+ti;
                     real[b]=ar-tr;imag[b]=ai-ti;
                 }
             }
         }
+        // The last DIT stage only feeds real[lo-1..hi+1]. analyze()
+        // guarantees hi+1 <= frame length/2 <= n/2, including equality.
+        const int half=n/2;
+        const double edge=real[0]-(real[half]*roots.re[half]+imag[half]*roots.im[half]);
+        for(int j=0;j<half;++j){
+            const int b=j+half;
+            real[j]+=real[b]*roots.re[b]+imag[b]*roots.im[b];
+        }
+        real[half]=edge;
         // Scaling is deferred to the requested real correlation lags.
     }
     void correlate(const float* x,int n,int span,double mean) noexcept {
-        plan(transformSize(n,span));
-        for(int i=0;i<planned;++i){
-            const double a=i<n?double(x[i])-mean:0.;
-            real[i]=a;imag[i]=i<span?a:0.;
-        }
+        if(planned<n||planned/2>=n)planned=transformSize(n);
+        for(int i=0;i<span;++i)real[i]=imag[i]=double(x[i])-mean;
+        for(int i=span;i<n;++i)real[i]=double(x[i])-mean;
+        std::fill(real.begin()+n,real.begin()+planned,0.);
+        std::fill(imag.begin()+span,imag.begin()+planned,0.);
         forward();
         // Recover two real spectra from the packed complex transform.
         // Each conjugate pair is visited once, including DC and Nyquist.
-        for(int k=0;k<=planned/2;++k){
-            const int i=reversal[k],j=reversal[k==0?0:planned-k];
+        const auto product=[&](int i,int j) noexcept {
             const double zr=real[i],zi=imag[i],mr=real[j],mi=imag[j];
             const double ar=.5*(zr+mr),ai=.5*(zi-mi);
             const double br=.5*(zi+mi),bi=.5*(mr-zr);
             const double pr=ar*br+ai*bi,pi=ai*br-ar*bi;
             real[i]=pr;imag[i]=pi;
             real[j]=pr;imag[j]=-pi;
+        };
+        product(0,0);
+        product(1,1);
+        // For frequency k and -k, only the bits above the least
+        // significant set bit differ. In bit-reversed storage, this
+        // mirrors indices within each [base, 2*base) power-of-two band.
+        for(int base=2;base<planned;base*=2){
+            for(int i=base;i<base+base/2;++i)product(i,3*base-1-i);
         }
         inverse();
     }
 public:
     PitchDetector() noexcept = default;
     explicit PitchDetector(bool enableFFT) noexcept : fftEnabled(enableFFT) {}
-    // Preplan the maximum required transform off the audio thread.
+    // Cache the initial transform size off the audio thread.
     void prepare(int n) noexcept {
-        if(n>=32&&n<=8192)plan(transformSize(n,n));
+        if(n>=32&&n<=8192)planned=transformSize(n);
     }
     // Frame-based normalized autocorrelation. No heap allocation, no host calls.
     // One instance per processing stream; not safe for concurrent calls.
-    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false, double octaveMargin = .004, bool adaptiveFFT = false) noexcept {
+    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false, double octaveMargin = .004, bool adaptiveFFT = false, double minPeriodicity = 0.8) noexcept {
         constexpr PitchEstimate invalid{false, 0, 0};
         if (!x || n < 32 || n > 8192 || !std::isfinite(sr) || sr < 8000 || sr > 96000 ||
             !std::isfinite(low) || !std::isfinite(high) || low < 40 || high <= low || high > sr / 4) return invalid;
@@ -129,9 +158,11 @@ public:
         for (int i=0; i<span; ++i) {
             const double b=x[i+lo-1]; sy+=b; yy+=b*b;
         }
+        // FFT lengths are powers of two, so the reciprocal is exact.
+        const double fftScale=fast?1./planned:0.;
         for (int lag=lo-1; lag<=hi+1; ++lag) {
             double centered=0;
-            if(fast) centered=real[lag]/planned;
+            if(fast) centered=real[lag]*fftScale;
             else {
                 double xy0=0,xy1=0,xy2=0,xy3=0;
                 int i=0;
@@ -154,7 +185,7 @@ public:
         double best = 0;
         for (int lag = lo; lag <= hi; ++lag)
             if (corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) best = std::max(best, corr[lag]);
-        if (best < 0.8) return invalid;
+        if (best < minPeriodicity) return invalid;
         for (int lag = lo; lag <= hi; ++lag) {
             const double a = corr[lag - 1], b = corr[lag], c = corr[lag + 1];
             if (b < 0.95 * best || b < a || b < c) continue;

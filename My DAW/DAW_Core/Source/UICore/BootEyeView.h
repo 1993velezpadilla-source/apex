@@ -33,7 +33,7 @@ public:
             }
         }
         started = juce::Time::getMillisecondCounterHiRes();
-        startTimerHz(24);
+        startTimerHz(BootMedia::framesPerSecond);
     }
     ~BootEyeView() override { releaseAudio(); }
     void releaseAudio()
@@ -46,18 +46,21 @@ public:
         device.closeAudioDevice();
         source.reset();
     }
+    void resized() override
+    {
+        const bool vertical = getWidth() < getHeight();
+        if (portrait != vertical && media)
+        {
+            portrait = vertical;
+            image = media->frame(current, portrait);
+        }
+    }
     void paint(juce::Graphics& g) override
     {
         g.fillAll(juce::Colours::black);
         if (image.isValid())
-        {
-            // Match the approved portrait and widescreen framing.
-            const float scale = juce::jmin(getWidth() / (getWidth() < getHeight() ? 548.6f : 975.2f),
-                                           getHeight() / 548.6f);
-            const auto box = juce::Rectangle<float>(640 * scale, 366 * scale)
-                                 .withCentre(getLocalBounds().getCentre().toFloat());
-            g.drawImage(image, box);
-        }
+            g.drawImageWithin(image, 0, 0, getWidth(), getHeight(),
+                              juce::RectanglePlacement::centred);
     }
 private:
     void timerCallback() override
@@ -66,7 +69,7 @@ private:
         const int frame = media->frameAt(elapsed / 1000.0);
         if (frame != current)
         {
-            image = media->frame(frame);
+            image = media->frame(frame, portrait);
             current = frame;
             repaint();
         }
@@ -75,6 +78,7 @@ private:
     std::unique_ptr<BootMedia> media;
     juce::Image image;
     int current = 0;
+    bool portrait = false;
     double started = 0;
     std::unique_ptr<juce::AudioFormatReader> reader;
     std::unique_ptr<juce::AudioFormatReaderSource> source;

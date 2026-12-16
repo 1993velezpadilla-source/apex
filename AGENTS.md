@@ -30,6 +30,7 @@ For repository questions:
 
 - Prefer flat, searchable pickers and direct controls over cascading submenus or legacy system-style popup menus. Keep plugin host controls simple and touch-friendly.
 - Default to implementing requested features for both Windows and Android.
+- For APEX, mobile includes Android, iPad and iPhone. Include touchscreen Windows PCs when the interaction or device behavior applies.
 - Support touchscreen input on Windows too; distinguish touch and mouse by the input source rather than by operating system.
 
 - No blocking, allocation, file I/O, GUI calls, plugin lifecycle work, or graph rebuilding in the realtime callback.

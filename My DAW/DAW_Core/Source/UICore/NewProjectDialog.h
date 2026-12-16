@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "../StateCore/ApplicationState.h"
@@ -192,12 +193,12 @@ public:
 
 private:
     juce::TextEditor nameEditor_;
-    juce::ComboBox keyCombo_;
+    ::DAW::UI::ApexChoiceBox keyCombo_;
     juce::Slider bpmSlider_;
-    juce::ComboBox timeSigNum_;
-    juce::ComboBox timeSigDen_;
-    juce::ComboBox deviceTypeCombo_;
-    juce::ComboBox deviceNameCombo_;
+    ::DAW::UI::ApexChoiceBox timeSigNum_;
+    ::DAW::UI::ApexChoiceBox timeSigDen_;
+    ::DAW::UI::ApexChoiceBox deviceTypeCombo_;
+    ::DAW::UI::ApexChoiceBox deviceNameCombo_;
     juce::TextButton createBtn_;
     juce::TextButton cancelBtn_;
 

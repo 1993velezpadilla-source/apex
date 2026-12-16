@@ -65,6 +65,41 @@ def main() -> int:
     if branch == "feature/android-port-vocal-tune-ruler-wheel" and run_id.isdecimal() and attempt.isdecimal():
         after = after.replace('applicationId "com.xziel.apex.fulltest"',
                               f'applicationId "com.xziel.apex.vocaltune.r{run_id}a{attempt}"')
+    if os.environ.get("APEX_STABLE_PREVIEW") == "1":
+        original = 'applicationId "com.xziel.apex.fulltest"'
+        stable = 'applicationId "com.xziel.apex.preview"'
+        if original not in after and stable not in after:
+            raise ValueError("Unexpected Android Preview application ID")
+        after = after.replace(original, stable)
+    elif branch == "feature/android-port-project-documents" and run_id.isdecimal() and attempt.isdecimal():
+        # A newly signed QA build must install alongside the session with the unsent recording.
+        after = after.replace('applicationId "com.xziel.apex.fulltest"',
+                              f'applicationId "com.xziel.apex.projects.r{run_id}a{attempt}"')
+    if "io.github.junkfood02.youtubedl-android:library" not in after:
+        after += """
+android {
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += ['**/lib*.zip.so']
+            pickFirsts += ['**/libc++_shared.so']
+        }
+    }
+}
+dependencies {
+    implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+    implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
+}
+"""
+    properties = APP_GRADLE.parent.parent / "gradle.properties"
+    previous = properties.read_text() if properties.exists() else ""
+    if "android.useAndroidX=true" not in previous:
+        properties.write_text(previous + "\nandroid.useAndroidX=true\n")
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parents[2]
+    subprocess.run([sys.executable, str(root / "tools/link_audio/package_tools.py"), "android",
+                    str(APP_GRADLE.parent / "src/main/res/raw")], check=True)
     APP_GRADLE.write_text(after, encoding="utf-8")
     assert pin_ndk_version(after) == after, "NDK pin must be idempotent"
     print(f"[APEX-ANDROID] Pinned generated app NDK to {NDK_VERSION}")

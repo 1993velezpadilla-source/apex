@@ -18,6 +18,134 @@
 
 namespace
 {
+class SelectedClipGripTests final : public juce::UnitTest
+{
+public:
+    SelectedClipGripTests() : juce::UnitTest("clip.selected.grips", "APEX.Arrangement") {}
+    void runTest() override
+    {
+        using namespace ArrangementEditor;
+        beginTest("Multiple Select publishes the whole group and keeps it when switching tools");
+        {
+            ArrangementViewCore editor;
+            ArrangementClipModel a, b;
+            a.id = juce::Uuid();
+            b.id = juce::Uuid();
+            a.length = b.length = 1.0;
+            b.startTime = 2.0;
+            editor.addOrUpdateEngineClipModel(a, "first");
+            editor.addOrUpdateEngineClipModel(b, "second");
+            std::vector<juce::String> reported;
+            editor.onClipGroupSelected = [&](const auto& ids) { reported = ids; };
+            editor.onEngineClipSelectionCleared = [&] { reported.clear(); };
+            editor.getToolState().toggleMultipleSelect();
+            expect(editor.getToolState().getActiveTool() == EditorTool::MultiSelect);
+            editor.toggleTappedClip(a.id);
+            editor.toggleTappedClip(b.id);
+            expect(reported == std::vector<juce::String>({"second", "first"}));
+            editor.getToolState().toggleMultipleSelect();
+            expect(editor.getToolState().getActiveTool() == EditorTool::Select);
+            expectEquals(editor.getSelection().getSelectionCount(), 2);
+            editor.getToolState().toggleMultipleSelect();
+            editor.toggleTappedClip(a.id);
+            expect(reported == std::vector<juce::String>({"second"}));
+            editor.toggleTappedClip(b.id);
+            expect(reported.empty());
+        }
+        beginTest("Selected edge grips never capture fades or the central move grip");
+        for (auto size : { juce::Point<int>{120, 90}, {320, 120}, {900, 180} })
+        {
+            TimelineZoomController zoom;
+            ArrangementClipModel model;
+            model.id = juce::Uuid();
+            model.length = 3.0;
+            model.sourceEndSample = 132300;
+            ClipRenderCore clip(model, zoom, {}, false);
+            clip.setSize(size.x, size.y);
+            clip.setSelected(true);
+            int begins = 0, commits = 0;
+            clip.onEditBegin = [&] { ++begins; };
+            clip.onEditCommit = [&] { ++commits; };
+            auto event = [&](juce::Point<int> at) {
+                const auto now = juce::Time::getCurrentTime();
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                    at.toFloat(), juce::ModifierKeys::leftButtonModifier,
+                    1, 0, 0, 0, 0, &clip, &clip, now, at.toFloat(), now, 1, false);
+            };
+            const int header = DAW::mobile::clipHeaderLayout(size.x, size.y,
+               #if JUCE_ANDROID || JUCE_IOS
+                true,
+               #else
+                false,
+               #endif
+                ArrangementClipLodPolicy::drawSecondaryDetails(size.x, size.y)).height;
+            // Fade band and trim band meet exactly, with no overlapping pixels.
+            for (bool left : {true, false})
+            {
+                const int x = left ? 5 : size.x - 6;
+                clip.mouseDown(event({x, header + 10}));
+                expect(clip.getActiveGroupEditKind() == (left ? ClipGroupEditCore::Kind::FadeIn : ClipGroupEditCore::Kind::FadeOut));
+                clip.mouseUp(event({x, header + 10}));
+                clip.mouseDown(event({x, header + 29}));
+                expect(clip.getActiveGroupEditKind() == (left ? ClipGroupEditCore::Kind::TrimLeft : ClipGroupEditCore::Kind::TrimRight));
+                clip.mouseUp(event({x, header + 29}));
+            }
+            expectEquals(begins, 4);
+            expectEquals(commits, 4);
+            clip.mouseDown(event({size.x / 2, header + 12}));
+            expect(clip.getActiveGroupEditKind() == ClipGroupEditCore::Kind::FadeOut);
+            clip.mouseUp(event({size.x / 2, header + 12}));
+            clip.mouseDown(event({size.x / 2, header + 41}));
+            expect(!clip.isEditGestureActive());
+            clip.mouseUp(event({size.x / 2, header + 41}));
+            expectEquals(begins, 5);
+            expectEquals(commits, 5);
+            expectWithinAbsoluteError(clip.getClip()->length, 3.0, 0.000001);
+            expectWithinAbsoluteError(clip.getClip()->fadeInLength, 0.0f, 0.000001f);
+            // Both trim marks are drawn and respond at the actual clip midpoint.
+            const auto image=clip.createComponentSnapshot(clip.getLocalBounds());
+            auto shifted=*clip.getClip();
+            shifted.timePitch.pitchSemitones=12;
+            shifted.timePitch.stretchRatio=1.25;
+            clip.updateClipData(shifted);
+            auto shiftedImage=clip.createComponentSnapshot(clip.getLocalBounds());
+            bool cleanHeader=true;
+            for (int y=1;y<header;++y)
+                for (int x=1;x<size.x-1;++x)
+                    cleanHeader &= image.getPixelAt(x,y)==shiftedImage.getPixelAt(x,y);
+            expect(cleanHeader,"Pitch changes in properties leave the header free of badges");
+            clip.updateClipData(model);
+            for (bool left : {true,false}) {
+                const int x=left ? 3 : size.x-4;
+                const auto ink=image.getPixelAt(x,size.y/2);
+                expect(ink.getRed()>ink.getBlue()+80 && ink.getGreen()>ink.getBlue()+60);
+                clip.mouseDown(event({x,size.y/2}));
+                expect(clip.getActiveGroupEditKind()==(left ? ClipGroupEditCore::Kind::TrimLeft : ClipGroupEditCore::Kind::TrimRight));
+                clip.mouseUp(event({x,size.y/2}));
+            }
+            clip.mouseDown(event({size.x/2,header+5}));
+            expect(!clip.isEditGestureActive(),"Move dots do not start a trim or fade");
+            clip.mouseUp(event({size.x/2,header+5}));
+            // Each endpoint remains editable after it crosses the clip midpoint.
+            auto crossed = *clip.getClip();
+            crossed.fadeInLength = float(size.x * 0.75 / zoom.getPixelsPerSecond());
+            clip.updateClipData(crossed);
+            const int inX = int(std::lround(crossed.fadeInLength * zoom.getPixelsPerSecond())) - 7;
+            clip.mouseDown(event({inX, header + 10}));
+            expect(clip.getActiveGroupEditKind() == ClipGroupEditCore::Kind::FadeIn);
+            clip.mouseUp(event({inX, header + 10}));
+            crossed.fadeInLength = 0.f;
+            crossed.fadeOutLength = float(size.x * 0.75 / zoom.getPixelsPerSecond());
+            clip.updateClipData(crossed);
+            const int outX = size.x - int(std::lround(crossed.fadeOutLength * zoom.getPixelsPerSecond())) + 7;
+            clip.mouseDown(event({outX, header + 10}));
+            expect(clip.getActiveGroupEditKind() == ClipGroupEditCore::Kind::FadeOut);
+            clip.mouseUp(event({outX, header + 10}));
+        }
+    }
+};
+static SelectedClipGripTests selectedClipGripTests;
+
 class PlaylistRecordCoverageTests final : public juce::UnitTest
 {
 public:

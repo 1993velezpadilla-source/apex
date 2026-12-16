@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "MasterStripCeilingBinding.h"
 #include "BubblegumInfoPopupCore.h"
@@ -241,7 +242,7 @@ private:
         for (int i = 0; i < labels.size(); ++i)
             menu.addItem(i + 1, labels[i], true, i == currentIdx);
 
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
             [this](int result)
             {
                 if (result <= 0 || binding_ == nullptr) return;

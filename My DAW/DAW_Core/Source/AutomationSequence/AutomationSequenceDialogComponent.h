@@ -241,6 +241,9 @@ private:
     juce::Component::SafePointer<juce::DialogWindow> libraryWindow_;
     juce::Component::SafePointer<juce::AlertWindow>  saveDialog_;
 
+    juce::Component mobileControls_;
+    juce::Viewport mobileControlsViewport_;
+
     // ---- internal methods ----------------------------------
     void rebuildCurve();
     void refreshBarView();

@@ -1,6 +1,7 @@
 // ===========================================================================
 // ArrangementToolbarCore.cpp
 // ===========================================================================
+#include "../../../Source/UICore/ApexSelectionSheet.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "ArrangementToolbarCore.h"
 
@@ -37,6 +38,13 @@ namespace ArrangementEditor
         // hit-test winner inside its bounds, so nothing underneath (lane,
         // clip, Master track) can receive the same pointer interaction.
         m_addTrackBtn.setClickingTogglesState(false);
+        m_multiSelectButton.getToggleStateValue().referTo(m_toolState.multipleSelectEnabled);
+        m_multiSelectButton.onClick = [this] {
+            if (!m_multiSelectButton.allowCommand()) return;
+            m_toolState.toggleMultipleSelect();
+            if (onToolChanged) onToolChanged(m_toolState.getActiveTool());
+        };
+        addAndMakeVisible(m_multiSelectButton);
         addAndMakeVisible(m_addTrackBtn);
         m_addTrackBtn.onClick = [this]
         {
@@ -58,6 +66,7 @@ namespace ArrangementEditor
 
         const struct { EditorTool tool; juce::String label; juce::String icon; } tools[] = {
             { EditorTool::Select,    "Select",    juce::CharPointer_UTF8("\xe2\x86\x92") },
+            { EditorTool::MultiSelect, "Multi",     "+" },
             { EditorTool::Split,     "Blade",     juce::CharPointer_UTF8("\xe2\x9c\x82") },
             { EditorTool::Eraser,    "Eraser",    juce::CharPointer_UTF8("") }, // custom classic eraser
             { EditorTool::Draw,      "Draw",      juce::CharPointer_UTF8("\xe2\x9c\x8e") },
@@ -76,6 +85,7 @@ namespace ArrangementEditor
             btn.label = t.label;
             btn.icon = t.icon;
             btn.bounds = juce::Rectangle<int>(x, kBtnY, kBtnW, kBtnH);
+            if (t.tool == EditorTool::MultiSelect) m_multiSelectButton.setBounds(btn.bounds);
             m_buttons.push_back(btn);
             x += kBtnW + kBtnGap;
         }
@@ -172,6 +182,7 @@ namespace ArrangementEditor
         // Tool buttons — icons only (words removed; tooltips carry the names).
         for (auto& btn : m_buttons)
         {
+            if (btn.tool == EditorTool::MultiSelect) continue;
             bool isActive = (m_toolState.getActiveTool() == btn.tool);
 
             // Button background
@@ -379,7 +390,7 @@ namespace ArrangementEditor
                     juce::PopupMenu menu;
                     menu.addItem(1,"Touch Split: aim and swipe down",true,m_toolState.useTouchBladeSwipe());
                     menu.addItem(2,"Touch Split: direct tap",true,!m_toolState.useTouchBladeSwipe());
-                    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+                    ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
                         [safe=juce::Component::SafePointer<ArrangementToolbarCore>(this)](int result)
                         { if (safe && result != 0) safe->m_toolState.setTouchBladeSwipe(result == 1); });
                     return;
@@ -390,8 +401,9 @@ namespace ArrangementEditor
                     return; // one-shot command, never changes the selection tool
                 }
                 DBG("[Toolbar] Button clicked: " << toolName(btn.tool));
-                m_toolState.setActiveTool(btn.tool);
-                if (onToolChanged) onToolChanged(btn.tool);
+                if (btn.tool == EditorTool::MultiSelect) m_toolState.toggleMultipleSelect();
+                else m_toolState.setActiveTool(btn.tool);
+                if (onToolChanged) onToolChanged(m_toolState.getActiveTool());
                 repaint();
                 return;
             }
@@ -501,7 +513,7 @@ namespace ArrangementEditor
         auto options = juce::PopupMenu::Options().withTargetComponent(this)
                                                 .withTargetScreenArea(targetArea);
         juce::Component::SafePointer<ArrangementToolbarCore> safeThis(this);
-        menu.showMenuAsync(options, [safeThis](int result)
+        ::DAW::UI::showApexMenu(menu, options, [safeThis](int result)
         {
             if (safeThis == nullptr || result <= 0)
                 return;

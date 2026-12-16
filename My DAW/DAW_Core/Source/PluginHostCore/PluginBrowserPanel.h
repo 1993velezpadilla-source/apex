@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
 #include "../ThemeCore/Theme.h"
@@ -238,7 +239,7 @@ private:
             menu.addItem(2, "Load Sandboxed");
 
         juce::Component::SafePointer<PluginBrowserPanel> safeThis(this);
-        menu.showMenuAsync(
+        ::DAW::UI::showApexMenu(menu,
             juce::PopupMenu::Options().withTargetComponent(this),
             [safeThis, description](int result)
             {

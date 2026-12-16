@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "AutomationCurveTypesCore.h"
 #include <functional>
@@ -93,7 +94,7 @@ struct AutomationContextMenuCore
         menu.addItem(kSetExactValue, "Set Exact Value...", callbacks.setExactValue != nullptr);
         menu.addItem(kSetExactTime, "Set Exact Time...", callbacks.setExactTime != nullptr);
 
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
             [callbacks](int result)
             {
                 if (result == kDeletePoint && callbacks.deletePoint) callbacks.deletePoint();
@@ -121,7 +122,7 @@ struct AutomationContextMenuCore
         menu.addItem(kPasteSegmentShape, "Paste Segment Shape", callbacks.pasteSegmentShape != nullptr && callbacks.canPasteSegmentShape);
         menu.addItem(kDeletePointsInSegment, "Delete Points In Segment", callbacks.deletePointsInSegment != nullptr);
 
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
             [callbacks](int result)
             {
                 if (result == kAddPointHere && callbacks.addPointHere) callbacks.addPointHere(false);
@@ -180,7 +181,7 @@ struct AutomationContextMenuCore
         menu.addSubMenu("Articulator Tools", articulatorMenu);
         menu.addSubMenu("Region", regionMenu);
 
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
+        ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
             [callbacks](int result)
             {
                 if (result == kClipPreview && callbacks.preview) callbacks.preview();

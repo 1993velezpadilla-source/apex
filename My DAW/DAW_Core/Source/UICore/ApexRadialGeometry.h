@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <algorithm>
 
 namespace DAW
 {
@@ -66,6 +67,42 @@ struct ApexRadialGeometry
         const int result = static_cast<int>(angle * sectors / (2.0 * pi));
         return result < sectors ? result : sectors - 1;
     }
+    struct LabelBox { int x, y, width, height; };
+
+    // Largest horizontal text box along the sector bisector. Coordinates
+    // are relative to the wheel centre; leave space for the ring and seams.
+    static LabelBox labelBox(int slot, int slots, double outer, bool icons) noexcept
+    {
+        constexpr double pi = 3.14159265358979323846;
+        const auto angle = -pi / 2.0 + (slot + 0.5) * 2.0 * pi / slots;
+        const auto inner = outer * 0.34;
+        const int height = std::clamp(int(outer * 0.22), 12, 30);
+        LabelBox best{};
+        for (int percent = 62; percent <= 81; percent += 2)
+        {
+            const auto radius = outer * percent / 100.0;
+            const int x = int(std::round(radius * std::cos(angle)));
+            const int y = int(std::round(radius * std::sin(angle))) + (icons ? 6 : 0);
+            const int top = y - height / 2, bottom = top + height;
+            int lo = 0, hi = int(outer * 0.55);
+            while (lo < hi)
+            {
+                const int half = (lo + hi + 1) / 2;
+                const int left = x - half, right = x + half;
+                auto inside = [&](int px, int py) {
+                    return safeSectorAt(px, py, 0, 0, inner + 2, outer - 3, slots) == slot;
+                };
+                const bool fits = inside(left, top) && inside(left, bottom)
+                    && inside(right, top) && inside(right, bottom)
+                    && inside(std::clamp(0, left, right), std::clamp(0, top, bottom));
+                if (fits) lo = half;
+                else hi = half - 1;
+            }
+            if (lo * 2 > best.width) best = { x - lo, top, lo * 2, height };
+        }
+        return best;
+    }
+
     static bool isCentre(double x, double y, double cx, double cy,
                          double innerRadius) noexcept
     {

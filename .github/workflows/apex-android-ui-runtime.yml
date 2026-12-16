@@ -6,6 +6,7 @@ on:
     branches:
       - "feature/mobile-portrait-zoom-rewrite"
       - "feature/mobile-portrait-frame-cache"
+      - "feature/android-port-project-documents"
     paths:
       - "Android/scripts/generate_full_exporter.py"
       - "Android/scripts/enable_oboe_low_buffer_requests.py"
@@ -19,6 +20,7 @@ on:
       - "Android/scripts/configure_android_frame_tiles.py"
       - "Android/scripts/pin_full_exporter_ndk.py"
       - "Android/scripts/run_ui_runtime_benchmark.py"
+      - "Android/scripts/test_project_cold_open.py"
       - "Android/scripts/tests/test_pin_full_exporter_ndk.py"
       - ".github/workflows/apex-android-ui-runtime.yml"
       - "Android/Source/ApexUiBenchmark.java"
@@ -33,7 +35,91 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  find-compiled-preview:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.lookup.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.ref_name == 'feature/android-port-project-documents'
+        with:
+          fetch-depth: 20
+      - name: Reuse the same native APK for test-driver changes
+        id: lookup
+        if: github.ref_name == 'feature/android-port-project-documents'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          def gh(*args):
+              return json.loads(subprocess.check_output(["gh", *args]))
+          workflow = ".github/workflows/apex-android-ui-runtime.yml"
+          def build_steps(text):
+              return text.split("\n      - name: Checkout APEX original source\n",1)[1].split("\n      - name: Enable Android emulator KVM\n",1)[0]
+          current = build_steps(Path(workflow).read_text())
+          for run in gh("run","list","--workflow","apex-android-ui-runtime.yml","--branch",os.environ["GITHUB_REF_NAME"],"--limit","12","--json","databaseId,headSha,status"):
+              sha = run["headSha"]
+              if run["status"] != "completed" or subprocess.run(["git","merge-base","--is-ancestor",sha,"HEAD"]).returncode:
+                  continue
+              if subprocess.run(["git","diff","--quiet",sha,"HEAD","--",".",":(exclude)Android/scripts/test_project_cold_open.py",":(exclude)"+workflow]).returncode:
+                  continue
+              previous = subprocess.check_output(["git","show",sha+":"+workflow],text=True)
+              if build_steps(previous) != current:
+                  continue
+              artifacts=gh("api","repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/runs/"+str(run["databaseId"])+"/artifacts")
+              if any(a["name"]=="APEX-Android-Original-Release-Optimized-X86_64-PREVIEW" and not a["expired"] for a in artifacts["artifacts"]):
+                  with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+                      print("run="+str(run["databaseId"]),file=out)
+                  break
+          PY
+
+  replay-project:
+    needs: find-compiled-preview
+    if: needs.find-compiled-preview.outputs.run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          run-id: ${{ needs.find-compiled-preview.outputs.run }}
+          github-token: ${{ github.token }}
+          path: tested-apk
+      - name: Enable KVM and audio fixtures
+        run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: python3 Android/scripts/test_project_cold_open.py --apk "$(find tested-apk -name '*.apk' -print -quit)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: APEX-Android-UI-Runtime-Evidence
+          path: android-ui-runtime-evidence/
+          retention-days: 14
+
   ui-runtime-benchmark:
+    needs: find-compiled-preview
+    if: needs.find-compiled-preview.outputs.run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 95
     permissions:
@@ -56,7 +142,7 @@ jobs:
           fi
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install -y --no-install-recommends \
-            git ninja-build cmake pkg-config xvfb \
+            git ninja-build cmake pkg-config xvfb ffmpeg \
             libasound2-dev libjack-jackd2-dev \
             libfreetype-dev libfontconfig1-dev \
             libx11-dev libxcomposite-dev libxcursor-dev \
@@ -94,6 +180,7 @@ jobs:
           git clone --quiet --depth 1 --branch 8.0.12 \
             https://github.com/juce-framework/JUCE.git third_party/JUCE
           python3 Android/scripts/enable_oboe_low_buffer_requests.py third_party/JUCE
+          python3 Android/scripts/enable_document_truncation.py third_party/JUCE
           python3 Android/scripts/fix_mp3_frame_lengths.py third_party/JUCE
           python3 Android/scripts/test_oboe_processing_buffers.py third_party/JUCE
 
@@ -286,7 +373,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Measure moving the production arranger with Android touch input
+      - name: Exercise the production APEX UI on Android
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -297,7 +384,7 @@ jobs:
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           # The action launches each script line in a separate shell.
-          script: python3 Android/scripts/run_ui_runtime_benchmark.py --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
+          script: python3 Android/scripts/${{ github.ref_name == 'feature/android-port-project-documents' && 'test_project_cold_open.py' || 'run_ui_runtime_benchmark.py' }} --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
 
       - name: Upload actual runtime metrics and screen captures
         if: always()
