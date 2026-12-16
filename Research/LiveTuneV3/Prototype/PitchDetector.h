@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 namespace apex::v3 {
@@ -50,17 +51,35 @@ class PitchDetector {
             real[i+1]=ar-br;imag[i+1]=ai-bi;
         }
     }
+    // Fixed pairs of independent butterflies. Each transforms disjoint
+    // real and imaginary double lanes, with no casts or alignment assumptions.
+    #if (defined(__GNUC__) || defined(__clang__)) && (defined(__SSE2__) || defined(__aarch64__))
+    using Batch = double __attribute__((vector_size(16)));
+    #else
+    using Batch = double;
+    #endif
+    // Widths are powers of two >= 4. Every half-stage has an even
+    // lane count, including the two butterflies at width 4.
+    static constexpr int lanes = sizeof(Batch)/sizeof(double);
+    static_assert(lanes==1 || lanes==2);
+    static Batch load(const double* source) noexcept {
+        Batch v;
+        std::memcpy(&v,source,sizeof(v));return v;
+    }
+    static void store(double* dest,Batch value) noexcept {
+        std::memcpy(dest,&value,sizeof(value));
+    }
     void forward() noexcept {
         const int n=planned;
         for(int width=n;width>=4;width/=2){
             const int half=width/2;
             for(int base=0;base<n;base+=width){
-                for(int j=0;j<half;++j){
+                for(int j=0;j<half;j+=lanes){
                     const int a=base+j,b=a+half,k=half+j;
-                    const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
-                    const double dr=ar-br,di=ai-bi,wr=roots.re[k],wi=roots.im[k];
-                    real[a]=ar+br;imag[a]=ai+bi;
-                    real[b]=dr*wr-di*wi;imag[b]=dr*wi+di*wr;
+                    const Batch ar=load(&real[a]),ai=load(&imag[a]),br=load(&real[b]),bi=load(&imag[b]);
+                    const Batch dr=ar-br,di=ai-bi,wr=load(&roots.re[k]),wi=load(&roots.im[k]);
+                    store(&real[a],ar+br);store(&imag[a],ai+bi);
+                    store(&real[b],dr*wr-di*wi);store(&imag[b],dr*wi+di*wr);
                 }
             }
         }
@@ -72,13 +91,13 @@ class PitchDetector {
         for(int width=4;width<n;width*=2){
             const int half=width/2;
             for(int base=0;base<n;base+=width){
-                for(int j=0;j<half;++j){
+                for(int j=0;j<half;j+=lanes){
                     const int a=base+j,b=a+half,k=half+j;
-                    const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
-                    const double wr=roots.re[k],wi=roots.im[k];
-                    const double tr=br*wr+bi*wi,ti=bi*wr-br*wi;
-                    real[a]=ar+tr;imag[a]=ai+ti;
-                    real[b]=ar-tr;imag[b]=ai-ti;
+                    const Batch ar=load(&real[a]),ai=load(&imag[a]),br=load(&real[b]),bi=load(&imag[b]);
+                    const Batch wr=load(&roots.re[k]),wi=load(&roots.im[k]);
+                    const Batch tr=br*wr+bi*wi,ti=bi*wr-br*wi;
+                    store(&real[a],ar+tr);store(&imag[a],ai+ti);
+                    store(&real[b],ar-tr);store(&imag[b],ai-ti);
                 }
             }
         }
@@ -137,11 +156,20 @@ public:
         const int hi = static_cast<int>(std::ceil(sr / low));
         if (hi > maxLag || hi <= lo || n < 2 * hi + 2) return invalid;
         const int span = n - hi - 1;
-        double sx = 0, xx = 0;
-        for (int i = 0; i < n; ++i) {
+        // The two initial windows overlap (lo-1 < span). Validate each
+        // sample once before use and keep each sum in original sample order.
+        const int shift=lo-1;
+        for (int i=0; i<shift; ++i)
             if (!std::isfinite(x[i])) return invalid;
-            if (i < span) { sx += x[i]; xx += double(x[i]) * x[i]; }
+        double sx=0, xx=0, sy=0, yy=0;
+        for (int i=0; i<span; ++i) {
+            if (!std::isfinite(x[i+shift])) return invalid;
+            const double a=x[i], b=x[i+shift];
+            sx+=a; xx+=a*a;
+            sy+=b; yy+=b*b;
         }
+        for (int i=span+shift; i<n; ++i)
+            if (!std::isfinite(x[i])) return invalid;
         const double vx = xx - sx * sx / span;
         if (vx <= span * 1e-10) return invalid;
         // High-rate FFT path preserves the reference span and lag grid.
@@ -154,10 +182,6 @@ public:
         if(fast)correlate(x,n,span,mean);
         // Rolling window moments: exact same sample set at each lag.
         // Separate dot accumulators shorten the dependency chain.
-        double sy = 0, yy = 0;
-        for (int i=0; i<span; ++i) {
-            const double b=x[i+lo-1]; sy+=b; yy+=b*b;
-        }
         // FFT lengths are powers of two, so the reciprocal is exact.
         const double fftScale=fast?1./planned:0.;
         for (int lag=lo-1; lag<=hi+1; ++lag) {

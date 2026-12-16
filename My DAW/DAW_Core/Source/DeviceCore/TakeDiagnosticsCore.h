@@ -13,6 +13,8 @@ struct Snapshot
     int rate = 0, block = 0, queue = 0;
     int gaps = -1, input = -1, output = -1, cpu = -1;
     bool hasInput = false;
+    int micQueue = -1, micPeak = -1, corrected = -1;
+    std::uint32_t callbacks = 0;
 
     bool valid() const noexcept
     {
@@ -27,9 +29,13 @@ struct Report
     int rate = 0, block = 0, initialQueue = 0, finalQueue = 0;
     int gaps = -1, input = -1, output = -1, cpu = -1;
 
+    int micStart = -1, micEnd = -1, micPeak = -1, corrected = -1;
+    std::uint32_t callbacks = 0;
+    std::int64_t padded = -1, rejected = -1, missing = -1;
+
     bool hasEvents() const noexcept
     {
-        return gaps > 0 || input > 0 || output > 0 || cpu > 0;
+        return gaps > 0 || input > 0 || output > 0 || cpu > 0 || padded > 0 || rejected > 0 || missing > 0;
     }
 };
 
@@ -56,12 +62,20 @@ inline Report compare(const Snapshot& a, const Snapshot& b) noexcept
     result.finalQueue = b.queue;
     result.gaps = a.hasInput ? delta(a.gaps, b.gaps) : -1;
     result.cpu = delta(a.cpu, b.cpu);
+    result.callbacks = b.callbacks - a.callbacks;
+    if (a.hasInput) result.corrected = delta(a.corrected, b.corrected);
     // The endpoint poll is asynchronous. Two reads of one poll or a torn
     // update cannot establish a zero (or non-zero) XRun count for the take.
     if (a.poll != 0 && b.poll > a.poll && ((a.poll | b.poll) & 1u) == 0)
     {
         result.input = a.hasInput ? delta(a.input, b.input) : -1;
         result.output = delta(a.output, b.output);
+        if (a.hasInput)
+        {
+            result.micStart = a.micQueue;
+            result.micEnd = b.micQueue;
+            result.micPeak = b.micPeak;
+        }
     }
     return result;
 }

@@ -1217,6 +1217,13 @@ MainComponent::MainComponent()
    #if JUCE_ANDROID
     appCore_.getRecordingEngine().setTakeBoundaryCallback(
         [this](bool starting) { observeTakeBoundary(starting); });
+    appCore_.getRecordingEngine().setTakeWriteStatsCallback([this](auto stats)
+    {
+        lastTake_.padded = stats.paddedFrames;
+        lastTake_.rejected = stats.rejectedFrames;
+        lastTake_.missing = stats.missingFrames;
+        if (stagedAudioDevicePanel_) stagedAudioDevicePanel_->setLastTake(lastTake_);
+    });
    #endif
     appendMainStartupTrace("ctor.after-transport-listener");
 
@@ -8850,7 +8857,13 @@ void MainComponent::observeTakeBoundary(bool starting)
         now.hasInput = cachedEnabledAudioInputChannels_.load(std::memory_order_acquire) > 0;
         now.gaps = device->getLiveInputShortReads();
         now.cpu = manager.getCallbackOverruns();
+        now.callbacks = audioCallbackTickCounter_.load(std::memory_order_relaxed);
         now.poll = device->getTakePollSequence();
+       #if defined(APEX_OBOE_MIC_SYNC)
+        now.micQueue = device->getMicQueuedFrames();
+        now.micPeak = device->getMicPeakFrames(starting);
+        now.corrected = device->getMicAdjustedFrames();
+       #endif
         now.input = device->getCaptureXRuns();
         now.output = device->getPlaybackXRuns();
         if (device->getTakePollSequence() != now.poll) now.poll = 0;
@@ -8862,6 +8875,7 @@ void MainComponent::observeTakeBoundary(bool starting)
     if (starting)
     {
         takeStart_ = now;
+        if (stagedAudioDevicePanel_) stagedAudioDevicePanel_->setLastTake(lastTake_, true);
         return;
     }
     lastTake_ = DAW::TakeDiagnostics::compare(takeStart_, now);
@@ -8876,7 +8890,11 @@ void MainComponent::fitPhoneAudioDevicePanel()
     const auto available = getLocalBounds().reduced(8);
     if (available.isEmpty()) return;
     const int width = juce::jlimit(340, 460, available.getWidth());
+   #if JUCE_ANDROID
+    constexpr int height = 380;
+   #else
     constexpr int height = 352;
+   #endif
     const auto scale = juce::jmin(1.f, available.getWidth() / (float)width,
                                  available.getHeight() / (float)height);
     stagedAudioDevicePanel_->setBounds(0, 0, width, height);
@@ -9007,7 +9025,7 @@ void MainComponent::showAudioDevicePanel()
                 });
 
            #if JUCE_ANDROID
-            stagedAudioDevicePanel_->setLastTake(lastTake_);
+            stagedAudioDevicePanel_->setLastTake(lastTake_, appCore_.getTransport().isRecording());
            #endif
             stagedAudioDevicePanel_->onPanelClosed = [safeThis]
             {
@@ -9041,8 +9059,12 @@ void MainComponent::showAudioDevicePanel()
 
         if (vis)
         {
+           #if JUCE_ANDROID
+            fitPhoneAudioDevicePanel();
+           #else
             if (usesPhoneMixerPresentation()) fitPhoneAudioDevicePanel();
             else stagedAudioDevicePanel_->setBounds(getWidth() / 2 - 230, 100, 460, 330);
+           #endif
             stagedAudioDevicePanel_->toFront(true);
         }
     }
@@ -9143,6 +9165,7 @@ MainComponent::~MainComponent()
     appCore_.getTransport().removeListener(this);
    #if JUCE_ANDROID
     appCore_.getRecordingEngine().setTakeBoundaryCallback({});
+    appCore_.getRecordingEngine().setTakeWriteStatsCallback({});
    #endif
     appCore_.openRecoveryDocument = {};
     appCore_.getAutosaveManager().onAutosaveSucceeded = {};

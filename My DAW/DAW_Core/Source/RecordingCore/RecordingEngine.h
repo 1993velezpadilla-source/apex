@@ -111,6 +111,7 @@ public:
         recordingFinalizedCallback_ = {};
        #if JUCE_ANDROID
         takeBoundary_ = {};
+        takeWriteStatsCallback_ = {};
        #endif
         diskThread_.stopThread(3000);
         tracks_ = nullptr;
@@ -201,6 +202,37 @@ public:
     void setTakeBoundaryCallback(std::function<void(bool)> callback)
     {
         takeBoundary_ = std::move(callback);
+    }
+
+    // Per take, summed across armed tracks. Count frames once per track,
+    // independent of channel count. A negative value means unavailable.
+    struct TakeWriteStats
+    {
+        int64_t paddedFrames = 0;    // recorder-inserted silence accepted by the FIFO
+        int64_t rejectedFrames = 0;  // failed FIFO submissions
+        int64_t missingFrames = 0;   // accepted frames missing from the finalized WAV
+
+        void addTrack(int64_t padded, const RecordingDiskWriterCore::DiagnosticsSnapshot& writer,
+                      bool failed, int verifiedFrames) noexcept
+        {
+            paddedFrames += padded;
+            if (failed && writer.pushSamplesRejected == 0)
+                rejectedFrames = -1;  // failure outside the measured FIFO write
+            else if (rejectedFrames >= 0)
+                rejectedFrames += writer.pushSamplesRejected;
+
+            // A zero return can also mean an unreadable or invalid WAV.
+            // Never offset a short track against extra frames on another.
+            if (verifiedFrames <= 0 || verifiedFrames > writer.pushSamplesAccepted)
+                missingFrames = -1;
+            else if (missingFrames >= 0)
+                missingFrames += writer.pushSamplesAccepted - verifiedFrames;
+        }
+    };
+
+    void setTakeWriteStatsCallback(std::function<void(TakeWriteStats)> callback)
+    {
+        takeWriteStatsCallback_ = std::move(callback);
     }
    #endif
 
@@ -486,6 +518,10 @@ public:
                 liveWaveform->setInputAvailable(inputAvailable);
 
             const bool writeAccepted = rec->writer.pushSamples(chans, writableSamples);
+           #if JUCE_ANDROID
+            if (writeAccepted && !inputAvailable)
+                rec->paddedFrames += writableSamples;
+           #endif
             if (liveWaveform != nullptr)
                 RecordingWriterStateCore::publishWriteResult(
                     writeAccepted, *liveWaveform,
@@ -736,6 +772,9 @@ private:
 
         std::vector<RecordingClipFinalizerCore::FinalizeRequest> finalizeRequests;
         finalizeRequests.reserve(activeRecordings_.size());
+       #if JUCE_ANDROID
+        TakeWriteStats writeStats;
+       #endif
 
         for (auto& rec : activeRecordings_)
         {
@@ -745,6 +784,10 @@ private:
             rec->writer.stop();
             const int samplesWritten = RecordingClipFinalizerCore::verifiedFrameCount(
                 rec->outputFile,sampleRate_);
+           #if JUCE_ANDROID
+            writeStats.addTrack(rec->paddedFrames, rec->writer.getDiagnosticsSnapshot(),
+                                rec->writerFailed.load(std::memory_order_acquire), samplesWritten);
+           #endif
             if(samplesWritten!=counterFrames)
                 juce::Logger::writeToLog("[REC] Reconciled writer counter="+juce::String(counterFrames)
                     +" with finalized WAV frames="+juce::String(samplesWritten));
@@ -781,6 +824,10 @@ private:
             req.autoTakePlaylists = recordAutoTakes_;
             finalizeRequests.push_back(req);
         }
+       #if JUCE_ANDROID
+        // The original REC/stop device snapshots exclude all finalization time.
+        if (takeWriteStatsCallback_) takeWriteStatsCallback_(writeStats);
+       #endif
 
         logDiagnostic("[APEX-DIAG-RECPATH] end totals"
             + juce::String(" wetOk=") + juce::String(diagWetOk_.load(std::memory_order_relaxed))
@@ -1115,6 +1162,9 @@ private:
         bool                    monoInput     { false };
         bool                    recordWet     { false };
         SoundEngine::PlaylistRecordCoverage coverage; // audio callback only
+       #if JUCE_ANDROID
+        int64_t paddedFrames = 0; // same owner as coverage, read only after callback drain
+       #endif
         juce::File              outputFile;
         RecordingDiskWriterCore writer;
         uint64_t                lastInputHash { 0 };
@@ -1164,6 +1214,9 @@ private:
                 writerStopRequested_.store(true,std::memory_order_release);
             }
             if(!accepted)return false;
+           #if JUCE_ANDROID
+            rec.paddedFrames += chunk;
+           #endif
             if(rec.liveWaveform!=nullptr)rec.liveWaveform->pushPeak(0.f,0.f,chunk);
             remaining-=chunk;
         }
@@ -1226,6 +1279,7 @@ private:
     juce::TimeSliceThread diskThread_;
    #if JUCE_ANDROID
     std::function<void(bool)> takeBoundary_;
+    std::function<void(TakeWriteStats)> takeWriteStatsCallback_;
    #endif
     std::function<void()> recordingFinalizedCallback_;
 

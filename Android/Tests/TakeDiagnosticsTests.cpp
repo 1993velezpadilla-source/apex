@@ -37,4 +37,22 @@ int main()
     b.poll += 2;
     r = compare(muted, b);
     assert(r.gaps == -1 && r.input == -1 && r.output == 0);
+
+    auto start = a;
+    start.micQueue = 96; start.corrected = 50; start.callbacks = UINT_MAX - 4;
+    b = start;
+    b.micQueue = 421; b.micPeak = 532; b.corrected = 81;
+    b.callbacks = 100;
+    r = compare(start, b);
+    assert(r.micStart == -1 && r.micEnd == -1 && r.micPeak == -1);
+    b.poll += 2;
+    r = compare(start, b);
+    assert(r.micStart == 96 && r.micEnd == 421 && r.micPeak == 532);
+    assert(r.callbacks == 105 && r.corrected == 31 && !r.hasEvents());
+    r.padded = 20; assert(r.hasEvents());
+    r.padded = 0; r.rejected = 4; assert(r.hasEvents());
+    r.rejected = 0; r.missing = 9; assert(r.hasEvents());
+    b.stream++;
+    r = compare(start, b);
+    assert(r.status == Status::changed && r.corrected == -1 && r.micEnd == -1);
 }

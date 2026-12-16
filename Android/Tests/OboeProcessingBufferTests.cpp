@@ -70,8 +70,56 @@ void exercise(int processingFrames, int deviceFrames, int bytesPerFrame)
 }
 }
 
+static void testMicSync()
+{
+    apex_oboe::MicBacklog meter;
+    for (int i = 0; i < 20; ++i)
+        require(meter.observe(1500,96,96,5760,44100,0,false) == 0);
+    for (int i = 0; i < 20; ++i)
+        require(meter.observe(i % 2 ? 120 : 1500,96,96,5760,44100,0,true) == 0);
+    for (int i = 0; i < 10; ++i)
+        require((meter.observe(1500,96,i % 2 ? 96 : 192,5760,44100,0,true) > 0) == (i >= 3));
+    require(meter.observe(1500,96,96,5760,44100,1,true) == 0);
+    require(meter.observe(-1,96,96,5760,44100,1,true) == 0);
+
+    // Two ramps with equal and opposite slopes expose phase slips. Account
+    // for each actual input, including one optional lookahead short read.
+    for (int cut : {0,1,2,3})
+    {
+        apex_oboe::MicSlew bridge;
+        float a[100] {}, b[100] {};
+        float* planes[] = {a,b};
+        int input = 0, output = 0;
+        float previous = -1.f;
+        for (int step = 0; step < 250; ++step)
+        {
+            const int n = bridge.request(96,100,2,step < 100 ? 1024 : 0);
+            require(n >= 94 && n <= 98);
+            const int got = n - (step == 10 ? cut : 0);
+            for (int i = 0; i < got; ++i) { a[i] = float(input++); b[i] = -a[i]; }
+            const int valid = bridge.process(planes,got);
+            require(valid == (step == 10 && cut == 3 ? 95 : 96));
+            output += valid;
+            for (int i = 0; i < valid; ++i)
+            {
+                require(a[i] == -b[i] && a[i] - previous > .97f && a[i] - previous < 1.01f);
+                previous = a[i];
+            }
+            require(input == output + bridge.adjusted() + bridge.held());
+        }
+        require(bridge.held() == 0 && (cut != 0 || bridge.adjusted() > 0));
+        bridge.reset();
+        require(bridge.adjusted() == 0 && bridge.request(96,96,2,0) == 96);
+        for (int i=0;i<96;++i) a[i]=float(i);
+        require(bridge.process(planes,96)==96);
+        for (int i=0;i<96;++i) require(a[i]==float(i));
+    }
+    std::cout << "MIC_SYNC_PASS phase, channel alignment, frame accounting, short reads, neutral bypass\n";
+}
+
 int main()
 {
+    testMicSync();
     // Native callbacks may be shorter, larger or a non-multiple of the
     // engine limit. A pull must never consume future input to pad its tail.
     static_assert(apex_oboe::defaultLiveBlock == 128);

@@ -453,6 +453,128 @@ revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
        """    unsigned getTakeStreamGeneration() const noexcept override { return session != nullptr ? session->takeStream.load() : 0; }
     unsigned getTakePollSequence() const noexcept override { return session != nullptr ? session->takePoll.load() : 0; }
     String getDuplexPerformanceModes() const override""")
+# Measure the microphone queue independently from Android's output buffer.
+# No timing queries, buffer allocation or device changes on the audio callback.
+revise(DEVICE_EDITS, 'getTakeStreamGeneration', '   #endif',
+       """   #define APEX_OBOE_MIC_SYNC 1
+    virtual int getMicSyncMode() const noexcept { return -1; }
+    virtual void setMicSyncEnabled (bool) noexcept {}
+    virtual int getMicQueuedFrames() const noexcept { return -1; }
+    virtual int getMicAdjustedFrames() const noexcept { return -1; }
+    virtual int getMicPeakFrames (bool) noexcept { return -1; }
+   #endif""")
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       '    String getDuplexPerformanceModes() const override',
+       """    int getMicSyncMode() const noexcept override
+    {
+        if (session == nullptr || ! session->canSyncUsb.load()) return -1;
+        return session->syncEnabled.load() ? 1 : 0;
+    }
+    void setMicSyncEnabled (bool enabled) noexcept override
+    {
+        if (session != nullptr) session->syncEnabled.store (enabled);
+    }
+    int getMicQueuedFrames() const noexcept override { return session != nullptr ? session->micQueued.load() : -1; }
+    int getMicAdjustedFrames() const noexcept override { return session != nullptr ? session->micAdjusted.load() : -1; }
+    int getMicPeakFrames (bool reset) noexcept override
+    {
+        if (session == nullptr) return -1;
+        return reset ? session->micHigh.exchange (-1) : session->micHigh.load();
+    }
+    String getDuplexPerformanceModes() const override""")
+revise(OBOE_EDITS, 'std::atomic<int> liveShortReads',
+       '        std::atomic<int> liveShortReads { 0 };',
+       """        std::atomic<bool> canSyncUsb { false }, syncEnabled { true };
+        std::atomic<int> micQueued { -1 }, micHigh { -1 }, micAdjusted { 0 };
+        std::atomic<int> liveShortReads { 0 };""")
+revise(OBOE_EDITS, 'apex_oboe::StartupInput startupInput;',
+       '        apex_oboe::StartupInput startupInput;',
+       """        apex_oboe::StartupInput startupInput;
+        apex_oboe::MicSlew micSlew;
+        std::atomic<int> correctionPeriod { 0 };
+        unsigned observedTakePoll = 0;
+        int freshForFrames = 0;
+        bool pairedWithUsb = false;""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            startupInput.reset();',
+       """            startupInput.reset();
+            micSlew.reset();
+            observedTakePoll = 0;
+            freshForFrames = 0;
+            correctionPeriod.store (0);
+            micQueued.store (-1);
+            micHigh.store (-1);
+            micAdjusted.store (0);
+            const auto route = owner.getName();
+            pairedWithUsb = owner.autoMic && (route.endsWith (" USB device") ||
+                            route.endsWith (" USB headset") || route.endsWith (" USB accessory"))
+                            && apex_oboe::nativeCadence (bufferSize) && numInputChannels > 0
+                            && numInputChannels <= 2;
+            canSyncUsb.store (false);""")
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                apex_oboe::OutputGuard guard;',
+       """                apex_oboe::OutputGuard guard;
+                apex_oboe::MicBacklog micBacklog;""")
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                    sessionRef.takePoll.fetch_add (1);\n                    sessionRef.inputErrors.store (inErrors);',
+       """                    int queued = -1;
+                    bool canSync = false;
+                    if (sessionRef.inputStream != nullptr)
+                    {
+                        const auto source = sessionRef.inputStream->getNativeStream();
+                        if (source != nullptr && source->getAudioApi() == oboe::AudioApi::AAudio)
+                        {
+                            const auto available = source->getAvailableFrames();
+                            if (available && available.value() >= 0)
+                                queued = available.value();
+                            canSync = sessionRef.pairedWithUsb;
+                        }
+                    }
+                    sessionRef.canSyncUsb.store (canSync);
+                    const int span = micBacklog.observe (queued, sessionRef.micBurst.load(),
+                        sessionRef.lastCallbackFrames.load(), sessionRef.micCapacity.load(),
+                        sessionRef.sampleRate, sessionRef.liveShortReads.load(), canSync && sessionRef.syncEnabled.load());
+                    sessionRef.takePoll.fetch_add (1);
+                    sessionRef.micQueued.store (queued);
+                    if (queued > sessionRef.micHigh.load())
+                        sessionRef.micHigh.store (queued);
+                    sessionRef.correctionPeriod.store (span);
+                    sessionRef.inputErrors.store (inErrors);""")
+revise(OBOE_EDITS, 'startupInput.prime',
+       '                    auto result = nativeInputStream->read (inputStreamNativeBuffer.data(), numFrames, 0);',
+       """                    const auto tick = takePoll.load (std::memory_order_acquire);
+                    if ((tick & 1u) == 0 && tick != observedTakePoll)
+                    {
+                        observedTakePoll = tick;
+                        freshForFrames = sampleRate / 2;
+                    }
+                    const int span = pairedWithUsb && freshForFrames > 0 && syncEnabled.load (std::memory_order_relaxed)
+                        ? correctionPeriod.load (std::memory_order_relaxed) : 0;
+                    freshForFrames = jmax (0, freshForFrames - numFrames);
+                    const int room = numInputChannels > 0
+                        ? jmin (inputStreamSampleBuffer.getNumSamples(),
+                                static_cast<int> (inputStreamNativeBuffer.size() / static_cast<size_t> (numInputChannels))) : 0;
+                    const int wanted = micSlew.request (numFrames, room, numInputChannels, span);
+                    int captured = 0;
+                    if (wanted > 0)
+                    {
+                        auto result = nativeInputStream->read (inputStreamNativeBuffer.data(), wanted, 0);
+                        if (result) captured = jlimit (0, wanted, static_cast<int> (result.value()));
+                    }""")
+revise(OBOE_EDITS, '++inputShortReads;',
+       """                    const auto received = result ? jlimit (0, numFrames, static_cast<int> (result.value())) : 0;
+                    startupInput.delivered (received);
+                    if (received > 0)
+                        OboeAudioIODeviceBufferHelpers<SampleType>::convertFromOboe (
+                            inputStreamNativeBuffer.data(), inputStreamSampleBuffer, received);""",
+       """                    if (captured > 0)
+                        OboeAudioIODeviceBufferHelpers<SampleType>::convertFromOboe (
+                            inputStreamNativeBuffer.data(), inputStreamSampleBuffer, captured);
+                    const int received = micSlew.process (inputStreamSampleBuffer.getArrayOfWritePointers(), captured);
+                    startupInput.delivered (received);
+                    if (pairedWithUsb && micSlew.adjusted() != micAdjusted.load (std::memory_order_relaxed))
+                        micAdjusted.store (micSlew.adjusted(), std::memory_order_relaxed);""")
+
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;

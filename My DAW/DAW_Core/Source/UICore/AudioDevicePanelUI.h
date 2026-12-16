@@ -43,6 +43,19 @@ public:
         lastTakeLabel_.setJustificationType(juce::Justification::centredLeft);
         lastTakeLabel_.setMinimumHorizontalScale(0.75f);
         addAndMakeVisible(lastTakeLabel_);
+       #if defined(APEX_OBOE_MIC_SYNC)
+        configureButton(micSync_, "Mic Sync");
+        addChildComponent(micSync_);
+        micSync_.setTooltip("Built-in microphone and USB output. Correct sustained microphone backlog gradually.");
+        micSync_.onClick = [this]
+        {
+            if (recordingNow_ || applyInFlight_) return;
+            if (auto* d = deviceManager_.getCurrentAudioDevice())
+                if (d->getMicSyncMode() >= 0)
+                    d->setMicSyncEnabled(d->getMicSyncMode() == 0);
+            refreshMicSync();
+        };
+       #endif
         setLastTake({});
        #endif
 
@@ -107,8 +120,34 @@ public:
    #if JUCE_ANDROID
     // Android reuses the desktop-only Output Pair row, leaving live stream
     // telemetry and Apply errors visible independently of the previous take.
-    void setLastTake(const TakeDiagnostics::Report& r)
+   #if defined(APEX_OBOE_MIC_SYNC)
+    void refreshMicSync()
     {
+        auto* d = deviceManager_.getCurrentAudioDevice();
+        const int mode = d != nullptr ? d->getMicSyncMode() : -1;
+        if (micSync_.isVisible() != (mode >= 0))
+        {
+            micSync_.setVisible(mode >= 0);
+            resized();
+        }
+        micSync_.setEnabled(!recordingNow_ && !applyInFlight_);
+        micSync_.setButtonText(mode > 0 ? "Mic Sync  Auto" : "Mic Sync  Off");
+        micSync_.setToggleState(mode > 0, juce::dontSendNotification);
+    }
+   #endif
+    void setLastTake(const TakeDiagnostics::Report& r, bool recording = false)
+    {
+        const bool justStopped = recordingNow_ && !recording;
+        recordingNow_ = recording;
+        if (recording)
+        {
+            lastTakeLabel_.setColour(juce::Label::textColourId, Col::VocalTune::text());
+            lastTakeLabel_.setText("Recording   /   Take summary available after Stop", juce::dontSendNotification);
+           #if defined(APEX_OBOE_MIC_SYNC)
+            micSync_.setEnabled(false);
+           #endif
+            return;
+        }
         using Status = TakeDiagnostics::Report::Status;
         juce::String text = "Last take   ";
         const auto value = [](int n) { return n < 0 ? juce::String("--") : juce::String(n); };
@@ -123,12 +162,30 @@ public:
                       + "   Q " + queue(r.initialQueue);
                 if (r.finalQueue != r.initialQueue) text += " > " + queue(r.finalQueue);
                 text += "\nGaps " + value(r.gaps) + "   XRuns In " + value(r.input)
-                      + "  Out " + value(r.output) + "   CPU " + value(r.cpu);
+                      + "  Out " + value(r.output) + "   Late " + value(r.cpu)
+                      + "/" + (r.callbacks ? juce::String(static_cast<juce::int64>(r.callbacks)) : juce::String("--"));
+                {
+                    const auto ms = [&](int n) { return (n < 0 || r.rate <= 0) ? juce::String("--")
+                        : juce::String(n * 1000.0 / r.rate, 1); };
+                    text += "\nMic ms " + ms(r.micStart) + " > " + ms(r.micEnd)
+                          + "  Peak " + ms(r.micPeak) + "   Sync " + value(r.corrected);
+                }
                 break;
+        }
+        if (r.status != Status::empty)
+        {
+            const auto frames = [](std::int64_t n) { return n < 0 ? juce::String("--") : juce::String(static_cast<juce::int64>(n)); };
+            text += "\nWAV   Pad " + frames(r.padded) + "   Reject " + frames(r.rejected)
+                  + "   Missing " + frames(r.missing);
         }
         lastTakeLabel_.setColour(juce::Label::textColourId,
             r.hasEvents() ? juce::Colour(0xffffbf69u) : Col::VocalTune::text());
         lastTakeLabel_.setText(text, juce::dontSendNotification);
+        if (justStopped && isShowing() && !applyInFlight_)
+        {
+            timerCallback();
+            startTimerHz(2);
+        }
     }
 
     // The processing limit, observed callback and driver queue are separate.
@@ -150,7 +207,7 @@ public:
         const auto count = [](int n) { return n >= 0 ? juce::String(n) : juce::String("--"); };
         const auto observed = device->getObservedCallbackFrames();
         const auto modes = device->getDuplexPerformanceModes();
-        return "Max " + juce::String(frames) + "   CB "
+        return "Live   Max " + juce::String(frames) + "   CB "
             + (observed > 0 ? juce::String(observed) : juce::String("--"))
             + "   Q " + (queue > 0 ? juce::String(queue) : juce::String("--"))
             + "   " + modes
@@ -159,7 +216,7 @@ public:
             + juce::String(device->getActiveInputChannels().countNumberOfSetBits()) + "ch  B"
             + juce::String(device->getCaptureBurst()) + "  Cap" + juce::String(device->getCaptureCapacity())
             + "\nGaps " + count(shortReads) + "   XRuns In " + count(device->getCaptureXRuns())
-            + "  Out " + count(device->getPlaybackXRuns()) + "   CPU " + count(manager.getCallbackOverruns());
+            + "  Out " + count(device->getPlaybackXRuns()) + "   Late " + count(manager.getCallbackOverruns());
     }
 
    #endif
@@ -277,14 +334,19 @@ public:
         auto area = getLocalBounds().reduced(12);
         auto header = area.removeFromTop(28);
         closeButton_.setBounds(getWidth() - 38, 8, 26, 26);
+       #if JUCE_ANDROID && defined(APEX_OBOE_MIC_SYNC)
+        micSync_.setBounds(closeButton_.getX() - 110, 7, 102, 28);
+        titleLabel_.setBounds(header.withRight((micSync_.isVisible() ? micSync_.getX() : closeButton_.getX()) - 8));
+       #else
         titleLabel_.setBounds(header.withRight(closeButton_.getX() - 8));
+       #endif
 
         area.removeFromTop(8);
 
         layoutRow(area, backendLabel_, backendBox_);
         layoutRow(area, outputLabel_, outputBox_);
        #if JUCE_ANDROID
-        lastTakeLabel_.setBounds(area.removeFromTop(36));
+        lastTakeLabel_.setBounds(area.removeFromTop(62));
         outputChannelsLabel_.setVisible(false);
         outputChannelsBox_.setVisible(false);
        #else
@@ -372,6 +434,9 @@ private:
     void timerCallback() override
     {
         if (!isVisible() || applyInFlight_) return;
+       #if defined(APEX_OBOE_MIC_SYNC)
+        refreshMicSync();
+       #endif
         const auto text = captureIoSummary(deviceManager_);
         if (text.isNotEmpty() && statusLabel_.getText() != text)
             statusLabel_.setText(text, juce::dontSendNotification);
@@ -993,6 +1058,10 @@ private:
     juce::Label statusLabel_;
    #if JUCE_ANDROID
     juce::Label lastTakeLabel_;
+    bool recordingNow_ = false;
+   #if defined(APEX_OBOE_MIC_SYNC)
+    juce::TextButton micSync_;
+   #endif
    #endif
     juce::Label backendLabel_;
     juce::Label outputLabel_;
