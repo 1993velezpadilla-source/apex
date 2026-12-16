@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../../../Source/AudioEngineCore/VolumeRampCore.h"
 
 #include "../../Source/UICore/MixerWindow.h"
 #include "../../Source/UICore/MixerPanel.h"
@@ -1612,6 +1613,37 @@ public:
 
     void runTest() override
     {
+        beginTest("Short post-FX blocks meter the current fader ramp and retain transient clips");
+        {
+            DAW::VolumeRampCore ramp;
+            ramp.prepare(48000.0, 8192);
+            DAW::Track stripTrack("meter-block", "Meter Block");
+            for (int frames : {32, 64, 92, 96, 128, 192, 256, 512, 8192, 16})
+            {
+                juce::AudioBuffer<float> signal(2, frames);
+                signal.clear();
+                signal.setSample(0, 0, -1.8f);
+                signal.setSample(1, frames / 2, 0.5f);
+                const auto peak = ramp.applyAndMeasure(signal.getWritePointer(0),
+                                                       signal.getWritePointer(1), frames);
+                expectWithinAbsoluteError(peak.left, 1.8f * std::sqrt(0.5f), 0.0001f);
+                expectWithinAbsoluteError(peak.right, signal.getMagnitude(1, 0, frames), 0.0001f);
+                expectWithinAbsoluteError(ramp.getCurrentLeftGain(), std::sqrt(0.5f), 0.0001f);
+                stripTrack.setPeakLevels(peak.left, peak.right);
+                signal.clear(); // Closed gate in the next block.
+                const auto muted = ramp.applyAndMeasure(signal.getWritePointer(0),
+                                                       signal.getWritePointer(1), frames);
+                expect(muted.left == 0.0f && muted.right == 0.0f);
+                stripTrack.setPeakLevels(muted.left, muted.right);
+                float heldL = 0, heldR = 0;
+                stripTrack.consumePeakLevels(heldL, heldR);
+                expect(heldL == peak.left && heldR == peak.right);
+                expect(stripTrack.isClipLatched());
+                stripTrack.clearClipPeak();
+                expect(!stripTrack.isClipLatched());
+            }
+        }
+
         beginTest("Mixer peak handoff retains the largest block until the UI consumes it");
         DAW::Track track("meter-test", "Meter Test");
         track.setPeakLevels(0.50f, 1.25f);
@@ -1826,6 +1858,13 @@ public:
             expectWithinAbsoluteError(armedTrack->getInputMeter().getPeakMaxLevelL(),
                                       amplitude * gain, 0.0005f,
                                       "Mic preview peak maximum must remain a true post-Trim sample peak");
+            armedTrack->setPeakLevels(0.0f, 0.0f);
+            float previewL = 0, previewR = 0;
+            armedTrack->consumePeakLevels(previewL, previewR);
+            expectWithinAbsoluteError(previewL, amplitude * gain, 0.0005f);
+            expectWithinAbsoluteError(previewR, amplitude * gain, 0.0005f);
+            expect(armedTrack->getPeakLevel() == 0.0f,
+                   "Meter-only input must not affect the audible output reading");
         }
 
         beginTest("Input trim setter updates the Track state snapshot");

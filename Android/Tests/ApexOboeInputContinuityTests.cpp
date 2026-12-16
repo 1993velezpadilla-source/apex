@@ -38,6 +38,21 @@ int main()
         assert(stream.dropped==1374);
     }
     using apex_oboe::InputContinuity;
+    // Input repair must neither boost nor attenuate healthy capture.
+    for (int n : {16,32,64,92,96,128,192,256,512}) {
+        InputContinuity continuity(24);
+        std::array<float,512> x{};
+        for (int pass=0;pass<64;++pass) {
+            for (int i=0;i<n;++i)
+                x[i]=float(.85*std::sin((n*pass+i)*.083));
+            const auto original=x;
+            continuity.process(x.data(),n,n);
+            for (int i=0;i<n;++i) {
+                assert(std::abs(x[i])<=std::abs(original[i]));
+                if (pass*n+i>=24) assert(x[i]==original[i]);
+            }
+        }
+    }
     InputContinuity a(24), b(24);
     std::array<float, 64> x{}, y{};
     x.fill(0.48f); y=x;

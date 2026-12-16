@@ -26,7 +26,12 @@ public:
 
     void processBlock(const float* L, const float* R, int numSamples) noexcept
     {
-        if (numSamples <= 0) return;
+        (void) processBlockWithPeaks(L, R, numSamples);
+    }
+
+    std::array<float, 2> processBlockWithPeaks(const float* L, const float* R, int numSamples) noexcept
+    {
+        if (numSamples <= 0) return {};
         const juce::ScopedNoDenormals noDenormals;
 
         float newPeakL = 0.0f, newPeakR = 0.0f;
@@ -80,6 +85,7 @@ public:
         vuLevelR_.store(vuR, std::memory_order_relaxed);
         for (size_t i = 0; i < vuMax.size(); ++i)
             publishPeakMax(vuMaxLevels_[i], vuMax[i]);
+        return {newPeakL, newPeakR};
     }
 
     float getPeakLevelL() const noexcept { return peakLevelL_.load(std::memory_order_relaxed); }

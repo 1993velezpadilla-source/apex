@@ -246,6 +246,13 @@ public:
         const float safeRight = std::isfinite(right) && right > 0.0f ? right : 0.0f;
         peakLevelLeft_.store(safeLeft, std::memory_order_relaxed);
         peakLevelRight_.store(safeRight, std::memory_order_relaxed);
+        publishMixerPeaks(safeLeft, safeRight);
+    }
+
+    // Feed the UI peak hold from either audible output or an armed,
+    // monitor-off input. Never feed the meter-only signal into the graph.
+    void publishMixerPeaks(float safeLeft, float safeRight) noexcept
+    {
         publishPeak(pendingPeakLevelLeft_, safeLeft);
         publishPeak(pendingPeakLevelRight_, safeRight);
         const float over = juce::jmax(safeLeft, safeRight);

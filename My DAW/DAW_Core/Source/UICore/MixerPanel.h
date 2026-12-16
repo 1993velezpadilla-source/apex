@@ -489,6 +489,11 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         repaint();
     }
 
+    void setMeterWakeCallback(std::function<void()> callback)
+    {
+        clipIndicator_.wakeMeters = std::move(callback);
+    }
+
     void tickMeter()
     {
         float peakLeft = 0.0f, peakRight = 0.0f;
@@ -504,7 +509,9 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     bool needsMeterPresentationTick() const noexcept
     {
         return meter_.needsAnimationTick()
-            || track_.hasPendingPeakLevel();
+            || track_.hasPendingPeakLevel()
+            || track_.isArmed()
+            || track_.getMonitoringState().getMode() == InputMonitorMode::On;
     }
 
     bool needsLavaPresentationTick() const noexcept
@@ -2135,6 +2142,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
 
         bool compact = false;
         std::function<void()> onClear;
+        std::function<void()> wakeMeters;
 
         void setEnabledForStrip(bool shouldBeEnabled)
         {
@@ -2174,6 +2182,11 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     private:
         void timerCallback() override
         {
+            // A stopped transport may have released the shared presentation
+            // clock before the first mic block. Wake it from this existing UI
+            // timer, never from the audio callback.
+            if (isShowing() && wakeMeters)
+                wakeMeters();
             const bool latched = meter_ != nullptr && meter_->isClipLatched();
             const float overDb = latched ? meter_->getClipOverDb() : 0.0f;
             if (latched != lastLatched_ || std::abs(overDb - lastClipOverDb_) > 0.04f)
@@ -5458,6 +5471,12 @@ private:
             if (!track) continue;
             if (isTrackHiddenByCollapsedFolder(*track)) continue;
             auto strip = std::make_unique<MixerStrip>(*track, faderRange_);
+            strip->setMeterWakeCallback([this, track]
+            {
+                if (!presentationUpdateActive_ && !paused_ && !stripsInArranger
+                    && track->hasPendingPeakLevel())
+                    updatePresentationDemand();
+            });
             strip->setSelected(selectedTrackIds_.count(track->getID()) > 0);
             strip->setAccentColour(track->getColor());
             auto parentColour = juce::Colours::transparentBlack;

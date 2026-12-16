@@ -28,6 +28,16 @@ def main():
         if not all(after in text for _, after in edits):
             raise RuntimeError(f"Missing Oboe buffer patch in {relative}")
 
+    # Keep the microphone path identical on clean and previously patched SDKs.
+    base = (devices / "native/oboe/include/oboe/AudioStreamBase.h").read_text()
+    if "mInputPreset = InputPreset::VoiceRecognition;" not in base:
+        raise RuntimeError("Pinned Oboe default capture preset changed")
+    if "setInputPreset" in source or source.count(patch.STANDARD_OPEN) != 1:
+        raise RuntimeError("Unexpected capture preset override or second stream open")
+    previous = source.replace(patch.STANDARD_OPEN, patch.LEGACY_LIVE_OPEN)
+    if patch.patch(previous, patch.OBOE_EDITS) != source:
+        raise RuntimeError("94301 capture override survived reapplying SDK patch")
+
     # Never regress to reporting queue size as the processing buffer; fixed
     # callback configuration must take effect before the stream is opened.
     getter = source.split("int getOutputCallbackSize() const", 1)[1].split("int getOutputQueueSizeSamples()", 1)[0]

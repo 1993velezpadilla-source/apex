@@ -20,11 +20,10 @@ OBOE_EDITS.extend([
      "            if (stream != nullptr && direction == oboe::Direction::Output && newBufferSize != 0)"),
 ])
 
-# Ask Android for its live capture path. Oboe maps this preset to voice
-# recognition on older devices. Retry the original preset on open failure.
-OBOE_EDITS.extend([
-    ("            openResult = builder.openStream (stream);",
-     """            const auto originalPreset = builder.getInputPreset();
+# Restore 94101 capture on both a clean SDK and one patched for 94301.
+# Keep Oboe's VoiceRecognition default. VoicePerformance can select a
+# different device-specific microphone gain / processing chain.
+LEGACY_LIVE_OPEN = """            const auto originalPreset = builder.getInputPreset();
             const bool liveCapture = direction == oboe::Direction::Input;
             if (liveCapture)
                 builder.setInputPreset (oboe::InputPreset::VoicePerformance);
@@ -34,7 +33,10 @@ OBOE_EDITS.extend([
                 stream.reset();
                 builder.setInputPreset (originalPreset);
                 openResult = builder.openStream (stream);
-            }"""),
+            }"""
+STANDARD_OPEN = "            openResult = builder.openStream (stream);"
+
+OBOE_EDITS.extend([
     ("        void start() override\n        {\n            if (inputStream != nullptr)",
      """        void start() override
         {
@@ -65,6 +67,8 @@ DEVICE_EDITS = [(
 PREVIOUS_QUEUE_POLICY = '                // A one-burst queue is especially vulnerable to scheduling jitter.\n                // Start at two bursts, or the requested size if larger.\n                const auto safeRequest = jmax (newBufferSize, 2 * stream->getFramesPerBurst());\n                stream->setBufferSizeInFrames (safeRequest);'
 
 def patch(source, edits):
+    if edits is OBOE_EDITS and LEGACY_LIVE_OPEN in source:
+        source = source.replace(LEGACY_LIVE_OPEN, STANDARD_OPEN)
     if PREVIOUS_QUEUE_POLICY in source:
         source = source.replace(PREVIOUS_QUEUE_POLICY, '                // APEX OUTPUT QUEUE BEGIN\n                // Submit the selected size unchanged. Oboe/Android retain their\n                // device-specific limits; never add an APEX two-burst floor.\n                const auto queueResult = stream->setBufferSizeInFrames (newBufferSize);\n                if (! queueResult)\n                    JUCE_OBOE_LOG ("Output queue request rejected: " + getOboeString (queueResult.error()));\n                // APEX OUTPUT QUEUE END')
     for before, after in edits:
@@ -85,9 +89,11 @@ if __name__ == "__main__":
     changes = []
     for path, edits in targets:
         source = path.read_text(encoding="utf-8")
-        if all(after in source for _, after in edits):
-            continue
-        changes.append((path, patch(source, edits)))
+        updated = patch(source, edits)
+        if edits is OBOE_EDITS and ("builder.setInputPreset" in updated or updated.count(STANDARD_OPEN) != 1):
+            raise SystemExit("Unexpected Oboe capture configuration; check microphone routing")
+        if source != updated:
+            changes.append((path, updated))
     for path, source in changes:
         path.write_text(source, encoding="utf-8")
     helper = Path(__file__).resolve().parent.parent / "Source/ApexOboeInputContinuity.h"
