@@ -282,7 +282,7 @@ namespace ArrangementEditor
         auto* view = findParentComponentOfClass<ArrangementViewCore>();
         if (!view || !m_model) return;
         const auto p = view->getLocalPoint(nullptr, juce::Point<int>(screenX, 0));
-        const double end = m_model->startTime + m_model->length;
+        const double end = m_model->startTime + m_model->visualLength();
         if (end <= m_model->startTime) return;
         // Exact edges stay exact. The split command rejects them instead of
         // turning an edge snap into a one-sample fragment.
