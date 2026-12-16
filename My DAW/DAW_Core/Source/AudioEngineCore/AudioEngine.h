@@ -3729,7 +3729,13 @@ private:
                     track->getRole()==TrackRole::Audio && !track->isArmed() &&
                     !liveInputWasAdded && !shouldMonitorLiveInputForTrack(*track) &&
                     !hasSidechainInput && playlistLegacyComplete;
-                const apex::VocalPlaybackScope voiceScope(canReplayVoice ? std::int64_t(position) : -1);
+                std::uint64_t loopFrames=0;
+                if(canReplayVoice && transport_ && transport_->isLooping()){
+                    const auto range=transport_->getLoopRange();
+                    if(range.second>range.first && position>=range.first && position<range.second)
+                        loopFrames=std::uint64_t(range.second)-std::uint64_t(range.first);
+                }
+                const apex::VocalPlaybackScope voiceScope(canReplayVoice ? std::int64_t(position) : -1,loopFrames);
                 auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
                 chain.processBlockWithAutomation(
                     trackBuf,

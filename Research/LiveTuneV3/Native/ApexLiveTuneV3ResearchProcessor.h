@@ -166,6 +166,8 @@ private:
         const bool usePlayback=playback && !bypass && timeline>=0 &&
             timeline<=std::numeric_limits<std::int64_t>::max()-buffer.getNumSamples();
         if(playback && !usePlayback)playback->interrupt();
+        const bool repeating=usePlayback && playback->repeating(timeline,buffer.getNumSamples(),
+                                                               apex::VocalPlaybackScope::loopFrames);
         if(bypass)visual.rangeCapture.interrupt();
         else visual.rangeCapture.push(x,buffer.getNumSamples(),sr);
         const int delay=engine->nominalDelaySamples();
@@ -195,7 +197,7 @@ private:
                 offset += count;
                 continue;
             }
-            if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset);
+            if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset,repeating);
             else engine->process(x+offset,x+offset,count);
             for(int i=0;i<count;++i){
                 if(bypassBlend<target)++bypassBlend;

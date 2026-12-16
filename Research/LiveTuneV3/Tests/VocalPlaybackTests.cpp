@@ -62,13 +62,31 @@ static void continuous(int loop){
                 if(pass==4 && pos+i==51000)input[i]=1.e-13f;
             }
             ref->process(input.data(),out.data(),n);
-            cache->render(*live,input.data(),n,pos);
+            cache->render(*live,input.data(),n,pos,cache->repeating(pos,n,pass<3?0:loop));
             assert(std::memcmp(input.data(),out.data(),n*sizeof(float))==0);
             assert(ref->detectedHz()==live->detectedHz() && ref->targetNote()==live->targetNote());
         }
     }
 }
+static void rehearsalWindow(){
+    auto c=VocalPlaybackCache::create();
+    assert(c);
+    for(int i=0;i<12000;i+=128)assert(!c->repeating(i,128,0));
+    assert(c->repeating(0,128,0));
+    assert(c->repeating(128,128,0));
+    assert(!c->repeating(20000,128,0));
+    assert(c->repeating(20128,128,96000));
+    assert(!c->repeating(20256,128,500000));
+    c->interrupt();
+    assert(!c->repeating(0,128,0));
+    assert(!c->repeating(600000,128,0));
+    assert(!c->repeating(0,128,0));
+    assert(!c->repeating(-1,128,96000));
+    {apex::VocalPlaybackScope scope(10,44);assert(apex::VocalPlaybackScope::loopFrames==44);}
+    assert(apex::VocalPlaybackScope::loopFrames==0);
+}
 int main(){
+    rehearsalWindow();
     continuous(96000);continuous(95573);
     {apex::VocalPlaybackScope outer(401);{apex::VocalPlaybackScope inner(-1);assert(apex::VocalPlaybackScope::position==-1);}
      assert(apex::VocalPlaybackScope::position==401);}

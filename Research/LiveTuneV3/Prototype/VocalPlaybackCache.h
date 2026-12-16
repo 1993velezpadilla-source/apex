@@ -53,6 +53,7 @@ class VocalPlaybackCache {
     std::array<Entry,slots> index{};
     std::uint64_t cursor=0, verifiedNext=0;
     int consecutive=0, zeros=0;
+    std::uint64_t lastEnd=0, repeatUntil=0;
     std::uint64_t hits=0;
     inline static std::atomic<unsigned> users{0};
     VocalPlaybackCache()=default;
@@ -90,11 +91,23 @@ public:
         users.fetch_sub(1,std::memory_order_relaxed);
         return {};
     }
-    void interrupt() noexcept {consecutive=zeros=0;verifiedNext=0;}
+    void interrupt() noexcept {consecutive=zeros=0;verifiedNext=lastEnd=repeatUntil=0;}
+    // Once per host block. A straight pass does not populate the PCM ring.
+    // A manual short rewind arms it for the region being rehearsed. Long
+    // loops do not fit, so they retain only the exact-rest optimization.
+    bool repeating(std::int64_t position,int n,std::uint64_t loopFrames) noexcept {
+        if(position<0 || n<=0){interrupt();return false;}
+        const auto begin=std::uint64_t(position);
+        const auto limit=std::uint64_t(frames-historySize);
+        if(loopFrames)repeatUntil=0;
+        else if(begin<lastEnd)repeatUntil=lastEnd-begin<=limit?lastEnd:0;
+        lastEnd=begin+unsigned(n);
+        return loopFrames?loopFrames<=limit:begin<repeatUntil;
+    }
     std::uint64_t reusedBlocks() const noexcept{return hits;}
     // Native Live750us / ExperimentalRecent10ms insert only. Use a new cache
     // on reprepare. The caller has already sanitized the in-place mono input.
-    void render(Engine& e,float* x,int n,std::int64_t position) noexcept {
+    void render(Engine& e,float* x,int n,std::int64_t position,bool keep=true) noexcept {
         if(position<0 || n<32 || n>256 || !e.ready || !e.shifter.live ||
            e.controller.acquisition!=AcquisitionProfile::ExperimentalRecent10ms){
             interrupt();e.process(x,x,n);return;
@@ -120,6 +133,10 @@ public:
             }
             zeros=std::min(historySize,zeros+n);
         }else zeros=0;
+        if(!keep){
+            consecutive=0;verifiedNext=0;
+            e.process(x,x,n);return;
+        }
         auto& entry=index[(std::uint64_t(position)/(n<64?32:64))%slots];
         const auto& controls=e.controller.controls;
         const State before=State::read(e);
