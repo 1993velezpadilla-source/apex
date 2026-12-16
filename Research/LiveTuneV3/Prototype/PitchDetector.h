@@ -15,7 +15,22 @@ class PitchDetector {
     std::array<double, maxLag + 2> corr{};
     static constexpr int fftCapacity=8192;
     std::array<double,fftCapacity> real{}, imag{};
-    std::array<double,fftCapacity/2> twiddleReal{}, twiddleImag{};
+    // Unit roots depend only on butterfly width. One immutable table for
+    // every track and rate, ordered by stage to allow contiguous SIMD loads.
+    // No function-local static guard or trigonometry in the processing loop.
+    struct Roots {
+        std::array<double,fftCapacity> re, im;
+        Roots() noexcept {
+            for(int half=1;half<fftCapacity;half*=2){
+                for(int j=0;j<half;++j){
+                    const double angle=-6.2831853071795864769*j/(2*half);
+                    re[half+j]=std::cos(angle);
+                    im[half+j]=std::sin(angle);
+                }
+            }
+        }
+    };
+    inline static const Roots roots{};
     std::array<int,fftCapacity> reversal{};
     int planned=0;
     bool fftEnabled=true;
@@ -34,10 +49,6 @@ class PitchDetector {
         reversal[0]=0;
         for(int k=1;k<size;++k)
             reversal[k]=(reversal[k>>1]>>1)|((k&1)<<(bits-1));
-        for(int k=0;k<size/2;++k){
-            const double angle=-6.2831853071795864769*k/size;
-            twiddleReal[k]=std::cos(angle);twiddleImag[k]=std::sin(angle);
-        }
     }
     // Forward DIF leaves frequencies in bit-reversed order. Inverse DIT
     // consumes that order directly, avoiding two full permutation passes.
@@ -52,12 +63,12 @@ class PitchDetector {
     void forward() noexcept {
         const int n=planned;
         for(int width=n;width>=4;width/=2){
-            const int half=width/2,stride=n/width;
+            const int half=width/2;
             for(int base=0;base<n;base+=width){
                 for(int j=0;j<half;++j){
-                    const int a=base+j,b=a+half,k=j*stride;
+                    const int a=base+j,b=a+half,k=half+j;
                     const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
-                    const double dr=ar-br,di=ai-bi,wr=twiddleReal[k],wi=twiddleImag[k];
+                    const double dr=ar-br,di=ai-bi,wr=roots.re[k],wi=roots.im[k];
                     real[a]=ar+br;imag[a]=ai+bi;
                     real[b]=dr*wr-di*wi;imag[b]=dr*wi+di*wr;
                 }
@@ -69,12 +80,12 @@ class PitchDetector {
         const int n=planned;
         pairs();
         for(int width=4;width<=n;width*=2){
-            const int half=width/2,stride=n/width;
+            const int half=width/2;
             for(int base=0;base<n;base+=width){
                 for(int j=0;j<half;++j){
-                    const int a=base+j,b=a+half,k=j*stride;
+                    const int a=base+j,b=a+half,k=half+j;
                     const double ar=real[a],ai=imag[a],br=real[b],bi=imag[b];
-                    const double wr=twiddleReal[k],wi=twiddleImag[k];
+                    const double wr=roots.re[k],wi=roots.im[k];
                     const double tr=br*wr+bi*wi,ti=bi*wr-br*wi;
                     real[a]=ar+tr;imag[a]=ai+ti;
                     real[b]=ar-tr;imag[b]=ai-ti;
