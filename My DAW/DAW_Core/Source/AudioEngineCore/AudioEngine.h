@@ -3329,14 +3329,14 @@ private:
             graphPdcRejectedBlocks_.fetch_add(1,std::memory_order_relaxed);
         bool routeRenderAllowed=matches &&
             graphPdcRenderEnabled_.load(std::memory_order_acquire);
-        // C6 monitoring gate: any record-armed track forces the existing
+        // C6 monitoring gate: armed and explicitly monitored tracks force the existing
         // per-track monitored master-PDC path for the WHOLE graph block.
         // Never mix two different programme compensation authorities.
         if(routeRenderAllowed && tracks_!=nullptr)
             for(const auto& meta:snap->nodes)
                 if(meta.type==RoutingNodeType::Track && meta.active)
                     if(auto* source=tracks_->getTrack(meta.trackId))
-                        if(source->isArmed()) {
+                        if(source->isArmed() || shouldMonitorLiveInputForTrack(*source)) {
                             routeRenderAllowed=false;
                             graphPdcMonitoringFallbackBlocks_.fetch_add(
                                 1,std::memory_order_relaxed);
@@ -3904,11 +3904,11 @@ private:
                 std::memcpy(masterPdcScratchL_.data(), tbL, sizeof(float) * (size_t)numSamples);
                 std::memcpy(masterPdcScratchR_.data(), tbR, sizeof(float) * (size_t)numSamples);
 
-                // C6: monitoring-PDC mode for record-armed live-monitored
+                // C6: monitoring-PDC mode for all live-monitored
                 // tracks — Bypass skips compensation (performer latency),
                 // Reduced caps it, Full keeps previous behaviour.
                 int pdcDelayOverride = -1;
-                if (liveInputWasAdded && track->isArmed())
+                if (liveInputWasAdded)
                 {
                     using MonMode = DAW::LiveMonitoringBypassCore::Mode;
                     const auto monMode = (MonMode) monitoringPdcMode_.load(std::memory_order_acquire);

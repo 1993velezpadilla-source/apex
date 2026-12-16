@@ -1,16 +1,17 @@
 #pragma once
 #include <algorithm>
+#include <numeric>
 
 namespace apex_oboe {
 // Input starts before output. Trim a possible backlog once, before the
-// very first delivered sample, retaining the current read and a burst.
+// very first delivered sample. Account for grouped output callbacks.
 // Never drop frames to chase the queue during monitoring or recording.
 class StartupInput
 {
 public:
     void reset() noexcept { pending_ = true; }
     template<class Stream, class Sample>
-    void prime(Stream& stream, Sample* scratch, int capacity, int frames) noexcept
+    void prime(Stream& stream, Sample* scratch, int capacity, int frames, int outputBurst) noexcept
     {
         if (!pending_) return;
         pending_ = false;
@@ -19,8 +20,15 @@ public:
         if (!available || burst <= 0 || capacity <= 0 || frames <= 0 || scratch == nullptr)
             return;
         const int queued = available.value();
-        if (queued <= frames || queued - frames <= burst) return;
-        const int excess = std::min(capacity, queued - frames - burst);
+        if (queued <= frames) return;
+        // With equal endpoint bursts, fixed callbacks can consume up to
+        // frames + burst - gcd(frames,burst) before the next input burst.
+        // Retain a quarter of that common unit for phase jitter. Unknown
+        // or mismatched endpoint cadence keeps the original full margin.
+        const int common = outputBurst == burst ? std::gcd(frames, burst) : 0;
+        const int margin = burst - common + (common + 3) / 4;
+        if (queued - frames <= margin) return;
+        const int excess = std::min(capacity, queued - frames - margin);
         (void) stream.read(scratch, excess, 0);
     }
 private:
@@ -61,7 +69,10 @@ private:
         int i = 0;
         while (i < count && remaining_ > 0)
         {
-            const float t = static_cast<float>(span_ - remaining_ + 1) / static_cast<float>(span_);
+            // Zero slope at both boundaries. A one-frame hole at 48 kHz
+            // now attenuates a steady input by ~0.5% instead of ~4.2%.
+            const float x = static_cast<float>(span_ - remaining_ + 1) / static_cast<float>(span_);
+            const float t = x * x * (3.0f - 2.0f * x);
             const float target = valid ? p[i] : 0.0f;
             p[i] = anchor_ * (1.0f - t) + target * t;
             --remaining_;

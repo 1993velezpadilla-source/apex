@@ -64,9 +64,121 @@ DEVICE_EDITS = [(
     '   #endif'
 )]
 
+# Accept both a clean pinned SDK and a cached Preview 94401 checkout.
+# Rewrite the final forms as well as the migration path for overlapping edits.
+MIGRATIONS = []
+def revise(edits, token, old, new):
+    index, = [i for i, (_, result) in enumerate(edits) if token in result]
+    original, previous = edits[index]
+    assert previous.count(old) == 1
+    current = previous.replace(old, new)
+    MIGRATIONS.append((edits, previous, current))
+    edits[index] = (original, current)
+
+
+revise(OBOE_EDITS, 'startupInput.reset();', '            startupInput.reset();',
+       '            startupInput.reset();\n            liveShortReads.store (0, std::memory_order_relaxed);')
+revise(OBOE_EDITS, 'startupInput.prime', ')), numFrames);',
+       ')), numFrames, stream->getFramesPerBurst());')
+revise(OBOE_EDITS, 'latencyFramesUntilPoll -=', """                latencyFramesUntilPoll -= numFrames;
+                const bool pollLatency = latencyFramesUntilPoll <= 0;
+                if (pollLatency)
+                    latencyFramesUntilPoll = jmax (1, sampleRate / 10);
+""", "")
+revise(OBOE_EDITS, 'int maxNativeCallbackFrames', ', latencyFramesUntilPoll = 0',
+       ';\n        bool captureReady = false')
+revise(OBOE_EDITS, 'void destroyStreams()', '            latencyFramesUntilPoll = 0;',
+       """            latencyProbe.shutdown();
+            captureReady = false;
+            inputLatency.store (-1);
+            outputLatency.store (-1);""")
+revise(OBOE_EDITS, '++inputShortReads;', '                    if (received < numFrames)',
+       """                    if (received == numFrames)
+                        captureReady = true;
+                    if (received < numFrames)""")
+revise(OBOE_EDITS, '++inputShortReads;', '                        ++inputShortReads;',
+       """                        ++inputShortReads;
+                        if (captureReady)
+                            liveShortReads.fetch_add (1, std::memory_order_relaxed);""")
+revise(OBOE_EDITS, 'pollLatency && isInput', """                    if (pollLatency && isInputLatencyDetectionSupported)
+                        inputLatency = getLatencyFor (*inputStream);""",
+       "                    // No hardware timestamp queries in the input callback.")
+revise(OBOE_EDITS, 'pollLatency && isOutput', """                if (pollLatency && isOutputLatencyDetectionSupported)
+                    outputLatency = getLatencyFor (*outputStream);""",
+       "                // No hardware timestamp queries in the output callback.")
+revise(DEVICE_EDITS, 'getOutputQueueSizeSamples', '   #endif',
+       """    /** Incomplete microphone reads since the first complete callback. */
+    virtual int getLiveInputShortReads() const noexcept { return -1; }
+   #endif""")
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override', ' : 0; }',
+       """ : 0; }
+    int getLiveInputShortReads() const noexcept override
+    {
+        return session != nullptr ? session->liveShortReads.load (std::memory_order_relaxed) : -1;
+    }""")
+
+# The pinned AAudio timestamp and counter getters acquire shared locks.
+# Run them on a normal priority thread; only publish atomic snapshots. Join
+# before either stream is released on stop or disconnect. Never acquire
+# audioCallbackMutex or streamRestartMutex from this worker.
+OBOE_EDITS.extend([
+    ("        virtual int getInputLatencyInSamples() = 0;",
+     """        virtual int getInputLatencyInSamples() = 0;
+        std::atomic<int> liveShortReads { 0 };"""),
+    ("""            isInputLatencyDetectionSupported  = isLatencyDetectionSupported (inputStream.get());
+            isOutputLatencyDetectionSupported = isLatencyDetectionSupported (outputStream.get());""",
+     """            if (outputStream->openedOk())
+                (void) latencyProbe.startThread();"""),
+    ("""        bool isInputLatencyDetectionSupported = false;
+        int inputLatency = -1;
+
+        bool isOutputLatencyDetectionSupported = false;
+        int outputLatency = -1;""",
+     """        std::atomic<int> inputLatency { -1 }, outputLatency { -1 };
+
+        struct LatencyProbe final : public juce::Thread
+        {
+            explicit LatencyProbe (OboeSessionImpl& target)
+                : juce::Thread ("APEX I/O timing"), sessionRef (target) {}
+            ~LatencyProbe() override { shutdown(); }
+
+            void shutdown()
+            {
+                if (isThreadRunning())
+                    stopThread (-1);
+            }
+
+            void run() override
+            {
+                while (! threadShouldExit())
+                {
+                    if (sessionRef.inputStream != nullptr)
+                        sessionRef.inputLatency.store (sessionRef.getLatencyFor (*sessionRef.inputStream));
+                    if (sessionRef.outputStream != nullptr)
+                        sessionRef.outputLatency.store (sessionRef.getLatencyFor (*sessionRef.outputStream));
+                    if (! threadShouldExit())
+                        wait (250);
+                }
+            }
+            OboeSessionImpl& sessionRef;
+        };
+        LatencyProbe latencyProbe { *this };"""),
+    ("""            auto nativeStream = stream.getNativeStream();
+
+            if (auto latency = nativeStream->calculateLatencyMillis())""",
+     """            auto nativeStream = stream.getNativeStream();
+            if (nativeStream == nullptr)
+                return -1;
+
+            if (auto latency = nativeStream->calculateLatencyMillis())"""),
+])
+
 PREVIOUS_QUEUE_POLICY = '                // A one-burst queue is especially vulnerable to scheduling jitter.\n                // Start at two bursts, or the requested size if larger.\n                const auto safeRequest = jmax (newBufferSize, 2 * stream->getFramesPerBurst());\n                stream->setBufferSizeInFrames (safeRequest);'
 
 def patch(source, edits):
+    for target, previous, current in MIGRATIONS:
+        if target is edits and current not in source and source.count(previous) == 1:
+            source = source.replace(previous, current)
     if edits is OBOE_EDITS and LEGACY_LIVE_OPEN in source:
         source = source.replace(LEGACY_LIVE_OPEN, STANDARD_OPEN)
     if PREVIOUS_QUEUE_POLICY in source:

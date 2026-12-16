@@ -28,6 +28,16 @@ def main():
         if not all(after in text for _, after in edits):
             raise RuntimeError(f"Missing Oboe buffer patch in {relative}")
 
+    callback = source.split("oboe::DataCallbackResult onAudioReady (oboe::AudioStream* stream,", 1)[1]
+    callback = callback.split("return oboe::DataCallbackResult::Continue;\n        }", 1)[0]
+    if any(token in callback for token in ("getTimestamp", "calculateLatencyMillis", "getLatencyFor", "latencyProbe.")):
+        raise RuntimeError("Timing probes must stay off the callback thread")
+    if "liveShortReads.fetch_add" not in callback or "stream->getFramesPerBurst()" not in callback:
+        raise RuntimeError("Missing live input diagnostics or hardware burst information")
+    teardown = source.split("void destroyStreams()", 1)[1]
+    if teardown.index("latencyProbe.shutdown()") >= teardown.index("inputStream = nullptr"):
+        raise RuntimeError("Timing probe outlives its streams")
+
     # Keep the microphone path identical on clean and previously patched SDKs.
     base = (devices / "native/oboe/include/oboe/AudioStreamBase.h").read_text()
     if "mInputPreset = InputPreset::VoiceRecognition;" not in base:

@@ -11,6 +11,9 @@
 namespace DAW {
 
 class AudioDevicePanelUI : public juce::Component
+                       #if JUCE_ANDROID
+                         , private juce::Timer
+                       #endif
 {
 public:
     AudioDevicePanelUI(DeviceSessionCore& session,
@@ -93,6 +96,9 @@ public:
 
     void visibilityChanged() override
     {
+       #if JUCE_ANDROID
+        stopTimer();
+       #endif
         if (isVisible())
         {
             // One fresh scan per panel-open: picks up hot-plugged/removed
@@ -273,8 +279,49 @@ private:
             ? juce::String(pendingRequest_.bufferSize) + " (experimental)"
             : DAW::DevicePanelModelCore::formatBufferSizeLabel(pendingRequest_.bufferSize), true);
 
-        updateStatusFromValidation();
+        const bool valid = updateStatusFromValidation();
+       #if JUCE_ANDROID
+        if (isVisible() && valid
+            && DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(pendingRequest_.typeName))
+        {
+            timerCallback();
+            startTimerHz(2);
+        }
+       #else
+        juce::ignoreUnused(valid);
+       #endif
     }
+
+   #if JUCE_ANDROID
+    // Native timestamp estimates are not a loopback measurement. Queue
+    // capacity here is the active output size, not an additional delay.
+    void timerCallback() override
+    {
+        if (!isVisible() || applyInFlight_) return;
+        auto* device = deviceManager_.getCurrentAudioDevice();
+        if (device == nullptr || !device->isOpen()) return;
+        const auto rate = device->getCurrentSampleRate();
+        if (rate <= 0) return;
+        const auto ms = [rate](int samples) -> juce::String
+        {
+            if (samples <= 0) return "--";
+            return juce::String(1000.0 * samples / rate, 1);
+        };
+        const auto frames = device->getCurrentBufferSizeSamples();
+        const auto queue = device->getOutputQueueSizeSamples();
+        const auto shortReads = device->getLiveInputShortReads();
+        const auto xruns = deviceManager_.getXRunCount();
+        const auto text = "Block " + juce::String(frames) + " (" + ms(frames)
+            + " ms)   Out queue " + (queue > 0 ? juce::String(queue) : juce::String("--"))
+            + (queue > 0 && queue != frames ? " smp*" : " smp")
+            + "\nI/O ~" + ms(device->getInputLatencyInSamples()) + "/"
+            + ms(device->getOutputLatencyInSamples()) + " ms   Gaps "
+            + (shortReads >= 0 ? juce::String(shortReads) : juce::String("--"))
+            + "   XRuns " + juce::String(xruns);
+        if (statusLabel_.getText() != text)
+            statusLabel_.setText(text, juce::dontSendNotification);
+    }
+   #endif
 
     void setComboItems(juce::ComboBox& box, const juce::StringArray& items)
     {
@@ -552,8 +599,11 @@ private:
         pendingRequest_.outputChannels.clear();
     }
 
-    void updateStatusFromValidation()
+    bool updateStatusFromValidation()
     {
+       #if JUCE_ANDROID
+        stopTimer();
+       #endif
         const auto validation = session_.validate(pendingRequest_);
         if (validation.ok)
             statusLabel_.setText("Ready to apply.", juce::dontSendNotification);
@@ -564,6 +614,7 @@ private:
         // reason loudly instead of a mysteriously dead button.
         applyButton_.setEnabled(!applyInFlight_);
         updateConfigureButtonVisibility();
+        return validation.ok;
     }
 
     void updateConfigureButtonVisibility()
@@ -737,6 +788,9 @@ private:
         if (applyInFlight_)
             return;
 
+       #if JUCE_ANDROID
+        stopTimer();
+       #endif
         applyInFlight_ = true;
         applyProgress_ = 0.0f;
 
@@ -810,20 +864,6 @@ private:
 
         model_.invalidateDeviceCache();
         refreshFromSnapshot();
-        if (DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(activeType))
-        {
-            juce::String queueText;
-           #if JUCE_ANDROID
-            if (device != nullptr)
-                if (const auto queue = device->getOutputQueueSizeSamples(); queue > 0)
-                    queueText = "\nOutput: " + juce::String(queue) + " smp ("
-                        + juce::String(1000.0 * queue / activeRate, 2) + " ms)"
-                        + (queue != request.bufferSize ? " - Android adjusted" : "");
-           #endif
-            statusLabel_.setText("Processing: " + juce::String(activeBuffer) + " smp ("
-                + juce::String(1000.0 * activeBuffer / activeRate, 2) + " ms)" + queueText,
-                juce::dontSendNotification);
-        }
         applyButton_.setButtonText("Apply");
         setControlsEnabled(true);
 
