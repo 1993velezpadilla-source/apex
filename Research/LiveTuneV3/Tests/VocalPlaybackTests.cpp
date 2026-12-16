@@ -41,10 +41,38 @@ static void test(int rate,int count){
         if(repeat==1)assert(cache->reusedBlocks()-prior>unsigned(frames/count)*.80);
     }
 }
+static void continuous(int loop){
+    auto cache=VocalPlaybackCache::create();
+    auto ref=std::make_unique<VocalCorrectionPrototype>();
+    auto live=std::make_unique<VocalCorrectionPrototype>();
+    for(auto* e:{ref.get(),live.get()})
+        assert(e->prepare(48000,TransportProfile::Live750us,AcquisitionProfile::ExperimentalRecent10ms));
+    std::array<float,128> input{},out{};
+    // Exercise unaligned wraps, a tail longer than the retained history,
+    // very low nonzero samples, changes during a rest and several ring laps.
+    for(int pass=0;pass<10;++pass){
+        for(int pos=0;pos<loop;pos+=128){
+            const int n=std::min(128,loop-pos);
+            if(pass==6&&pos==128*440){
+                Controls c;c.retuneMs=380;c.humanize=.8;c.tracking=22;
+                assert(ref->setControls(c)&&live->setControls(c));
+            }
+            for(int i=0;i<n;++i){
+                input[i]=pos>18000&&pos<63000?0.f:float(.43*std::sin(.027*(pos+i)));
+                if(pass==4 && pos+i==51000)input[i]=1.e-13f;
+            }
+            ref->process(input.data(),out.data(),n);
+            cache->render(*live,input.data(),n,pos);
+            assert(std::memcmp(input.data(),out.data(),n*sizeof(float))==0);
+            assert(ref->detectedHz()==live->detectedHz() && ref->targetNote()==live->targetNote());
+        }
+    }
+}
 int main(){
+    continuous(96000);continuous(95573);
     {apex::VocalPlaybackScope outer(401);{apex::VocalPlaybackScope inner(-1);assert(apex::VocalPlaybackScope::position==-1);}
      assert(apex::VocalPlaybackScope::position==401);}
     assert(apex::VocalPlaybackScope::position==-1);
-    for(int sr:{44100,48000,96000})for(int n:{64,96,128,192,256})test(sr,n);
-    std::printf("Replay: 15 rate/block combinations, changes, bypass and fallback identical. %zu bytes per cache\n",sizeof(VocalPlaybackCache));
+    for(int sr:{44100,48000,96000})for(int n:{32,64,96,128,192,256})test(sr,n);
+    std::printf("Replay: 18 rate/block combinations, changes, bypass and fallback identical. %zu bytes per cache\n",sizeof(VocalPlaybackCache));
 }

@@ -51,8 +51,8 @@ class VocalPlaybackCache {
     // Storage is allocated and touched in prepareToPlay only.
     std::array<float,frames> dry{},wet{};
     std::array<Entry,slots> index{};
-    std::uint64_t cursor=0;
-    int consecutive=0;
+    std::uint64_t cursor=0, verifiedNext=0;
+    int consecutive=0, zeros=0;
     std::uint64_t hits=0;
     inline static std::atomic<unsigned> users{0};
     VocalPlaybackCache()=default;
@@ -90,7 +90,7 @@ public:
         users.fetch_sub(1,std::memory_order_relaxed);
         return {};
     }
-    void interrupt() noexcept {consecutive=0;}
+    void interrupt() noexcept {consecutive=zeros=0;verifiedNext=0;}
     std::uint64_t reusedBlocks() const noexcept{return hits;}
     // Native Live750us / ExperimentalRecent10ms insert only. Use a new cache
     // on reprepare. The caller has already sanitized the in-place mono input.
@@ -99,7 +99,28 @@ public:
            e.controller.acquisition!=AcquisitionProfile::ExperimentalRecent10ms){
             interrupt();e.process(x,x,n);return;
         }
-        auto& entry=index[(std::uint64_t(position)/64)%slots];
+        // Skip empty backing tracks only after the entire retained input
+        // and both taps are silent. Keep the original analysis clock and
+        // ratio smoothing even for long Retune settings. No gate threshold.
+        static constexpr std::array<float,256> empty{};
+        if(std::memcmp(x,empty.data(),sizeof(float)*n)==0){
+            auto& c=e.controller;
+            auto& s=e.shifter;
+            if(zeros==historySize && c.analyzed && c.held==0 && c.note==-1 &&
+               c.desired==0 && c.fundamental==0 && s.delay==s.nominal &&
+               !s.fadeLength && s.unvoiced>=int(s.sr*.012)){
+                if(c.logRatio!=0)
+                    for(int i=0;i<n;++i)c.logRatio+=c.coeff*(c.desired-c.logRatio);
+                c.write=(c.write+n)%c.length;
+                c.since=(c.since+n)%c.hop;
+                s.write=(s.write+n)%historySize;
+                s.unvoiced=std::min(int(s.sr),s.unvoiced+n);
+                consecutive=0;verifiedNext=0;
+                return;
+            }
+            zeros=std::min(historySize,zeros+n);
+        }else zeros=0;
+        auto& entry=index[(std::uint64_t(position)/(n<64?32:64))%slots];
         const auto& controls=e.controller.controls;
         const State before=State::read(e);
         const auto pos=unsigned(cursor%frames);
@@ -114,7 +135,11 @@ public:
             equivalent(controls,entry.controls) && before.fields()==entry.before.fields() &&
             std::memcmp(x,dry.data()+old,a*sizeof(float))==0 &&
             std::memcmp(x+a,dry.data(),(n-a)*sizeof(float))==0 &&
-            historyMatches(e,entry.at);
+            (entry.at==verifiedNext || historyMatches(e,entry.at));
+        // A contiguous hit proves the next history by induction, since
+        // both engines consumed exactly the same samples. Any discontinuity
+        // requires another full history comparison.
+        verifiedNext=use?entry.at+unsigned(n):0;
         store(dry,pos,x,n);
         if(use){
             entry.after.apply(e,x,n);

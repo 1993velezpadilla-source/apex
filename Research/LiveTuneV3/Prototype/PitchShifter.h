@@ -108,6 +108,15 @@ public:
         if(sr==0) return 0;
         history[write]=std::isfinite(input)?input:0;
         filled=std::min(capacity,filled+1);
+        // During consonants and rests the live tap settles at an exact
+        // integer position. No interpolation or splice can occur in this state.
+        if(live && !observation && hz==0. && fadeLength==0 && delay==nominal &&
+           unvoiced>=int(sr*.012)){
+            unvoiced=std::min(unvoiced+1,int(sr));
+            const float out=sample(nominal);
+            write=(write+1)%capacity;
+            return out;
+        }
         if(std::isfinite(hz)&&hz>=55*0.995&&hz<=1000*1.005)
             period=sr/std::clamp(hz,55.0,1000.0);
         const double r=std::isfinite(ratio)?std::clamp(ratio,0.5,2.0):1.0;
