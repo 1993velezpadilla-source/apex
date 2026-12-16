@@ -256,7 +256,7 @@ namespace ArrangementEditor
         {
             const auto accent = juce::Colour(Col::accent);
             g.setColour(accent); g.drawVerticalLine(bladeX,0.f,(float)getHeight());
-            auto marker = juce::Rectangle<float>(juce::jlimit(0.f,juce::jmax(0.f,(float)getWidth()-30.f),(float)bladeX-15.f),0.f,30.f,30.f);
+            const auto marker = bladeHandleRect();
             g.setColour(juce::Colour(Col::bg)); g.fillRoundedRectangle(marker,6.f);
             DAW::phoneui::drawGlyph(g,DAW::phoneui::Glyph::Split,marker.reduced(5.f),accent);
         }
@@ -268,6 +268,37 @@ namespace ArrangementEditor
             g.fillRoundedRectangle(b, 3.0f);
         }
 
+    }
+
+    juce::Rectangle<float> ClipRenderCore::bladeHandleRect() const
+    {
+        return {juce::jlimit(0.f, juce::jmax(0.f, float(getWidth()-30)),
+                             float(m_bladePreviewX.load(std::memory_order_relaxed))-15.f),
+                float(m_bladePreviewY.load(std::memory_order_relaxed)), 30.f, 30.f};
+    }
+
+    void ClipRenderCore::aimTouchBlade(int screenX)
+    {
+        auto* view = findParentComponentOfClass<ArrangementViewCore>();
+        if (!view || !m_model) return;
+        const auto p = view->getLocalPoint(nullptr, juce::Point<int>(screenX, 0));
+        const double end = m_model->startTime + m_model->length;
+        if (end <= m_model->startTime) return;
+        // Exact edges stay exact. The split command rejects them instead of
+        // turning an edge snap into a one-sample fragment.
+        m_bladeTime = juce::jlimit(m_model->startTime, end,
+                                   view->snapTimeToGrid(view->screenXToTime(p.x)));
+        const int x = juce::roundToInt((m_bladeTime-m_model->startTime)*m_zoom.getPixelsPerSecond());
+        m_bladePreviewX.store(juce::jlimit(0, juce::jmax(0,getWidth()-1), x), std::memory_order_relaxed);
+    }
+
+    void ClipRenderCore::clearTouchBlade()
+    {
+        m_touchBlade.cancel();
+        m_bladeSource.reset();
+        m_bladeTime = -1.0;
+        m_bladePreviewX.store(-1, std::memory_order_relaxed);
+        m_bladePreviewY.store(0, std::memory_order_relaxed);
     }
 
     void ClipRenderCore::resized()
@@ -285,6 +316,12 @@ namespace ArrangementEditor
             m_pianoRollBtn->setBounds(showPianoRollButton
                 ? juce::Rectangle<int>(getWidth() - 24, 1, 22, 14)
                 : juce::Rectangle<int>());
+        }
+
+        if (m_bladeTime >= 0.0 && m_model)
+        {
+            const int x = juce::roundToInt((m_bladeTime-m_model->startTime)*m_zoom.getPixelsPerSecond());
+            m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
         }
 
         // Zoom changes the projection of the source peaks. The arrangement's
@@ -500,13 +537,13 @@ namespace ArrangementEditor
     {
         const bool editing = m_gainDragActive || getActiveGroupEditKind() != ClipGroupEditCore::Kind::None;
         const bool visibleGesture = editing || m_toolTapPending || m_headerTouchPending
-            || m_touchMenuPending || m_showTrimTooltip || m_activeZone != Zone::None;
+            || m_touchMenuPending || m_showTrimTooltip || m_activeZone != Zone::None
+            || m_bladePreviewX.load(std::memory_order_relaxed) >= 0;
         m_cancelledPointerEdit = true;
         m_zoomGuideFraction.store(-1.f, std::memory_order_relaxed);
         m_toolTapPending = false;
         m_toolTapCancelled = true;
-        m_touchBlade.cancel();
-        m_bladePreviewX.store(-1, std::memory_order_relaxed);
+        clearTouchBlade();
         m_touchMenuPending = false;
         m_headerTouchPending = false;
         m_touchPanFromUnselected = false;
@@ -525,13 +562,17 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseDown(const juce::MouseEvent& e)
     {
+        if (m_touchBlade.active)
+        {
+            cancelPointerEdit();
+            return;
+        }
         m_cancelledPointerEdit = false;
         m_touchPanFromUnselected = false;
         m_touchMenuPending = false;
         m_headerTouchPending = false;
         m_toolTapPending = m_toolTapCancelled = false;
         m_touchBlade.cancel();
-        m_bladePreviewX.store(-1, std::memory_order_relaxed);
         repaint();
         if (!m_model)
         {
@@ -568,7 +609,10 @@ namespace ArrangementEditor
         if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
         {
             const auto tool = view->getToolState().getActiveTool();
-            const bool header = z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn;
+            const bool bladeHandle = tool == EditorTool::Split && view->getToolState().useTouchBladeSwipe()
+                && m_bladePreviewX.load(std::memory_order_relaxed) >= 0
+                && bladeHandleRect().expanded(8.f).contains(e.position);
+            const bool header = !bladeHandle && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn);
             if (!header && tool != EditorTool::Select && tool != EditorTool::Stretch)
             {
                 if (tool == EditorTool::MultiSelect || DAW::ApexPointerPolicy::isDirect(e))
@@ -580,10 +624,21 @@ namespace ArrangementEditor
                         m_toolTapPending = true;
                         m_toolTapEpoch = view->getTouchGestureEpoch();
                         m_toolTapMode = (int)tool;
-                        m_touchBlade.begin(e.source.getIndex(), e.getScreenX(), e.getScreenY());
-                        const auto time = view->snapTimeToGrid(view->screenXToTime(e.getEventRelativeTo(view).x));
-                        const int x = juce::roundToInt((time-m_model->startTime)*view->getZoom().getPixelsPerSecond());
-                        m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
+                        // A stationary marker survives finger-up. Only a press on
+                        // that visible scissors handle can enter the cut animation.
+                        const bool onHandle = m_bladePreviewX.load(std::memory_order_relaxed) >= 0
+                            && bladeHandleRect().expanded(8.f).contains(e.position);
+                        auto visible = getLocalBounds();
+                        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+                            visible = visible.getIntersection(getLocalArea(vp, vp->getLocalBounds()));
+                        m_bladeTop = juce::jmin(juce::jmax(0,visible.getBottom()-30),
+                                               juce::jmax(clipHeaderHeight()+2,visible.getY()));
+                        const int bottom = juce::jmax(m_bladeTop + 1, visible.getBottom() - 30);
+                        m_bladePreviewY.store(m_bladeTop, std::memory_order_relaxed);
+                        m_touchBlade.begin(e.source.getIndex(), e.getScreenX(), e.getScreenY(),
+                                           onHandle, bottom-m_bladeTop);
+                        if (!onHandle) aimTouchBlade(e.getScreenX());
+                        m_bladeSource = *m_model;
                         repaint();
                         return;
                     }
@@ -734,17 +789,15 @@ namespace ArrangementEditor
             {
                 auto* view = findParentComponentOfClass<ArrangementViewCore>();
                 if (!view || view->getTouchGestureEpoch() != m_toolTapEpoch || view->getToolState().getActiveTool() != EditorTool::Split
-                    || s_viewOnlyMode.load(std::memory_order_relaxed))
+                    || !view->getToolState().useTouchBladeSwipe() || s_viewOnlyMode.load(std::memory_order_relaxed))
                     m_touchBlade.cancel();
                 else m_touchBlade.move(e.source.getIndex(),e.getScreenX(),e.getScreenY());
                 if (m_touchBlade.active && m_model && view)
                 {
-                    const auto p = view->getLocalPoint(nullptr,juce::Point<int>(m_touchBlade.aimX,e.getScreenY()));
-                    const auto time = view->snapTimeToGrid(view->screenXToTime(p.x));
-                    const int x = juce::roundToInt((time-m_model->startTime)*view->getZoom().getPixelsPerSecond());
-                    m_bladePreviewX.store(juce::jlimit(0,juce::jmax(0,getWidth()-1),x),std::memory_order_relaxed);
+                    if (!m_touchBlade.armed) aimTouchBlade(m_touchBlade.aimX);
+                    m_bladePreviewY.store(m_bladeTop + m_touchBlade.travel, std::memory_order_relaxed);
                 }
-                else { m_toolTapCancelled = true; m_bladePreviewX.store(-1,std::memory_order_relaxed); }
+                else { m_toolTapCancelled = true; clearTouchBlade(); }
                 repaint(); return;
             }
             if (m_toolTapMode == (int)EditorTool::TimeScrub)
@@ -1016,18 +1069,29 @@ namespace ArrangementEditor
             if (m_zoomGuideFraction.exchange(-1.f, std::memory_order_relaxed) >= 0.f) repaint();
             if (m_toolTapMode == (int)EditorTool::Split && m_touchBlade.active)
             {
-                const int aim = m_touchBlade.aimX;
-                const bool cut = m_touchBlade.release(e.source.getIndex(),e.getScreenY());
-                m_bladePreviewX.store(-1,std::memory_order_relaxed); repaint();
+                m_touchBlade.move(e.source.getIndex(), e.getScreenX(), e.getScreenY());
+                if (m_touchBlade.active && !m_touchBlade.armed) aimTouchBlade(m_touchBlade.aimX);
+                const bool cut = m_touchBlade.release(e.source.getIndex(), e.getScreenX(), e.getScreenY());
+                m_bladePreviewY.store(m_bladeTop, std::memory_order_relaxed);
+                repaint();
                 auto* view = findParentComponentOfClass<ArrangementViewCore>();
-                if (cut && view && m_model && !m_model->locked && !s_viewOnlyMode.load(std::memory_order_relaxed)
-                    && view->getTouchGestureEpoch() == m_toolTapEpoch && view->getToolState().getActiveTool() == EditorTool::Split)
+                if (cut && view && m_model && m_bladeSource && !m_model->locked
+                    && !s_viewOnlyMode.load(std::memory_order_relaxed)
+                    && view->getTouchGestureEpoch() == m_toolTapEpoch
+                    && view->getToolState().getActiveTool() == EditorTool::Split
+                    && view->getToolState().useTouchBladeSwipe())
                 {
-                    const auto p = view->getLocalPoint(nullptr,juce::Point<int>(aim,e.getScreenY()));
-                    const auto time = view->snapTimeToGrid(view->screenXToTime(p.x));
-                    const auto snapshot = *m_model;
-                    juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ArrangementViewCore>(view),snapshot,time]
-                    { if (safe) safe->performSplit(snapshot,time); });
+                    const auto snapshot = *m_bladeSource;
+                    const auto time = m_bladeTime;
+                    const auto epoch = m_toolTapEpoch;
+                    clearTouchBlade();
+                    juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ArrangementViewCore>(view),snapshot,time,epoch]
+                    {
+                        if (safe && safe->getTouchGestureEpoch() == epoch
+                            && safe->getToolState().getActiveTool() == EditorTool::Split
+                            && safe->getToolState().useTouchBladeSwipe())
+                            safe->performSplit(snapshot,time);
+                    });
                 }
                 return;
             }

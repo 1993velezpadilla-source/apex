@@ -88,33 +88,37 @@ private:
     float startX_ = 0.0f, startY_ = 0.0f, previousSpan_ = 0.0f;
 };
 
-// Logic-style touch blade: aim freely in X, then lock the cut position
-// on a downward swipe. Release commits only a completed downward stroke.
+// Positioning and cutting are separate presses. A cut starts on the scissors,
+// follows the finger vertically, and completes only at the end of its travel.
 struct TouchBladeGesture
 {
-    bool active = false, armed = false;
-    int source = -1, startY = 0, aimX = 0;
-    constexpr void begin(int id, int x, int y) noexcept
-    { active = true; armed = false; source = id; startY = y; aimX = x; }
+    bool active = false, armed = false, fromHandle = false;
+    int source = -1, startX = 0, startY = 0, aimX = 0, travel = 0, requiredTravel = 0;
+    constexpr void begin(int id, int x, int y, bool handle, int distance) noexcept
+    {
+        active = true; armed = false; fromHandle = handle;
+        source = id; startX = aimX = x; startY = y; travel = 0;
+        requiredTravel = distance > 0 ? distance : 1;
+    }
     constexpr void move(int id, int x, int y) noexcept
     {
         if (!active) return;
         if (id != source) { cancel(); return; }
-        const int dy = y - startY;
-        if (!armed)
-        {
-            if (dy >= 24) armed = true;
-            else if (dy <= -24) { cancel(); return; }
-            else if (dy < 10) aimX = x;
-        }
-        else if (dy < 12) armed = false;
+        const int dy = y - startY, dx = x - startX;
+        const int absX = dx < 0 ? -dx : dx;
+        if (!armed && fromHandle && dy >= 10 && dy > absX)
+            armed = true;
+        if (armed) travel = dy < 0 ? 0 : dy > requiredTravel ? requiredTravel : dy;
+        else aimX = x;
     }
-    constexpr bool release(int id, int y) noexcept
+    constexpr bool release(int id, int x, int y) noexcept
     {
-        const bool commit = active && armed && id == source && y - startY >= 24;
+        move(id,x,y);
+        const bool commit = active && armed && travel >= requiredTravel;
         cancel(); return commit;
     }
-    constexpr void cancel() noexcept { active = armed = false; source = -1; }
+    constexpr void cancel() noexcept
+    { active = armed = fromHandle = false; source = -1; travel = 0; }
 };
 
 

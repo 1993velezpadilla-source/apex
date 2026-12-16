@@ -139,7 +139,7 @@ inline juce::String toolHint(const juce::String& label)
     {
         case Glyph::MultiSelect: return "Tap clips or tracks to add or remove them. Tap the button again to edit the group.";
         case Glyph::Select: return "Tap to select a clip. Drag a selected clip to move it; swipe or pinch to navigate.";
-        case Glyph::Split: return name.startsWith("split touch") ? "Switch finger input between aim-and-swipe and direct tap. Mouse and pen remain direct." : "Mouse: click to cut. Touch: aim the scissors, then swipe down, or use direct tap mode. Snap applies.";
+        case Glyph::Split: return name.startsWith("split touch") ? "Switch finger input between aim-and-swipe and direct tap. Mouse and pen remain direct." : "Mouse: click to cut. Touch: position the line, lift your finger, then drag the scissors to the bottom of the clip to cut. Snap applies.";
         case Glyph::Eraser: return "Tap or click a clip to delete it. Undo restores the edit.";
         case Glyph::Draw: return "Add points to a visible, unmuted automation lane. Does not create empty audio clips.";
         case Glyph::Glue: return "Select two or more loaded audio clips on one track, save the project and stop transport. Glue preserves gaps; unsupported processing is refused.";

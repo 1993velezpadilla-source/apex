@@ -4036,37 +4036,45 @@ constexpr bool touchBladeGestureRegression()
     using DAW::mobile::TouchBladeGesture;
     for (int source : {0,1,5})
         for (int x : {-100,0,48,200,1024})
-            for (int y : {0,100,600})
+            for (int height : {40,90,300,600})
             {
                 TouchBladeGesture g;
-                g.begin(source,x,y);
-                if (g.release(source,y)) return false;
-                g.begin(source,x,y);
-                g.move(source,x+50,y+2);
-                if (g.aimX!=x+50 || g.armed) return false;
-                g.move(source,x+50,y+23);
-                if (g.armed || g.release(source,y+23)) return false;
-                g.begin(source,x,y);
-                g.move(source,x+50,y);
-                g.move(source,x+54,y+24);
-                if (!g.armed || g.aimX!=x+50) return false;
-                g.move(source,x+100,y+48);
-                if (g.aimX!=x+50 || !g.release(source,y+48)) return false;
-                if (g.release(source,y+48)) return false;
-                g.begin(source,x,y);
-                g.move(source,x,y-24);
-                if (g.active || g.release(source,y+48)) return false;
-                g.begin(source,x,y);
-                g.move(source,x,y+48);
-                g.move(source,x,y);
-                if (g.release(source,y)) return false;
-                g.begin(source,x,y);
-                g.move(source+1,x,y+48);
-                if (g.release(source,y+48)) return false;
-                g.begin(source,x,y);
-                g.move(source,x,y+48);
+                // Vertical finger drift must never freeze horizontal positioning.
+                g.begin(source,x,100,false,height);
+                for(int dy : {-40,0,10,23,24,80})
+                {
+                    g.move(source,x+50+dy,100+dy);
+                    if(g.aimX!=x+50+dy || g.armed) return false;
+                }
+                if(g.release(source,x+100,100+height)) return false;
+                // A separate press on the scissors owns a full-height cut.
+                g.begin(source,x,100,true,height);
+                g.move(source,x+2,112);
+                if(!g.armed || g.aimX!=x) return false;
+                g.move(source,x+50,100+height-1);
+                if(g.aimX!=x || g.release(source,x+50,100+height-1)) return false;
+                g.begin(source,x,100,true,height);
+                g.move(source,x,112);
+                g.move(source,x+50,100+height);
+                if(g.travel!=height || !g.release(source,x+50,100+height)) return false;
+                if(g.release(source,x,100+height)) return false;
+                // Pulling back, cancellation, or a second contact cannot cut.
+                g.begin(source,x,100,true,height);
+                g.move(source,x,100+height);
+                g.move(source,x,105);
+                if(g.release(source,x,105)) return false;
+                g.begin(source,x,100,true,height);
+                g.move(source+1,x,100+height);
+                if(g.release(source,x,100+height)) return false;
+                g.begin(source,x,100,true,height);
+                g.move(source,x,100+height);
                 g.cancel();
-                if (g.release(source,y+48)) return false;
+                if(g.release(source,x,100+height)) return false;
+                // Dragging the icon horizontally still positions it.
+                g.begin(source,x,100,true,height);
+                g.move(source,x+80,115);
+                if(g.armed || g.aimX!=x+80) return false;
+                if(g.release(source,x+90,115)) return false;
             }
     return true;
 }

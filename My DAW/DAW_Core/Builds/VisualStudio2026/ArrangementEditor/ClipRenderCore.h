@@ -295,7 +295,13 @@ namespace ArrangementEditor
         }
         // Explicit edit mode owns the gesture, not Select's first-tap guard.
         DAW::mobile::TouchBladeGesture m_touchBlade;
-        std::atomic<int> m_bladePreviewX {-1};
+        std::atomic<int> m_bladePreviewX {-1}, m_bladePreviewY {0};
+        double m_bladeTime = -1.0;
+        int m_bladeTop = 0;
+        std::optional<ArrangementClipModel> m_bladeSource;
+        juce::Rectangle<float> bladeHandleRect() const;
+        void aimTouchBlade(int screenX);
+        void clearTouchBlade();
         bool m_cancelledPointerEdit = false;
         bool m_toolTapPending = false;
         bool m_toolTapCancelled = false;
