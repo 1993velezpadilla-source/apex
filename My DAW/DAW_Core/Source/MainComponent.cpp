@@ -61,6 +61,47 @@ namespace
     // modest channel count rather than asking a phone for 64 inputs; USB
     // class-compliant devices still expose their actual granted channels.
     static constexpr int kMaxHardwareInputChannels = 2;
+
+    // Message thread only. Keep the verified timing independently of any
+    // plugged-in USB endpoint. A stale device ID must not break startup.
+    static juce::File androidTimingFile()
+    {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("DAW_Core").getChildFile("android-audio-v1.xml");
+    }
+
+    static juce::AudioDeviceManager::AudioDeviceSetup androidPreferredTiming()
+    {
+        juce::AudioDeviceManager::AudioDeviceSetup setup;
+        // Zero asks Oboe for its native rate and the APEX live default.
+        if (auto xml = juce::XmlDocument::parse(androidTimingFile()))
+        {
+            const int block = xml->getIntAttribute("block");
+            const int rate = xml->getIntAttribute("rate");
+            if (xml->hasTagName("ApexAndroidAudio") && block >= 16 && block <= 32768
+                && rate >= 8000 && rate <= 384000)
+            {
+                setup.bufferSize = block;
+                setup.sampleRate = (double)rate;
+            }
+        }
+        return setup;
+    }
+
+    static void saveAndroidTiming(juce::AudioDeviceManager& manager)
+    {
+        if (auto* device = manager.getCurrentAudioDevice(); device && device->isOpen()
+            && manager.getCurrentAudioDeviceType().containsIgnoreCase("Oboe"))
+        {
+            juce::XmlElement xml("ApexAndroidAudio");
+            xml.setAttribute("block", device->getCurrentBufferSizeSamples());
+            xml.setAttribute("rate", juce::roundToInt(device->getCurrentSampleRate()));
+            const auto file = androidTimingFile();
+            if (file.getParentDirectory().createDirectory().failed()
+                || !file.replaceWithText(xml.toString()))
+                juce::Logger::writeToLog("[APEX-ANDROID-AUDIO] Could not persist device timing");
+        }
+    }
    #else
     // Preserve desktop multi-input ASIO recording support on Windows.
     static constexpr int kMaxHardwareInputChannels = 64;
@@ -8865,18 +8906,18 @@ void MainComponent::showAudioDevicePanel()
         const bool willShowPanel = stagedAudioDevicePanel_ == nullptr
                                 || ! stagedAudioDevicePanel_->isVisible();
        #if JUCE_ANDROID
-        // shutdownAudio() closes the duplex stream and resets the JUCE
-        // load meter. Preserve both before the settings panel suspends it.
-        const auto lastIo = willShowPanel
-            ? DAW::AudioDevicePanelUI::captureIoSummary(getOwnedDeviceManager())
-            : juce::String();
-       #endif
+        // Inspect the running stream without closing it, losing the user's
+        // timing, resetting XRuns, or interrupting a take. Suspend on Apply
+        // only, after DeviceSessionCore has checked the recording guard.
+        juce::ignoreUnused(willShowPanel);
+       #else
         if (willShowPanel)
         {
             suspendAudioForDevicePanel();
             if (! repairInvalidCurrentAudioDevice())
                 selectSafeStartupAudioDeviceType();
         }
+       #endif
 
         if (!stagedDeviceSession_)
         {
@@ -8892,7 +8933,11 @@ void MainComponent::showAudioDevicePanel()
                 [safeThis]
                 {
                     if (auto* self = safeThis.getComponent())
+                       #if JUCE_ANDROID
+                        self->suspendAudioForDevicePanel();
+                       #else
                         self->prepareForAudioDeviceMutation();
+                       #endif
                 });
         }
 
@@ -8921,6 +8966,9 @@ void MainComponent::showAudioDevicePanel()
             {
                 if (auto* self = safeThis.getComponent())
                 {
+                   #if JUCE_ANDROID
+                    saveAndroidTiming(self->getOwnedDeviceManager());
+                   #endif
                     self->cachedEnabledAudioInputChannels_.store(self->getEnabledAudioInputChannelCount(), std::memory_order_release);
                     self->appCore_.setHardwareInputChannelCount(self->cachedEnabledAudioInputChannels_.load(std::memory_order_acquire));
                     self->resumeAudioAfterDevicePanel();
@@ -8930,9 +8978,6 @@ void MainComponent::showAudioDevicePanel()
         }
 
         const bool vis = !stagedAudioDevicePanel_->isVisible();
-       #if JUCE_ANDROID
-        if (vis) stagedAudioDevicePanel_->setPreviousIoSummary(lastIo);
-       #endif
         stagedAudioDevicePanel_->setVisible(vis);
 
         if (!vis)
@@ -9579,7 +9624,22 @@ void MainComponent::setAudioChannels(int numInputChannels, int numOutputChannels
     }
     else
     {
+       #if JUCE_ANDROID
+        const auto timing = androidPreferredTiming();
+        auto openAndroid = [&](int inputs)
+        {
+            auto& manager = getOwnedDeviceManager();
+            auto error = manager.initialise(inputs, numOutputChannels, nullptr, false, {}, &timing);
+            // A different USB endpoint may reject a previously verified pair.
+            // Retry with the native rate and live default before losing input.
+            if (error.isNotEmpty() && timing.bufferSize > 0)
+                error = manager.initialise(inputs, numOutputChannels, nullptr, false);
+            return error;
+        };
+        audioError = openAndroid(numInputChannels);
+       #else
         audioError = getOwnedDeviceManager().initialise(numInputChannels, numOutputChannels, nullptr, true);
+       #endif
 
         // Same guarantee on cold start: if the default input endpoint blocks
         // the combined open, bring the engine up output-only instead of dead.
@@ -9587,7 +9647,11 @@ void MainComponent::setAudioChannels(int numInputChannels, int numOutputChannels
         {
             juce::Logger::writeToLog("[AudioDevice] setAudioChannels: initialise with inputs failed ["
                 + audioError + "] - retrying output-only so playback keeps working");
+           #if JUCE_ANDROID
+            audioError = openAndroid(0);
+           #else
             audioError = getOwnedDeviceManager().initialise(0, numOutputChannels, nullptr, true);
+           #endif
         }
 
         if (audioError.isEmpty())

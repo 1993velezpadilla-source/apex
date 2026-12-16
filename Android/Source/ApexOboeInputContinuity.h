@@ -3,6 +3,15 @@
 #include <numeric>
 
 namespace apex_oboe {
+// Small live blocks cap DSP work. Let the device schedule its own callbacks
+// and split them in MainComponent without a lookahead/reblocking FIFO.
+// Keep the fixed-block contract for explicitly selected large mix buffers.
+constexpr bool nativeCadence(int frames) noexcept
+{
+    return frames > 0 && frames <= 256;
+}
+constexpr int defaultLiveBlock = 128;
+
 // Input starts before output. Trim a possible backlog once, before the
 // very first delivered sample. Account for grouped output callbacks.
 // Never drop frames to chase the queue during monitoring or recording.

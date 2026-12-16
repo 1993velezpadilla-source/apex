@@ -55,6 +55,16 @@ def main():
         raise RuntimeError("Processing-size readback is using the hardware queue")
     if source.index("builder.setFramesPerDataCallback (newBufferSize)") > source.index("openResult = builder.openStream (stream)"):
         raise RuntimeError("Fixed callback size was set after open")
+    if "&& ! apex_oboe::nativeCadence (newBufferSize)" not in source or "apex_oboe::nativeCadence (bufferSize)" not in getter:
+        raise RuntimeError("Live requests must not pin Android to fixed packets")
+    if "return apex_oboe::defaultLiveBlock;" not in source or "lastCallbackFrames.store (numFrames" not in callback:
+        raise RuntimeError("Missing live default or observed callback telemetry")
+    if "AndroidHighPerformanceAudioHelpers::getDefaultBufferSize" in source:
+        raise RuntimeError("Oboe fell back to the 40/100 ms playback default")
+    manager = (devices / "audio_io/juce_AudioDeviceManager.cpp").read_text()
+    start = manager.split("void AudioDeviceManager::audioDeviceAboutToStartInt", 1)[1].split("sendChangeMessage();", 1)[0]
+    if "tempBuffer.setSize" not in start:
+        raise RuntimeError("Android mix scratch must be reserved before first callback")
     # A microphone can produce in bursts larger than one selected callback.
     # Its queue must hold the next complete read plus producer headroom.
     if "direction == oboe::Direction::Output && newBufferSize != 0" not in source:

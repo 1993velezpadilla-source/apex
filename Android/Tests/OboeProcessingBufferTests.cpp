@@ -1,4 +1,6 @@
 #include "FixedBlockReader.h"
+#include "../Source/ApexOboeInputContinuity.h"
+#include "../../My DAW/DAW_Core/Source/DeviceCore/AudioDeviceBlockAdapterCore.h"
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -70,6 +72,28 @@ void exercise(int processingFrames, int deviceFrames, int bytesPerFrame)
 
 int main()
 {
+    // Native callbacks may be shorter, larger or a non-multiple of the
+    // engine limit. A pull must never consume future input to pad its tail.
+    static_assert(apex_oboe::defaultLiveBlock == 128);
+    static_assert(!apex_oboe::nativeCadence(0) && !apex_oboe::nativeCadence(512));
+    int liveCases = 0;
+    for(int limit : {16,32,48,64,92,96,128,160,192,256})
+    {
+        require(apex_oboe::nativeCadence(limit));
+        for(int native : {1,47,96,128,191,192,240,256,288,480,576,1024,1920,8192})
+        {
+            int consumed=0;
+            DAW::AudioDeviceBlockAdapterCore::forEachPreparedChunk(native,limit,
+                [&](int offset, int count) {
+                    require(offset==consumed && count>0 && count<=limit);
+                    consumed+=count;
+                    require(consumed<=native);
+                });
+            require(consumed==native);
+            ++liveCases;
+        }
+    }
+    std::cout << "NATIVE_CADENCE_PASS cases=" << liveCases << " (bounded, no carry)\n";
     int cases = 0;
     for (int processing : {16, 32, 64, 92, 96, 128, 192, 256, 512, 1024, 2048, 4096})
         for (int device : {96, 192, 240, 256, 288, 576})

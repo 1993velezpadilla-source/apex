@@ -95,8 +95,8 @@ public:
     }
 
    #if JUCE_ANDROID
-    // Native timestamp estimates are not a loopback measurement. Queue
-    // capacity here is the active output size, not an additional delay.
+    // The processing limit, observed callback and driver queue are separate.
+    // I/O is a timestamp estimate, not a physical loopback measurement.
     static juce::String captureIoSummary(juce::AudioDeviceManager& manager)
     {
         auto* device = manager.getCurrentAudioDevice();
@@ -112,16 +112,18 @@ public:
         const auto queue = device->getOutputQueueSizeSamples();
         const auto shortReads = device->getLiveInputShortReads();
         const auto xruns = manager.getXRunCount();
-        return "Block " + juce::String(frames) + " (" + ms(frames)
-            + " ms)   Out queue " + (queue > 0 ? juce::String(queue) : juce::String("--"))
-            + " smp"
+        const auto observed = device->getObservedCallbackFrames();
+        const auto modes = device->getDuplexPerformanceModes();
+        return "Max " + juce::String(frames) + "   CB "
+            + (observed > 0 ? juce::String(observed) : juce::String("--"))
+            + "   Q " + (queue > 0 ? juce::String(queue) : juce::String("--"))
+            + "   " + modes
             + "\nI/O ~" + ms(device->getInputLatencyInSamples()) + "/"
             + ms(device->getOutputLatencyInSamples()) + " ms   Gaps "
             + (shortReads >= 0 ? juce::String(shortReads) : juce::String("--"))
             + "   XRuns " + juce::String(xruns);
     }
 
-    void setPreviousIoSummary(const juce::String& lastIo) { previousIo_ = lastIo; }
    #endif
 
     void visibilityChanged() override
@@ -314,16 +316,8 @@ private:
         if (isVisible() && valid
             && DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(pendingRequest_.typeName))
         {
-            if (previousIo_.isNotEmpty())
-            {
-                statusLabel_.setText("Last " + previousIo_, juce::dontSendNotification);
-                previousIo_.clear();
-            }
-            else
-            {
-                timerCallback();
-                startTimerHz(2);
-            }
+            timerCallback();
+            startTimerHz(2);
         }
        #else
         juce::ignoreUnused(valid);
@@ -331,7 +325,6 @@ private:
     }
 
    #if JUCE_ANDROID
-    juce::String previousIo_;
     void timerCallback() override
     {
         if (!isVisible() || applyInFlight_) return;
@@ -880,9 +873,6 @@ private:
             + " buf=" + juce::String(activeBuffer)
             + " elapsedMs=" + juce::String(elapsedMs));
 
-       #if JUCE_ANDROID
-        previousIo_.clear();
-       #endif
         model_.invalidateDeviceCache();
         refreshFromSnapshot();
         applyButton_.setButtonText("Apply");
