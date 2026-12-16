@@ -17,7 +17,7 @@ static int fail(const char* reason) {
 static int checkEvoTrackingAndBypass() {
     apex::v3::native::Processor evo;
     evo.prepareToPlay(48000., 1024);
-    if (evo.getLatencySamples() != 1200) return fail("Evo latency changed");
+    if (evo.getLatencySamples() != 36) return fail("Evo latency changed");
 
     auto editor = std::unique_ptr<juce::AudioProcessorEditor>(evo.createEditor());
     auto* knob = dynamic_cast<juce::Slider*>(editor->findChildWithID("tracking"));
@@ -56,6 +56,13 @@ static int checkEvoTrackingAndBypass() {
         if (!std::isfinite(sample) || std::abs(sample-last)>.03f) return fail("Evo wet re-entry");
         last=sample;
     }
+    // Host bypass skips processBlock entirely. Old wet audio must never
+    // reappear when the slot is enabled again after a stretch of silence.
+    std::array<float,192> silence{};
+    for(int i=0;i<15;++i) evo.ingestDryInput(silence.data(),silence.data(),192);
+    resume.clear();
+    evo.processBlock(resume,midi);
+    if(resume.getMagnitude(0,0,512)!=0.f) return fail("stale Evo history after host bypass");
     std::cout << "PASS Evo Tracking UI, state, bypass and wet re-entry\n";
     return 0;
 }

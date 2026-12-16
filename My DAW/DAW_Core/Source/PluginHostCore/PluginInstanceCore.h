@@ -1,5 +1,6 @@
 #pragma once
 #include "AndroidPluginFullscreen.h"
+#include "BypassInputHistory.h"
 #include <JuceHeader.h>
 #include "PluginWindowScaleStore.h"
 #include "PluginEditorFitCore.h"
@@ -1443,6 +1444,15 @@ public:
     int getLatencySamples() const;
 
     double getPreparedSampleRate() const noexcept { return sampleRate_; }
+    void advanceBypassedHistory(const juce::AudioBuffer<float>& input, int frames) noexcept
+    {
+        if (bypassHistory_ == nullptr || !prepared_ || frames <= 0
+            || frames > input.getNumSamples() || input.getNumChannels() < 1)
+            return;
+        bypassHistory_->ingestDryInput(input.getReadPointer(0),
+            input.getNumChannels() > 1 ? input.getReadPointer(1) : nullptr, frames);
+    }
+
     int getPreparedBlockSize() const noexcept { return blockSize_; }
     bool isPrepared() const noexcept { return prepared_; }
     bool isOfflinePrepared() const noexcept { return offlinePrepared_; }
@@ -2518,6 +2528,8 @@ private:
     }
 
     std::unique_ptr<juce::AudioPluginInstance> plugin_;
+    // Resolve once at construction, before publication to the audio thread.
+    apex::BypassInputHistory* const bypassHistory_ = dynamic_cast<apex::BypassInputHistory*>(plugin_.get());
     std::unique_ptr<SandboxedPluginProxyCore> sandboxProxy_;
     int sandboxQuantumSamples_ = 0;   // fixed worker quantum Q (independent of host block)
     std::unique_ptr<PluginEditorWindow>         editorWindow_;

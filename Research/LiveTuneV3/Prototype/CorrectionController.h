@@ -88,7 +88,10 @@ class CorrectionController {
         return balance >= .08 && corr >= minimumCorrelation;
     }
     void analyze(int window) noexcept {
-        for(int i=0;i<window;++i)frame[i]=ring[(write+length-window+i)%length];
+        const int begin=(write+length-window)%length;
+        const int first=std::min(window,length-begin);
+        std::copy_n(ring.data()+begin,first,frame.data());
+        std::copy_n(ring.data(),window-first,frame.data()+first);
         const auto range=rangeLimits(controls.vocalRange);
         const float* analysis=frame.data();
         if(acquisition!=AcquisitionProfile::Standard40ms&&acquisition!=AcquisitionProfile::ExperimentalRangeAware&&!useRecentVoicing()&&!fastClock()){
@@ -154,7 +157,7 @@ public:
     void ingestBypassed(const float* input, int samples) noexcept {
         for (int i = 0; i < samples; ++i) {
             ring[write] = std::isfinite(input[i]) ? input[i] : 0.f;
-            write = (write + 1) % length;
+            if(++write==length)write=0;
         }
         count = std::min(length, count + samples);
         analyzed = false;
@@ -170,7 +173,7 @@ public:
         for(int i=0;i<n;++i) {
             const float x=input[i];
             ring[write]=std::isfinite(x)?x:0.f;
-            write=(write+1)%length;
+            if(++write==length)write=0;
             if(count<length)++count;
             if(count>=window&&(!analyzed||++since>=hop)){
                 analyze(window); analyzed=true; since=0;

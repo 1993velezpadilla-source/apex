@@ -361,7 +361,7 @@ public:
                         "track insert must be the real Tune Live instance");
                 if (dynamic_cast<Evo*> (processor) != nullptr)
                 {
-                    expectEquals (processor->getLatencySamples(), 1200,
+                    expectEquals (processor->getLatencySamples(), 36,
                                   "PluginChain must receive the fixed latency of the selected insert");
 
                     int automationBound = 0;
@@ -443,7 +443,7 @@ public:
                             "restored DAW session must use Evo 6");
                     if (dynamic_cast<Evo*> (reopened) != nullptr)
                     {
-                        expectEquals (reopened->getLatencySamples(), 1200);
+                        expectEquals (reopened->getLatencySamples(), 36);
                         auto* savedRetune = find(*reopened, "retune");
                         auto* savedHumanize = find(*reopened, "humanize");
                         auto* savedFlex = find(*reopened, "flex");

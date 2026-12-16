@@ -6,6 +6,37 @@
 
 int main()
 {
+    struct Stream {
+        int queued=0, burst=192, dropped=0, calls=0;
+        struct Available {
+            int count;
+            explicit operator bool() const { return count>=0; }
+            int value() const { return count; }
+        };
+        Available getAvailableFrames() { ++calls; return {queued}; }
+        int getFramesPerBurst() const { return burst; }
+        int read(float*, int n, int timeout) { assert(timeout==0); dropped+=n; return n; }
+    };
+    for(int n : {16,32,64,92,96,128,192,256,512,1024}) {
+        apex_oboe::StartupInput startup;
+        std::array<float,1024> scratch{};
+        Stream stream;
+        stream.queued=n+stream.burst+350;
+        startup.prime(stream,scratch.data(),1024,n);
+        assert(stream.dropped==350);
+        for(int i=0;i<1000;++i) startup.prime(stream,scratch.data(),1024,n);
+        assert(stream.dropped==350 && stream.calls==1);
+        for(int queued : {-1,0,n,n+stream.burst}) {
+            startup.reset();
+            stream.queued=queued;
+            startup.prime(stream,scratch.data(),1024,n);
+            assert(stream.dropped==350);
+        }
+        startup.reset();
+        stream.queued=5000;
+        startup.prime(stream,scratch.data(),1024,n);
+        assert(stream.dropped==1374);
+    }
     using apex_oboe::InputContinuity;
     InputContinuity a(24), b(24);
     std::array<float, 64> x{}, y{};

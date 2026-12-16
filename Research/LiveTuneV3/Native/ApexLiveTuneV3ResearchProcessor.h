@@ -2,13 +2,14 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "../Prototype/PitchShifter.h"
 #include "ResearchEditor.h"
+#include "../../../My DAW/DAW_Core/Source/PluginHostCore/BypassInputHistory.h"
 #include <memory>
 
-// Isolated JUCE research insert. Not registered in APEX Native.
+// APEX Native Evo insert.
 // The reported latency is the nominal unity-ratio transport delay;
 // variable-delay pitch shifting still requires host/PDC certification.
 namespace apex::v3::native {
-class Processor final : public juce::AudioPluginInstance {
+class Processor final : public juce::AudioPluginInstance, public apex::BypassInputHistory {
 public:
     static constexpr int uniqueId=0x41544c33;
     // Evo manual specifies detune +/-100 cents around concert A440.
@@ -49,13 +50,33 @@ public:
         setLatencySamples(ready?engine->nominalDelaySamples():0);
     }
     void reset() override{
-        ready=engine->prepare(sr,TransportProfile::Standard25ms,AcquisitionProfile::ExperimentalRecent10ms);
+        ready=engine->prepare(sr,TransportProfile::Live750us,AcquisitionProfile::ExperimentalRecent10ms);
         visual.peak.store(0.f,std::memory_order_relaxed);
         visual.notes.store(0,std::memory_order_relaxed);
         bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;
     }
     void releaseResources() override{ready=false;visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,false);}
+    void ingestDryInput(const float* left,const float* right,int frames) noexcept override {
+        if(!ready||!left||frames<=0)return;
+        std::array<float,256> mono;
+        for(int offset=0;offset<frames;){
+            const int n=std::min(256,frames-offset);
+            for(int i=0;i<n;++i){
+                const int t=offset+i;
+                const float x=right?.5f*(left[t]+right[t]):left[t];
+                mono[i]=std::isfinite(x)?x:0.f;
+                bypassHistory[bypassWrite]=mono[i];
+                bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
+            }
+            engine->ingestBypassed(mono.data(),n);
+            offset+=n;
+        }
+        // The slot owns this crossfade. Do not apply a second fade on resume.
+        bypassInitialized=false;
+        visual.peak.store(0.f,std::memory_order_relaxed);
+        visual.notes.store(0,std::memory_order_relaxed);
+    }
     void processBlockBypassed(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,true);}
     double getTailLengthSeconds() const override{return .06;}
     bool acceptsMidi() const override{return false;}

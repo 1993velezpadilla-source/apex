@@ -2982,6 +2982,10 @@ private:
             else
                 slot.processBlockForced(wetView, midi, numSamples);
         }
+        else
+        {
+            slot.advanceBypassedHistory(buffer, numSamples);
+        }
 
         if (!slot.getSlotMixBypass() && mix < 0.999999f)
             PluginSlotMixCore::apply(dryView, wetView, mix,

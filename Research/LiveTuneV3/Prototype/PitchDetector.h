@@ -41,9 +41,17 @@ class PitchDetector {
     }
     // Forward DIF leaves frequencies in bit-reversed order. Inverse DIT
     // consumes that order directly, avoiding two full permutation passes.
+    // Width two has a unit twiddle for every pair, in both directions.
+    void pairs() noexcept {
+        for(int i=0;i<planned;i+=2){
+            const double ar=real[i],ai=imag[i],br=real[i+1],bi=imag[i+1];
+            real[i]=ar+br;imag[i]=ai+bi;
+            real[i+1]=ar-br;imag[i+1]=ai-bi;
+        }
+    }
     void forward() noexcept {
         const int n=planned;
-        for(int width=n;width>=2;width/=2){
+        for(int width=n;width>=4;width/=2){
             const int half=width/2,stride=n/width;
             for(int base=0;base<n;base+=width){
                 for(int j=0;j<half;++j){
@@ -55,10 +63,12 @@ class PitchDetector {
                 }
             }
         }
+        pairs();
     }
     void inverse() noexcept {
         const int n=planned;
-        for(int width=2;width<=n;width*=2){
+        pairs();
+        for(int width=4;width<=n;width*=2){
             const int half=width/2,stride=n/width;
             for(int base=0;base<n;base+=width){
                 for(int j=0;j<half;++j){

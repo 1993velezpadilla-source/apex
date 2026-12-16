@@ -20,6 +20,37 @@ OBOE_EDITS.extend([
      "            if (stream != nullptr && direction == oboe::Direction::Output && newBufferSize != 0)"),
 ])
 
+# Ask Android for its live capture path. Oboe maps this preset to voice
+# recognition on older devices. Retry the original preset on open failure.
+OBOE_EDITS.extend([
+    ("            openResult = builder.openStream (stream);",
+     """            const auto originalPreset = builder.getInputPreset();
+            const bool liveCapture = direction == oboe::Direction::Input;
+            if (liveCapture)
+                builder.setInputPreset (oboe::InputPreset::VoicePerformance);
+            openResult = builder.openStream (stream);
+            if (liveCapture && openResult != oboe::Result::OK)
+            {
+                stream.reset();
+                builder.setInputPreset (originalPreset);
+                openResult = builder.openStream (stream);
+            }"""),
+    ("        void start() override\n        {\n            if (inputStream != nullptr)",
+     """        void start() override
+        {
+            startupInput.reset();
+            if (inputStream != nullptr)"""),
+    ("        bool isLatencyDetectionSupported (OboeStream* stream)",
+     """        apex_oboe::StartupInput startupInput;
+
+        bool isLatencyDetectionSupported (OboeStream* stream)"""),
+    ("                    auto result = nativeInputStream->read (inputStreamNativeBuffer.data(), numFrames, 0);",
+     """                    if (numInputChannels > 0)
+                        startupInput.prime (*nativeInputStream, inputStreamNativeBuffer.data(),
+                                            static_cast<int> (inputStreamNativeBuffer.size() / static_cast<size_t> (numInputChannels)), numFrames);
+                    auto result = nativeInputStream->read (inputStreamNativeBuffer.data(), numFrames, 0);"""),
+])
+
 # Android-only diagnostics; the desktop SDK contract is unchanged. Zero means
 # the backend does not expose its output queue separately from callback size.
 DEVICE_EDITS = [(

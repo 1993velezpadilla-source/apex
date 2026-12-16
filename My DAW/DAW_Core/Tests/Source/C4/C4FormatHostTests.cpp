@@ -238,8 +238,8 @@ private:
                               ids.size(),
                               "all native parameters are hosted");
                 tune->prepareToPlay (48000.0, 128);
-                expectEquals (tune->getLatencySamples(), 1200,
-                              "Evo 6 reports its measured 25-ms plugin PDC at 48 kHz");
+                expectEquals (tune->getLatencySamples(), 36,
+                              "Evo 6 reports its nominal 0.75-ms delay at 48 kHz");
 
                 // Verify all native parameter IDs are discoverable by the
                 // existing APEX automation-binding mechanism. This tests

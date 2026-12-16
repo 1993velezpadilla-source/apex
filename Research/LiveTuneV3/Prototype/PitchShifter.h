@@ -2,8 +2,8 @@
 #include "CorrectionController.h"
 
 namespace apex::v3 {
-// Research-only transport profile, selected at prepare; not fixed PDC.
-enum class TransportProfile { Standard25ms, Experimental20ms };
+// Nominal unity delay selected at prepare. Shifted tap positions vary with pitch.
+enum class TransportProfile { Standard25ms, Experimental20ms, Live750us };
 // Original experimental pitch-synchronous delay-splice processor.
 // Mono, fully wet output, variable effective delay; not production PDC.
 // No heap allocations. Caller serializes configuration and audio processing.
@@ -14,7 +14,9 @@ class PitchShifterAtRate {
     static constexpr int capacity=8192 * ((maxRate + 95999) / 96000);
     std::array<float,capacity> history{};
     int write=0, nominal=0, fadePos=0, fadeLength=0, filled=0;
-    bool localAlignment=true;
+    bool localAlignment=true,live=false,returning=false;
+    int unvoiced=0;
+    double livePhase=0;
     double sr=0, delay=0, other=0, period=0;
     float sample(int back) const noexcept {
         return history[(write+capacity-back)%capacity];
@@ -80,9 +82,12 @@ public:
     explicit PitchShifterAtRate(bool align) noexcept : localAlignment(align) {}
     bool prepare(double rate,TransportProfile profile=TransportProfile::Standard25ms) noexcept {
         if(!std::isfinite(rate)||rate<8000||rate>maxRate) return false;
-        if(profile!=TransportProfile::Standard25ms&&profile!=TransportProfile::Experimental20ms)return false;
-        sr=rate; nominal=int(std::round(sr*(profile==TransportProfile::Standard25ms?.025:.020)));
+        if(profile!=TransportProfile::Standard25ms&&profile!=TransportProfile::Experimental20ms
+           &&profile!=TransportProfile::Live750us)return false;
+        live=profile==TransportProfile::Live750us;
+        sr=rate; nominal=int(std::round(sr*(live?.00075:profile==TransportProfile::Standard25ms?.025:.020)));
         delay=other=nominal; period=sr/220;
+        unvoiced=0; returning=false; livePhase=0;
         write=fadePos=fadeLength=filled=0; history.fill(0);
         return true;
     }
@@ -94,6 +99,7 @@ public:
         }
         filled = std::min(capacity, filled + samples);
         delay = other = nominal;
+        unvoiced=0; returning=false; livePhase=0;
         fadePos = fadeLength = 0;
     }
 
@@ -105,13 +111,29 @@ public:
             period=sr/std::clamp(hz,55.0,1000.0);
         const double r=std::isfinite(ratio)?std::clamp(ratio,0.5,2.0):1.0;
         const double drift=1-r;
-        if(fadeLength==0 && ((delay<nominal-period*0.5 && drift<0)
-                         ||(delay>nominal+period*0.5 && drift>0))) {
+        // The live tap starts at the nominal delay. When pitching up,
+        // splice to a previous cycle before exhausting the causal history.
+        // Downshifts may only splice forward once a whole cycle fits.
+        const double lower=live?std::max(nominal*.6,4.-drift*period*.5):nominal-period*.5;
+        const double upper=live?nominal+period:nominal+period*.5;
+        if(live)unvoiced=hz>0?0:std::min(unvoiced+1,int(sr));
+        if(live && fadeLength==0 && unvoiced>=int(sr*.012)){
+            // Relax to the short tap during unvoiced material. Do not let
+            // residual retune smoothing keep the next attack a cycle behind.
+            if(delay!=nominal){
+                other=nominal;
+                returning=true;
+                fadeLength=std::max(8,int(std::round(sr*.004)));
+                fadePos=0;livePhase=0;
+            }
+        } else if(fadeLength==0 && ((delay<lower && drift<0)
+                                  ||(delay>upper && drift>0))) {
             const double sign=drift<0?1.:-1.;
             other=delay+sign*(localAlignment?alignedPeriod(sign):period);
             fadeLength=std::max(8,int(std::round(period*0.5)));
-            fadePos=0;
+            fadePos=0;livePhase=0;
         }
+        const double step=live&&(returning||unvoiced>=int(sr*.012))?0.:drift;
         if(observation){
             observation->primary=std::clamp(delay,2.0,double(capacity-3));
             observation->secondary=observation->primary;
@@ -119,7 +141,7 @@ public:
         }
         double y=read(delay);
         if(fadeLength>0) {
-            const double t=double(fadePos)/double(fadeLength-1);
+            const double t=live?livePhase:double(fadePos)/double(fadeLength-1);
             // Complementary raised-cosine weights; no undelayed dry path.
             const double w=0.5-0.5*std::cos(3.14159265358979323846*t);
             if(observation){
@@ -127,11 +149,18 @@ public:
                 observation->secondaryWeight=w;
             }
             y+=(read(other)-y)*w;
-            other+=drift;
-            if(++fadePos==fadeLength){
-                delay=other; fadeLength=fadePos=0;
-            } else delay+=drift;
-        } else delay+=drift;
+            if(live){
+                // Complete the cosine fade before a moving tap meets the
+                // writer, even if the correction reverses during a splice.
+                const double room=std::max(1.,std::min(delay,other)-2.);
+                const double increment=std::max(1./(fadeLength-1),(1.-t)*(-step)/room);
+                livePhase=std::min(1.,t+increment);
+            }
+            other+=step;
+            if(++fadePos==fadeLength || t>=1.){
+                delay=other; fadeLength=fadePos=0; returning=false;
+            } else delay+=step;
+        } else delay+=step;
         delay=std::clamp(delay,2.0,double(capacity-3));
         other=std::clamp(other,2.0,double(capacity-3));
         write=(write+1)%capacity;

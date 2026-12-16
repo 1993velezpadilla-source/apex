@@ -71,7 +71,7 @@ void exercise(int processingFrames, int deviceFrames, int bytesPerFrame)
 int main()
 {
     int cases = 0;
-    for (int processing : {32, 64, 128, 256, 512, 1024, 2048, 4096})
+    for (int processing : {16, 32, 64, 92, 96, 128, 192, 256, 512, 1024, 2048, 4096})
         for (int device : {96, 192, 240, 256, 288, 576})
             for (int frameBytes : {2, 4, 8}) // PCM16 mono/stereo, float stereo
             {

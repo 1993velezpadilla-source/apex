@@ -2,6 +2,31 @@
 #include <algorithm>
 
 namespace apex_oboe {
+// Input starts before output. Trim a possible backlog once, before the
+// very first delivered sample, retaining the current read and a burst.
+// Never drop frames to chase the queue during monitoring or recording.
+class StartupInput
+{
+public:
+    void reset() noexcept { pending_ = true; }
+    template<class Stream, class Sample>
+    void prime(Stream& stream, Sample* scratch, int capacity, int frames) noexcept
+    {
+        if (!pending_) return;
+        pending_ = false;
+        const auto available = stream.getAvailableFrames();
+        const int burst = stream.getFramesPerBurst();
+        if (!available || burst <= 0 || capacity <= 0 || frames <= 0 || scratch == nullptr)
+            return;
+        const int queued = available.value();
+        if (queued <= frames || queued - frames <= burst) return;
+        const int excess = std::min(capacity, queued - frames - burst);
+        (void) stream.read(scratch, excess, 0);
+    }
+private:
+    bool pending_ = true;
+};
+
 // Bounded transition at valid/missing boundaries only. No heap, no delay on
 // contiguous valid audio, and no replay of stale buffers. State persists across
 // arbitrary callback boundaries, including repeated completely empty reads.
