@@ -276,6 +276,156 @@ OBOE_EDITS.append((
     "    int getXRunCount() const noexcept override          { return session != nullptr ? session->sampledXRuns.load() : 0; }"
 ))
 
+# AAudio can pick the capture capacity for its native low-latency route.
+# JUCE 8.0.12's bundled Oboe workaround rounds *explicit* small requests to 4096.
+revise(OBOE_EDITS, 'builder.setBufferCapacityInFrames',
+       'if (direction == oboe::Direction::Input && newBufferSize > 0)',
+       """if (direction == oboe::Direction::Input && newBufferSize > 0
+                && ! (apex_oboe::nativeCadence (newBufferSize) && builder.willUseAAudio()))""")
+revise(OBOE_EDITS, 'const auto received = result',
+       '                    if (received > 0)',
+       """                    startupInput.delivered (received);
+                    if (received > 0)""")
+
+# Keep the existing built-in microphone name. Offer the full original channel
+# set explicitly too. Never change the layout of an external audio interface.
+OBOE_EDITS.extend([
+    ("        devices.add ({ name, id, sampleRates, numChannels });",
+     """        if (isInput && deviceTypeString == "built-in microphone" && numChannels > 1)
+        {
+            devices.add ({ name, id, sampleRates, 2 });
+            devices.add ({ name + " (all channels)", id, sampleRates, numChannels });
+            return;
+        }
+        devices.add ({ name, id, sampleRates, numChannels });"""),
+    ("                       int maxNumOutputChannelsToUse)",
+     "                       int maxNumOutputChannelsToUse, bool autoMicToUse)"),
+    ("          maxNumOutputChannels (maxNumOutputChannelsToUse)",
+     """          maxNumOutputChannels (maxNumOutputChannelsToUse),
+          autoMic (autoMicToUse)"""),
+    ("    int maxNumOutputChannels;", "    int maxNumOutputChannels;\n    const bool autoMic;"),
+    ("                                      outputDeviceInfo.numChannels);",
+     """                                      outputDeviceInfo.numChannels,
+                                      inputDeviceInfo.name.endsWith ("built-in microphone"));"""),
+    ("                if (devices.getReference (i).id == oboeDeviceId)",
+     """                if (devices.getReference (i).id == oboeDeviceId
+                    && (! asInput || devices.getReference (i).name.endsWith ("built-in microphone") == oboeDevice->autoMic))"""),
+    ("        std::unique_ptr<OboeStream> inputStream, outputStream;",
+     """        bool captureConfigured = false;
+        std::unique_ptr<OboeStream> inputStream, outputStream;"""),
+    ("""            inputStream = std::make_unique<OboeStream> (inputDeviceId,
+                                                        oboe::Direction::Input,
+                                                        oboe::SharingMode::Exclusive,
+                                                        numInputChannels,
+                                                        streamFormat,
+                                                        sampleRate,
+                                                        bufferSize,
+                                                        nullptr);""",
+     """            // Negotiate only while constructing the session, before the
+            // channel buffers exist. Reconnects must keep their layout.
+            const bool probe = ! captureConfigured && owner.autoMic
+                               && apex_oboe::nativeCadence (bufferSize) && outputStream->openedOk();
+            numInputChannels = apex_oboe::openCapture (numInputChannels, probe, [this] (int channels)
+            {
+                inputStream.reset();
+                inputStream = std::make_unique<OboeStream> (inputDeviceId, oboe::Direction::Input,
+                    oboe::SharingMode::Exclusive, channels, streamFormat, sampleRate, bufferSize, nullptr);
+                if (! inputStream->openedOk())
+                    return apex_oboe::CaptureResult::failed;
+                const auto mic = inputStream->getNativeStream();
+                if (mic == nullptr || mic->getSampleRate() != sampleRate || mic->getChannelCount() != channels)
+                    return apex_oboe::CaptureResult::failed;
+                return mic->getPerformanceMode() == oboe::PerformanceMode::LowLatency
+                    ? apex_oboe::CaptureResult::lowLatency : apex_oboe::CaptureResult::standard;
+            });
+            captureConfigured = true;"""),
+    ("""            openStreams();
+            start();""",
+     """            openStreams();
+            if (openedOk())
+                start();""")
+])
+revise(OBOE_EDITS, 'if (input == nullptr || input->getSampleRate()',
+       'input == nullptr || input->getSampleRate() != sampleRate',
+       'input == nullptr || input->getSampleRate() != sampleRate || input->getChannelCount() != numInputChannels')
+revise(OBOE_EDITS, 'const auto negotiated = session->getOutputCallbackSize();',
+       '            const auto negotiated = session->getOutputCallbackSize();',
+       """            if (session->getOpenedInputChannels() != numInputChans)
+            {
+                activeInputChans.clear();
+                activeInputChans.setRange (0, session->getOpenedInputChannels(), true);
+            }
+            const auto negotiated = session->getOutputCallbackSize();""")
+revise(OBOE_EDITS, 'std::atomic<int> liveShortReads',
+       '        std::atomic<int> liveShortReads { 0 };',
+       """        int getOpenedInputChannels() const noexcept { return numInputChannels; }
+        std::atomic<int> inputErrors { -1 }, outputErrors { -1 }, micBurst { 0 }, micCapacity { 0 };
+        std::atomic<int> liveShortReads { 0 };""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            if (out != nullptr)',
+       """            inputErrors.store (-1);
+            outputErrors.store (-1);
+            micBurst.store (in != nullptr ? in->getFramesPerBurst() : 0);
+            micCapacity.store (in != nullptr ? in->getBufferCapacityInFrames() : 0);
+            if (out != nullptr)""")
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                while (! threadShouldExit())',
+       """                apex_oboe::OutputGuard guard;
+                const auto readErrors = [] (const auto& endpoint) -> int
+                {
+                    if (endpoint == nullptr) return -1;
+                    const auto stream = endpoint->getNativeStream();
+                    if (stream == nullptr || ! stream->isXRunCountSupported()) return -1;
+                    const auto count = stream->getXRunCount();
+                    return count ? count.value() : -1;
+                };
+                while (! threadShouldExit())""")
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                    sessionRef.sampledXRuns.store (sessionRef.getXRunCount());',
+       """                    const int inErrors = readErrors (sessionRef.inputStream);
+                    const int outErrors = readErrors (sessionRef.outputStream);
+                    sessionRef.inputErrors.store (inErrors);
+                    sessionRef.outputErrors.store (outErrors);
+                    sessionRef.sampledXRuns.store (jmax (0, inErrors) + jmax (0, outErrors));
+                    if (sessionRef.outputStream != nullptr && apex_oboe::nativeCadence (sessionRef.bufferSize))
+                    {
+                        const auto sink = sessionRef.outputStream->getNativeStream();
+                        if (sink != nullptr && sink->getAudioApi() == oboe::AudioApi::AAudio
+                            && sink->getPerformanceMode() == oboe::PerformanceMode::LowLatency)
+                        {
+                            const auto hw = sink->getHardwareSampleRate();
+                            const int target = guard.observe (outErrors, sessionRef.sampledQueue.load(),
+                                sink->getFramesPerBurst(), sink->getBufferCapacityInFrames(),
+                                hw > 0 ? hw : sink->getSampleRate());
+                            if (target > 0 && ! threadShouldExit())
+                            {
+                                const auto adjusted = sink->setBufferSizeInFrames (target);
+                                if (adjusted)
+                                    sessionRef.sampledQueue.store (adjusted.value());
+                            }
+                        }
+                    }""")
+revise(DEVICE_EDITS, 'getLiveInputShortReads', '   #endif',
+       """    virtual int getCaptureXRuns() const noexcept { return -1; }
+    virtual int getPlaybackXRuns() const noexcept { return -1; }
+    virtual int getCaptureBurst() const noexcept { return 0; }
+    virtual int getCaptureCapacity() const noexcept { return 0; }
+   #endif""")
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       '    String getDuplexPerformanceModes() const override',
+       """    int getCaptureXRuns() const noexcept override { return session != nullptr ? session->inputErrors.load() : -1; }
+    int getPlaybackXRuns() const noexcept override { return session != nullptr ? session->outputErrors.load() : -1; }
+    int getCaptureBurst() const noexcept override { return session != nullptr ? session->micBurst.load() : 0; }
+    int getCaptureCapacity() const noexcept override { return session != nullptr ? session->micCapacity.load() : 0; }
+    String getDuplexPerformanceModes() const override""")
+MANAGER_HEADER_EDITS = [(
+    '    int getXRunCount() const noexcept;',
+    """    int getXRunCount() const noexcept;
+   #if JUCE_ANDROID
+    int getCallbackOverruns() const noexcept { return loadMeasurer.getXRunCount(); }
+   #endif"""
+)]
+
 PREVIOUS_QUEUE_POLICY = '                // A one-burst queue is especially vulnerable to scheduling jitter.\n                // Start at two bursts, or the requested size if larger.\n                const auto safeRequest = jmax (newBufferSize, 2 * stream->getFramesPerBurst());\n                stream->setBufferSizeInFrames (safeRequest);'
 
 def patch(source, edits):
@@ -300,6 +450,7 @@ if __name__ == "__main__":
         (root / "native/juce_Oboe_android.cpp", OBOE_EDITS),
         (root / "audio_io/juce_AudioDeviceManager.cpp", MANAGER_EDITS),
         (root / "audio_io/juce_AudioIODevice.h", DEVICE_EDITS),
+        (root / "audio_io/juce_AudioDeviceManager.h", MANAGER_HEADER_EDITS),
     ]
     changes = []
     for path, edits in targets:

@@ -111,7 +111,7 @@ public:
         const auto frames = device->getCurrentBufferSizeSamples();
         const auto queue = device->getOutputQueueSizeSamples();
         const auto shortReads = device->getLiveInputShortReads();
-        const auto xruns = manager.getXRunCount();
+        const auto count = [](int n) { return n >= 0 ? juce::String(n) : juce::String("--"); };
         const auto observed = device->getObservedCallbackFrames();
         const auto modes = device->getDuplexPerformanceModes();
         return "Max " + juce::String(frames) + "   CB "
@@ -119,9 +119,11 @@ public:
             + "   Q " + (queue > 0 ? juce::String(queue) : juce::String("--"))
             + "   " + modes
             + "\nI/O ~" + ms(device->getInputLatencyInSamples()) + "/"
-            + ms(device->getOutputLatencyInSamples()) + " ms   Gaps "
-            + (shortReads >= 0 ? juce::String(shortReads) : juce::String("--"))
-            + "   XRuns " + juce::String(xruns);
+            + ms(device->getOutputLatencyInSamples()) + " ms   "
+            + juce::String(device->getActiveInputChannels().countNumberOfSetBits()) + "ch  B"
+            + juce::String(device->getCaptureBurst()) + "  Cap" + juce::String(device->getCaptureCapacity())
+            + "\nGaps " + count(shortReads) + "   XRuns In " + count(device->getCaptureXRuns())
+            + "  Out " + count(device->getPlaybackXRuns()) + "   CPU " + count(manager.getCallbackOverruns());
     }
 
    #endif
@@ -254,7 +256,7 @@ public:
         // Full-width status row — the old 88px sliver truncated "Applying…"
         // and every error message, making Apply feedback look broken.
        #if JUCE_ANDROID
-        statusLabel_.setBounds(16, getHeight() - 76, getWidth() - 32, 34);
+        statusLabel_.setBounds(16, getHeight() - 80, getWidth() - 32, 44);
        #else
         statusLabel_.setBounds(16, getHeight() - 66, getWidth() - 32, 22);
        #endif

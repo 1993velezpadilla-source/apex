@@ -17,6 +17,69 @@ int main()
         int getFramesPerBurst() const { return burst; }
         int read(float*, int n, int timeout) { assert(timeout==0); dropped+=n; return n; }
     };
+    {
+        apex_oboe::StartupInput startup;
+        std::array<float,1024> scratch{};
+        Stream mic;
+        for (int q : {-1, 0, 0, 768}) {
+            mic.queued=q;
+            startup.prime(mic,scratch.data(),1024,96,96);
+            startup.delivered(q > 0 ? 96 : 0);
+        }
+        assert(mic.calls==4 && mic.dropped==768-192-96);
+        startup.prime(mic,scratch.data(),1024,96,96);
+        assert(mic.calls==4);
+        // A race between an empty availability query and a successful
+        // partial read must never cause a subsequent trim of valid input.
+        startup.reset();
+        mic.queued=0;
+        startup.prime(mic,scratch.data(),1024,96,96);
+        startup.delivered(1);
+        mic.queued=768;
+        startup.prime(mic,scratch.data(),1024,96,96);
+        assert(mic.calls==5);
+    }
+    {
+        using R = apex_oboe::CaptureResult;
+        const auto check = [](int channels, bool probe, R stereo, R mono, int expect, int expectedOpens) {
+            int opens=0, last=0;
+            const auto result=apex_oboe::openCapture(channels,probe,[&](int n) {
+                ++opens;
+                last=n;
+                return n==1 ? mono : stereo;
+            });
+            assert(result==expect && opens==expectedOpens);
+            assert(last==expect || (stereo==R::failed && mono==R::failed));
+        };
+        check(2,true,R::standard,R::lowLatency,1,2);
+        check(2,true,R::lowLatency,R::lowLatency,2,1);
+        check(2,true,R::standard,R::standard,2,3);
+        check(2,true,R::standard,R::failed,2,3);
+        check(2,true,R::failed,R::standard,1,2);
+        check(2,true,R::failed,R::failed,2,2);
+        check(2,false,R::standard,R::lowLatency,2,1);
+        check(8,false,R::standard,R::lowLatency,8,1);
+        check(1,true,R::lowLatency,R::standard,1,1);
+    }
+    {
+        apex_oboe::OutputGuard guard;
+        for(int i=0;i<5;++i) assert(!guard.observe(i,96,96,960,48000));
+        assert(!guard.observe(5,96,96,960,48000));
+        for(int i=0;i<9;++i) assert(!guard.observe(5,96,96,960,48000));
+        assert(!guard.observe(6,96,96,960,48000));
+        assert(guard.observe(7,96,96,960,48000)==192);
+        assert(!guard.observe(42,96,96,960,48000));
+        for(auto q : {96,192}) {
+            apex_oboe::OutputGuard g;
+            for(int i=0;i<5;++i) assert(!g.observe(0,q,96,960,48000));
+            assert(!g.observe(-1,q,96,960,48000));
+            assert(!g.observe(2,q,96,120,48000));
+            assert(!g.observe(4,192,192,960,48000));
+            assert(!g.observe(0,q,96,960,48000));
+            assert(g.observe(3,q,96,960,48000)==(q==96 ? 192 : 0));
+        }
+    }
+    std::cout<<"OBOE_DUPLEX_PASS: empty startup, route fallback, bounded output recovery\n";
     for(int n : {16,32,64,92,96,128,192,256,512,1024}) {
         apex_oboe::StartupInput startup;
         std::array<float,1024> scratch{};

@@ -31,7 +31,6 @@ class PitchDetector {
         }
     };
     inline static const Roots roots{};
-    std::array<int,fftCapacity> reversal{};
     int planned=0;
     bool fftEnabled=true;
     static int transformSize(int n) noexcept {
@@ -40,15 +39,6 @@ class PitchDetector {
         // the last sample in each dot product is still inside the frame.
         while(size<n)size*=2;
         return size;
-    }
-    void plan(int size) noexcept {
-        if(size==planned)return;
-        planned=size;
-        int bits=0;
-        for(int k=size;k>1;k/=2)++bits;
-        reversal[0]=0;
-        for(int k=1;k<size;++k)
-            reversal[k]=(reversal[k>>1]>>1)|((k&1)<<(bits-1));
     }
     // Forward DIF leaves frequencies in bit-reversed order. Inverse DIT
     // consumes that order directly, avoiding two full permutation passes.
@@ -79,7 +69,7 @@ class PitchDetector {
     void inverse() noexcept {
         const int n=planned;
         pairs();
-        for(int width=4;width<=n;width*=2){
+        for(int width=4;width<n;width*=2){
             const int half=width/2;
             for(int base=0;base<n;base+=width){
                 for(int j=0;j<half;++j){
@@ -92,34 +82,50 @@ class PitchDetector {
                 }
             }
         }
+        // The last DIT stage only feeds real[lo-1..hi+1]. analyze()
+        // guarantees hi+1 <= frame length/2 <= n/2, including equality.
+        const int half=n/2;
+        const double edge=real[0]-(real[half]*roots.re[half]+imag[half]*roots.im[half]);
+        for(int j=0;j<half;++j){
+            const int b=j+half;
+            real[j]+=real[b]*roots.re[b]+imag[b]*roots.im[b];
+        }
+        real[half]=edge;
         // Scaling is deferred to the requested real correlation lags.
     }
     void correlate(const float* x,int n,int span,double mean) noexcept {
-        plan(transformSize(n));
-        for(int i=0;i<planned;++i){
-            const double a=i<n?double(x[i])-mean:0.;
-            real[i]=a;imag[i]=i<span?a:0.;
-        }
+        if(planned<n||planned/2>=n)planned=transformSize(n);
+        for(int i=0;i<span;++i)real[i]=imag[i]=double(x[i])-mean;
+        for(int i=span;i<n;++i)real[i]=double(x[i])-mean;
+        std::fill(real.begin()+n,real.begin()+planned,0.);
+        std::fill(imag.begin()+span,imag.begin()+planned,0.);
         forward();
         // Recover two real spectra from the packed complex transform.
         // Each conjugate pair is visited once, including DC and Nyquist.
-        for(int k=0;k<=planned/2;++k){
-            const int i=reversal[k],j=reversal[k==0?0:planned-k];
+        const auto product=[&](int i,int j) noexcept {
             const double zr=real[i],zi=imag[i],mr=real[j],mi=imag[j];
             const double ar=.5*(zr+mr),ai=.5*(zi-mi);
             const double br=.5*(zi+mi),bi=.5*(mr-zr);
             const double pr=ar*br+ai*bi,pi=ai*br-ar*bi;
             real[i]=pr;imag[i]=pi;
             real[j]=pr;imag[j]=-pi;
+        };
+        product(0,0);
+        product(1,1);
+        // For frequency k and -k, only the bits above the least
+        // significant set bit differ. In bit-reversed storage, this
+        // mirrors indices within each [base, 2*base) power-of-two band.
+        for(int base=2;base<planned;base*=2){
+            for(int i=base;i<base+base/2;++i)product(i,3*base-1-i);
         }
         inverse();
     }
 public:
     PitchDetector() noexcept = default;
     explicit PitchDetector(bool enableFFT) noexcept : fftEnabled(enableFFT) {}
-    // Preplan the maximum required transform off the audio thread.
+    // Cache the initial transform size off the audio thread.
     void prepare(int n) noexcept {
-        if(n>=32&&n<=8192)plan(transformSize(n));
+        if(n>=32&&n<=8192)planned=transformSize(n);
     }
     // Frame-based normalized autocorrelation. No heap allocation, no host calls.
     // One instance per processing stream; not safe for concurrent calls.
@@ -152,9 +158,11 @@ public:
         for (int i=0; i<span; ++i) {
             const double b=x[i+lo-1]; sy+=b; yy+=b*b;
         }
+        // FFT lengths are powers of two, so the reciprocal is exact.
+        const double fftScale=fast?1./planned:0.;
         for (int lag=lo-1; lag<=hi+1; ++lag) {
             double centered=0;
-            if(fast) centered=real[lag]/planned;
+            if(fast) centered=real[lag]*fftScale;
             else {
                 double xy0=0,xy1=0,xy2=0,xy3=0;
                 int i=0;

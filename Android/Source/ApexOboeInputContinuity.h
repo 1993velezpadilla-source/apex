@@ -12,6 +12,62 @@ constexpr bool nativeCadence(int frames) noexcept
 }
 constexpr int defaultLiveBlock = 128;
 
+enum class CaptureResult { failed, standard, lowLatency };
+
+// Only called at the initial open. The caller closes each rejected candidate
+// before trying another, with the same device ID, rate, preset and format.
+template<class Open>
+int openCapture(int requested, bool autoMic, Open open)
+{
+    const auto initial = open(requested);
+    if (!autoMic || requested != 2 || initial == CaptureResult::lowLatency)
+        return requested;
+    const auto mono = open(1);
+    if (mono == CaptureResult::lowLatency ||
+        (initial == CaptureResult::failed && mono != CaptureResult::failed))
+        return 1;
+    // Keep stereo if neither path is fast. Failure propagates to JUCE's
+    // existing format retry via the final stream's openedOk().
+    if (initial != CaptureResult::failed)
+        open(requested);
+    return requested;
+}
+
+// Observe device output failures only, on the telemetry thread (250 ms).
+// Ignore the first second. A pair of underruns within two seconds can
+// trigger a single one-burst request. Never chase load on a healthy stream.
+class OutputGuard
+{
+public:
+    int observe(int xruns, int current, int burst, int capacity, int rate) noexcept
+    {
+        if (attempted_ || xruns < 0) return 0;
+        if (warmup_ > 0 || xruns < last_)
+        {
+            if (warmup_ > 0) --warmup_;
+            last_ = xruns;
+            window_ = 0;
+            return 0;
+        }
+        const int delta = xruns - last_;
+        last_ = xruns;
+        if (delta == 0)
+        {
+            if (window_ > 0) --window_;
+            return 0;
+        }
+        if (delta == 1 && !window_) { window_ = 8; return 0; }
+        window_ = 0;
+        if (rate <= 0 || burst <= 0 || burst > 3LL * rate / 1000 ||
+            current != burst || capacity < 2LL * burst) return 0;
+        attempted_ = true;
+        return 2 * burst;
+    }
+private:
+    int warmup_ = 5, last_ = 0, window_ = 0;
+    bool attempted_ = false;
+};
+
 // Input starts before output. Trim a possible backlog once, before the
 // very first delivered sample. Account for grouped output callbacks.
 // Never drop frames to chase the queue during monitoring or recording.
@@ -19,16 +75,18 @@ class StartupInput
 {
 public:
     void reset() noexcept { pending_ = true; }
+    void delivered(int frames) noexcept { if (frames > 0) pending_ = false; }
     template<class Stream, class Sample>
     void prime(Stream& stream, Sample* scratch, int capacity, int frames, int outputBurst) noexcept
     {
         if (!pending_) return;
-        pending_ = false;
         const auto available = stream.getAvailableFrames();
         const int burst = stream.getFramesPerBurst();
         if (!available || burst <= 0 || capacity <= 0 || frames <= 0 || scratch == nullptr)
             return;
         const int queued = available.value();
+        if (queued <= 0) return;
+        pending_ = false;
         if (queued <= frames) return;
         // With equal endpoint bursts, fixed callbacks can consume up to
         // frames + burst - gcd(frames,burst) before the next input burst.

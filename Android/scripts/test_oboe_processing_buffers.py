@@ -23,17 +23,25 @@ def main():
     # Every pinned edit must be applied, including the Android-only queue getter.
     for relative, edits in (("native/juce_Oboe_android.cpp", patch.OBOE_EDITS),
                             ("audio_io/juce_AudioDeviceManager.cpp", patch.MANAGER_EDITS),
-                            ("audio_io/juce_AudioIODevice.h", patch.DEVICE_EDITS)):
+                            ("audio_io/juce_AudioIODevice.h", patch.DEVICE_EDITS),
+                            ("audio_io/juce_AudioDeviceManager.h", patch.MANAGER_HEADER_EDITS)):
         text = (devices / relative).read_text()
         if not all(after in text for _, after in edits):
             raise RuntimeError(f"Missing Oboe buffer patch in {relative}")
 
     callback = source.split("oboe::DataCallbackResult onAudioReady (oboe::AudioStream* stream,", 1)[1]
     callback = callback.split("return oboe::DataCallbackResult::Continue;\n        }", 1)[0]
-    if any(token in callback for token in ("getTimestamp", "calculateLatencyMillis", "getLatencyFor", "latencyProbe.")):
+    if any(token in callback for token in ("getTimestamp", "calculateLatencyMillis", "getLatencyFor", "latencyProbe.",
+                                            "getXRunCount", "setBufferSizeInFrames", "openCapture", "openStream")):
         raise RuntimeError("Timing probes must stay off the callback thread")
     if "liveShortReads.fetch_add" not in callback or "stream->getFramesPerBurst()" not in callback:
         raise RuntimeError("Missing live input diagnostics or hardware burst information")
+    if "startupInput.delivered (received)" not in callback:
+        raise RuntimeError("Startup trim must stop after first delivered sample")
+    if "&& ! (apex_oboe::nativeCadence (newBufferSize) && builder.willUseAAudio())" not in source:
+        raise RuntimeError("Live AAudio microphone capacity must be negotiated by the endpoint")
+    if "const bool probe = ! captureConfigured && owner.autoMic" not in source:
+        raise RuntimeError("Capture fallback must not change channels after allocation or on USB")
     teardown = source.split("void destroyStreams()", 1)[1]
     if teardown.index("latencyProbe.shutdown()") >= teardown.index("inputStream = nullptr"):
         raise RuntimeError("Timing probe outlives its streams")

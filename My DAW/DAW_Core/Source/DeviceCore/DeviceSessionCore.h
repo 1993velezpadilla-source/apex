@@ -231,7 +231,16 @@ public:
         setup.useDefaultInputChannels = false;
         setup.inputChannels.clear();
         if (resolvedInput.isNotEmpty() || ! typeHasSeparateInputs)
-            setup.inputChannels.setRange(0, kMaxRequestedInputChannels, true);
+        {
+            int requestedInputs = kMaxRequestedInputChannels;
+           #if JUCE_ANDROID
+            // The automatic voice route probes stereo / mono before starting.
+            // Keep USB and the explicit "(all channels)" option unrestricted.
+            if (r.typeName.containsIgnoreCase("Oboe") && resolvedInput.endsWith("built-in microphone"))
+                requestedInputs = 2;
+           #endif
+            setup.inputChannels.setRange(0, requestedInputs, true);
+        }
 
         const auto error = dm_.setAudioDeviceSetup(setup, true);
         if (error.isNotEmpty())
