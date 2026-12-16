@@ -42,12 +42,14 @@ exactly_one(
     """                const float corrected=enabled_?experimentalDownshift(smooth_,frequency_):smooth_;
                 stretch_.setTransposeFactor(std::pow(2.0f,corrected/12.0f));""")
 exactly_one(
+    # Anchor the control update, excluding the separate dormant-resume path.
+    "                smooth_+=(target_-smooth_)*response;\n"
     "                stretch_.setTransposeFactor(std::exp2(smooth_/12.0f));",
+    "                smooth_+=(target_-smooth_)*response;\n"
     """                const float corrected=enabled_?experimentalDownshift(smooth_,frequency_):smooth_;
                 stretch_.setTransposeFactor(std::exp2(corrected/12.0f));""")
-exactly_one("private:\n    PitchTracker tracker_;",
-"""private:
-    // Measured direct-shifter transfer inverse. These knots apply ONLY to
+exactly_one("    PitchTracker tracker_;",
+"""    // Measured direct-shifter transfer inverse. These knots apply ONLY to
     // stationary synthetic A3/A4, +25/+30c, 48kHz, 40ms, not human voice.
     // Avoid extrapolating either shift amount or vocal pitch to A2/soprano.
     // Smooth gate at the requested-cents lower bound to prevent hard jumps.
