@@ -66,6 +66,7 @@
 namespace apex { namespace vocaltune {
 
 class ApexTuneSessionCore;
+struct ApexTuneSourceScan;
 
 class ApexTuneIntegrationCore
 {
@@ -168,9 +169,7 @@ private:
         std::uint64_t analysisTicket = 0;
         bool analysisPending = false;
         std::function<bool()> pendingEditorWanted; // read and written on message thread
-        std::shared_ptr<const ApexTuneAnalysis> detected;
-        juce::File detectedFile;
-        int64_t detectedSize = 0, detectedTime = 0;
+        std::shared_ptr<const ApexTuneSourceScan> detected;
         std::shared_ptr<const std::vector<float>> tunedAudio;   // last render output (shared ownership)
         double              tunedSampleRate = 0.0;
         int                 cachedRenderVersion = -1;
@@ -219,9 +218,7 @@ private:
     void runAnalysisJob(const juce::String& clipId, SessionReady ready = {}, std::function<bool()> wanted = {});
     std::unique_ptr<ApexTuneSessionCore> makeSession(const juce::String& clipId,
                            ApexTuneAudioPayload payload,
-                           ApexTuneAnalysis     analysis,
-                           std::vector<ApexTuneNote>        notes,
-                           std::vector<ApexSibilantRegion>  sibilants);
+                           std::shared_ptr<const ApexTuneSourceScan> scan);
     void attachSessionCallbacks (ApexTuneSessionCore& session);
     void renderForSession (ApexTuneSessionCore& session);
     void handleSessionStateModified (ApexTuneSessionCore& session);

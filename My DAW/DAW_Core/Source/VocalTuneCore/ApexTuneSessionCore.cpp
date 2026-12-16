@@ -17,11 +17,24 @@ ApexTuneSessionCore::ApexTuneSessionCore (juce::String                    clipId
                                           ApexTuneAnalysis                analysis,
                                           std::vector<ApexSibilantRegion> sibilants,
                                           ApexTuneClipState               initialState)
+    : ApexTuneSessionCore (std::move (clipId), std::move (sourceFile),
+                           std::move (monoAudio), sampleRate,
+                           std::make_shared<const ApexTuneAnalysis> (std::move (analysis)),
+                           std::make_shared<const std::vector<ApexSibilantRegion>> (std::move (sibilants)),
+                           std::move (initialState))
+{
+}
+
+ApexTuneSessionCore::ApexTuneSessionCore (juce::String clipId, juce::File sourceFile,
+                                          std::vector<float> monoAudio, double sampleRate,
+                                          std::shared_ptr<const ApexTuneAnalysis> analysis,
+                                          std::shared_ptr<const std::vector<ApexSibilantRegion>> sibilants,
+                                          ApexTuneClipState initialState)
     : clipId_      (std::move (clipId))
     , sourceFile_  (std::move (sourceFile))
     , mono_        (std::make_shared<std::vector<float>>             (std::move (monoAudio)))
-    , analysis_    (std::make_shared<ApexTuneAnalysis>               (std::move (analysis)))
-    , sibilants_   (std::make_shared<std::vector<ApexSibilantRegion>> (std::move (sibilants)))
+    , analysis_    (std::move (analysis))
+    , sibilants_   (std::move (sibilants))
     , sampleRate_  (sampleRate)
     , state_       (std::move (initialState))
 {

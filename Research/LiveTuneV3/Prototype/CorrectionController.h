@@ -37,6 +37,7 @@ struct Controls {
 // Research-only acquisition profile; no change to audio transport delay.
 enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware, ExperimentalOctaveAware, ExperimentalConservativeOctave, ExperimentalStrictVoicing, ExperimentalFiltered40ms, ExperimentalRecentVoicing, ExperimentalRecent10ms, ExperimentalRaw10ms };
 class CorrectionController {
+    friend class VocalPlaybackCache;
     PitchDetector detector;
     std::array<float,4096> ring{}, frame{}, filtered{};
     Controls controls{};

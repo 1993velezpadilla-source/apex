@@ -575,14 +575,16 @@ public:
             {
                 std::unique_ptr<juce::Component> host;
                 std::vector<std::function<void()>> workers,messages;
-                int errors=0;
+                int errors=0, loads=0;
+                double introHz=220.;
                 ApexTuneAudioPayload loadClipMonoAudio(const juce::String& id) override
                 {
+                    ++loads;
                     ApexTuneAudioPayload p;
                     p.sampleRate=48000;
                     p.samples.resize(24000);
                     for (size_t i=0;i<p.samples.size();++i)
-                        p.samples[i]=.25f*(float)std::sin(i*(id=="intro" ? 220. : 330.)*juce::MathConstants<double>::twoPi/48000.);
+                        p.samples[i]=.25f*(float)std::sin(i*(id=="intro" ? introHz : 330.)*juce::MathConstants<double>::twoPi/48000.);
                     return p;
                 }
                 TuneTimeline timeline(const juce::String& id,double,int64_t n) const override
@@ -600,6 +602,15 @@ public:
             prior.analyzed=true; prior.notes={note}; prior.notes[0].targetMidi=74;
             engine.restoreClipState("intro",prior);
             engine.openEditorForTrack("track",{intro},"intro"); adapter.drain();
+            auto* firstView=dynamic_cast<ApexTuneTrackView*>(adapter.host.get());
+            std::shared_ptr<const ApexTuneAnalysis> originalAnalysis;
+            std::shared_ptr<const std::vector<ApexSibilantRegion>> originalConsonants;
+            if (firstView && !firstView->slots.empty() && firstView->slots[0].session)
+            {
+                originalAnalysis=firstView->slots[0].session->getAnalysisPtr();
+                originalConsonants=firstView->slots[0].session->getSibilantsPtr();
+            }
+            expect(originalAnalysis && originalConsonants);
             adapter.host.reset();
             engine.openEditorForTrack("track",{outro,intro},"intro");
             // Close during scanning, immediately reopen, then deliver both batches.
@@ -607,6 +618,7 @@ public:
             engine.openEditorForTrack("track",{outro,intro},"intro"); adapter.drain();
             auto* view=dynamic_cast<ApexTuneTrackView*>(adapter.host.get());
             expect(view!=nullptr && engine.installedClips().size()==2 && adapter.errors==0);
+            expectEquals(adapter.loads,3); // First intro, then two live requests. Discard the retired pair.
             expect(engine.getClipState("intro") && engine.getClipState("intro")->notes[0].targetMidi==74.f);
             expect(engine.getClipState("outro") && !engine.getClipState("outro")->notes.empty());
             if (view)
@@ -624,6 +636,27 @@ public:
             view=dynamic_cast<ApexTuneTrackView*>(adapter.host.get());
             expect(view && view->slots.size()==3 && view->active==2);
             expect(engine.getClipState("overdub") && engine.getClipState("intro")->notes[0].targetMidi==74.f);
+            if (view && !view->slots.empty() && view->slots[0].session)
+            {
+                expect(view->slots[0].session->getAnalysisPtr()==originalAnalysis);
+                expect(view->slots[0].session->getSibilantsPtr()==originalConsonants);
+            }
+            else expect(false);
+            adapter.host.reset();
+
+            // An in-memory source can change without changing its file, rate or size.
+            adapter.introHz=440.;
+            engine.openEditorForTrack("track",{intro},"intro"); adapter.drain();
+            view=dynamic_cast<ApexTuneTrackView*>(adapter.host.get());
+            if (view && !view->slots.empty() && view->slots[0].session)
+            {
+                auto& session=*view->slots[0].session;
+                expect(session.getAnalysisPtr()!=originalAnalysis);
+                const auto& frames=session.getAnalysis().frames;
+                expect(!frames.empty() && frames[frames.size()/2].f0Hz>400.f);
+                expect(!session.getState().notes.empty() && session.getState().notes[0].targetMidi==74.f);
+            }
+            else expect(false);
             adapter.host.reset();
             engine.openEditorForClip("outro"); adapter.drain();
             expect(adapter.host && dynamic_cast<ApexTuneTrackView*>(adapter.host.get())==nullptr);

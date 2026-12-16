@@ -11,6 +11,7 @@ enum class TransportProfile { Standard25ms, Experimental20ms, Live750us };
 struct DelayObservation { double primary=0, secondary=0, secondaryWeight=0; };
 template<int maxRate>
 class PitchShifterAtRate {
+    friend class VocalPlaybackCache;
     static constexpr int capacity=8192 * ((maxRate + 95999) / 96000);
     std::array<float,capacity> history{};
     int write=0, nominal=0, fadePos=0, fadeLength=0, filled=0;
@@ -169,6 +170,7 @@ public:
 };
 using PitchShifter = PitchShifterAtRate<96000>;
 class VocalCorrectionPrototype {
+    friend class VocalPlaybackCache;
     CorrectionController controller;
     PitchShifter shifter;
     bool ready=false;

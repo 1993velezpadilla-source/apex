@@ -7,6 +7,7 @@
 
 #include "ApexTuneIntegrationCore.h"
 #include "ApexTuneSessionCore.h"
+#include "ApexTuneSourceScan.h"
 #include "../VocalTuneUI/ApexTuneTrackView.h"
 
 #include "ApexPitchDetectionCore.h"
@@ -201,36 +202,33 @@ void ApexTuneIntegrationCore::runAnalysisJob(const juce::String& clipId, Session
     if (!generation) { if (ready) ready(nullptr); return; }
     adapter_.scheduleBackgroundJob ([this, clipId, generation, ticket, ready, wanted]
     {
-        auto payload = adapter_.loadClipMonoAudio(clipId);
-        const bool valid = !payload.samples.empty() && payload.sampleRate > 0;
-        const auto fileSize = payload.sourceFile.getSize();
-        const auto modified = payload.sourceFile.getLastModificationTime().toMilliseconds();
-        std::shared_ptr<const ApexTuneAnalysis> cached;
+        // Skip work already superseded by a reopened editor or deleted take.
+        ApexTuneSourceScan::Ptr prior;
+        bool pending = false;
         {
             std::lock_guard<std::mutex> lock(recordsMutex_);
-            if (auto* rec=findRecord(clipId))
-                if (rec->generation==generation && rec->detectedFile==payload.sourceFile
-                    && rec->detectedSize==fileSize && rec->detectedTime==modified)
-                    cached=rec->detected;
+            const auto* rec = findRecord(clipId);
+            pending = rec && rec->generation == generation && rec->analysisTicket == ticket
+                      && rec->analysisPending;
+            if (pending) prior = rec->detected;
         }
-        ApexTuneAnalysis analysis;
-        if (valid)
+        if (!pending)
         {
-            analysis = cached ? *cached : ApexPitchDetectionCore::analyzeOffline(
-                payload.samples.data(), (int)payload.samples.size(), payload.sampleRate);
-            if (!cached) cached = std::make_shared<const ApexTuneAnalysis>(analysis);
+            // Let a still-visible track finish loading if a clip was removed.
+            if (ready) adapter_.postToMessageThread ([ready, wanted]
+            {
+                if (!wanted || wanted()) ready(nullptr);
+            });
+            return;
         }
-        auto notes     = ApexNoteSegmentationCore::segment (analysis);
-        auto sibilants = ApexSibilantDetectorCore::detect (analysis);
-        ApexSibilantDetectorCore::markOverlappingNotes (notes, sibilants);
+        auto payload = adapter_.loadClipMonoAudio(clipId);
+        const bool valid = !payload.samples.empty() && payload.sampleRate > 0;
+        auto scan = valid ? ApexTuneSourceScan::acquire (payload.sourceFile, payload.samples,
+                                                         payload.sampleRate, prior) : nullptr;
 
-        // Hand results back to message thread by-value (moved into the lambda).
         adapter_.postToMessageThread (
-            [this, clipId, generation, ticket, ready, wanted, valid, fileSize, modified, cached,
-             payload  = std::move (payload),
-             analysis = std::move (analysis),
-             notes    = std::move (notes),
-             sibilants = std::move (sibilants)] () mutable
+            [this, clipId, generation, ticket, ready, wanted, valid, scan,
+             payload = std::move (payload)] () mutable
             {
                 bool current = false;
                 {
@@ -241,13 +239,7 @@ void ApexTuneIntegrationCore::runAnalysisJob(const juce::String& clipId, Session
                         current=true;
                         rec->analysisPending=false;
                         rec->pendingEditorWanted={};
-                        if (valid)
-                        {
-                            rec->detected=cached;
-                            rec->detectedFile=payload.sourceFile;
-                            rec->detectedSize=fileSize;
-                            rec->detectedTime=modified;
-                        }
+                        if (valid) rec->detected = scan;
                     }
                 }
                 if (wanted && !wanted()) return;
@@ -258,8 +250,7 @@ void ApexTuneIntegrationCore::runAnalysisJob(const juce::String& clipId, Session
                     return;
                 }
                 auto title = "Vocal Tune - " + payload.sourceFile.getFileName();
-                auto session = makeSession(clipId, std::move(payload), std::move(analysis),
-                                           std::move(notes), std::move(sibilants));
+                auto session = makeSession(clipId, std::move(payload), std::move(scan));
                 if (ready) ready(std::move(session));
                 else adapter_.showEditorWindow(std::make_unique<SessionHost>(std::move(session)),title);
             });
@@ -269,9 +260,7 @@ void ApexTuneIntegrationCore::runAnalysisJob(const juce::String& clipId, Session
 // -----------------------------------------------------------------------------
 std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const juce::String& clipId,
                                              ApexTuneAudioPayload payload,
-                                             ApexTuneAnalysis analysis,
-                                             std::vector<ApexTuneNote> freshNotes,
-                                             std::vector<ApexSibilantRegion> sibilants)
+                                             ApexTuneSourceScan::Ptr scan)
 {
     // Pull (or create) the persistent record. If we already have edits saved
     // for this clip from a previous session or a project load, keep them;
@@ -289,7 +278,7 @@ std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const
         {
             // Existing edits -- preserve them.
             initialState = rec.state;
-            ApexSibilantDetectorCore::markOverlappingNotes(initialState.notes, sibilants);
+            ApexSibilantDetectorCore::markOverlappingNotes(initialState.notes, scan->sibilants);
         }
         else
         {
@@ -297,7 +286,7 @@ std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const
             newEffect = !rec.state.analyzed;
             initialState.clipId      = clipId;
             initialState.sourceFile  = payload.sourceFile;
-            initialState.notes       = freshNotes;
+            initialState.notes       = scan->originalNotes;
             initialState.useOriginalAudio = true;
             initialState.analyzed    = true;
             initialState.analysisVersion = rec.state.analysisVersion + 1;
@@ -309,11 +298,12 @@ std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const
     auto session = std::make_unique<ApexTuneSessionCore> (
         clipId, payload.sourceFile,
         std::move (payload.samples), payload.sampleRate,
-        std::move (analysis), std::move (sibilants),
+        std::shared_ptr<const ApexTuneAnalysis> (scan, &scan->analysis),
+        std::shared_ptr<const std::vector<ApexSibilantRegion>> (scan, &scan->sibilants),
         std::move (initialState));
 
     auto& editor = session->getEditor();
-    editor.setOriginalNotes(std::move(freshNotes));
+    editor.setOriginalNotes(scan->originalNotes);
     const auto sr = session->getSampleRate();
     const auto samples = (int64_t) session->getMono().size();
     editor.setTransportPositionProvider([this, clipId, sr, samples] { return adapter_.getClipPlayhead(clipId, sr, samples); });
@@ -538,6 +528,7 @@ bool ApexTuneIntegrationCore::cloneEditSnapshotForSplit(const juce::String& sour
 
         // Independent note values; immutable full-source PCM shared by ownership.
         auto& dest = getOrCreateRecord(destinationId);
+        dest.detected = source->detected; // independently validated on the next source read
         dest.generation = nextGeneration_++;
         dest.state = snapshot.state;
         dest.state.clipId = destinationId;
@@ -603,6 +594,7 @@ void ApexTuneIntegrationCore::restoreClipState (const juce::String& clipId,
         rec.renderTicket        = 0;
         rec.analysisPending     = false;
         rec.activeSession       = nullptr;
+        rec.detected.reset();
         rec.state               = std::move (state);
         rec.state.clipId        = clipId;
         rec.bypassed            = rec.state.bypassed;  // restore persisted bypass
@@ -652,25 +644,24 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
         // Re-use the restored notes (not fresh analysis) so the render exactly
         // matches the user's last edit session.
         std::vector<ApexTuneNote>     notes;
-        std::vector<ApexSibilantRegion> sibilants;
+        ApexTuneSourceScan::Ptr prior;
         int renderVer = 0;
         {
             std::lock_guard<std::mutex> lock (recordsMutex_);
             auto* rec = findRecord (clipId);
             if (!rec || rec->generation!=generation || rec->renderTicket!=ticket) return;
+            prior     = rec->detected;
             notes     = rec->state.notes;
             renderVer = rec->state.renderVersion;
         }
 
-        auto analysis  = ApexPitchDetectionCore::analyzeOffline (
-                             payload.samples.data(), (int) payload.samples.size(),
-                             payload.sampleRate);
-        sibilants = ApexSibilantDetectorCore::detect (analysis);
-        ApexSibilantDetectorCore::markOverlappingNotes(notes, sibilants);
+        const auto scan = ApexTuneSourceScan::acquire (payload.sourceFile, payload.samples,
+                                                        payload.sampleRate, prior);
+        ApexSibilantDetectorCore::markOverlappingNotes(notes, scan->sibilants);
 
         auto res = ApexTuneRenderCore::renderClipMono (
                        payload.samples.data(), (int) payload.samples.size(),
-                       payload.sampleRate, analysis, notes, sibilants);
+                       payload.sampleRate, scan->analysis, notes, scan->sibilants);
 
         if (! res.success)
         {
@@ -687,6 +678,8 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
             rec.tunedAudio          = std::make_shared<const std::vector<float>> (std::move (res.audio));
             rec.tunedSampleRate     = res.sampleRate;
             rec.cachedRenderVersion = renderVer;
+            // A newer editor may have already published its own scan.
+            if (rec.detected == prior) rec.detected = scan;
             DBG ("[VOCAL TUNE] scheduleRerenderAfterLoad: clip=" + clipId
                  + " samples=" + juce::String ((int) (rec.tunedAudio != nullptr ? rec.tunedAudio->size() : 0))
                  + " version=" + juce::String (renderVer));

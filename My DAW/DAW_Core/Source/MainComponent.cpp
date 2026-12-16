@@ -1214,6 +1214,10 @@ MainComponent::MainComponent()
     // Subscribe to transport position changes so the timeline content extent
     // can grow when the playhead moves past the current material (scrub/loop).
     appCore_.getTransport().addListener(this);
+   #if JUCE_ANDROID
+    appCore_.getRecordingEngine().setTakeBoundaryCallback(
+        [this](bool starting) { observeTakeBoundary(starting); });
+   #endif
     appendMainStartupTrace("ctor.after-transport-listener");
 
     // Ensure master track exists before any UI is built
@@ -6376,6 +6380,11 @@ void MainComponent::resetCurrentProjectToRawMix()
 
 void MainComponent::projectLoaded()
 {
+   #if JUCE_ANDROID
+    takeStart_ = {};
+    lastTake_ = {};
+    if (stagedAudioDevicePanel_) stagedAudioDevicePanel_->setLastTake(lastTake_);
+   #endif
     appCore_.clearRecoveredFlag();
     recoveryBannerVisible_ = false;
     if (songwriter_) songwriter_->load(appCore_.getProjectManager());
@@ -8821,6 +8830,46 @@ void MainComponent::restartZombieAsioDevice()
     });
 }
 
+#if JUCE_ANDROID
+void MainComponent::observeTakeBoundary(bool starting)
+{
+    // The recorder emits these events on the message thread only, after
+    // at least one writer opened and before finalizing any recordings.
+    DAW::TakeDiagnostics::Snapshot now;
+   #if defined(APEX_OBOE_TAKE_COUNTERS)
+    auto& manager = getOwnedDeviceManager();
+    const auto generation = audioResourceReleaseState_.getGeneration();
+    if (auto* device = manager.getCurrentAudioDevice();
+        device != nullptr && audioResourceReleaseState_.canApplyPreparation(generation))
+    {
+        now.device = generation;
+        now.stream = device->getTakeStreamGeneration();
+        now.rate = juce::roundToInt(device->getCurrentSampleRate());
+        now.block = device->getCurrentBufferSizeSamples();
+        now.queue = device->getOutputQueueSizeSamples();
+        now.hasInput = cachedEnabledAudioInputChannels_.load(std::memory_order_acquire) > 0;
+        now.gaps = device->getLiveInputShortReads();
+        now.cpu = manager.getCallbackOverruns();
+        now.poll = device->getTakePollSequence();
+        now.input = device->getCaptureXRuns();
+        now.output = device->getPlaybackXRuns();
+        if (device->getTakePollSequence() != now.poll) now.poll = 0;
+        if (device->getTakeStreamGeneration() != now.stream ||
+            !audioResourceReleaseState_.canApplyPreparation(generation))
+            now = {};
+    }
+   #endif
+    if (starting)
+    {
+        takeStart_ = now;
+        return;
+    }
+    lastTake_ = DAW::TakeDiagnostics::compare(takeStart_, now);
+    takeStart_ = {};
+    if (stagedAudioDevicePanel_) stagedAudioDevicePanel_->setLastTake(lastTake_);
+}
+#endif
+
 void MainComponent::fitPhoneAudioDevicePanel()
 {
     if (!stagedAudioDevicePanel_ || !stagedAudioDevicePanel_->isVisible()) return;
@@ -8957,6 +9006,9 @@ void MainComponent::showAudioDevicePanel()
                         self->prepareForAudioDeviceMutation();
                 });
 
+           #if JUCE_ANDROID
+            stagedAudioDevicePanel_->setLastTake(lastTake_);
+           #endif
             stagedAudioDevicePanel_->onPanelClosed = [safeThis]
             {
                 if (auto* self = safeThis.getComponent())
@@ -9089,6 +9141,9 @@ MainComponent::~MainComponent()
     appCore_.getRoutingGraph().removeListener(this);
     appCore_.getTrackManager().removeListener(this);
     appCore_.getTransport().removeListener(this);
+   #if JUCE_ANDROID
+    appCore_.getRecordingEngine().setTakeBoundaryCallback({});
+   #endif
     appCore_.openRecoveryDocument = {};
     appCore_.getAutosaveManager().onAutosaveSucceeded = {};
     appCore_.getAutosaveManager().onAutosaveFailed = {};

@@ -23,6 +23,7 @@
 #include "../MeteringCore/MeteringFacadeCore.h"
 #include "../MeteringCore/TrackPeakMeterManagerCore.h"
 #include "../PluginHostCore/PluginChainCore.h"
+#include "../PluginHostCore/VocalPlaybackScope.h"
 #include "../PluginHostCore/PluginPlayheadInfoCore.h"
 #include "../PluginHostCore/ClipRegionPluginCore.h"
 #include "../FolderBusCore/FolderBusStateModel.h"
@@ -829,6 +830,7 @@ public:
         juce::ScopedNoDenormals noDenormals;
         if (!tracks_ || !routing_ || output.getNumChannels() < 1 || numSamples <= 0)
             return false;
+        const juce::ScopedValueSetter<bool> offlineScope(inOfflineVocalRender_,true);
         // In direct engine export paths, pin independently; when launched
         // through ApplicationCore, inherit its outer bounce/master pin.
         const apex::automation::AutomationLaneStore::ScopedRtPin exportPpqPin(
@@ -2032,6 +2034,7 @@ private:
     uint64_t                         processCounter_ = 0;
     int64_t                          pluginPlayheadDebugSampleCounter_ = 0;
     bool                             masterWasProcessed_ = false;
+    bool                             inOfflineVocalRender_ = false;
     int                              offlineRouteDebugBlocksRemaining_ = 0;
 
     // ── Transport fade state (audio-thread only) ─────────────────────────
@@ -3722,6 +3725,11 @@ private:
                 emitMonitorJumpDiagIfNeeded(*track, liveInputWasAdded, numSamples);
 #endif
 
+                const bool canReplayVoice = isPlaying && !inOfflineVocalRender_ &&
+                    track->getRole()==TrackRole::Audio && !track->isArmed() &&
+                    !liveInputWasAdded && !shouldMonitorLiveInputForTrack(*track) &&
+                    !hasSidechainInput && playlistLegacyComplete;
+                const apex::VocalPlaybackScope voiceScope(canReplayVoice ? std::int64_t(position) : -1);
                 auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
                 chain.processBlockWithAutomation(
                     trackBuf,

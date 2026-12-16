@@ -418,6 +418,41 @@ revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
     int getCaptureBurst() const noexcept override { return session != nullptr ? session->micBurst.load() : 0; }
     int getCaptureCapacity() const noexcept override { return session != nullptr ? session->micCapacity.load() : 0; }
     String getDuplexPerformanceModes() const override""")
+# A reconnect may replace the Oboe streams inside a single JUCE device.
+# Mark the boundary and identify fresh endpoint polls without touching the
+# audio callback. Zero is reserved for a stopped or unavailable stream.
+revise(DEVICE_EDITS, 'getLiveInputShortReads', '   #endif',
+       """   #define APEX_OBOE_TAKE_COUNTERS 1
+    virtual unsigned getTakeStreamGeneration() const noexcept { return 0; }
+    virtual unsigned getTakePollSequence() const noexcept { return 0; }
+   #endif""")
+revise(OBOE_EDITS, 'std::atomic<int> liveShortReads',
+       '        std::atomic<int> liveShortReads { 0 };',
+       """        unsigned nextStreamGeneration = 0;
+        std::atomic<unsigned> takeStream { 0 }, takePoll { 0 };
+        std::atomic<int> liveShortReads { 0 };""")
+revise(OBOE_EDITS, 'startupInput.reset();', '            startupInput.reset();',
+       """            takeStream.store (0);
+            startupInput.reset();""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            liveShortReads.store (0, std::memory_order_relaxed);',
+       """            liveShortReads.store (0, std::memory_order_relaxed);
+            takeStream.store (++nextStreamGeneration);""")
+revise(OBOE_EDITS, 'void destroyStreams()', '            latencyProbe.shutdown();',
+       """            takeStream.store (0);
+            latencyProbe.shutdown();""")
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       """                    sessionRef.inputErrors.store (inErrors);
+                    sessionRef.outputErrors.store (outErrors);""",
+       """                    sessionRef.takePoll.fetch_add (1);
+                    sessionRef.inputErrors.store (inErrors);
+                    sessionRef.outputErrors.store (outErrors);
+                    sessionRef.takePoll.fetch_add (1);""")
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       '    String getDuplexPerformanceModes() const override',
+       """    unsigned getTakeStreamGeneration() const noexcept override { return session != nullptr ? session->takeStream.load() : 0; }
+    unsigned getTakePollSequence() const noexcept override { return session != nullptr ? session->takePoll.load() : 0; }
+    String getDuplexPerformanceModes() const override""")
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;

@@ -45,6 +45,13 @@ public:
                          std::vector<ApexSibilantRegion> sibilants,
                          ApexTuneClipState              initialState);
 
+    // Immutable source data can outlive an editor and serve later track views.
+    ApexTuneSessionCore (juce::String clipId, juce::File sourceFile,
+                         std::vector<float> monoAudio, double sampleRate,
+                         std::shared_ptr<const ApexTuneAnalysis> analysis,
+                         std::shared_ptr<const std::vector<ApexSibilantRegion>> sibilants,
+                         ApexTuneClipState initialState);
+
     ~ApexTuneSessionCore();
 
     // ---- Read-only accessors (for IntegrationCore callbacks) --------------
@@ -77,8 +84,8 @@ private:
     juce::String                          clipId_;
     juce::File                            sourceFile_;
     std::shared_ptr<std::vector<float>>             mono_;
-    std::shared_ptr<ApexTuneAnalysis>               analysis_;
-    std::shared_ptr<std::vector<ApexSibilantRegion>> sibilants_;
+    std::shared_ptr<const ApexTuneAnalysis>         analysis_;
+    std::shared_ptr<const std::vector<ApexSibilantRegion>> sibilants_;
     double                                sampleRate_;
     ApexTuneClipState                     state_;
     std::unique_ptr<ApexTuneEditorComponent> editor_;

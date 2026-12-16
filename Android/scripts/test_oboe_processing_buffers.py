@@ -90,6 +90,11 @@ def main():
         queue_request = source.split("// APEX OUTPUT QUEUE BEGIN\n", 1)[1].split("// APEX OUTPUT QUEUE END", 1)[0]
         (Path(directory) / "ApexOboeQueueRequest.inc").write_text(queue_request)
         (Path(directory) / "ApexOboeInputCapacity.inc").write_text(capacity)
+        take_binary = Path(directory) / "take-diagnostics"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                        str(root / "Android/Tests/TakeDiagnosticsTests.cpp"),
+                        "-o", str(take_binary)], check=True)
+        subprocess.run([str(take_binary)], check=True)
         queue_binary = Path(directory) / "oboe-output-queue"
         subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-I", directory, str(root / "Android/Tests/OboeOutputQueueTests.cpp"),

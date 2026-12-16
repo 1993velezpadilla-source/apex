@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "../Prototype/PitchShifter.h"
+#include "../Prototype/VocalPlaybackCache.h"
+#include "../../../My DAW/DAW_Core/Source/PluginHostCore/VocalPlaybackScope.h"
 #include "ResearchEditor.h"
 #include "../../../My DAW/DAW_Core/Source/PluginHostCore/BypassInputHistory.h"
 #include <memory>
@@ -44,20 +45,26 @@ public:
             &&b.getMainOutputChannelSet()==juce::AudioChannelSet::mono();
     }
     void prepareToPlay(double rate,int block) override{
+        playback.reset();
         sr=rate;
         setRateAndBufferSizeDetails(rate,block);
         reset();
+        if(ready)playback=VocalPlaybackCache::create();
         setLatencySamples(ready?engine->nominalDelaySamples():0);
     }
     void reset() override{
+        if(playback)playback->interrupt();
+        visual.rangeCapture.interrupt();
         ready=engine->prepare(sr,TransportProfile::Live750us,AcquisitionProfile::ExperimentalRecent10ms);
         visual.peak.store(0.f,std::memory_order_relaxed);
         visual.notes.store(0,std::memory_order_relaxed);
         bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;
     }
-    void releaseResources() override{ready=false;visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
+    void releaseResources() override{playback.reset();visual.rangeCapture.interrupt();ready=false;visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);bypassHistory.fill(0);bypassWrite=0;bypassInitialized=false;bypassBlend=0;}
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{render(buffer,false);}
     void ingestDryInput(const float* left,const float* right,int frames) noexcept override {
+        if(playback)playback->interrupt();
+        visual.rangeCapture.interrupt();
         if(!ready||!left||frames<=0)return;
         std::array<float,256> mono;
         for(int offset=0;offset<frames;){
@@ -130,6 +137,7 @@ private:
     VoiceVisualSignal visual;
     juce::AudioProcessorValueTreeState state;
     std::unique_ptr<VocalCorrectionPrototype> engine;
+    std::unique_ptr<VocalPlaybackCache> playback;
     std::atomic<float>* tracking=nullptr,*speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr,*noteMask=nullptr;
     std::array<float,4096> bypassHistory{};
     int bypassWrite=0;
@@ -154,6 +162,12 @@ private:
         if(custom!=0)c.mask=((custom>>c.root)|(custom<<(12-c.root)))&0xFFF;
         if(!engine->setControls(c)){buffer.clear();return;}
         float* x=buffer.getWritePointer(0);
+        const auto timeline=apex::VocalPlaybackScope::position;
+        const bool usePlayback=playback && !bypass && timeline>=0 &&
+            timeline<=std::numeric_limits<std::int64_t>::max()-buffer.getNumSamples();
+        if(playback && !usePlayback)playback->interrupt();
+        if(bypass)visual.rangeCapture.interrupt();
+        else visual.rangeCapture.push(x,buffer.getNumSamples(),sr);
         const int delay=engine->nominalDelaySamples();
         // Fixed-size chunks; no allocation or per-sample engine dispatch.
         // Initial bypass state is immediate after reset. Subsequent changes
@@ -181,7 +195,8 @@ private:
                 offset += count;
                 continue;
             }
-            engine->process(x+offset,x+offset,count);
+            if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset);
+            else engine->process(x+offset,x+offset,count);
             for(int i=0;i<count;++i){
                 if(bypassBlend<target)++bypassBlend;
                 else if(bypassBlend>target)--bypassBlend;

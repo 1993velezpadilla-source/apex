@@ -109,6 +109,9 @@ public:
         stopping_.store(false, std::memory_order_release);
         finalizing_.store(false, std::memory_order_release);
         recordingFinalizedCallback_ = {};
+       #if JUCE_ANDROID
+        takeBoundary_ = {};
+       #endif
         diskThread_.stopThread(3000);
         tracks_ = nullptr;
         clips_ = nullptr;
@@ -192,6 +195,14 @@ public:
     {
         return autoPlaylistsEnabled_ && autoLoopPlaylists_;
     }
+
+   #if JUCE_ANDROID
+    // Message-thread observation only. Never called from the audio writer.
+    void setTakeBoundaryCallback(std::function<void(bool)> callback)
+    {
+        takeBoundary_ = std::move(callback);
+    }
+   #endif
 
     void setRecordingFinalizedCallback(std::function<void()> callback)
     {
@@ -352,6 +363,9 @@ public:
                 + " blockSize=" + juce::String(blockSize_)
                 + " bitDepth=" + juce::String(recordingBitDepth_)
                 + " startPos=" + juce::String((juce::int64) recordStartPos_));
+           #if JUCE_ANDROID
+            if (takeBoundary_) takeBoundary_(true);
+           #endif
             recording_.store(true, std::memory_order_release);
             startTimerHz(1);
         }
@@ -367,6 +381,10 @@ public:
         const bool wasRecording = recording_.exchange(false, std::memory_order_seq_cst);
         if (!wasRecording)
             return;
+
+       #if JUCE_ANDROID
+        if (takeBoundary_) takeBoundary_(false);
+       #endif
 
         clearActiveTakeStates();
 
@@ -1206,6 +1224,9 @@ private:
     std::atomic<int> diagDry_                { 0 };
     std::atomic<int> diagPrintedButNoReader_ { 0 };
     juce::TimeSliceThread diskThread_;
+   #if JUCE_ANDROID
+    std::function<void(bool)> takeBoundary_;
+   #endif
     std::function<void()> recordingFinalizedCallback_;
 
     struct DummySafeComponent final : public juce::Component {} safeComponent_;

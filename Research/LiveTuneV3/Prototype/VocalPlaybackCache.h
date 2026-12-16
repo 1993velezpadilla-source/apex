@@ -1,0 +1,130 @@
+#pragma once
+#include "PitchShifter.h"
+#include <atomic>
+#include <cstring>
+#include <tuple>
+#include <memory>
+#include <new>
+
+namespace apex::v3 {
+// Exact replay of completed Live Tune work for short repeat passes. A fully
+// serialized, per-insert ring, never shared with the editor or the host.
+// The hot path has no locks, allocations, retries, workers, or borrowed PCM.
+class VocalPlaybackCache {
+    using Engine=VocalCorrectionPrototype;
+    static constexpr unsigned frames=327680, slots=4608;
+    static constexpr int historySize=PitchShifter::capacity;
+    static_assert(historySize>=4096 && frames>2*historySize);
+    struct State {
+        double logRatio,desired,hz,coeff,phase,delay,other,period;
+        int since,note,held,fadePos,fadeLength,unvoiced;
+        bool returning,analyzed;
+        auto fields() const noexcept {
+            return std::tie(logRatio,desired,hz,coeff,phase,delay,other,period,since,note,
+                            held,fadePos,fadeLength,unvoiced,returning,analyzed);
+        }
+        static State read(const Engine& e) noexcept {
+            const auto& c=e.controller;const auto& s=e.shifter;
+            return {c.logRatio,c.desired,c.fundamental,c.coeff,s.livePhase,s.delay,s.other,s.period,
+                    c.since,c.note,c.held,s.fadePos,s.fadeLength,s.unvoiced,s.returning,c.analyzed};
+        }
+        void apply(Engine& e,const float* input,int n) const noexcept {
+            auto& c=e.controller;auto& s=e.shifter;
+            // Entries are admitted only when both history rings are full.
+            const int a=std::min(n,c.length-c.write),b=std::min(n,historySize-s.write);
+            std::copy_n(input,a,c.ring.data()+c.write);
+            std::copy_n(input+a,n-a,c.ring.data());
+            std::copy_n(input,b,s.history.data()+s.write);
+            std::copy_n(input+b,n-b,s.history.data());
+            c.write=(c.write+n)%c.length;s.write=(s.write+n)%historySize;
+            std::tie(c.logRatio,c.desired,c.fundamental,c.coeff,s.livePhase,s.delay,s.other,s.period,
+                     c.since,c.note,c.held,s.fadePos,s.fadeLength,s.unvoiced,s.returning,c.analyzed)=fields();
+        }
+    };
+    struct Entry {
+        std::uint64_t at;
+        std::int64_t position;
+        int n;
+        Controls controls;
+        State before,after;
+    };
+    // Storage is allocated and touched in prepareToPlay only.
+    std::array<float,frames> dry{},wet{};
+    std::array<Entry,slots> index{};
+    std::uint64_t cursor=0;
+    int consecutive=0;
+    std::uint64_t hits=0;
+    inline static std::atomic<unsigned> users{0};
+    VocalPlaybackCache()=default;
+    static bool equivalent(const Controls& a,const Controls& b) noexcept {
+        return a.a4==b.a4 && a.retuneMs==b.retuneMs && a.humanize==b.humanize &&
+               a.root==b.root && a.mask==b.mask && a.flexTune==b.flexTune &&
+               a.vocalRange==b.vocalRange && a.tracking==b.tracking;
+    }
+    bool historyMatches(const Engine& e,std::uint64_t at) const noexcept {
+        // Compare the entire delay line, including any samples needed by
+        // pitch detection. No hash collisions, stale project IDs or assumptions
+        // about upstream automation. At most three contiguous comparisons.
+        int k=e.shifter.write,i=int((at-historySize)%frames),remaining=historySize;
+        while(remaining>0){
+            const int n=std::min({historySize-k,int(frames)-i,remaining});
+            if(std::memcmp(e.shifter.history.data()+k,dry.data()+i,n*sizeof(float))!=0)return false;
+            k=(k+n)%historySize;i=(i+n)%int(frames);remaining-=n;
+        }
+        return true;
+    }
+    static void store(std::array<float,frames>& dst,unsigned pos,const float* src,int n) noexcept {
+        const int a=std::min(n,int(frames-pos));
+        std::copy_n(src,a,dst.data()+pos);std::copy_n(src+a,n-a,dst.data());
+    }
+public:
+    ~VocalPlaybackCache(){users.fetch_sub(1,std::memory_order_relaxed);}
+    VocalPlaybackCache(const VocalPlaybackCache&)=delete;
+    VocalPlaybackCache& operator=(const VocalPlaybackCache&)=delete;
+    static std::unique_ptr<VocalPlaybackCache> create() noexcept {
+        // Bound the combined insert footprint even on projects with hundreds of clips.
+        if(users.fetch_add(1,std::memory_order_relaxed)<32){
+            if(auto* p=new(std::nothrow) VocalPlaybackCache)
+                return std::unique_ptr<VocalPlaybackCache>(p);
+        }
+        users.fetch_sub(1,std::memory_order_relaxed);
+        return {};
+    }
+    void interrupt() noexcept {consecutive=0;}
+    std::uint64_t reusedBlocks() const noexcept{return hits;}
+    // Native Live750us / ExperimentalRecent10ms insert only. Use a new cache
+    // on reprepare. The caller has already sanitized the in-place mono input.
+    void render(Engine& e,float* x,int n,std::int64_t position) noexcept {
+        if(position<0 || n<32 || n>256 || !e.ready || !e.shifter.live ||
+           e.controller.acquisition!=AcquisitionProfile::ExperimentalRecent10ms){
+            interrupt();e.process(x,x,n);return;
+        }
+        auto& entry=index[(std::uint64_t(position)/64)%slots];
+        const auto& controls=e.controller.controls;
+        const State before=State::read(e);
+        const auto pos=unsigned(cursor%frames);
+        const auto old=unsigned(entry.at%frames);
+        const bool eligible=consecutive==historySize && e.shifter.filled==historySize &&
+                            e.controller.count==e.controller.length;
+        // Require that the original input, output and complete preceding history
+        // still reside in the ring. Read before writing, even for overlapped turns.
+        const int a=std::min(n,int(frames-old));
+        const bool use=eligible && entry.n==n && entry.position==position &&
+            entry.at>=historySize && cursor-entry.at<=frames-historySize &&
+            equivalent(controls,entry.controls) && before.fields()==entry.before.fields() &&
+            std::memcmp(x,dry.data()+old,a*sizeof(float))==0 &&
+            std::memcmp(x+a,dry.data(),(n-a)*sizeof(float))==0 &&
+            historyMatches(e,entry.at);
+        store(dry,pos,x,n);
+        if(use){
+            entry.after.apply(e,x,n);
+            std::copy_n(wet.data()+old,a,x);std::copy_n(wet.data(),n-a,x+a);++hits;
+        }else e.process(x,x,n);
+        store(wet,pos,x,n);
+        // Don't destroy a good entry during the short reacquisition window.
+        if(eligible)entry={cursor,position,n,controls,before,State::read(e)};
+        consecutive=std::min(historySize,consecutive+n);cursor+=unsigned(n);
+    }
+};
+static_assert(sizeof(VocalPlaybackCache)<4*1024*1024,"per-insert cache budget");
+}

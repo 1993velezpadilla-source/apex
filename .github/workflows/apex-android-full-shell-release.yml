@@ -70,6 +70,12 @@ jobs:
             g++ -std=c++17 -O2 -Wall -Wextra -Werror "Research/LiveTuneV3/Prototype/$probe.cpp" -o "$RUNNER_TEMP/$probe"
             "$RUNNER_TEMP/$probe"
           done
+      - name: Verify vocal replay, range learning, presets and take counters
+        run: |
+          for source in Research/LiveTuneV3/Tests/{VoiceToolsTests,VocalPlaybackTests}.cpp Android/Tests/TakeDiagnosticsTests.cpp; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror "$source" -o "$RUNNER_TEMP/apex-vocal-test"
+            "$RUNNER_TEMP/apex-vocal-test"
+          done
       - name: Install native import probe tools
         run: |
           sudo apt-get update -o Acquire::Retries=1
@@ -120,7 +126,7 @@ jobs:
   original-apex-release-preview:
     needs: native-audio-import
     env:
-      APEX_STABLE_PREVIEW: ${{ github.ref_name == 'feature/android-port-project-documents' && '1' || '0' }}
+      APEX_STABLE_PREVIEW: ${{ (github.ref_name == 'feature/android-port-project-documents' || github.ref_name == 'feature/android-port-live-optimizations') && '1' || '0' }}
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/mobile-portrait-premium-gui-20261130') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 95

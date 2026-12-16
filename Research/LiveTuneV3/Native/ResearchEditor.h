@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include "VoiceTools.h"
 
 namespace apex::v3::native {
 // Isolated native editor, using the canonical ThemeCore ApexTokens palette.
-// Parameter attachments remain the only path from UI to processor state.
+// Parameter attachments and host-notified gestures keep edits in processor state.
 struct VoiceVisualSignal {
+    RangeCapture rangeCapture;
     std::atomic<float> peak{0.f};
     std::atomic<bool> enabled{false};
     // -1 = no fresh update, 0 = no valid pitch, otherwise both MIDI notes
@@ -503,7 +505,12 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     Skin theme;
     int framesWithoutNote=0;
     float lastPaintedVoice=0.f;
-    void timerCallback() override { refreshVisuals(isShowing()); }
+    void timerCallback() override {
+        const bool showing=isShowing();
+        refreshVisuals(showing);
+        if(!showing){if(analysis)stopLearn();return;}
+        if(analysis)pollLearn();
+    }
     void refreshVisuals(bool visible) {
         visual.enabled.store(visible,std::memory_order_relaxed);
         const float peak=visual.peak.exchange(0.f,std::memory_order_relaxed);
@@ -576,6 +583,106 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     void setNoteMask(int mask){if(noteMaskParameter){noteMaskParameter->beginChangeGesture();noteMaskParameter->setValueNotifyingHost(noteMaskParameter->convertTo0to1(float(mask)));noteMaskParameter->endChangeGesture();}pitchKeys.custom=mask;pitchKeys.repaint();}
     std::array<juce::Slider,5> knobs;
     std::array<CompactChoice,3> choices;
+    juce::TextButton styleButton{"Vocal Style"}, learnButton{"Learn Range"};
+    std::array<juce::RangedAudioParameter*,3> styleParameters{};
+    ChoiceOverlay quickMenu;
+    std::unique_ptr<RangeAnalysis> analysis;
+    unsigned idleTicks=0;
+    int quickRows=0;
+    int activeStyle() const {
+        for(size_t i=0;i<vocalStyles.size();++i){
+            const auto& s=vocalStyles[i];
+            if(std::abs(knobs[0].getValue()-s.retuneMs)<.001 &&
+               std::abs(knobs[1].getValue()-s.humanize)<.001 &&
+               std::abs(knobs[2].getValue()-s.flex)<.001)return int(i);
+        }
+        return -1;
+    }
+    void layoutQuickMenu(){
+        if(!quickRows)return;
+        quickMenu.setBounds(getLocalBounds());
+        auto card=panelBounds().reduced(5);
+        const int h=std::max(1,std::min(44,(card.getHeight()-8)/quickRows));
+        card=card.withSizeKeepingCentre(std::min(218,card.getWidth()),h*quickRows+8);
+        quickMenu.card=card;
+        auto items=card.reduced(4);
+        for(int i=0;i<quickRows;++i)quickMenu.rows[size_t(i)].setBounds(items.removeFromTop(h));
+        quickMenu.repaint();
+    }
+    void closeQuickMenu(){quickMenu.setVisible(false);quickRows=0;}
+    void showQuickMenu(int suggestion=-1){
+        dismissChoiceMenu();
+        if(advanced)setAdvanced(false);
+        const bool styles=suggestion<0;
+        quickRows=styles?4:2;
+        const int selected=activeStyle();
+        for(size_t i=0;i<quickMenu.rows.size();++i){
+            auto& row=quickMenu.rows[i];
+            row.setVisible(int(i)<quickRows);
+            if(!row.isVisible())continue;
+            const bool cancel=int(i)==quickRows-1;
+            const juce::String text=cancel?juce::String("Cancel"):styles?
+                juce::String(vocalStyles[i].name)+"  /  "+juce::String(int(vocalStyles[i].retuneMs))+" ms":
+                juce::String("Apply ")+choices[0].getItemText(suggestion);
+            row.setButtonText(text);row.setTitle(text);
+            row.setToggleState(styles&&!cancel&&int(i)==selected,juce::dontSendNotification);
+            row.onClick=[this,cancel,suggestion,i]{
+                closeQuickMenu();
+                if(cancel)return;
+                if(suggestion>=0){
+                    choices[0].setSelectedId(suggestion+1,juce::sendNotificationSync);
+                    return;
+                }
+                const auto& s=vocalStyles[i];
+                const float values[]={s.retuneMs,s.humanize,s.flex};
+                for(size_t k=0;k<styleParameters.size();++k){
+                    auto* parameter=styleParameters[k];
+                    if(!parameter)continue;
+                    const auto v=parameter->convertTo0to1(values[k]);
+                    if(parameter->getValue()==v)continue;
+                    parameter->beginChangeGesture();
+                    parameter->setValueNotifyingHost(v);
+                    parameter->endChangeGesture();
+                }
+            };
+        }
+        layoutQuickMenu();
+        quickMenu.setVisible(true);quickMenu.toFront(false);
+        if(quickMenu.isShowing())quickMenu.grabKeyboardFocus();
+    }
+    void stopLearn(const juce::String& text="Learn Range"){
+        visual.rangeCapture.stop();analysis.reset();
+        learnButton.setButtonText(text);
+        learnButton.setToggleState(false,juce::dontSendNotification);
+    }
+    void toggleLearn(){
+        if(analysis){stopLearn();return;}
+        if(advanced)setAdvanced(false);
+        analysis=std::make_unique<RangeAnalysis>(knobs[4].getValue());
+        idleTicks=0;
+        visual.rangeCapture.start();
+        learnButton.setToggleState(true,juce::dontSendNotification);
+        learnButton.setButtonText("Sing 5 s");
+    }
+    void pollLearn(){
+        const auto before=analysis->observations();
+        const auto status=analysis->poll(visual.rangeCapture);
+        const auto done=analysis->observations();
+        if(status==RangeAnalysis::Status::interrupted ||
+           (done==before&&++idleTicks>225)){
+            stopLearn("Retry Learn");return;
+        }
+        if(status==RangeAnalysis::Status::complete){
+            const auto result=analysis->suggestion();
+            stopLearn(result?"Learn Range":"Retry Learn");
+            if(result)showQuickMenu(int(*result));
+            return;
+        }
+        if(done!=before){
+            idleTicks=0;
+            if(done/100!=before/100)learnButton.setButtonText("Sing "+juce::String(5-int(done/100))+" s");
+        }
+    }
     ChoiceOverlay choiceOverlay;
     int openChoice=-1;
     std::array<juce::Label,3> labels;
@@ -609,6 +716,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         choiceOverlay.repaint();
     }
     void openChoiceMenu(int index){
+        if(analysis)stopLearn();
         if(openChoice==index)return;
         dismissChoiceMenu();
         if(advanced)setAdvanced(false);
@@ -666,6 +774,7 @@ public:
             if(i==0)k.setTextValueSuffix(" ms");
             if(i==3)k.setTextValueSuffix(" Hz");
             addAndMakeVisible(k);
+            if(i<styleParameters.size())styleParameters[i]=state.getParameter(ids[i]);
             sliderLinks[i]=std::make_unique<SliderAttachment>(state,ids[i],k);
             if(i==3){
                 k.textFromValueFunction=[](double v){return juce::String(v,2);};
@@ -698,6 +807,20 @@ public:
         resetA4.setColour(juce::TextButton::buttonColourId,raised());
         resetA4.setColour(juce::TextButton::textColourOffId,ink());
         resetA4.onClick=[this]{knobs[3].setValue(440.,juce::sendNotificationSync);};
+        addAndMakeVisible(styleButton);addAndMakeVisible(learnButton);
+        styleButton.setComponentID("vocalStyle");learnButton.setComponentID("learnRange");
+        styleButton.setColour(juce::TextButton::buttonColourId,raised());
+        learnButton.setColour(juce::TextButton::buttonColourId,raised());
+        learnButton.setColour(juce::TextButton::buttonOnColourId,cyan().darker(.6f));
+        styleButton.setTooltip("Choose a correction intensity without changing the key or scale");
+        learnButton.setTooltip("Sing or play a solo vocal for five seconds. Tap again to cancel.");
+        styleButton.onClick=[this]{if(analysis)stopLearn();showQuickMenu();};
+        learnButton.onClick=[this]{toggleLearn();};
+        quickMenu.setComponentID("vocalToolsMenu");
+        quickMenu.dismiss=[this]{closeQuickMenu();};
+        for(size_t i=0;i<quickMenu.rows.size();++i)
+            quickMenu.rows[i].setComponentID("vocalAction"+juce::String(int(i+1)));
+        addChildComponent(quickMenu);
         addAndMakeVisible(pitchKeys);
         pitchKeys.setTitle("Live chromatic pitch keyboard; tap to toggle correction note");
         noteMaskParameter=state.getParameter("noteMask");
@@ -717,14 +840,14 @@ public:
         setWantsKeyboardFocus(true);
         setResizable(true,true);setResizeLimits(300,220,1600,1200);setSize(420,520);setAdvanced(false);startTimerHz(45);
     }
-    ~ResearchEditor() override{stopTimer();visual.enabled.store(false,std::memory_order_relaxed);visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);setLookAndFeel(nullptr);}
+    ~ResearchEditor() override{stopTimer();visual.rangeCapture.stop();visual.enabled.store(false,std::memory_order_relaxed);visual.peak.store(0.f,std::memory_order_relaxed);visual.notes.store(0,std::memory_order_relaxed);setLookAndFeel(nullptr);}
     void dismissChoiceMenu(){
         const int old=openChoice;openChoice=-1;
         choiceOverlay.setVisible(false);
         if(old>=0)choices[size_t(old)].hidePopup();
     }
     void visibilityChanged() override {
-        if(!isVisible())dismissChoiceMenu();
+        if(!isVisible()){dismissChoiceMenu();closeQuickMenu();stopLearn();}
     }
     bool choiceMenuGeometryValid() const {
         if(openChoice<0||!choiceOverlay.isVisible())return false;
@@ -746,7 +869,7 @@ public:
         return choiceOverlay.isVisible()?count:0;
     }
     void setAdvanced(bool open){
-        if(open)dismissChoiceMenu();
+        if(open){dismissChoiceMenu();if(analysis)stopLearn();}
         advanced=open;
         calibrationCard.setVisible(open);
         knobs[3].setVisible(open);resetA4.setVisible(open);
@@ -761,6 +884,8 @@ public:
         repaint();
     }
     bool keyPressed(const juce::KeyPress& key) override {
+        if(quickRows&&key==juce::KeyPress::escapeKey){closeQuickMenu();return true;}
+        if(analysis&&key==juce::KeyPress::escapeKey){stopLearn();return true;}
         if(openChoice>=0&&key==juce::KeyPress::escapeKey){dismissChoiceMenu();return true;}
         if(advanced&&key==juce::KeyPress::escapeKey){setAdvanced(false);return true;}
         return juce::AudioProcessorEditor::keyPressed(key);
@@ -853,7 +978,8 @@ public:
         }
         const int utilityTotal=utilityH+((wrap||tall)?utilityH:0)+(tall?6:0);
         const bool landscape=getWidth()>getHeight()*1.15f;
-        const int keysH=std::clamp(body.getHeight()/6,38,82)+20;
+        const int toolsH=std::clamp((body.getHeight()-utilityTotal)/5,22,44);
+        const int keysH=std::clamp(body.getHeight()/6,38,82)+toolsH;
         const int available=std::max(1,body.getHeight()-utilityTotal-12-keysH);
         int heroD=0,sideD=0,knobHeight=0;
         if(landscape){
@@ -899,8 +1025,13 @@ public:
         }
         cluster.removeFromTop(6);
         auto keysRow=cluster.removeFromTop(keysH);
-        resetNotes.setBounds(keysRow.removeFromTop(20).removeFromRight(88));
-        pitchKeys.setBounds(keysRow.withSizeKeepingCentre(std::min(keysRow.getWidth(),440),keysH-20));
+        const int toolsW=std::min(418,keysRow.getWidth());
+        auto tools=keysRow.removeFromTop(toolsH).withSizeKeepingCentre(toolsW,toolsH);
+        const int toolWidth=toolsW/3;
+        styleButton.setBounds(tools.removeFromLeft(toolWidth).reduced(2,1));
+        learnButton.setBounds(tools.removeFromLeft(toolWidth).reduced(2,1));
+        resetNotes.setBounds(tools.reduced(2,1));
+        pitchKeys.setBounds(keysRow.withSizeKeepingCentre(std::min(keysRow.getWidth(),440),keysH-toolsH));
         cluster.removeFromTop(6);
         if(tall){
             const int colW=(std::min(body.getWidth(),360)-gap)/2;
@@ -935,7 +1066,7 @@ public:
             knobs[3].setBounds(inner.removeFromTop(32));
             resetA4.setBounds(inner.removeFromTop(32).withSizeKeepingCentre(132,30));
         }
-        layoutChoiceMenu();
+        layoutChoiceMenu();layoutQuickMenu();
     }
 };
 }

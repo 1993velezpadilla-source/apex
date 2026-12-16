@@ -4,6 +4,9 @@
 #include <JuceHeader.h>
 #include <thread>
 #include "../DeviceCore/DeviceSessionCore.h"
+#if JUCE_ANDROID
+ #include "../DeviceCore/TakeDiagnosticsCore.h"
+#endif
 #include "../ThemeCore/Theme.h"
 #include "../VocalTuneUI/ApexTuneColors.h"
 #include "CursorThemeCore.h"
@@ -35,6 +38,13 @@ public:
         statusLabel_.setJustificationType(juce::Justification::centredLeft);
         statusLabel_.setMinimumHorizontalScale(0.7f);
         addAndMakeVisible(statusLabel_);
+       #if JUCE_ANDROID
+        configureLabel(lastTakeLabel_, {});
+        lastTakeLabel_.setJustificationType(juce::Justification::centredLeft);
+        lastTakeLabel_.setMinimumHorizontalScale(0.75f);
+        addAndMakeVisible(lastTakeLabel_);
+        setLastTake({});
+       #endif
 
         configureLabel(backendLabel_, "Backend");
         configureLabel(outputLabel_, "Output");
@@ -95,6 +105,32 @@ public:
     }
 
    #if JUCE_ANDROID
+    // Android reuses the desktop-only Output Pair row, leaving live stream
+    // telemetry and Apply errors visible independently of the previous take.
+    void setLastTake(const TakeDiagnostics::Report& r)
+    {
+        using Status = TakeDiagnostics::Report::Status;
+        juce::String text = "Last take   ";
+        const auto value = [](int n) { return n < 0 ? juce::String("--") : juce::String(n); };
+        const auto queue = [&](int n) { return value(n > 0 ? n : -1); };
+        switch (r.status)
+        {
+            case Status::empty:       text += "No recording yet"; break;
+            case Status::unavailable: text += "Counters unavailable"; break;
+            case Status::changed:     text += "Audio stream changed"; break;
+            case Status::measured:
+                text += juce::String(r.rate) + " Hz   Max " + juce::String(r.block)
+                      + "   Q " + queue(r.initialQueue);
+                if (r.finalQueue != r.initialQueue) text += " > " + queue(r.finalQueue);
+                text += "\nGaps " + value(r.gaps) + "   XRuns In " + value(r.input)
+                      + "  Out " + value(r.output) + "   CPU " + value(r.cpu);
+                break;
+        }
+        lastTakeLabel_.setColour(juce::Label::textColourId,
+            r.hasEvents() ? juce::Colour(0xffffbf69u) : Col::VocalTune::text());
+        lastTakeLabel_.setText(text, juce::dontSendNotification);
+    }
+
     // The processing limit, observed callback and driver queue are separate.
     // I/O is a timestamp estimate, not a physical loopback measurement.
     static juce::String captureIoSummary(juce::AudioDeviceManager& manager)
@@ -247,7 +283,13 @@ public:
 
         layoutRow(area, backendLabel_, backendBox_);
         layoutRow(area, outputLabel_, outputBox_);
+       #if JUCE_ANDROID
+        lastTakeLabel_.setBounds(area.removeFromTop(36));
+        outputChannelsLabel_.setVisible(false);
+        outputChannelsBox_.setVisible(false);
+       #else
         layoutRow(area, outputChannelsLabel_, outputChannelsBox_);
+       #endif
         layoutRow(area, inputLabel_, inputBox_);
         layoutRow(area, sampleRateLabel_, sampleRateBox_);
         layoutRow(area, bufferLabel_, bufferBox_);
@@ -949,6 +991,9 @@ private:
 
     juce::Label titleLabel_;
     juce::Label statusLabel_;
+   #if JUCE_ANDROID
+    juce::Label lastTakeLabel_;
+   #endif
     juce::Label backendLabel_;
     juce::Label outputLabel_;
     juce::Label outputChannelsLabel_;

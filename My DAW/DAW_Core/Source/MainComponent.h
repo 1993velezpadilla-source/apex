@@ -208,6 +208,11 @@ private:
     std::unique_ptr<DAW::DeviceSessionCore> stagedDeviceSession_;
     std::unique_ptr<DAW::DevicePanelModelCore> stagedDevicePanelModel_;
     std::unique_ptr<DAW::AudioDevicePanelUI> stagedAudioDevicePanel_;
+   #if JUCE_ANDROID
+    DAW::TakeDiagnostics::Snapshot takeStart_;
+    DAW::TakeDiagnostics::Report lastTake_;
+    void observeTakeBoundary(bool starting);
+   #endif
     std::unique_ptr<DAW::ControlRoomSettingsUI> controlRoomPanel_;
     std::unique_ptr<juce::Viewport>       timelineViewport_;
     MixerViewport                         mixerViewport_;
