@@ -3,6 +3,7 @@
 // requiring an Apollo Solo on GitHub runners.
 #include "../../Source/TuneLiveCore/ApexTuneLiveProcessor.h"
 #include "../../Source/TuneLiveCore/Research/ApexTuneLiveCausalJUCEAdapter.h"
+#include "../../../../Research/LiveTuneV3/Native/ApexLiveTuneV3ResearchProcessor.h"
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -13,8 +14,55 @@ static int fail(const char* reason) {
     std::cerr << "FAIL native JUCE runtime: " << reason << "\n";
     return 1;
 }
+static int checkEvoTrackingAndBypass() {
+    apex::v3::native::Processor evo;
+    evo.prepareToPlay(48000., 1024);
+    if (evo.getLatencySamples() != 1200) return fail("Evo latency changed");
+
+    auto editor = std::unique_ptr<juce::AudioProcessorEditor>(evo.createEditor());
+    auto* knob = dynamic_cast<juce::Slider*>(editor->findChildWithID("tracking"));
+    if (!knob || knob->getValue() != 50.) return fail("Tracking knob default");
+    for (auto bounds : {juce::Rectangle<int>(0,0,360,640), juce::Rectangle<int>(0,0,720,360)}) {
+        editor->setSize(bounds.getWidth(), bounds.getHeight());
+        if (!bounds.contains(knob->getBounds()) || knob->getWidth() < 44 || knob->getHeight() < 44)
+            return fail("Evo Tracking knob touch bounds");
+    }
+    knob->setValue(23., juce::sendNotificationSync);
+    juce::MemoryBlock saved;
+    evo.getStateInformation(saved);
+    knob->setValue(88., juce::sendNotificationSync);
+    evo.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    if (knob->getValue() != 23.) return fail("Tracking state recall");
+
+    juce::MidiBuffer midi;
+    int position = 0;
+    const auto input = [](int i) { return float(.4 * std::sin(i * .0287)); };
+    for (int block : {64,128,192,256,512,1024,512,128}) {
+        juce::AudioBuffer<float> x(1,block);
+        for (int i=0;i<block;++i) x.setSample(0,i,input(position+i));
+        evo.processBlockBypassed(x,midi);
+        for (int i=0;i<block;++i) {
+            const int t=position+i-evo.getLatencySamples();
+            if (x.getSample(0,i)!=(t<0 ? 0.f : input(t))) return fail("Evo bypass continuity");
+        }
+        position+=block;
+    }
+    juce::AudioBuffer<float> resume(1,512);
+    for(int i=0;i<512;++i) resume.setSample(0,i,input(position+i));
+    evo.processBlock(resume,midi);
+    float last=input(position-1-evo.getLatencySamples());
+    for(int i=0;i<512;++i) {
+        const float sample=resume.getSample(0,i);
+        if (!std::isfinite(sample) || std::abs(sample-last)>.03f) return fail("Evo wet re-entry");
+        last=sample;
+    }
+    std::cout << "PASS Evo Tracking UI, state, bypass and wet re-entry\n";
+    return 0;
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI initialiseJuce;
+    if (checkEvoTrackingAndBypass() != 0) return 1;
     APEX::TuneLive::Processor plugin;
     // The unified APEX Native registry is compiled by the separate strict
     // JUCE syntax gate. Linking ALL G10/C4/ParametricEQ factories into a

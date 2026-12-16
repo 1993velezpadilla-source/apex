@@ -233,8 +233,9 @@ private:
             {
                 expect (dynamic_cast<apex::v3::native::Processor*> (tune.get()) != nullptr,
                         "host created the selected Evo 6 processor");
+                const juce::StringArray ids { "retune", "humanize", "flex", "a4", "range", "key", "noteMask", "scale", "tracking" };
                 expectEquals (tune->getNumParameters(),
-                              8,
+                              ids.size(),
                               "all native parameters are hosted");
                 tune->prepareToPlay (48000.0, 128);
                 expectEquals (tune->getLatencySamples(), 1200,
@@ -247,7 +248,7 @@ private:
                 for (auto* parameter : tune->getParameters())
                     if (dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
                         ++tagged;
-                expectEquals (tagged, 8,
+                expectEquals (tagged, ids.size(),
                               "APEX automation finds IDs on every Tune Live parameter");
 
                 // Persist a host-created instance into project-style
@@ -260,13 +261,15 @@ private:
                             if (named->paramID == id) return named;
                     return nullptr;
                 };
-                const juce::StringArray ids { "retune", "humanize", "flex", "a4", "range", "key", "noteMask", "scale" };
                 for (const auto& id : ids)
                     expect(findParameter(*tune, id) != nullptr, "Evo 6 automation parameter exists: " + id);
                 auto* retune = findParameter(*tune, "retune");
                 expect(retune != nullptr, "saved setting uses the stable retune ID");
                 if (retune == nullptr) return;
                 retune->setValueNotifyingHost (0.735f);
+                auto* tracking = findParameter(*tune, "tracking");
+                if (tracking == nullptr) return;
+                tracking->setValueNotifyingHost(0.23f);
                 juce::MemoryBlock projectState;
                 tune->getStateInformation (projectState);
                 expect (projectState.getSize() > 0, "host obtains session state");

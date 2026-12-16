@@ -380,7 +380,7 @@ public:
                             && automation.getRegistry().find (id) != nullptr)
                             ++automationBound;
                     }
-                    expectEquals (automationBound, 8,
+                    expectEquals (automationBound, 9,
                                   "all Tune Live parameters must be APEX automation-bound");
 
                     // The hosted signal is processed through the ACTUAL chain.
