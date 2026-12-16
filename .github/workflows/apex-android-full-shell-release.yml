@@ -27,6 +27,7 @@ on:
       - "Android/scripts/fix_mp3_frame_lengths.py"
       - "Android/scripts/enable_document_truncation.py"
       - "Android/scripts/tests/test_document_truncation.py"
+      - "Research/LiveTuneV3/**"
       - "Android/scripts/test_oboe_processing_buffers.py"
       - "Android/Tests/OboeProcessingBufferTests.cpp"
       - "Android/Tests/OboeOutputQueueTests.cpp"
@@ -63,6 +64,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Verify active Live Tune detector, tracking and bypass continuity
+        run: |
+          for probe in PitchDetector CorrectionController PitchShifter TrackingContinuityTests; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror "Research/LiveTuneV3/Prototype/$probe.cpp" -o "$RUNNER_TEMP/$probe"
+            "$RUNNER_TEMP/$probe"
+          done
       - name: Install native import probe tools
         run: |
           sudo apt-get update -o Acquire::Retries=1

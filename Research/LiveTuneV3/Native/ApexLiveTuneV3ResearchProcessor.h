@@ -19,6 +19,7 @@ public:
         .withOutput("Output",juce::AudioChannelSet::mono(),true)),
         state(*this,nullptr,"APEXLiveTuneV3",layout()),
         engine(std::make_unique<VocalCorrectionPrototype>()) {
+        tracking=state.getRawParameterValue("tracking");
         speed=state.getRawParameterValue("retune");
         human=state.getRawParameterValue("humanize");
         flex=state.getRawParameterValue("flex");
@@ -101,16 +102,18 @@ private:
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("key",1),"Key",juce::StringArray{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},0));
         p.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID("noteMask",1),"Custom Notes",0,4095,0));
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("scale",1),"Scale",juce::StringArray{"Chromatic","Major","Minor"},0));
+        p.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("tracking",1),"Tracking",
+            juce::NormalisableRange<float>{0.f,100.f,1.f},50.f));
         return p;
     }
     VoiceVisualSignal visual;
     juce::AudioProcessorValueTreeState state;
     std::unique_ptr<VocalCorrectionPrototype> engine;
-    std::atomic<float>* speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr,*noteMask=nullptr;
+    std::atomic<float>* tracking=nullptr,*speed=nullptr,*human=nullptr,*flex=nullptr,*a4=nullptr,*range=nullptr,*key=nullptr,*scale=nullptr,*noteMask=nullptr;
     std::array<float,4096> bypassHistory{};
     int bypassWrite=0;
     bool bypassInitialized=false;
-    double bypassBlend=0;
+    int bypassBlend=0;
     double sr=0;
     bool ready=false;
     static float read(const std::atomic<float>* p,float fallback,float lo,float hi) noexcept{
@@ -121,6 +124,7 @@ private:
         if(!ready||buffer.getNumChannels()!=1){buffer.clear();return;}
         Controls c{};
         c.retuneMs=read(speed,20,0,400);c.humanize=read(human,0,0,1);c.flexTune=read(flex,0,0,1);c.a4=read(a4,440,a4Min,a4Max);
+        c.tracking=read(tracking,50,0,100);
         c.vocalRange=static_cast<VocalRange>(int(std::lround(read(range,0,0,3))));
         c.root=unsigned(std::lround(read(key,0,0,11)));
         const int mode=int(std::lround(read(scale,0,0,2)));
@@ -133,14 +137,15 @@ private:
         // Fixed-size chunks; no allocation or per-sample engine dispatch.
         // Initial bypass state is immediate after reset. Subsequent changes
         // crossfade over 5 ms; only the transition mixes wet and delayed dry.
-        const double target=bypass?1.:0.;
+        const int fadeSamples=std::max(1,int(std::round(sr*.005)));
+        const int target=bypass?fadeSamples:0;
         if(!bypassInitialized){bypassBlend=target;bypassInitialized=true;}
-        const double step=1./std::max(1,int(std::round(sr*.005)));
         const bool meter=visual.enabled.load(std::memory_order_relaxed)&&!bypass;
         float inputPeak=0.f;
         std::array<float,256> delayed{};
         for(int offset=0;offset<buffer.getNumSamples();){
-            const int count=std::min(256,buffer.getNumSamples()-offset);
+            int count=std::min(256,buffer.getNumSamples()-offset);
+            if (bypass && bypassBlend < target) count=std::min(count,target-bypassBlend);
             for(int i=0;i<count;++i){
                 float& sample=x[offset+i];
                 if(!std::isfinite(sample))sample=0;
@@ -149,12 +154,21 @@ private:
                 bypassHistory[bypassWrite]=sample;
                 bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
             }
+            if (bypass && bypassBlend == fadeSamples) {
+                engine->ingestBypassed(x + offset, count);
+                std::copy_n(delayed.data(), count, x + offset);
+                offset += count;
+                continue;
+            }
             engine->process(x+offset,x+offset,count);
             for(int i=0;i<count;++i){
-                if(bypassBlend<target)bypassBlend=std::min(target,bypassBlend+step);
-                else if(bypassBlend>target)bypassBlend=std::max(target,bypassBlend-step);
-                if(bypassBlend>=1.)x[offset+i]=delayed[i];
-                else if(bypassBlend>0.)x[offset+i]=float((1.-bypassBlend)*x[offset+i]+bypassBlend*delayed[i]);
+                if(bypassBlend<target)++bypassBlend;
+                else if(bypassBlend>target)--bypassBlend;
+                if(bypassBlend==fadeSamples)x[offset+i]=delayed[i];
+                else if(bypassBlend>0) {
+                    const float dry=float(bypassBlend)/float(fadeSamples);
+                    x[offset+i]+=(delayed[i]-x[offset+i])*dry;
+                }
             }
             offset+=count;
         }

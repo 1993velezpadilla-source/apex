@@ -13,15 +13,17 @@ struct PitchEstimate { bool voiced; double hz; double confidence; };
 class PitchDetector {
     static constexpr int maxLag = 2048;
     std::array<double, maxLag + 2> corr{};
-    static constexpr int fftCapacity=16384;
+    static constexpr int fftCapacity=8192;
     std::array<double,fftCapacity> real{}, imag{};
     std::array<double,fftCapacity/2> twiddleReal{}, twiddleImag{};
     std::array<int,fftCapacity> reversal{};
     int planned=0;
     bool fftEnabled=true;
-    static int transformSize(int n,int span) noexcept {
+    static int transformSize(int n) noexcept {
         int size=1;
-        while(size<n+span-1)size*=2;
+        // Only lags up to n - span are used. For this prefix window,
+        // the last sample in each dot product is still inside the frame.
+        while(size<n)size*=2;
         return size;
     }
     void plan(int size) noexcept {
@@ -72,7 +74,7 @@ class PitchDetector {
         // Scaling is deferred to the requested real correlation lags.
     }
     void correlate(const float* x,int n,int span,double mean) noexcept {
-        plan(transformSize(n,span));
+        plan(transformSize(n));
         for(int i=0;i<planned;++i){
             const double a=i<n?double(x[i])-mean:0.;
             real[i]=a;imag[i]=i<span?a:0.;
@@ -96,11 +98,11 @@ public:
     explicit PitchDetector(bool enableFFT) noexcept : fftEnabled(enableFFT) {}
     // Preplan the maximum required transform off the audio thread.
     void prepare(int n) noexcept {
-        if(n>=32&&n<=8192)plan(transformSize(n,n));
+        if(n>=32&&n<=8192)plan(transformSize(n));
     }
     // Frame-based normalized autocorrelation. No heap allocation, no host calls.
     // One instance per processing stream; not safe for concurrent calls.
-    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false, double octaveMargin = .004, bool adaptiveFFT = false) noexcept {
+    PitchEstimate analyze(const float* x, int n, double sr, double low = 55, double high = 1000, bool octaveGuard = false, double octaveMargin = .004, bool adaptiveFFT = false, double minPeriodicity = 0.8) noexcept {
         constexpr PitchEstimate invalid{false, 0, 0};
         if (!x || n < 32 || n > 8192 || !std::isfinite(sr) || sr < 8000 || sr > 96000 ||
             !std::isfinite(low) || !std::isfinite(high) || low < 40 || high <= low || high > sr / 4) return invalid;
@@ -154,7 +156,7 @@ public:
         double best = 0;
         for (int lag = lo; lag <= hi; ++lag)
             if (corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) best = std::max(best, corr[lag]);
-        if (best < 0.8) return invalid;
+        if (best < minPeriodicity) return invalid;
         for (int lag = lo; lag <= hi; ++lag) {
             const double a = corr[lag - 1], b = corr[lag], c = corr[lag + 1];
             if (b < 0.95 * best || b < a || b < c) continue;

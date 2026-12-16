@@ -362,8 +362,8 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
                 g.setColour(muted());g.setFont(captionTypeface(std::clamp(d*.057f,8.f,12.f)));
                 g.drawFittedText("Retune speed",face.withHeight(d*.10f).withY(c.y+d*.14f).reduced(d*.09f,0).toNearestInt(),juce::Justification::centred,1);
             }
-            const auto number=hero?juce::String(s.getValue(),1):juce::String(juce::roundToInt(s.getValue()*100.));
-            const auto unit=juce::String(hero?" ms":"%");
+            const auto number=hero?juce::String(s.getValue(),1):juce::String(juce::roundToInt(s.getValue()*(s.getComponentID()=="tracking"?1.:100.)));
+            const auto unit=juce::String(hero?" ms":s.getComponentID()=="tracking"?"":"%");
             const float valueSize=std::clamp(d*(hero?.125f:.17f),10.f,31.f);
             auto valueBounds=face.withHeight(d*.23f).withY(c.y-.115f*d).reduced(d*.04f,0);
             const auto uf=font(valueSize*.69f);
@@ -529,7 +529,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         if(visible){
             if(levelChanged){
                 lastPaintedVoice=settled;
-                for(size_t i=0;i<3;++i)knobs[i].repaint();
+                for(int i : {0, 1, 2, 4}) knobs[size_t(i)].repaint();
             }else if(notesChanged||std::abs(theme.deviation-oldDeviation)>.05f)knobs[0].repaint();
         }else lastPaintedVoice=0.f;
     }
@@ -574,15 +574,15 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     juce::TextButton resetNotes{"Reset Notes"};
     juce::RangedAudioParameter* noteMaskParameter=nullptr;
     void setNoteMask(int mask){if(noteMaskParameter){noteMaskParameter->beginChangeGesture();noteMaskParameter->setValueNotifyingHost(noteMaskParameter->convertTo0to1(float(mask)));noteMaskParameter->endChangeGesture();}pitchKeys.custom=mask;pitchKeys.repaint();}
-    std::array<juce::Slider,4> knobs;
+    std::array<juce::Slider,5> knobs;
     std::array<CompactChoice,3> choices;
     ChoiceOverlay choiceOverlay;
     int openChoice=-1;
-    std::array<juce::Label,2> labels;
+    std::array<juce::Label,3> labels;
     CalibrationButton settings;
     CalibrationCard calibrationCard;
     juce::TextButton resetA4{"Reset 440 Hz"};
-    std::array<std::unique_ptr<SliderAttachment>,4> sliderLinks;
+    std::array<std::unique_ptr<SliderAttachment>,5> sliderLinks;
     std::array<std::unique_ptr<ComboAttachment>,3> comboLinks;
     bool advanced=false;
     void layoutChoiceMenu(){
@@ -656,13 +656,13 @@ public:
     ResearchEditor(juce::AudioProcessor& processor,juce::AudioProcessorValueTreeState& state,VoiceVisualSignal& signal)
         :juce::AudioProcessorEditor(processor),visual(signal){
         setLookAndFeel(&theme);
-        const std::array<const char*,4> ids{"retune","humanize","flex","a4"};
-        const std::array<const char*,4> names{"Retune Speed","Humanize","Flex Tune","A4 Reference"};
+        const std::array<const char*,5> ids{"retune","humanize","flex","a4","tracking"};
+        const std::array<const char*,5> names{"Retune Speed","Humanize","Flex Tune","A4 Reference","Tracking"};
         for(size_t i=0;i<knobs.size();++i){
             auto& k=knobs[i];k.setName(names[i]);k.setTitle(names[i]);k.setComponentID(ids[i]);
             k.setSliderStyle(i==3?juce::Slider::LinearHorizontal:juce::Slider::RotaryHorizontalVerticalDrag);
             k.setTextBoxStyle(i==3?juce::Slider::TextBoxRight:juce::Slider::NoTextBox,false,90,28);
-            k.setDoubleClickReturnValue(true,i==0?20.:i==3?440.:0.);
+            k.setDoubleClickReturnValue(true,i==0?20.:i==3?440.:i==4?50.:0.);
             if(i==0)k.setTextValueSuffix(" ms");
             if(i==3)k.setTextValueSuffix(" Hz");
             addAndMakeVisible(k);
@@ -687,7 +687,7 @@ public:
             comboLinks[i]=std::make_unique<ComboAttachment>(state,choiceIds[i],c);
         }
         for(size_t i=0;i<labels.size();++i){
-            auto& l=labels[i];l.setText(i==0?"Humanize":"Flex tune",juce::dontSendNotification);
+            auto& l=labels[i];l.setText(i==0?"Humanize":i==1?"Flex tune":"Tracking",juce::dontSendNotification);
             l.setJustificationType(juce::Justification::centred);l.setColour(juce::Label::textColourId,muted());
             l.setFont(captionTypeface(12.f));l.setInterceptsMouseClicks(false,false);addAndMakeVisible(l);
         }
@@ -784,7 +784,7 @@ public:
     }
     juce::Rectangle<int> panelBounds() const {
         auto frame=getLocalBounds().reduced(5);
-        auto content=knobs[0].getBounds().getUnion(knobs[1].getBounds()).getUnion(knobs[2].getBounds());
+        auto content=knobs[0].getBounds().getUnion(knobs[1].getBounds()).getUnion(knobs[2].getBounds()).getUnion(knobs[4].getBounds());
         for(const auto& choice:choices)content=content.getUnion(choice.getBounds());
         content=content.getUnion(settings.getBounds()).getUnion(pitchKeys.getBounds());
         if(advanced)content=content.getUnion(calibrationCard.getBounds());
@@ -857,13 +857,13 @@ public:
         const int available=std::max(1,body.getHeight()-utilityTotal-12-keysH);
         int heroD=0,sideD=0,knobHeight=0;
         if(landscape){
-            heroD=std::max(1,std::min(available, (body.getWidth()-2*gap)*100/224));
+            heroD=std::max(1,std::min(available, (body.getWidth()-3*gap)*100/280));
             sideD=std::max(1,heroD*60/100);
             knobHeight=std::max(heroD,sideD+labelH);
         }else{
             const int sideRatio=tall?54:48;
             heroD=std::max(1,std::min(body.getWidth()*(tall?82:73)/100,(available-labelH-gap)*100/(100+sideRatio)));
-            sideD=std::max(1,heroD*sideRatio/100);
+            sideD=std::max(1,std::min(heroD*sideRatio/100,(body.getWidth()-2*gap)/3));
             knobHeight=heroD+gap+labelH+sideD;
         }
         const int clusterH=std::min(body.getHeight(),knobHeight+12+keysH+utilityTotal);
@@ -873,25 +873,29 @@ public:
         cluster.setY(body.getY()+std::min(3,std::max(0,body.getHeight()-clusterH)));
         auto knobArea=cluster.removeFromTop(knobHeight);
         auto side=[&](juce::Rectangle<int> bounds,int i){
-            labels[size_t(i-1)].setBounds(bounds.removeFromTop(labelH));
+            labels[size_t(i==4?2:i-1)].setBounds(bounds.removeFromTop(labelH));
             knobs[size_t(i)].setBounds(bounds);
         };
         if(landscape){
-            const int clusterW=heroD+2*sideD+2*gap;
+            const int clusterW=heroD+3*sideD+3*gap;
             auto row=knobArea.withSizeKeepingCentre(clusterW,knobHeight);
             side(row.removeFromLeft(sideD).withSizeKeepingCentre(sideD,sideD+labelH),1);
             row.removeFromLeft(gap);
             knobs[0].setBounds(row.removeFromLeft(heroD).withSizeKeepingCentre(heroD,heroD));
             row.removeFromLeft(gap);
             side(row.removeFromLeft(sideD).withSizeKeepingCentre(sideD,sideD+labelH),2);
+            row.removeFromLeft(gap);
+            side(row.removeFromLeft(sideD).withSizeKeepingCentre(sideD,sideD+labelH),4);
         }else{
             knobs[0].setBounds(knobArea.removeFromTop(heroD).withSizeKeepingCentre(heroD,heroD));
             knobArea.removeFromTop(gap);
-            const int sideGap=std::max(12,sideD/6);
-            auto row=knobArea.withSizeKeepingCentre(2*sideD+sideGap,labelH+sideD);
+            const int sideGap=gap;
+            auto row=knobArea.withSizeKeepingCentre(3*sideD+2*sideGap,labelH+sideD);
             side(row.removeFromLeft(sideD),1);
             row.removeFromLeft(sideGap);
             side(row.removeFromLeft(sideD),2);
+            row.removeFromLeft(sideGap);
+            side(row.removeFromLeft(sideD),4);
         }
         cluster.removeFromTop(6);
         auto keysRow=cluster.removeFromTop(keysH);

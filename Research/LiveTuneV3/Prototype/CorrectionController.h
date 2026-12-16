@@ -32,6 +32,7 @@ struct Controls {
     std::uint16_t mask = 0xfff;
     double flexTune = 0;
     VocalRange vocalRange = VocalRange::Full;
+    double tracking = 50.0;
 };
 // Research-only acquisition profile; no change to audio transport delay.
 enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware, ExperimentalOctaveAware, ExperimentalConservativeOctave, ExperimentalStrictVoicing, ExperimentalFiltered40ms, ExperimentalRecentVoicing, ExperimentalRecent10ms, ExperimentalRaw10ms };
@@ -83,7 +84,8 @@ class CorrectionController {
         if(vx<span*1e-10||vy<span*1e-10)return false;
         const double balance=std::min(vx,vy)/std::max(vx,vy);
         const double corr=(xy-sx*sy/span)/std::sqrt(vx*vy);
-        return balance>=.08&&corr>=.65;
+        const double minimumCorrelation = .65 + (50.0 - controls.tracking) * .003;
+        return balance >= .08 && corr >= minimumCorrelation;
     }
     void analyze(int window) noexcept {
         for(int i=0;i<window;++i)frame[i]=ring[(write+length-window+i)%length];
@@ -105,7 +107,8 @@ class CorrectionController {
             analysis=filtered.data();
         }
         const bool conservative=acquisition==AcquisitionProfile::ExperimentalConservativeOctave||acquisition==AcquisitionProfile::ExperimentalStrictVoicing;
-        auto p=detector.analyze(analysis,window,sr,range.low,range.high,acquisition==AcquisitionProfile::ExperimentalOctaveAware||conservative,conservative?.012:.004,fastClock());
+        auto p=detector.analyze(analysis,window,sr,range.low,range.high,acquisition==AcquisitionProfile::ExperimentalOctaveAware||conservative,conservative?.012:.004,fastClock(),
+                                .8 + (50.0 - controls.tracking) * .002);
         // Research-only confidence rejection. No change to audible input.
         if(acquisition==AcquisitionProfile::ExperimentalStrictVoicing&&p.confidence<.90)p={false,0,0};
         if(useRecentVoicing()&&p.voiced&&!recentVoicing(window,p.hz))p={false,0,0};
@@ -125,6 +128,7 @@ public:
         if(!std::isfinite(c.a4)||c.a4<400||c.a4>480||
            !std::isfinite(c.retuneMs)||c.retuneMs<0||c.retuneMs>400||
            !std::isfinite(c.humanize)||c.humanize<0||c.humanize>1||
+           !std::isfinite(c.tracking)||c.tracking<0||c.tracking>100||
            c.root>=12||!(c.mask&0xfff)||!std::isfinite(c.flexTune)||c.flexTune<0||c.flexTune>1||
            static_cast<unsigned>(c.vocalRange)>3) return false;
         if(acquisition!=AcquisitionProfile::Standard40ms&&c.vocalRange!=controls.vocalRange){
@@ -146,6 +150,19 @@ public:
         updateCoefficient();
         return true;
     }
+    // Keep the current input window available for immediate reacquisition.
+    void ingestBypassed(const float* input, int samples) noexcept {
+        for (int i = 0; i < samples; ++i) {
+            ring[write] = std::isfinite(input[i]) ? input[i] : 0.f;
+            write = (write + 1) % length;
+        }
+        count = std::min(length, count + samples);
+        analyzed = false;
+        since = held = 0;
+        note = -1;
+        desired = logRatio = fundamental = 0;
+    }
+
     // Output is a per-sample frequency ratio, NOT corrected audio.
     void process(const float* input,double* ratio,int n,double* estimatedHz=nullptr) noexcept {
         if(!input||!ratio||n<=0||sr==0) return;

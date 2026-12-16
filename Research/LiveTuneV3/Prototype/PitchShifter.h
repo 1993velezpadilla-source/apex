@@ -87,6 +87,16 @@ public:
         return true;
     }
     int nominalDelaySamples() const noexcept { return nominal; }
+    void ingestBypassed(const float* input, int samples) noexcept {
+        for (int i = 0; i < samples; ++i) {
+            history[write] = std::isfinite(input[i]) ? input[i] : 0.f;
+            write = (write + 1) % capacity;
+        }
+        filled = std::min(capacity, filled + samples);
+        delay = other = nominal;
+        fadePos = fadeLength = 0;
+    }
+
     float processSample(float input,double ratio,double hz,DelayObservation* observation=nullptr) noexcept {
         if(sr==0) return 0;
         history[write]=std::isfinite(input)?input:0;
@@ -144,6 +154,12 @@ public:
     // Read-only observations, accessed exclusively by the audio producer.
     int targetNote() const noexcept { return controller.targetNote(); }
     double detectedHz() const noexcept { return controller.detectedHz(); }
+    void ingestBypassed(const float* input, int samples) noexcept {
+        if (!ready || input == nullptr || samples <= 0) return;
+        controller.ingestBypassed(input, samples);
+        shifter.ingestBypassed(input, samples);
+    }
+
     // Supports identical input/output buffers, not partially overlapping ranges.
     void process(const float* input,float* output,int n) noexcept {
         if(!ready||!input||!output||n<=0)return;

@@ -35,6 +35,13 @@ def main():
         raise RuntimeError("Processing-size readback is using the hardware queue")
     if source.index("builder.setFramesPerDataCallback (newBufferSize)") > source.index("openResult = builder.openStream (stream)"):
         raise RuntimeError("Fixed callback size was set after open")
+    # A microphone can produce in bursts larger than one selected callback.
+    # Its queue must hold the next complete read plus producer headroom.
+    if "direction == oboe::Direction::Output && newBufferSize != 0" not in source:
+        raise RuntimeError("Output queue size is also being imposed on input")
+    if source.index("builder.setBufferCapacityInFrames") > source.index("openResult = builder.openStream (stream)"):
+        raise RuntimeError("Input capacity requested after open")
+    capacity = source.split("builder.setBufferCapacityInFrames (", 1)[1].split(");", 1)[0]
     snapshot = native.read_bytes()
     subprocess.run([sys.executable, str(root / "Android/scripts/enable_oboe_low_buffer_requests.py"), str(sdk)], check=True)
     if native.read_bytes() != snapshot:
@@ -44,6 +51,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="apex-oboe-buffers-") as directory:
         queue_request = source.split("// APEX OUTPUT QUEUE BEGIN\n", 1)[1].split("// APEX OUTPUT QUEUE END", 1)[0]
         (Path(directory) / "ApexOboeQueueRequest.inc").write_text(queue_request)
+        (Path(directory) / "ApexOboeInputCapacity.inc").write_text(capacity)
         queue_binary = Path(directory) / "oboe-output-queue"
         subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-I", directory, str(root / "Android/Tests/OboeOutputQueueTests.cpp"),

@@ -8,6 +8,18 @@ OBOE_EDITS = json.loads("[[\"        // either invalid device was requested or i
 MANAGER_EDITS = json.loads("[[\"    if (bufferSize > 0 && currentAudioDevice->getAvailableBufferSizes().contains (bufferSize))\",\"    // APEX: Oboe negotiates the queue size itself. Enumeration is advisory;\\n    // a previously negotiated non-ladder size must not revert to the default.\\n    if (currentAudioDevice->getTypeName().containsIgnoreCase (\\\"Oboe\\\")\\n        && bufferSize > 0 && bufferSize <= 32768)\\n        return bufferSize;\\n\\n    if (bufferSize > 0 && currentAudioDevice->getAvailableBufferSizes().contains (bufferSize))\"]]")
 
 
+# Full duplex capture is pulled in fixed-size blocks by the output callback.
+# Give input room for a whole callback plus producer burst jitter; limiting
+# its queue to the output selection can discard samples before the next read.
+OBOE_EDITS.extend([
+    ("            builder.setDirection (direction);",
+     "            builder.setDirection (direction);\n"
+     "            if (direction == oboe::Direction::Input && newBufferSize > 0)\n"
+     "                builder.setBufferCapacityInFrames (newBufferSize + jmax (newBufferSize, 2 * AndroidHighPerformanceAudioHelpers::getNativeBufferSizeHint()));"),
+    ("            if (stream != nullptr && newBufferSize != 0)",
+     "            if (stream != nullptr && direction == oboe::Direction::Output && newBufferSize != 0)"),
+])
+
 # Android-only diagnostics; the desktop SDK contract is unchanged. Zero means
 # the backend does not expose its output queue separately from callback size.
 DEVICE_EDITS = [(

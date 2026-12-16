@@ -83,7 +83,9 @@ public:
         const bool targetBypassed = targetBypassed_.load(std::memory_order_relaxed);
         const int channels = juce::jmin(dryIn.getNumChannels(), wetOut.getNumChannels());
 
-        for (int s = 0; s < numSamples; ++s)
+        const int distance = targetBypassed ? fadeSamples_ - progress_ : progress_;
+        const int transitionSamples = juce::jmin(numSamples, distance);
+        for (int s = 0; s < transitionSamples; ++s)
         {
             if (targetBypassed)
                 progress_ = juce::jmin(fadeSamples_, progress_ + 1);
@@ -94,8 +96,14 @@ public:
             const float dryGain = std::sin(t * juce::MathConstants<float>::halfPi);
             const float wetGain = std::cos(t * juce::MathConstants<float>::halfPi);
 
-            if (progress_ <= 0)
+            if (progress_ == 0)
                 continue;
+            if (progress_ == fadeSamples_)
+            {
+                for (int ch = 0; ch < channels; ++ch)
+                    wetOut.setSample(ch, s, dryIn.getSample(ch, s));
+                continue;
+            }
 
             for (int ch = 0; ch < channels; ++ch)
             {
@@ -104,6 +112,11 @@ public:
                 wetOut.setSample(ch, s, dry * dryGain + wet * wetGain);
             }
         }
+
+        if (targetBypassed && transitionSamples < numSamples)
+            for (int ch = 0; ch < channels; ++ch)
+                wetOut.copyFrom(ch, transitionSamples, dryIn, ch, transitionSamples,
+                                numSamples - transitionSamples);
     }
 
 private:
