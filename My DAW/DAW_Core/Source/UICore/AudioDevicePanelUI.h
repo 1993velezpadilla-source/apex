@@ -94,6 +94,36 @@ public:
         // one-scan-per-open refresh, avoiding a double device scan on first show.
     }
 
+   #if JUCE_ANDROID
+    // Native timestamp estimates are not a loopback measurement. Queue
+    // capacity here is the active output size, not an additional delay.
+    static juce::String captureIoSummary(juce::AudioDeviceManager& manager)
+    {
+        auto* device = manager.getCurrentAudioDevice();
+        if (device == nullptr || !device->isOpen()) return {};
+        const auto rate = device->getCurrentSampleRate();
+        if (rate <= 0) return {};
+        const auto ms = [rate](int samples) -> juce::String
+        {
+            if (samples <= 0) return "--";
+            return juce::String(1000.0 * samples / rate, 1);
+        };
+        const auto frames = device->getCurrentBufferSizeSamples();
+        const auto queue = device->getOutputQueueSizeSamples();
+        const auto shortReads = device->getLiveInputShortReads();
+        const auto xruns = manager.getXRunCount();
+        return "Block " + juce::String(frames) + " (" + ms(frames)
+            + " ms)   Out queue " + (queue > 0 ? juce::String(queue) : juce::String("--"))
+            + " smp"
+            + "\nI/O ~" + ms(device->getInputLatencyInSamples()) + "/"
+            + ms(device->getOutputLatencyInSamples()) + " ms   Gaps "
+            + (shortReads >= 0 ? juce::String(shortReads) : juce::String("--"))
+            + "   XRuns " + juce::String(xruns);
+    }
+
+    void setPreviousIoSummary(const juce::String& lastIo) { previousIo_ = lastIo; }
+   #endif
+
     void visibilityChanged() override
     {
        #if JUCE_ANDROID
@@ -284,8 +314,16 @@ private:
         if (isVisible() && valid
             && DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(pendingRequest_.typeName))
         {
-            timerCallback();
-            startTimerHz(2);
+            if (previousIo_.isNotEmpty())
+            {
+                statusLabel_.setText("Last " + previousIo_, juce::dontSendNotification);
+                previousIo_.clear();
+            }
+            else
+            {
+                timerCallback();
+                startTimerHz(2);
+            }
         }
        #else
         juce::ignoreUnused(valid);
@@ -293,32 +331,12 @@ private:
     }
 
    #if JUCE_ANDROID
-    // Native timestamp estimates are not a loopback measurement. Queue
-    // capacity here is the active output size, not an additional delay.
+    juce::String previousIo_;
     void timerCallback() override
     {
         if (!isVisible() || applyInFlight_) return;
-        auto* device = deviceManager_.getCurrentAudioDevice();
-        if (device == nullptr || !device->isOpen()) return;
-        const auto rate = device->getCurrentSampleRate();
-        if (rate <= 0) return;
-        const auto ms = [rate](int samples) -> juce::String
-        {
-            if (samples <= 0) return "--";
-            return juce::String(1000.0 * samples / rate, 1);
-        };
-        const auto frames = device->getCurrentBufferSizeSamples();
-        const auto queue = device->getOutputQueueSizeSamples();
-        const auto shortReads = device->getLiveInputShortReads();
-        const auto xruns = deviceManager_.getXRunCount();
-        const auto text = "Block " + juce::String(frames) + " (" + ms(frames)
-            + " ms)   Out queue " + (queue > 0 ? juce::String(queue) : juce::String("--"))
-            + (queue > 0 && queue != frames ? " smp*" : " smp")
-            + "\nI/O ~" + ms(device->getInputLatencyInSamples()) + "/"
-            + ms(device->getOutputLatencyInSamples()) + " ms   Gaps "
-            + (shortReads >= 0 ? juce::String(shortReads) : juce::String("--"))
-            + "   XRuns " + juce::String(xruns);
-        if (statusLabel_.getText() != text)
+        const auto text = captureIoSummary(deviceManager_);
+        if (text.isNotEmpty() && statusLabel_.getText() != text)
             statusLabel_.setText(text, juce::dontSendNotification);
     }
    #endif
@@ -862,6 +880,9 @@ private:
             + " buf=" + juce::String(activeBuffer)
             + " elapsedMs=" + juce::String(elapsedMs));
 
+       #if JUCE_ANDROID
+        previousIo_.clear();
+       #endif
         model_.invalidateDeviceCache();
         refreshFromSnapshot();
         applyButton_.setButtonText("Apply");

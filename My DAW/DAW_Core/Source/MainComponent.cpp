@@ -8864,6 +8864,13 @@ void MainComponent::showAudioDevicePanel()
     {
         const bool willShowPanel = stagedAudioDevicePanel_ == nullptr
                                 || ! stagedAudioDevicePanel_->isVisible();
+       #if JUCE_ANDROID
+        // shutdownAudio() closes the duplex stream and resets the JUCE
+        // load meter. Preserve both before the settings panel suspends it.
+        const auto lastIo = willShowPanel
+            ? DAW::AudioDevicePanelUI::captureIoSummary(getOwnedDeviceManager())
+            : juce::String();
+       #endif
         if (willShowPanel)
         {
             suspendAudioForDevicePanel();
@@ -8923,6 +8930,9 @@ void MainComponent::showAudioDevicePanel()
         }
 
         const bool vis = !stagedAudioDevicePanel_->isVisible();
+       #if JUCE_ANDROID
+        if (vis) stagedAudioDevicePanel_->setPreviousIoSummary(lastIo);
+       #endif
         stagedAudioDevicePanel_->setVisible(vis);
 
         if (!vis)
