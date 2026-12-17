@@ -35,10 +35,11 @@ int main()
     {
         return samples.getRMSLevel(0, start, length);
     };
-    // The landing must hit with the logo and then decay to silence.
+    // Pressure builds after contact before the final decay.
     const float impact = level(landing, rate / 10);
-    const float rumble = level(landing + rate * 7 / 10, rate / 10);
-    if (rumble <= impact * 0.25f || rumble >= impact) return 8;
+    const float swell = level(landing + rate / 2, rate / 5);
+    const float rumble = level(landing + rate * 8 / 10, rate / 10);
+    if (swell <= impact || rumble < impact * 0.75f || rumble >= swell) return 8;
     if (impact < 0.4f || level(landing - rate / 10, rate / 10) >= impact * 0.5f
         || level(sampleCount - rate / 10, rate / 10) >= 0.02f) return 6;
     for (int c = 0; c < 2; ++c)
