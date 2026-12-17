@@ -1,0 +1,242 @@
+#include "../../My DAW/DAW_Core/Source/SoundEngineCore/PlaybackReadAhead.h"
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <iterator>
+
+namespace
+{
+using Cache = DAW::SoundEngine::PlaybackReadAhead;
+using Mix = DAW::SoundEngine::ApexClipGainFadeCore;
+using Source = Cache::Source;
+using Cursor = Cache::Cursor;
+constexpr float guard = -1234.5f;
+int samplesChecked = 0;
+
+void check(bool ok, int line)
+{
+    if (ok) return;
+    std::fprintf(stderr, "PlaybackReadAhead assertion failed at line %d\n", line);
+    std::abort();
+}
+#define CHECK(x) check((x), __LINE__)
+
+struct PCM
+{
+    std::array<float, 513> l{}, r{};
+    PCM()
+    {
+        for (int i = 0; i < static_cast<int>(l.size()); ++i)
+        {
+            l[i] = ((i * 71) % 191 - 95) / 96.f;
+            r[i] = ((i * 37) % 257 - 128) / 129.f;
+        }
+    }
+    Source source() const { return {7, l.data(), r.data(), 0, 513, 513,
+                                    1.0, 0.713f, 0.21f, 0, 0, 0, 0, false}; }
+};
+
+// The previous renderer computes an absolute read plan for each channel and
+// sample, then adds into cleared clip scratch. Compare even the sign of zero.
+float legacy(const Source& s, int p, int ch)
+{
+    float value = 0.0f;
+    const auto k = s.start + std::llround(static_cast<double>(p) * s.ratio);
+    if (k >= s.start && k < s.end)
+    {
+        float l, r;
+        Mix::panGains(s.pan, s.baked, l, r);
+        const float fade = Mix::fade(p, static_cast<int>(s.length), s.fadeIn, s.fadeOut,
+                                     s.inCurve, s.outCurve);
+        value += Mix::mixIdentitySample((ch ? s.right : s.left)[k], s.gain, ch ? r : l, fade);
+    }
+    return value;
+}
+
+void verify(Cache& c, Cursor& cur, std::uint64_t block, const Source& s,
+            std::int64_t pos, int n, bool accept = true)
+{
+    std::array<float, 98> out[2];
+    for (auto& channel : out) channel.fill(guard);
+    CHECK(c.read(cur, block, s, pos, n, out[0].data()+1, out[1].data()+1) == accept);
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < static_cast<int>(out[ch].size()); ++i)
+        {
+            const bool inside = accept && i >= 1 && i <= n;
+            const float expected = inside ? legacy(s, static_cast<int>(pos+i-1), ch) : guard;
+            if (std::memcmp(&expected, &out[ch][i], sizeof(float)) != 0)
+            {
+                std::fprintf(stderr, "pos=%lld ch=%d i=%d actual=%a expected=%a\n",
+                             static_cast<long long>(pos), ch, i, out[ch][i], expected);
+                std::abort();
+            }
+            samplesChecked += inside;
+        }
+}
+
+void slices()
+{
+    PCM pcm;
+    Cache c;
+    Cursor cur;
+    // Include a non-aligned tail, mono, baked stereo, overlapping fades,
+    // non-integer source rates, and reads crossing a prepared window.
+    constexpr int widths[] = {16, 32, 16, 32, 7, 21, 1, 32, 32, 19};
+    for (const double ratio : {1.0, 48000.0 / 44100.0, 44100.0 / 48000.0, 0.5, 64.0})
+        for (int mode = 0; mode < 8; ++mode)
+            for (int shape = 0; shape < 4; ++shape)
+            {
+                auto s = pcm.source();
+                s.ratio = ratio;
+                s.baked = (mode & 1) != 0;
+                if (mode & 2) s.right = s.left;
+                s.pan = shape == 3 ? -1.f : shape == 2 ? 1.f : 0.21f;
+                if (mode & 4)
+                {
+                    s.start = 3;
+                    s.end = 486;
+                    s.fadeIn = 210;
+                    s.fadeOut = 375;
+                    s.inCurve = shape;
+                    s.outCurve = 3 - shape;
+                }
+                int pos = 0;
+                for (unsigned b = 0; pos < s.length; ++b)
+                {
+                    const int n = std::min(widths[b % std::size(widths)], int(s.length) - pos);
+                    verify(c, cur, b, s, pos, n);
+                    pos += n;
+                }
+            }
+}
+
+void edits()
+{
+    PCM pcm;
+    Cache c;
+    Cursor cur;
+    auto s = pcm.source();
+    s.length = 96; s.fadeIn = 41; s.fadeOut = 84;
+    const auto edit = [&](auto change)
+    {
+        verify(c, cur, 1, s, 0, 16);
+        auto next = s;
+        change(next);
+        CHECK(!s.matches(next));
+        verify(c, cur, 2, next, 16, 16);
+    };
+    edit([](Source& a){ a.left = a.right; });
+    edit([](Source& a){ a.right = a.left; });
+    edit([](Source& a){ a.start = 13; });
+    edit([](Source& a){ a.end = 24; });
+    edit([](Source& a){ a.length = 87; });
+    edit([](Source& a){ a.ratio = 1.75; });
+    edit([](Source& a){ a.gain = 0.8125f; });
+    edit([](Source& a){ a.pan = -0.46f; });
+    edit([](Source& a){ a.fadeIn = 7; });
+    edit([](Source& a){ a.fadeOut = 9; });
+    edit([](Source& a){ a.inCurve = 2; });
+    edit([](Source& a){ a.outCurve = 3; });
+    edit([](Source& a){ a.baked = true; });
+    edit([&](Source& a){ ++a.generation; pcm.l.fill(0.123f); });
+
+    // Replace PCM at unchanged addresses on a missed block, seek and reset.
+    ++s.generation;
+    pcm.r.fill(-0.75f);
+    verify(c, cur, 4, s, 32, 16);
+    pcm.r.fill(0.31f);
+    verify(c, cur, 5, s, 0, 16);
+    pcm.r.fill(0.25f);
+    c.invalidate();
+    verify(c, cur, 6, s, 16, 16);
+}
+
+void preparedWindow()
+{
+    PCM pcm;
+    Cache c;
+    Cursor cur;
+    const auto s = pcm.source();
+    verify(c, cur, 1, s, 0, 16);
+    // Probe with a sentinel inside the source extent. The already prepared
+    // samples are consumed without consulting the PCM again until refill.
+    const float prepared = legacy(s, 16, 0);
+    pcm.l[16] = 1.f;
+    std::array<float, 16> left{}, right{};
+    CHECK(c.read(cur, 2, s, 16, 16, left.data(), right.data()));
+    CHECK(left[0] == prepared && left[0] != legacy(s, 16, 0));
+    verify(c, cur, 3, s, 32, 32);
+    verify(c, cur, 4, s, 64, 32);
+    pcm.l[Cache::window] = -0.87f;
+    verify(c, cur, 5, s, Cache::window, 32);
+}
+
+void capacity()
+{
+    PCM pcm;
+    Cache c;
+    std::array<Cursor, Cache::capacity> voices{};
+    auto s = pcm.source();
+    for (auto& v : voices) verify(c, v, 100, s, 0, 16);
+    Cursor extra;
+    verify(c, extra, 100, s, 0, 16, false);
+    verify(c, extra, 101, s, 0, 16, false);
+    for (auto& v : voices) verify(c, v, 101, s, 16, 16);
+    // After a skipped block an idle slot can be reassigned. Its old cursor
+    // must not claim the new voice's prepared window.
+    verify(c, extra, 103, s, 0, 16);
+    const auto old = extra.slot;
+    verify(c, voices[old], 104, s, 16, 16);
+    CHECK(voices[old].slot != old);
+    verify(c, extra, 104, s, 16, 16);
+}
+
+void boundaries()
+{
+    PCM pcm;
+    Cache c;
+    Cursor cur;
+    const auto s = pcm.source();
+    for (int n : {-1, 0, 33, 96}) verify(c, cur, 1, s, 0, n, false);
+    verify(c, cur, 1, s, -1, 1, false);
+    verify(c, cur, 1, s, 512, 2, false);
+    verify(c, cur, 1, s, std::numeric_limits<std::int64_t>::max(), 32, false);
+    for (const double ratio : {0.0, -1.0, 64.01, std::numeric_limits<double>::infinity(),
+                              std::numeric_limits<double>::quiet_NaN()})
+    {
+        auto bad = s; bad.ratio = ratio;
+        verify(c, cur, 1, bad, 0, 16, false);
+    }
+    auto bad = s; bad.left = nullptr;
+    verify(c, cur, 1, bad, 0, 16, false);
+    bad = s; bad.right = nullptr;
+    verify(c, cur, 1, bad, 0, 16, false);
+    bad = s; bad.start = -1;
+    verify(c, cur, 1, bad, 0, 16, false);
+    bad = s; bad.end = 0;
+    verify(c, cur, 1, bad, 0, 16, false);
+    bad = s; bad.fadeIn = -1;
+    verify(c, cur, 1, bad, 0, 16, false);
+    bad = s; bad.fadeOut = std::numeric_limits<int>::min();
+    verify(c, cur, 1, bad, 0, 16, false);
+    std::array<float, 16> out{};
+    CHECK(!c.read(cur, 1, s, 0, 16, nullptr, out.data()));
+    CHECK(!c.read(cur, 1, s, 0, 16, out.data(), nullptr));
+    for (float x : out) CHECK(x == 0.0f);
+    bad = s; bad.length = std::int64_t(std::numeric_limits<int>::max()) + 1;
+    verify(c, cur, 1, bad, 0, 16, false);
+    CHECK(cur.slot == Cache::capacity);
+    verify(c, cur, 2, s, 512, 1);
+}
+}
+
+int main()
+{
+    slices();
+    edits();
+    preparedWindow();
+    capacity();
+    boundaries();
+    std::printf("APEX_PLAYBACK_READ_AHEAD_PASS channelSamples=%d\n", samplesChecked);
+}

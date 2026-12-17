@@ -17,6 +17,7 @@
 #include "MuteFadeCore.h"
 #if JUCE_ANDROID
 #include "ClipReadEdge.h"
+#include "../SoundEngineCore/PlaybackReadAhead.h"
 #endif
 #include "../MasterCore/MasterPdcCore.h"
 #include "../PDCCore/LiveMonitoringBypassCore.h"
@@ -929,6 +930,8 @@ public:
         blockSize_  = blockSize;
        #if JUCE_ANDROID
         for (auto& edge : clipEdges_) edge.valid = false;
+        if (!readAhead_) readAhead_ = std::make_unique<SoundEngine::PlaybackReadAhead>();
+        readAhead_->invalidate();
        #endif
         // Pre-allocate all buffers for the worst-case block size (8192).
         // This prevents crashes when ASIO4ALL or other drivers reconfigure
@@ -1138,6 +1141,9 @@ public:
         trackVolumeRampMap_.clear();
         muteFadeMap_.clear();
         clipRenderHistory_.clear();
+       #if JUCE_ANDROID
+        readAhead_.reset();
+       #endif
     }
 
     // Optional owner-thread-only diagnostic sink; null for normal playback.
@@ -2037,10 +2043,14 @@ private:
         double sourceRate = 0.0;
         bool tuned = false, sourceValid = false;
         bool cursorValid = false, pathValid = false;
+       #if JUCE_ANDROID
+        SoundEngine::PlaybackReadAhead::Cursor playback;
+       #endif
         void setPath(int value) noexcept { path=value; pathValid=true; }
     };
     std::unordered_map<ClipID, ClipRenderHistory, JuceStringHash> clipRenderHistory_;
    #if JUCE_ANDROID
+    std::unique_ptr<SoundEngine::PlaybackReadAhead> readAhead_;
     std::array<ClipReadEdge, 256> clipEdges_{};
     std::atomic<int> clipRecoveries_{0};
    #endif
@@ -2808,6 +2818,7 @@ private:
     {
        #if JUCE_ANDROID
         for (auto& edge : clipEdges_) edge.valid = false;
+        if (readAhead_) readAhead_->invalidate();
        #endif
         for (auto& [id, dsp] : clipDspMap_)
             if (dsp)
@@ -2964,6 +2975,16 @@ private:
             state.initialised = true;
         }
 
+       #if JUCE_ANDROID
+        if (state.smoothedPan == targetPan)
+        {
+            float left, right;
+            SoundEngine::ApexClipGainFadeCore::panGains(targetPan, bakedStereo, left, right);
+            std::fill_n(clipPanLeftRamp_.data(), numSamples, left);
+            std::fill_n(clipPanRightRamp_.data(), numSamples, right);
+            return {clipPanLeftRamp_.data(), clipPanRightRamp_.data()};
+        }
+       #endif
         const double tau = 0.005;
         const float coeff = (float)(1.0 - std::exp(-1.0 / juce::jmax(1.0, sampleRate_ * tau)));
         for (int s = 0; s < numSamples; ++s)
@@ -3550,7 +3571,8 @@ private:
                              juce::AudioBuffer<float>& preFxBuf,
                               const apex::automation::NativeSoloBlockState& soloState)
     {
-        auto* track = tracks_->getTrack(nodeMeta->trackId);
+        const auto& trackKey = nodeMeta->trackId;
+        auto* track = tracks_->getTrack(trackKey);
         if (!track) return;
 
         const auto localBuffers = routingBuffers_.findBufferPair(nodeMeta->id);
@@ -3567,29 +3589,43 @@ private:
         // Synthetic source follows the same plugin/fader/send route as clips.
         if(graphPdcTrackInputForTests_!=nullptr)
             graphPdcTrackInputForTests_(graphPdcTrackInputContext_,
-                                        track->getID(),trackBuf,numSamples);
+                                        trackKey,trackBuf,numSamples);
 #endif
         bool liveInputWasAdded = false;
         bool playlistLegacyComplete=false;
-        if (clips_)
+       #if JUCE_ANDROID
+        const bool plainPlayback = isPlaying && !inOfflineVocalRender_ && !offlineStemRenderMask_
+            && &trackBuf == &trackBuffer_ && track->getRole() == TrackRole::Audio
+            && !track->isArmed() && !shouldMonitorLiveInputForTrack(*track);
+       #else
+        constexpr bool plainPlayback = false;
+       #endif
+        if (clips_ && isPlaying)
         {
             juce::ScopedTryLock cl(clips_->getLock());
             if (cl.isLocked())
             {
                 playlistLegacyComplete=true;
+               #if JUCE_ANDROID
+                // Same order as getClipsOnTrack. Avoid copying a ref-counted
+                // track ID per candidate and growing an array in the callback.
+                for (auto* clip : clips_->getAllClips())
+                {
+                    if (!clip->belongsToTrack(trackKey)) continue;
+               #else
                 // thread_local: parallel track processing must not share one
                 // scratch array across worker threads (data race → corrupted
                 // clip lists → dropouts/crackles).
                 static thread_local juce::Array<Clip*> clipsOnTrackScratch;
-                clips_->getClipsOnTrack(track->getID(), clipsOnTrackScratch);
+                clips_->getClipsOnTrack(trackKey, clipsOnTrackScratch);
                 for (auto* clip : clipsOnTrackScratch)
                 {
+               #endif
                     if (clip->isMuted() || !clip->isPlaylistAudible()) continue;
-                    if (isPlaying)
                     {
                         auto* profile=playlistGraphProfileForTests_;
                         const auto start=profile ? juce::Time::getHighResolutionTicks() : 0;
-                        renderClip(clip, position, numSamples, automationSnap);
+                        renderClip(clip, position, numSamples, automationSnap, plainPlayback);
                         if(profile)
                         {
                             ++profile->clipRenders;
@@ -3600,7 +3636,7 @@ private:
             }
             else
             {
-                DBG("[AudioEngine] Skipped clip render for track " + track->getID()
+                DBG("[AudioEngine] Skipped clip render for track " + trackKey
                     + ": clip manager locked by message thread");
             }
         }
@@ -3608,15 +3644,12 @@ private:
         // Audit only the sequential live path, before live input, track
         // plug-ins, routing and faders. Never replace or write the audible buffer.
         if(playlistCallbackAudit_ && &trackBuf==&trackBuffer_ && isPlaying)
-            playlistCallbackAudit_->compare(track->getID(),position,numSamples,
+            playlistCallbackAudit_->compare(trackKey,position,numSamples,
                                              trackBuf,playlistLegacyComplete);
 
        #if JUCE_ANDROID
         // Isolated clip plane only. The sequential graph owns these slots.
-        if (isPlaying && !inOfflineVocalRender_ && !offlineStemRenderMask_
-            && &trackBuf == &trackBuffer_ && clips_ && transport_
-            && transport_->isRecording() && track->getRole() == TrackRole::Audio
-            && !track->isArmed() && !shouldMonitorLiveInputForTrack(*track))
+        if (plainPlayback && clips_ && transport_ && transport_->isRecording())
         {
             const auto ni = snap->nodeIndexById.find(nodeMeta->id);
             if (ni != snap->nodeIndexById.end())
@@ -3694,12 +3727,12 @@ private:
             ti.isPlaying          = isPlaying;
             ti.timelinePosSamples = (juce::int64) position;
             ti.numSamples         = numSamples;
-            midiPlayback_->processBlock(track->getID(), ti, trackMidi);
+            midiPlayback_->processBlock(trackKey, ti, trackMidi);
         }
         if (midiInput_ && (track->getRole() == TrackRole::MIDI || track->getRole() == TrackRole::Instrument))
-            midiInput_->processBlock(track->getID(), trackMidi, numSamples);
+            midiInput_->processBlock(trackKey, trackMidi, numSamples);
         if (virtualKeyboard_ && track->getRole() == TrackRole::MIDI)
-            virtualKeyboard_->processBlock(track->getID(), trackMidi, numSamples);
+            virtualKeyboard_->processBlock(trackKey, trackMidi, numSamples);
 
         // PatternClip MIDI playback — Step Sequencer patterns placed in arrangement
         if (stepSequencerModel_ && clips_ && isPlaying
@@ -3712,7 +3745,7 @@ private:
                 if (cl.isLocked())
                 {
                     static thread_local juce::Array<Clip*> patternClipScratch;
-                    clips_->getClipsOnTrack(track->getID(), patternClipScratch);
+                    clips_->getClipsOnTrack(trackKey, patternClipScratch);
                     for (auto* clip : patternClipScratch)
                     {
                         if (clip->isMuted() || !clip->isPlaylistAudible()) continue;
@@ -3787,7 +3820,7 @@ private:
         // Plugin chain — check for sidechain input using snapshot edges (no RoutingGraph access)
         if (pluginChainsBlockSnap_)
         {
-            auto it = pluginChainsBlockSnap_->find(track->getID());
+            auto it = pluginChainsBlockSnap_->find(trackKey);
             if (it != pluginChainsBlockSnap_->end() && it->second)
             {
                 auto& chain = *it->second;
@@ -3822,7 +3855,7 @@ private:
                     trackBuf,
                     hasMidiInput ? &trackMidi : nullptr,
                     hasMidiInput ? nullptr : sc,
-                    track->getID(), automationSnap, (int64_t)position,
+                    trackKey, automationSnap, (int64_t)position,
                     sampleRate_, transport_ ? transport_->getTempo() : 120.0,
                     numSamples);
 
@@ -3837,20 +3870,20 @@ private:
 
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         if(graphPdcInsertForTests_!=nullptr)
-            graphPdcInsertForTests_(graphPdcInsertContext_,track->getID(),
+            graphPdcInsertForTests_(graphPdcInsertContext_,trackKey,
                                     trackBuf,numSamples);
 #endif
         // Volume and pan
-        auto& volumeRamp = getOrCreateVolumeRamp(track->getID());
+        auto& volumeRamp = getOrCreateVolumeRamp(trackKey);
         float trackVolume = track->getVolume();
         float trackPan = track->getPan();
         if (hasRenderLanes(automationSnap))
         {
-            if (auto* lane = renderLane(automationSnap, track->getID(), AutomationLaneCore::trackVolumeParameterId))
+            if (auto* lane = renderLane(automationSnap, trackKey, AutomationLaneCore::trackVolumeParameterId))
                 if (lane->enabled)
                     trackVolume = lane->getValueAtSample((int64_t)position, trackVolume);
 
-            if (auto* lane = renderLane(automationSnap, track->getID(), AutomationLaneCore::trackPanParameterId))
+            if (auto* lane = renderLane(automationSnap, trackKey, AutomationLaneCore::trackPanParameterId))
                 if (lane->enabled)
                     trackPan = lane->getValueAtSample((int64_t)position, trackPan);
         }
@@ -3870,7 +3903,7 @@ private:
             {
                 ++buzzRampBlocks;
                 juce::Logger::writeToLog(
-                    juce::String("[BUZZ-HB-PERBLOCK] track=") + track->getID()
+                    juce::String("[BUZZ-HB-PERBLOCK] track=") + trackKey
                     + " block=" + juce::String(buzzRampBlocks)
                     + " targetVol=" + juce::String(trackVolume, 6)
                     + " targetPan=" + juce::String(trackPan, 6)
@@ -3889,7 +3922,7 @@ private:
             const auto peak = volumeRamp.applyAndMeasure(tbL, tbR, numSamples);
             track->setPeakLevels(peak.left, peak.right);
             if (trackPeakMeterManager_ != nullptr)
-                trackPeakMeterManager_->processTrackBlock(track->getID(), tbL, tbR, numSamples);
+                trackPeakMeterManager_->processTrackBlock(trackKey, tbL, tbR, numSamples);
         };
 
         // Mute/solo
@@ -3902,7 +3935,7 @@ private:
             {
                 auto& soloSys = apex::automation::AutomationSystem::getInstance();
                 audible = audible && apex::automation::isNativeSoloAudibleRT(
-                    track->getID(), fbSnap, soloState,
+                    trackKey, fbSnap, soloState,
                     soloSys.getRegistry(), soloSys.getLaneStore(), soloSys.getModeState());
             }
         }
@@ -3922,7 +3955,7 @@ private:
             }
         }
 
-        auto& muteFade = getOrCreateMuteFade(track->getID());
+        auto& muteFade = getOrCreateMuteFade(trackKey);
         const float* muteRamp = muteFade.generate(!audible, numSamples);
         if (!audible && muteFade.isFullyMuted())
         {
@@ -3965,7 +3998,7 @@ private:
         // read-only copy point: no second plugin pass and no audible summing.
         if (postFaderRecordCaptureEnabled_ && liveInputWasAdded && track->isArmed()
             && postFaderRecordTap_ != nullptr)
-            postFaderRecordTap_(postFaderRecordContext_, track->getID(), trackBuf,
+            postFaderRecordTap_(postFaderRecordContext_, trackKey, trackBuf,
                                 numSamples, true);
 
         // ── Route to outputs (Direct + Post-fader sends) ────────────────
@@ -4407,7 +4440,8 @@ private:
      *  completed clip into the active track buffer.  Clip-local processing
      *  must never see samples already contributed by another clip. */
     void renderClip(Clip* clip, SamplePosition playPos, int numSamples,
-                    const AutomationSnapshot* automationSnapshot = nullptr)
+                    const AutomationSnapshot* automationSnapshot = nullptr,
+                    bool plainPlayback = false)
     {
         if (clip == nullptr || numSamples <= 0)
             return;
@@ -4429,7 +4463,7 @@ private:
         clipRegionPluginBuffer_.clear(0, numSamples);
         auto* previousTarget = currentClipRenderTarget_;
         currentClipRenderTarget_ = &clipRegionPluginBuffer_;
-        renderClipInternal(clip, playPos, numSamples, automationSnapshot);
+        renderClipInternal(clip, playPos, numSamples, automationSnapshot, plainPlayback);
         currentClipRenderTarget_ = previousTarget;
 
         // Clip-region plugins own the isolated signal.  Tape Stop is applied
@@ -4486,7 +4520,8 @@ private:
     }
 
     void renderClipInternal(Clip* clip, SamplePosition playPos, int numSamples,
-                            [[maybe_unused]] const AutomationSnapshot* automationSnapshot = nullptr)
+                            [[maybe_unused]] const AutomationSnapshot* automationSnapshot,
+                            [[maybe_unused]] bool plainPlayback)
     {
         juce::ScopedNoDenormals noDenormals;
         jassert(numSamples <= (int) scratchBuf_.size() || scratchBuf_.empty());
@@ -4667,6 +4702,43 @@ private:
                 // Set the target once per block (atomic read from AudioClip — no raw pitch_ race).
                 const float pitchBlockTarget = clipPitch + fineTuneCents / 100.0f;
                 clipPitchSmoother.setPitchTargetSemitones(pitchBlockTarget);
+
+               #if JUCE_ANDROID
+                // Only an already-established, stationary identity read may
+                // run ahead. No stateful effect is rendered speculatively.
+                // A new clip/ramp/transform always goes through the normal
+                // dispatch. Source generation and effective automation are
+                // checked again even when this slice falls inside a window.
+                if (plainPlayback && readAhead_ && numSamples <= 32 && ac && !useTunedAudio
+                    && !tuned.hasRenderedSource && srcBuf && srcChans > 0
+                    && renderHistory.pathValid && renderHistory.path == kIdentityDirectRenderPath
+                    && tpMode != TimePitchModeIds::Resample && !clipReversed
+                    && clipPitch == 0.0f && fineTuneCents == 0.0f && clipStretch == 1.0f
+                    && clipPitchSmoother.getCurrentSemitones() == 0.0f
+                    && !ac->getPreserveFormants() && ac->getFormantSemitones() == 0.0f
+                    && sourceEndBound <= srcTotal)
+                {
+                    const auto g = lastClipGain_.find(clip->getID());
+                    const auto p = clipPanRampMap_.find(clip->getID());
+                    if (g != lastClipGain_.end() && g->second == clipGain
+                        && p != clipPanRampMap_.end() && p->second.initialised
+                        && p->second.smoothedPan == clipPan)
+                    {
+                        const SoundEngine::PlaybackReadAhead::Source src {
+                            clipAudio.generation, srcBuf->getReadPointer(0),
+                            srcBuf->getReadPointer(srcChans > 1 ? 1 : 0),
+                            sourceStartBound, sourceEndBound, clipTimelineLength, srcPerEngineSample,
+                            clipGain, clipPan, fadeInLength, fadeOutLength, fadeInCurve, fadeOutCurve,
+                            ac->hasBakedStereoMix()
+                        };
+                        auto& out = getClipRenderTarget();
+                        if (out.getNumChannels() == 2 && readAhead_->read(
+                            renderHistory.playback, processCounter_, src, engineClipOffset, count,
+                            out.getWritePointer(0, bufferStart), out.getWritePointer(1, bufferStart)))
+                            return;
+                    }
+                }
+               #endif
 
                 // Fill per-sample ramp — consume ALL smoothed values for this block.
                 // Previously only one sample was consumed and the rest discarded,
@@ -5435,7 +5507,22 @@ private:
                     }
 
                     if (continuityPlan.shouldReset)
-                        resetClipTimePitch(dspCore);
+                    {
+                       #if JUCE_ANDROID
+                        // The identity sentinel intentionally breaks the DSP
+                        // cursor. Consecutive direct reads haven't touched the
+                        // six time/pitch processors, so reuse their clean reset.
+                        if (!inOfflineVocalRender_ && !offlineStemRenderMask_
+                            && renderHistory.pathValid && renderHistory.path == kIdentityDirectRenderPath
+                            && SoundEngine::ApexFallbackTimePitchContractCore::isIdentityModernMode(
+                                clipPitch, fineTuneCents, clipStretch,
+                                ac ? ac->getFormantSemitones() : 0.0,
+                                ac ? ac->getPreserveFormants() : false))
+                            dspCore.resetIfRequired();
+                        else
+                       #endif
+                            resetClipTimePitch(dspCore);
+                    }
 
                     // Publish state if changed
                     if (ac)

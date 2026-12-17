@@ -9,7 +9,9 @@ static void test(int rate,int count){
     assert(cache);
     auto live=std::make_unique<VocalCorrectionPrototype>();
     auto ref=std::make_unique<VocalCorrectionPrototype>();
-    const int frames=std::min(rate*2,110000);
+    // The 16-frame index holds 4608 slices. Keep the hit-rate check
+    // within that window and cover eviction in the mixed-size test.
+    const int frames=std::min(rate*2,count==16?65536:110000);
     std::vector<float> voice(frames);
     for(int i=0;i<frames;++i)
         voice[i]=float(.7*std::sin(.027*i+.3*std::sin(i*.00087))+.08*std::cos(.052*i));
@@ -33,7 +35,7 @@ static void test(int rate,int count){
                 continue;
             }
             ref->process(a.data(),b.data(),count);
-            cache->render(*live,a.data(),count,repeat==5?-1:offset);
+            cache->render(*live,a.data(),count,repeat==5?-1:offset,true,count==16);
             assert(std::memcmp(a.data(),b.data(),count*sizeof(float))==0);
             assert(live->targetNote()==ref->targetNote()&&live->detectedHz()==ref->detectedHz());
         }
@@ -68,6 +70,33 @@ static void continuous(int loop){
         }
     }
 }
+static void adaptive(int sr){
+    auto cache=VocalPlaybackCache::create();
+    auto ref=std::make_unique<VocalCorrectionPrototype>();
+    auto live=std::make_unique<VocalCorrectionPrototype>();
+    assert(cache);
+    for(auto* e:{ref.get(),live.get()})
+        assert(e->prepare(sr,TransportProfile::Live750us,AcquisitionProfile::ExperimentalRecent10ms));
+    std::array<float,96> input{},out{};
+    constexpr int length=150057;
+    for(int pass=0;pass<5;++pass){
+        for(int pos=0;pos<length;){
+            const int block=pos<100000?16:pos<110000?32:pos<130000?96:16;
+            const int n=std::min(block,length-pos);
+            for(int i=0;i<n;++i){
+                const int t=pos+i;
+                input[i]=(t>=27000 && t<47009)||(t>=80000 && t<135057)
+                    ?0.f:float(.4*std::sin(.03*t));
+                if(pass==2 && t==44000)input[i]=1.e-13f;
+            }
+            ref->process(input.data(),out.data(),n);
+            cache->render(*live,input.data(),n,pos,pass!=0,true);
+            assert(std::memcmp(input.data(),out.data(),n*sizeof(float))==0);
+            assert(ref->detectedHz()==live->detectedHz() && ref->targetNote()==live->targetNote());
+            pos+=n;
+        }
+    }
+}
 static void rehearsalWindow(){
     auto c=VocalPlaybackCache::create();
     assert(c);
@@ -91,6 +120,9 @@ int main(){
     {apex::VocalPlaybackScope outer(401);{apex::VocalPlaybackScope inner(-1);assert(apex::VocalPlaybackScope::position==-1);}
      assert(apex::VocalPlaybackScope::position==401);}
     assert(apex::VocalPlaybackScope::position==-1);
-    for(int sr:{44100,48000,96000})for(int n:{32,64,96,128,192,256})test(sr,n);
-    std::printf("Replay: 18 rate/block combinations, changes, bypass and fallback identical. %zu bytes per cache\n",sizeof(VocalPlaybackCache));
+    for(int sr:{44100,48000,96000}){
+        adaptive(sr);
+        for(int n:{16,32,64,96,128,192,256})test(sr,n);
+    }
+    std::printf("Replay: 21 rate/block combinations, adaptive 16/32/96, changes, bypass and fallback identical. %zu bytes per cache\n",sizeof(VocalPlaybackCache));
 }

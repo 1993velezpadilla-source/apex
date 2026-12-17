@@ -203,7 +203,9 @@ public:
     // Supports identical input/output buffers, not partially overlapping ranges.
     void process(const float* input,float* output,int n) noexcept {
         if(!ready||!input||!output||n<=0)return;
-        std::array<double,256> ratios{}, pitches{};
+        // With ready and non-null input the controller writes all count
+        // entries of both arrays. Only those entries are consumed below.
+        std::array<double,256> ratios, pitches;
         for(int offset=0;offset<n;){
             const int count=std::min(256,n-offset);
             controller.process(input+offset,ratios.data(),count,pitches.data());

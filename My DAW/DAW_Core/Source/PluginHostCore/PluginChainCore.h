@@ -1650,6 +1650,11 @@ public:
         diagProcessedBlocks_.fetch_add(1, std::memory_order_relaxed);
         auto snap = std::atomic_load(&published_);
         if (!snap) return;
+       #if JUCE_ANDROID && !(defined(APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC) && APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC)
+        // An empty published chain cannot consume automation or alter audio.
+        // Keep the reader, PPQ pin, preparation checks and counters above.
+        if (snap->slots.empty()) return;
+       #endif
 
         auto currentAutomation = automationManager_ != nullptr
             ? automationManager_->getSnapshotPublisher().get() : nullptr;

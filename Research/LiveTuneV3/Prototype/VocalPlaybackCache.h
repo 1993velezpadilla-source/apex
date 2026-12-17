@@ -107,8 +107,11 @@ public:
     std::uint64_t reusedBlocks() const noexcept{return hits;}
     // Native Live750us / ExperimentalRecent10ms insert only. Use a new cache
     // on reprepare. The caller has already sanitized the in-place mono input.
-    void render(Engine& e,float* x,int n,std::int64_t position,bool keep=true) noexcept {
-        if(position<0 || n<32 || n>256 || !e.ready || !e.shifter.live ||
+    void render(Engine& e,float* x,int n,std::int64_t position,bool keep=true,
+                bool allow16=false) noexcept {
+        // Some hosts request 16-frame slices of a larger callback. Keep the
+        // same proven silence/loop checks and memory budget for those slices.
+        if(position<0 || (n<32 && !(allow16 && n==16)) || n>256 || !e.ready || !e.shifter.live ||
            e.controller.acquisition!=AcquisitionProfile::ExperimentalRecent10ms){
             interrupt();e.process(x,x,n);return;
         }
@@ -137,7 +140,8 @@ public:
             consecutive=0;verifiedNext=0;
             e.process(x,x,n);return;
         }
-        auto& entry=index[(std::uint64_t(position)/(n<64?32:64))%slots];
+        const unsigned stride=n==16?16:(n<64?32:64);
+        auto& entry=index[(std::uint64_t(position)/stride)%slots];
         const auto& controls=e.controller.controls;
         const State before=State::read(e);
         const auto pos=unsigned(cursor%frames);

@@ -6,6 +6,7 @@
 #include "../AudioEngineCore/AudioFileManager.h"
 #include "RecordingDiskWriterCore.h"
 #if JUCE_ANDROID
+ #include "../DeviceCore/TakeDiagnosticsCore.h"
  #include "TakeSignalProbe.h"
 #endif
 #include "RecordingClipFinalizerCore.h"
@@ -218,7 +219,7 @@ public:
         int64_t jumps = -1;
         int64_t firstJump = -1; // zero-based frame in the take
         int signalPaths = 0; // 1 = DRY, 2 = POST, 3 = both
-        int maxDspFrames = 0;
+        TakeDiagnostics::DspFrames dsp; // once per block across all armed tracks
 
         void addTrack(int64_t padded, const RecordingDiskWriterCore::DiagnosticsSnapshot& writer,
                       bool failed, int verifiedFrames) noexcept
@@ -404,6 +405,7 @@ public:
                 + " bitDepth=" + juce::String(recordingBitDepth_)
                 + " startPos=" + juce::String((juce::int64) recordStartPos_));
            #if JUCE_ANDROID
+            takeDsp_ = {};
             if (takeBoundary_) takeBoundary_(true);
            #endif
             recording_.store(true, std::memory_order_release);
@@ -798,6 +800,7 @@ private:
         finalizeRequests.reserve(activeRecordings_.size());
        #if JUCE_ANDROID
         TakeWriteStats writeStats;
+        writeStats.dsp = takeDsp_;
        #endif
 
         for (auto& rec : activeRecordings_)
@@ -810,7 +813,6 @@ private:
                 rec->outputFile,sampleRate_);
            #if JUCE_ANDROID
             rec->signal.mergeInto(writeStats.jumps, writeStats.firstJump, writeStats.signalPaths);
-            writeStats.maxDspFrames = juce::jmax(writeStats.maxDspFrames, rec->maxDspFrames);
             writeStats.addTrack(rec->paddedFrames, rec->writer.getDiagnosticsSnapshot(),
                                 rec->writerFailed.load(std::memory_order_acquire), samplesWritten);
            #endif
@@ -1190,7 +1192,6 @@ private:
         SoundEngine::PlaylistRecordCoverage coverage; // audio callback only
        #if JUCE_ANDROID
         TakeSignalProbe signal;
-        int maxDspFrames = 0; // audio thread only until the take drains
         int64_t paddedFrames = 0; // same owner as coverage, read only after callback drain
        #endif
         juce::File              outputFile;
@@ -1210,15 +1211,13 @@ private:
 
     void beginTakeCallbackBlock(int numSamples) noexcept
     {
+       #if JUCE_ANDROID
+        // Actual engine slices after device splitting, independent of track count.
+        takeDsp_.observe(numSamples);
+       #endif
         for(auto& rec:activeRecordings_)
             if (rec)
-            {
                 rec->coverage.begin(numSamples);
-               #if JUCE_ANDROID
-                // Observe the real REC callback, independently of device settings.
-                rec->maxDspFrames = juce::jmax(rec->maxDspFrames, numSamples);
-               #endif
-            }
     }
 
     // Fill only uncovered chronological samples. Never re-offer a failed
@@ -1315,6 +1314,7 @@ private:
     juce::TimeSliceThread diskThread_;
    #if JUCE_ANDROID
     std::function<void(bool)> takeBoundary_;
+    TakeDiagnostics::DspFrames takeDsp_;
     std::function<void(TakeWriteStats)> takeWriteStatsCallback_;
    #endif
     std::function<void()> recordingFinalizedCallback_;

@@ -49,22 +49,16 @@ public:
         if (level_ == 96) return level_;
         const bool fresh = (poll & 1u) == 0 && poll != lastPoll_;
         if (fresh) lastPoll_ = poll;
-        if (hold_ > 0)
-        {
-            hold_ -= frames;
-            if (fresh) { lastIn_ = inErrors; lastOut_ = outErrors; previousMic_ = micFrames; }
-            return level_;
-        }
-
-        // Only real native overruns count. Six tiny DSP timers do not
-        // represent six missed device deadlines.
-        if (late)
-        {
-            if (lateWindow_ <= 0) { misses_ = 0; lateWindow_ = rate / 10; }
-            ++misses_;
-        }
-        lateWindow_ -= std::min(frames, std::max(0, lateWindow_));
-        bool escalate = misses_ >= (level_ == 16 ? 3 : 6);
+        // One timer per native delivery, irrespective of the DSP split.
+        // Four on-time deliveries cancel one late timer so scattered misses
+        // across 100 ms don't accumulate. Three/six consecutive misses trip it.
+        // Settle the timer after a change, but never mask new device faults.
+        constexpr int lateWeight = 4;
+        if (settle_ > 0)
+            settle_ -= frames;
+        else
+            pressure_ = late ? pressure_ + lateWeight : std::max(0, pressure_ - 1);
+        bool escalate = pressure_ >= (level_ == 16 ? 3 : 6) * lateWeight;
         if (fresh)
         {
             const int in = delta(inErrors, lastIn_), out = delta(outErrors, lastOut_);
@@ -83,15 +77,18 @@ public:
                             (rising && errors) || persistent;
             else
                 escalate |= errors >= 4 || (errors >= 2 && recentFault_ > 0) ||
-                            (persistent && rising && errors);
+                            (persistent && rising && (errors || wasRising_));
+            // Two successive burst-sized rises warn of a growing monitor
+            // delay even if the driver has no XRuns counter.
+            wasRising_ = rising;
             if (errors) recentFault_ = 4;
             else if (recentFault_ > 0) --recentFault_;
         }
         if (escalate)
         {
             level_ = level_ == 16 ? 32 : 96;
-            hold_ = rate / 2;
-            lateWindow_ = misses_ = recentFault_ = 0;
+            settle_ = rate / 20;
+            pressure_ = recentFault_ = 0;
         }
         return level_;
     }
@@ -100,8 +97,9 @@ private:
     {
         return before >= 0 && now > before ? now - before : 0;
     }
-    int level_ = 16, hold_ = 0, lateWindow_ = 0, misses_ = 0, recentFault_ = 0;
+    int level_ = 16, settle_ = 0, pressure_ = 0, recentFault_ = 0;
     int lastIn_ = -1, lastOut_ = -1, previousMic_ = -1;
+    bool wasRising_ = false;
     unsigned lastPoll_ = 0;
 };
 

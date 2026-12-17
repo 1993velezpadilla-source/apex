@@ -92,6 +92,7 @@ public:
     
     // Track association
     TrackID getTrackID() const { return trackID_; }
+    bool belongsToTrack(const TrackID& track) const noexcept { return trackID_ == track; }
     void setTrackID(const TrackID& id);
     
     // Visual properties

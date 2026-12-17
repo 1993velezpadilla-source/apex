@@ -123,6 +123,20 @@ static void testLoadGuard()
     LiveLoadGuard g;
     for (unsigned i=0; i<12000; ++i)
         assert(tick(g,0,0,384,2*(i/115+1),i%111==2)==16);
+    // Clean I/O with six separated late timers in 100 ms, followed by
+    // normal headroom. Repeat for a full take, on both sides of 16 -> 32.
+    for (int level:{16,32})
+    {
+        if (level==32) assert(tick(g,0,2,384,5000)==32);
+        for (unsigned i=0;i<48000;++i)
+        {
+            const unsigned phase=i%480;
+            const bool late=phase<42 && phase%7==0;
+            assert(tick(g,0,level==16?0:2,384,200u*level+2*(i/115+1),late)==level);
+        }
+    }
+    g={};
+    assert(tick(g,0,0,384,220)==16);
     // An isolated underrun, a stale observation and a counter reset do not arm it.
     assert(tick(g,0,1,384,222)==16);
     assert(tick(g,0,22,4500,223)==16);
@@ -139,12 +153,32 @@ static void testLoadGuard()
     assert(tick(g,3657,435,365,2)==16);
     assert(tick(g,3657,435,710,4)==16);
     assert(tick(g,3657,435,820,6)==32);
+    // The new grouping can settle while still reacting to fresh I/O
+    // evidence. Never wait half a second while monitor latency runs away.
+    LiveLoadGuard fault=g;
+    assert(tick(fault,3664,440,830,8)==96);
+    assert(tick(g,3657,435,820,8)==32);
+    assert(tick(g,3657,435,940,10)==32);
+    assert(tick(g,3657,435,900,12)==32);
+    assert(tick(g,3657,435,1020,14)==32);
+    assert(tick(g,3657,435,1140,16)==96);
     g={};
     for (int i=0;i<2;++i) assert(tick(g,-1,-1,-1,0,true)==16);
     assert(tick(g,-1,-1,-1,0,true)==32);
-    for (int i=0;i<230;++i) assert(tick(g,-1,-1,-1,0,true)==32);
+    for (int i=0;i<23;++i) assert(tick(g,-1,-1,-1,0,true)==32);
     for (int i=0;i<5;++i) assert(tick(g,-1,-1,-1,0,true)==32);
     assert(tick(g,-1,-1,-1,0,true)==96);
+    // A device without telemetry still responds to sustained pressure
+    // even when an occasional on-time callback breaks the streak.
+    for (int rate:{44100,48000,96000})
+        for (int burst:{48,96,192,240})
+        {
+            LiveLoadGuard guard;
+            int level=16;
+            for (int i=0;i*burst<rate/5;++i)
+                level=guard.observe(16,rate,burst,i%2==0,-1,-1,-1,burst,0);
+            assert(level==96);
+        }
     for (int limit : {32,48,64,96,128,256,512})
         assert(g.observe(limit,48000,96,true,3657,435,5800,96,32)==limit);
 

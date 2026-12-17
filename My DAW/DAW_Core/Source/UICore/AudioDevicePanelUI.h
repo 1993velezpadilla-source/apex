@@ -168,13 +168,29 @@ public:
                       + "   Q " + queue(r.initialQueue);
                 if (r.finalQueue != r.initialQueue) text += " > " + queue(r.finalQueue);
                 if (r.nativeFrames > 0) text += "   CB " + value(r.nativeFrames);
-                if (r.maxDspFrames > 0) text += "   DSP " + value(r.maxDspFrames);
+                if (r.dsp.maximum > 0) text += "   DSP " + value(r.dsp.maximum);
                 text += "\nGaps " + value(r.gaps) + "   XRuns In " + value(r.input)
                       + "  Out " + value(r.output) + "   Late " + value(r.cpu)
                       + "/" + (r.callbacks ? juce::String(static_cast<juce::int64>(r.callbacks)) : juce::String("--"));
                 if (r.nativeCalls >= 0)
-                    text += "\nCB late " + value(r.nativeLate) + "/" + value(r.nativeCalls)
-                          + "   Clip fades " + value(r.clipFades);
+                    text += "\nCB late " + value(r.nativeLate) + "/" + value(r.nativeCalls);
+                if (r.block == 16 && r.dsp.total() > 0)
+                {
+                    const auto share = [&](std::uint64_t count) -> juce::String
+                    {
+                        const int t = r.dsp.tenthsOfPercent(count);
+                        if (t == 0 && count != 0) return "<0.1%";
+                        if (t == 1000 && count != r.dsp.total()) return ">99.9%";
+                        return (t % 10 == 0 ? juce::String(t / 10) : juce::String(t / 10.0, 1)) + "%";
+                    };
+                    text += r.nativeCalls >= 0 ? "   DSP " : "\nDSP ";
+                    text += "16 " + share(r.dsp.at16) + "   32 " + share(r.dsp.at32);
+                    if (r.dsp.other > 0)
+                        text += "   " + (r.dsp.otherSize > 0 ? value(r.dsp.otherSize) : juce::String("Other"))
+                              + " " + share(r.dsp.other);
+                }
+                else if (r.nativeCalls >= 0)
+                    text += "   Clip fades " + value(r.clipFades);
                 {
                     const auto ms = [&](int n) { return (n < 0 || r.rate <= 0) ? juce::String("--")
                         : juce::String(n * 1000.0 / r.rate, 1); };
@@ -184,6 +200,8 @@ public:
                     if (r.reserve >= 0)
                         text += "\nReserve " + value(r.reserve) + "   Bridged " + value(r.bridged)
                               + "   Lost " + value(r.lost);
+                    if (r.block == 16 && r.dsp.total() > 0 && r.nativeCalls >= 0)
+                        text += "   Clip fades " + value(r.clipFades);
                 }
                 break;
         }

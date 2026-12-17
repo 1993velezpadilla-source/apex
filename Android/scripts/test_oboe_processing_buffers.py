@@ -109,7 +109,7 @@ def main():
         first = manager.index("class CallbackMaxSizeEnforcer ")
         last = manager.index("\n};", first) + 3
         (Path(directory) / "ApexPinnedSizeEnforcer.inc").write_text(manager[first:last])
-        for probe in ("Live16CaptureTests", "WriterWakeTests"):
+        for probe in ("Live16CaptureTests", "WriterWakeTests", "PlaybackReadAheadTests"):
             binary = Path(directory) / probe
             subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                             "-I", directory, str(root / ("Android/Tests/" + probe + ".cpp")),

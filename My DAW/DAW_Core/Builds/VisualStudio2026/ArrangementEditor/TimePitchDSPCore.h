@@ -106,10 +106,12 @@ public:
         resetRequired_ = false;
     }
 
-    // Opt-in experimental transport reset. Only reuse a completed reset
+    // Only reuse a completed reset
     // if no prepare, parameter mutation or render has intervened.
     // The regular reset() contract remains unconditional.
-    bool resetIfRequiredForTests()
+    bool resetIfRequiredForTests() { return resetIfRequired(); }
+
+    bool resetIfRequired()
     {
         if (!resetRequired_) return false;
         reset();

@@ -179,7 +179,14 @@ private:
         if(!bypassInitialized){bypassBlend=target;bypassInitialized=true;}
         const bool meter=visual.enabled.load(std::memory_order_relaxed)&&!bypass;
         float inputPeak=0.f;
-        std::array<float,256> delayed{};
+        // Each used dry sample is written before it is read. Avoid clearing
+        // a whole 256-frame scratch buffer for each small audio callback.
+        std::array<float,256> delayed;
+#if defined(__ANDROID__) || (defined(JUCE_ANDROID) && JUCE_ANDROID)
+        constexpr bool allow16=true;
+#else
+        constexpr bool allow16=false;
+#endif
         for(int offset=0;offset<buffer.getNumSamples();){
             int count=std::min(256,buffer.getNumSamples()-offset);
             if (bypass && bypassBlend < target) count=std::min(count,target-bypassBlend);
@@ -197,7 +204,7 @@ private:
                 offset += count;
                 continue;
             }
-            if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset,repeating);
+            if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset,repeating,allow16);
             else engine->process(x+offset,x+offset,count);
             for(int i=0;i<count;++i){
                 if(bypassBlend<target)++bypassBlend;

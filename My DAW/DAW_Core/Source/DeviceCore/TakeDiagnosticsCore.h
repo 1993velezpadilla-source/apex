@@ -4,6 +4,37 @@
 
 namespace DAW::TakeDiagnostics {
 
+// One owner on the audio thread, sampled only after the recorder drains.
+// Six 16-frame calls and one 96-frame call cover equal amounts of audio.
+struct DspFrames
+{
+    std::uint64_t at16 = 0, at32 = 0, other = 0;
+    int maximum = 0, otherSize = 0; // -1 if the remaining sizes differ
+
+    void observe(int frames) noexcept
+    {
+        if (frames <= 0) return;
+        if (frames > maximum) maximum = frames;
+        if (frames == 16) at16 += 16;
+        else if (frames == 32) at32 += 32;
+        else
+        {
+            other += static_cast<std::uint64_t>(frames);
+            if (otherSize == 0) otherSize = frames;
+            else if (otherSize != frames) otherSize = -1;
+        }
+    }
+
+    std::uint64_t total() const noexcept { return at16 + at32 + other; }
+
+    // For the message-thread display only. Keep raw totals until Stop.
+    int tenthsOfPercent(std::uint64_t frames) const noexcept
+    {
+        const auto n = total();
+        return n == 0 ? 0 : static_cast<int>((frames * 1000 + n / 2) / n);
+    }
+};
+
 // Message thread only. One interval per successful REC -> stop, including
 // multitrack takes. Never subtract two different device or Oboe sessions.
 struct Snapshot
@@ -36,14 +67,15 @@ struct Report
     std::uint32_t callbacks = 0;
     std::int64_t padded = -1, rejected = -1, missing = -1;
     std::int64_t jumps = -1, firstJump = -1;
-    int signalPaths = 0, maxDspFrames = 0;
+    int signalPaths = 0;
+    DspFrames dsp;
 
     int nativeFrames = -1, nativeCalls = -1, nativeLate = -1, clipFades = -1;
     int reserve = -1, bridged = -1, lost = -1, stretch = -1;
 
     bool hasEvents() const noexcept
     {
-        return (block > 0 && maxDspFrames > block)
+        return (block > 0 && dsp.maximum > block)
             || gaps > 0 || lost > 0 || input > 0 || output > 0 || cpu > 0 || nativeLate > 0 || clipFades > 0
             || padded > 0 || rejected > 0 || missing > 0;
     }

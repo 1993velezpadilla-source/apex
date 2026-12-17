@@ -65,9 +65,39 @@ static void testTakeSignalProbe()
     assert(count == 3 && first == 20 && paths == 3);
 }
 
+static void testDspFrames()
+{
+    DAW::TakeDiagnostics::DspFrames dsp;
+    dsp.observe(-16);
+    dsp.observe(0);
+    assert(dsp.total() == 0 && dsp.maximum == 0 && dsp.tenthsOfPercent(0) == 0);
+
+    // 10 engine calls spanning three equal-length native callbacks.
+    for (int i = 0; i < 6; ++i) dsp.observe(16);
+    for (int i = 0; i < 3; ++i) dsp.observe(32);
+    dsp.observe(96);
+    assert(dsp.at16 == 96 && dsp.at32 == 96 && dsp.other == 96);
+    assert(dsp.maximum == 96 && dsp.otherSize == 96 && dsp.total() == 288);
+    assert(dsp.tenthsOfPercent(dsp.at16) == 333);
+    assert(dsp.tenthsOfPercent(dsp.at32) == 333);
+    assert(dsp.tenthsOfPercent(dsp.other) == 333);
+    dsp.observe(7);  // a short tail must never be claimed as 16, 32 or 96
+    dsp.observe(96);
+    assert(dsp.other == 199 && dsp.otherSize == -1 && dsp.maximum == 96);
+
+    dsp = {}; // new take starts without the previous peak or distribution
+    dsp.observe(16);
+    assert(dsp.tenthsOfPercent(dsp.at16) == 1000 && dsp.maximum == 16);
+    assert(dsp.at32 == 0 && dsp.other == 0 && dsp.otherSize == 0);
+    for (int i = 0; i < 70000; ++i) dsp.observe(96);
+    assert(dsp.at16 == 16 && dsp.otherSize == 96 && dsp.total() == 6720016);
+    assert(dsp.tenthsOfPercent(dsp.other) == 1000 && dsp.tenthsOfPercent(dsp.at16) == 0);
+}
+
 int main()
 {
     testTakeSignalProbe();
+    testDspFrames();
     using namespace DAW::TakeDiagnostics;
     using Status = Report::Status;
     const Snapshot a { 3, 1, 4, 48000, 128, 192, 10, 5, 9, 15, true };
@@ -75,10 +105,10 @@ int main()
     b.poll += 2;
     auto r = compare(a, b);
     assert(r.status == Status::measured && !r.hasEvents());
-    r.maxDspFrames = 16;
+    r.dsp.observe(16);
     r.block = 16;
     assert(!r.hasEvents());
-    r.maxDspFrames = 32;
+    r.dsp.observe(32);
     assert(r.hasEvents());
     assert(r.gaps == 0 && r.input == 0 && r.output == 0 && r.cpu == 0);
     b.gaps += 3; b.input += 2; b.output += 5; b.cpu += 8; b.queue = 384;
