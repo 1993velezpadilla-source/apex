@@ -26,7 +26,7 @@ jobs:
         shell: bash
         run: cmake -S "My DAW/DAW_Core/Tests/BootMediaProbe" -B boot-build -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
       - run: cmake --build boot-build --config Release --parallel 2
-      - name: Decode every embedded frame and verify three seconds of stereo audio
+      - name: Decode every embedded frame and verify the stereo audio duration
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Windows ]; then

@@ -1,9 +1,9 @@
-APEX cinematic startup • Mothership
-Three seconds, 84 frames at 28 fps per orientation. Art and animation for APEX.
-The original frames from APEX-Sin-Hats-3s-PC.mp4 and APEX-Sin-Hats-3s-Mobile.mp4
-are unchanged.
+APEX cinematic startup • Mothership V2
+Four seconds, 84 frames at 21 fps per orientation. Art and animation for APEX.
+All original frames from APEX-Sin-Hats-3s-PC.mp4 and APEX-Sin-Hats-3s-Mobile.mp4
+are preserved in sequence.
 
-APEX-Mothership.wav was synthesised for APEX from oscillators, filtered noise,
+APEX-Mothership-V2.wav was synthesised for APEX from oscillators, filtered noise,
 Doppler sweeps, metallic resonances and stereo reflections. No sampled audio.
-The shared Windows and Android asset contains 144,000 stereo frames at 48 kHz
-in signed 32-bit PCM. The main landing coincides with the wordmark at 2.000 s.
+The shared startup asset contains 192,000 stereo frames at 48 kHz in signed
+32-bit PCM. The main landing coincides with the wordmark at frame 56.

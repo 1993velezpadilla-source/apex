@@ -6,7 +6,7 @@ namespace DAW {
 class BootMedia final
 {
 public:
-    static constexpr int framesPerSecond = 28;
+    static constexpr int framesPerSecond = 21;
     static constexpr int frameCount = 84;
     static constexpr int durationMs = frameCount * 1000 / framesPerSecond;
 
