@@ -4429,7 +4429,7 @@ private:
         clipRegionPluginBuffer_.clear(0, numSamples);
         auto* previousTarget = currentClipRenderTarget_;
         currentClipRenderTarget_ = &clipRegionPluginBuffer_;
-        renderClipInternal(clip, playPos, numSamples);
+        renderClipInternal(clip, playPos, numSamples, automationSnapshot);
         currentClipRenderTarget_ = previousTarget;
 
         // Clip-region plugins own the isolated signal.  Tape Stop is applied
@@ -4485,7 +4485,8 @@ private:
         return currentClipRenderTarget_ != nullptr ? *currentClipRenderTarget_ : activeTrackBuffer();
     }
 
-    void renderClipInternal(Clip* clip, SamplePosition playPos, int numSamples)
+    void renderClipInternal(Clip* clip, SamplePosition playPos, int numSamples,
+                            [[maybe_unused]] const AutomationSnapshot* automationSnapshot = nullptr)
     {
         juce::ScopedNoDenormals noDenormals;
         jassert(numSamples <= (int) scratchBuf_.size() || scratchBuf_.empty());

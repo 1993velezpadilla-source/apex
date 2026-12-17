@@ -43,8 +43,9 @@ public:
     int observe(int request, int rate, int frames, bool late, int inErrors, int outErrors,
                 int micFrames, int burst, unsigned poll) noexcept
     {
-        if (request != 16 || rate < 8000 || rate > 192000 || frames <= 0 || frames > 8192)
-            return request;
+        if (request != 16) return request;
+        if (rate < 8000 || rate > 192000 || frames <= 0 || frames > 8192)
+            return level_;
         if (level_ == 96) return level_;
         const bool fresh = (poll & 1u) == 0 && poll != lastPoll_;
         if (fresh) lastPoll_ = poll;
@@ -132,9 +133,9 @@ public:
         window_ = 0;
         if (rate < 8000 || rate > 192000 || burst <= 0 || burst > 3LL * rate / 1000)
             return 0;
-        // At 16 frames allow a single extra period after repeated, measured
+        // At 16 frames allow a third period after repeated, measured
         // output underruns. The driver may reject it. Never shrink or re-open.
-        const bool step = liveBlock == 16 && (current == 2 * burst || current == 3 * burst)
+        const bool step = liveBlock == 16 && current == 2 * burst
                        && current + burst <= 9LL * rate / 1000;
         if ((!step && current != burst) || capacity < current + burst) return 0;
         attempted_ = true;

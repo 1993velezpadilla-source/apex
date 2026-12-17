@@ -134,6 +134,7 @@ static void testLoadGuard()
     assert(tick(g,0,3,384,246)==32);
     assert(tick(g,7,10,900,248)==96);
     for (int k=0;k<5000;++k) assert(tick(g,7,10,384,250)==96);
+    for (int n:{0,8193,16384}) assert(g.observe(16,44100,n,true,10,7,384,96,252)==96);
     g={};
     assert(tick(g,3657,435,365,2)==16);
     assert(tick(g,3657,435,710,4)==16);
@@ -213,8 +214,12 @@ int main()
         OutputGuard g;
         for(int i=0;i<6;++i) assert(g.observe(0,288,96,5760,44100,block)==0);
         assert(g.observe(1,288,96,5760,44100,block)==0);
-        assert(g.observe(2,288,96,5760,44100,block)==(block==16 ? 384 : 0));
+        assert(g.observe(2,288,96,5760,44100,block)==0);
         assert(g.observe(8,288,96,5760,44100,block)==0);
+        OutputGuard two;
+        for(int i=0;i<6;++i)assert(!two.observe(0,192,96,5760,44100,block));
+        assert(two.observe(2,192,96,5760,44100,block)==(block==16 ? 288 : 0));
+        assert(two.observe(4,288,96,5760,44100,block)==0);
     }
     OutputGuard bounded;
     for(int i=0;i<5;++i) assert(!bounded.observe(0,288,96,5760,44100,16));

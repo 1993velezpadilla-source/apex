@@ -861,12 +861,14 @@ revise(OBOE_EDITS, 'nativeLate.fetch_add',
                         stamp == takePoll.load (std::memory_order_acquire) ? stamp : (stamp | 1u));
                     autoGroup.store (limit, std::memory_order_relaxed);
                 }''')
-# Avoid increasing a healthy three-period output queue in response to CPU
-# overload at 16. Retain one/two-period recovery for short driver grants.
-revise(OBOE_EDITS, 'struct LatencyProbe final', 'sink->getSampleRate(), sessionRef.bufferSize);',
-       '''sink->getSampleRate(),
+# Migrate the interim 957 inline limit. The shared OutputGuard owns this
+# policy so its two- and three-burst branches are exercised directly.
+_cached957 = next(after for _, after in OBOE_EDITS if 'struct LatencyProbe final' in after)
+MIGRATIONS.append((OBOE_EDITS, _cached957.replace(
+    'sink->getSampleRate(), sessionRef.bufferSize);',
+    """sink->getSampleRate(),
                                 sessionRef.sampledQueue.load() < 3 * sink->getFramesPerBurst()
-                                    ? sessionRef.bufferSize : 0);''')
+                                    ? sessionRef.bufferSize : 0);"""), _cached957))
 MANAGER_EDITS.extend([
     ("        maximumSize = device->getCurrentBufferSizeSamples();",
      """        maximumSize = device->getCurrentBufferSizeSamples();
