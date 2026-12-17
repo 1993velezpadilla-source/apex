@@ -218,6 +218,7 @@ public:
         int64_t jumps = -1;
         int64_t firstJump = -1; // zero-based frame in the take
         int signalPaths = 0; // 1 = DRY, 2 = POST, 3 = both
+        int maxDspFrames = 0;
 
         void addTrack(int64_t padded, const RecordingDiskWriterCore::DiagnosticsSnapshot& writer,
                       bool failed, int verifiedFrames) noexcept
@@ -550,9 +551,16 @@ public:
                 float mn = 0.f, mx = 0.f;
                 bool hasPeak = false;
                 if (inputAvailable)
-                    for (int ch = 0; ch < 2; ++ch)
+                {
+                   #if JUCE_ANDROID
+                    const int peakChannels = chans[0] == chans[1] ? 1 : 2;
+                   #else
+                    constexpr int peakChannels = 2;
+                   #endif
+                    for (int ch = 0; ch < peakChannels; ++ch)
                         for (int s = 0; s < writableSamples; ++s)
                             accumulateLivePeakSample(chans[ch][s], mn, mx, hasPeak);
+                }
                 liveWaveform->pushPeak(mn, mx, writableSamples);
             }
         }
@@ -802,6 +810,7 @@ private:
                 rec->outputFile,sampleRate_);
            #if JUCE_ANDROID
             rec->signal.mergeInto(writeStats.jumps, writeStats.firstJump, writeStats.signalPaths);
+            writeStats.maxDspFrames = juce::jmax(writeStats.maxDspFrames, rec->maxDspFrames);
             writeStats.addTrack(rec->paddedFrames, rec->writer.getDiagnosticsSnapshot(),
                                 rec->writerFailed.load(std::memory_order_acquire), samplesWritten);
            #endif
@@ -1181,6 +1190,7 @@ private:
         SoundEngine::PlaylistRecordCoverage coverage; // audio callback only
        #if JUCE_ANDROID
         TakeSignalProbe signal;
+        int maxDspFrames = 0; // audio thread only until the take drains
         int64_t paddedFrames = 0; // same owner as coverage, read only after callback drain
        #endif
         juce::File              outputFile;
@@ -1201,7 +1211,14 @@ private:
     void beginTakeCallbackBlock(int numSamples) noexcept
     {
         for(auto& rec:activeRecordings_)
-            if(rec)rec->coverage.begin(numSamples);
+            if (rec)
+            {
+                rec->coverage.begin(numSamples);
+               #if JUCE_ANDROID
+                // Observe the real REC callback, independently of device settings.
+                rec->maxDspFrames = juce::jmax(rec->maxDspFrames, numSamples);
+               #endif
+            }
     }
 
     // Fill only uncovered chronological samples. Never re-offer a failed

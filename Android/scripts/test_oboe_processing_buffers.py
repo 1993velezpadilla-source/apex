@@ -46,6 +46,16 @@ def main():
         raise RuntimeError("Live AAudio microphone capacity must be negotiated by the endpoint")
     if "const bool probe = ! captureConfigured && owner.autoMic" not in source:
         raise RuntimeError("Capture fallback must not change channels after allocation or on USB")
+    startup = source.split("void start() override", 1)[1].split("void stop() override", 1)[0]
+    if any(token in startup for token in ("owner.autoMic", "getName()", "endsWith", "USB", "pairedWithUsb")):
+        raise RuntimeError("Capture protection must be independent of product and connector names")
+    if ("apex_oboe::canTrackDuplex" not in startup or "if (outputAAudio &&" not in startup
+            or "sessionRef.bufferSize);" not in source):
+        raise RuntimeError("Missing duplex capabilities or independent output protection")
+    writer = sdk / "modules/juce_audio_formats/format/juce_AudioFormatWriter.cpp"
+    writer_text = writer.read_text()
+    if writer_text.count("apexWriterWake.shouldNotify") != 1 or writer_text.index("fifo.finishedWrite") >= writer_text.index("apexWriterWake.shouldNotify"):
+        raise RuntimeError("Writer must publish each PCM block immediately before wake throttling")
     teardown = source.split("void destroyStreams()", 1)[1]
     if teardown.index("latencyProbe.shutdown()") >= teardown.index("inputStream = nullptr"):
         raise RuntimeError("Timing probe outlives its streams")
@@ -86,7 +96,7 @@ def main():
     capacity = source.split("builder.setBufferCapacityInFrames (", 1)[1].split(");", 1)[0]
     snapshot = native.read_bytes()
     subprocess.run([sys.executable, str(root / "Android/scripts/enable_oboe_low_buffer_requests.py"), str(sdk)], check=True)
-    if native.read_bytes() != snapshot:
+    if native.read_bytes() != snapshot or writer.read_text() != writer_text:
         raise RuntimeError("Repeated SDK patch changed the backend")
 
     common = devices / "native/oboe/src/common"
@@ -94,6 +104,17 @@ def main():
         queue_request = source.split("// APEX OUTPUT QUEUE BEGIN\n", 1)[1].split("// APEX OUTPUT QUEUE END", 1)[0]
         (Path(directory) / "ApexOboeQueueRequest.inc").write_text(queue_request)
         (Path(directory) / "ApexOboeInputCapacity.inc").write_text(capacity)
+        # Compile the exact size enforcer shipped on the device against
+        # simulated variable bursts, without substituting a second splitter.
+        first = manager.index("class CallbackMaxSizeEnforcer ")
+        last = manager.index("\n};", first) + 3
+        (Path(directory) / "ApexPinnedSizeEnforcer.inc").write_text(manager[first:last])
+        for probe in ("Live16CaptureTests", "WriterWakeTests"):
+            binary = Path(directory) / probe
+            subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                            "-I", directory, str(root / ("Android/Tests/" + probe + ".cpp")),
+                            "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
         take_binary = Path(directory) / "take-diagnostics"
         subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                         str(root / "Android/Tests/TakeDiagnosticsTests.cpp"),

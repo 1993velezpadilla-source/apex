@@ -1225,6 +1225,7 @@ MainComponent::MainComponent()
         lastTake_.jumps = stats.jumps;
         lastTake_.firstJump = stats.firstJump;
         lastTake_.signalPaths = stats.signalPaths;
+        lastTake_.maxDspFrames = stats.maxDspFrames;
         if (stagedAudioDevicePanel_) stagedAudioDevicePanel_->setLastTake(lastTake_);
     });
    #endif

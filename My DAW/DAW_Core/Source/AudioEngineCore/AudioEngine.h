@@ -3643,10 +3643,27 @@ private:
         // Capture pre-FX snapshot before the plugin chain runs (for PreFX tap)
         // Android's sequential path reuses the preallocated engine scratch.
         // Parallel processing supplies a separate buffer per worker.
-        if (preFxBuf.getNumSamples() < numSamples || preFxBuf.getNumChannels() < 2)
-            preFxBuf.setSize(2, juce::jmax(numSamples, blockSize_), false, false, true);
-        for (int ch = 0; ch < 2; ++ch)
-            preFxBuf.copyFrom(ch, 0, trackBuf, ch, 0, numSamples);
+       #if JUCE_ANDROID
+        // The immutable outgoing span below is also used by the send pass.
+        // Avoid two unused copies for every track in every tiny live slice.
+        const auto outgoing = snap->outgoingEdges(nodeMeta->id);
+        bool needsPreFx = numSamples > 32 || inOfflineVocalRender_ || offlineStemRenderMask_;
+        if (!needsPreFx)
+            for (const auto& edge : outgoing)
+                if (edge.type == ConnectionType::Sidechain && edge.tapPoint == TapPoint::PreFX
+                    && edge.active && !edge.bypassed && edge.sourceNodeId == nodeMeta->id)
+                {
+                    needsPreFx = true;
+                    break;
+                }
+        if (needsPreFx)
+       #endif
+        {
+            if (preFxBuf.getNumSamples() < numSamples || preFxBuf.getNumChannels() < 2)
+                preFxBuf.setSize(2, juce::jmax(numSamples, blockSize_), false, false, true);
+            for (int ch = 0; ch < 2; ++ch)
+                preFxBuf.copyFrom(ch, 0, trackBuf, ch, 0, numSamples);
+        }
 
         // MIDI playback
         juce::MidiBuffer trackMidi;
@@ -3892,7 +3909,9 @@ private:
             return;
         }
 
+       #if ! JUCE_ANDROID
         const auto outgoing = snap->outgoingEdges(nodeMeta->id);
+       #endif
         // ── Pre-fader sends (indexed snapshot edges) ───────────────────────
         for (const auto& edge : outgoing)
         {

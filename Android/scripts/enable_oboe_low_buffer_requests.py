@@ -770,6 +770,48 @@ revise(OBOE_EDITS, 'struct LatencyProbe final',
                         ? -1 : jmax (0, queued - sessionRef.sourceMargin);
                     const int span = micBacklog.observe (excess, sessionRef.micBurst.load(),""")
 
+# Migrate the previous USB name check in cached SDKs and apply the same
+# capability-based rules to fresh SDKs. Keep channel negotiation separate.
+def use_duplex_capabilities():
+    for i, (before, old) in enumerate(OBOE_EDITS):
+        new = old.replace('pairedWithUsb', 'duplexSync').replace('canSyncUsb', 'canSyncInput')
+        if 'startupInput.reset();' in new:
+            def replace_region(text, first, end, replacement):
+                a = text.index(first)
+                b = text.index(end, a)
+                return text[:a] + replacement + text[b:]
+            new = replace_region(new, '            const auto route = owner.getName();',
+                                 '            canSyncInput.store (false);', '')
+            new = replace_region(new, '            const bool splitAudio =',
+                                 '            sourceMargin = reserve',
+                """            const bool inputAAudio = in != nullptr && in->getAudioApi() == oboe::AudioApi::AAudio;
+            const bool outputAAudio = out != nullptr && out->getAudioApi() == oboe::AudioApi::AAudio;
+            const int outputBurst = outputAAudio ? out->getFramesPerBurst() : 0;
+            duplexSync = apex_oboe::canTrackDuplex (bufferSize, numInputChannels, inputAAudio,
+                outputAAudio, micBurst.load(), outputBurst, micCapacity.load());
+            const int reserve = apex_oboe::CaptureReserve::targetFor (bufferSize, sampleRate,
+                jmax (micBurst.load(), outputBurst), duplexSync);
+""")
+            new = replace_region(new, '            if (reserve > 0 && out->getPerformanceMode()',
+                                 '                if (initial > 0)',
+                """            if (outputAAudio && out->getPerformanceMode() == oboe::PerformanceMode::LowLatency)
+            {
+                const auto hw = out->getHardwareSampleRate();
+                const int initial = apex_oboe::CaptureReserve::outputTarget (
+                    bufferSize, sampledQueue.load(), outputBurst, out->getBufferCapacityInFrames(),
+                    hw > 0 ? hw : sampleRate);
+""")
+        if 'struct LatencyProbe final' in new:
+            new = new.replace('canSync = sessionRef.duplexSync;',
+                              'canSync = sessionRef.duplexSync && queued >= 0;')
+            new = new.replace('hw > 0 ? hw : sink->getSampleRate());',
+                              'hw > 0 ? hw : sink->getSampleRate(), sessionRef.bufferSize);')
+        if new != old:
+            MIGRATIONS.append((OBOE_EDITS, old, new))
+            OBOE_EDITS[i] = (before, new)
+
+use_duplex_capabilities()
+
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;
@@ -797,6 +839,7 @@ def patch(source, edits):
     return source
 
 if __name__ == "__main__":
+    from apex_writer_wake import patch_writer
     root = Path(sys.argv[1]) / "modules/juce_audio_devices"
     targets = [
         (root / "native/juce_Oboe_android.cpp", OBOE_EDITS),
@@ -812,6 +855,7 @@ if __name__ == "__main__":
             raise SystemExit("Unexpected Oboe capture configuration; check microphone routing")
         if source != updated:
             changes.append((path, updated))
+    patch_writer(Path(sys.argv[1]))
     for path, source in changes:
         path.write_text(source, encoding="utf-8")
     helper = Path(__file__).resolve().parent.parent / "Source/ApexOboeInputContinuity.h"

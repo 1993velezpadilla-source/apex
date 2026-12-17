@@ -36,14 +36,15 @@ struct Report
     std::uint32_t callbacks = 0;
     std::int64_t padded = -1, rejected = -1, missing = -1;
     std::int64_t jumps = -1, firstJump = -1;
-    int signalPaths = 0;
+    int signalPaths = 0, maxDspFrames = 0;
 
     int nativeFrames = -1, nativeCalls = -1, nativeLate = -1, clipFades = -1;
     int reserve = -1, bridged = -1, lost = -1, stretch = -1;
 
     bool hasEvents() const noexcept
     {
-        return gaps > 0 || lost > 0 || input > 0 || output > 0 || cpu > 0 || nativeLate > 0 || clipFades > 0
+        return (block > 0 && maxDspFrames > block)
+            || gaps > 0 || lost > 0 || input > 0 || output > 0 || cpu > 0 || nativeLate > 0 || clipFades > 0
             || padded > 0 || rejected > 0 || missing > 0;
     }
 };

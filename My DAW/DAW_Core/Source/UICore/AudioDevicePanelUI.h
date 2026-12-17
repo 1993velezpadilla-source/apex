@@ -52,7 +52,7 @@ public:
        #if defined(APEX_OBOE_MIC_SYNC)
         configureButton(micSync_, "Mic Sync");
         addChildComponent(micSync_);
-        micSync_.setTooltip("Built-in microphone and USB output. Correct sustained microphone backlog gradually.");
+        micSync_.setTooltip("Correct sustained timing drift between the active input and output gradually.");
         micSync_.onClick = [this]
         {
             if (recordingNow_ || applyInFlight_) return;
@@ -168,6 +168,7 @@ public:
                       + "   Q " + queue(r.initialQueue);
                 if (r.finalQueue != r.initialQueue) text += " > " + queue(r.finalQueue);
                 if (r.nativeFrames > 0) text += "   CB " + value(r.nativeFrames);
+                if (r.maxDspFrames > 0) text += "   DSP " + value(r.maxDspFrames);
                 text += "\nGaps " + value(r.gaps) + "   XRuns In " + value(r.input)
                       + "  Out " + value(r.output) + "   Late " + value(r.cpu)
                       + "/" + (r.callbacks ? juce::String(static_cast<juce::int64>(r.callbacks)) : juce::String("--"));

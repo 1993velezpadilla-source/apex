@@ -43,6 +43,17 @@ static void testTakeSignalProbe()
     }
     assert(left == originalLeft && right == originalRight);
     assert(count == 2 && first == 31 && paths == 3);
+    {
+        Probe transition;
+        std::int64_t events=-1, offset=-1;
+        int seen=0;
+        left.fill(.3f); right.fill(.3f);
+        transition.observe(left.data(),left.data(),16,Probe::dry);
+        right[0]=-.5f;
+        transition.observe(left.data(),right.data(),16,Probe::post);
+        transition.mergeInto(events,offset,seen);
+        assert(events==1 && offset==16 && seen==3);
+    }
     Probe mono;
     left.fill(0.3f);
     mono.observe(left.data(), nullptr, 9, Probe::dry);
@@ -64,6 +75,11 @@ int main()
     b.poll += 2;
     auto r = compare(a, b);
     assert(r.status == Status::measured && !r.hasEvents());
+    r.maxDspFrames = 16;
+    r.block = 16;
+    assert(!r.hasEvents());
+    r.maxDspFrames = 32;
+    assert(r.hasEvents());
     assert(r.gaps == 0 && r.input == 0 && r.output == 0 && r.cpu == 0);
     b.gaps += 3; b.input += 2; b.output += 5; b.cpu += 8; b.queue = 384;
     r = compare(a, b);

@@ -39,7 +39,8 @@ int openCapture(int requested, bool autoMic, Open open)
 class OutputGuard
 {
 public:
-    int observe(int xruns, int current, int burst, int capacity, int rate) noexcept
+    int observe(int xruns, int current, int burst, int capacity, int rate,
+                int liveBlock = 0) noexcept
     {
         if (attempted_ || xruns < 0) return 0;
         if (warmup_ > 0 || xruns < last_)
@@ -58,10 +59,15 @@ public:
         }
         if (delta == 1 && !window_) { window_ = 8; return 0; }
         window_ = 0;
-        if (rate <= 0 || burst <= 0 || burst > 3LL * rate / 1000 ||
-            current != burst || capacity < 2LL * burst) return 0;
+        if (rate < 8000 || rate > 192000 || burst <= 0 || burst > 3LL * rate / 1000)
+            return 0;
+        // At 16 frames allow a single extra period after repeated, measured
+        // output underruns. The driver may reject it. Never shrink or re-open.
+        const bool step = liveBlock == 16 && (current == 2 * burst || current == 3 * burst)
+                       && current + burst <= 9LL * rate / 1000;
+        if ((!step && current != burst) || capacity < current + burst) return 0;
         attempted_ = true;
-        return 2 * burst;
+        return current + burst;
     }
 private:
     int warmup_ = 5, last_ = 0, window_ = 0;
@@ -201,7 +207,17 @@ private:
     bool active_ = false;
 };
 
-// Built-in microphone paired with a USB output. Prime once when opening
+// Capability checks only. Android product names, connector types and route
+// IDs must not determine whether a valid input is allowed to use the FIFO.
+inline bool canTrackDuplex(int block, int channels, bool inputAAudio, bool outputAAudio,
+                           int inputBurst, int outputBurst, int inputCapacity) noexcept
+{
+    return nativeCadence(block) && channels >= 1 && channels <= 2 &&
+           inputAAudio && outputAAudio && inputBurst > 0 && outputBurst > 0 &&
+           inputCapacity >= inputBurst;
+}
+
+// Mono/stereo duplex capture. Prime once when opening
 // the stream, then keep a bounded prefix of actual captured audio. An early
 // output callback can consume that prefix without a wait or a silence splice.
 // The recorder sees the same time series as monitoring, upstream of FX.
@@ -211,28 +227,30 @@ public:
     static constexpr int limit = 384;
     static constexpr int maxRead = 8192;
 
-    static int targetFor(int block, int rate, int burst, bool paired) noexcept
+    static int targetFor(int block, int rate, int burst, bool duplex) noexcept
     {
-        if (!paired || block < 16 || block > 32 || rate < 8000 || rate > 192000 ||
-            burst <= 0 || burst > rate / 250) return 0;
-        return std::min({limit, rate / 200, burst * 2});
+        if (!duplex || (block != 16 && block != 32) || rate < 8000 || rate > 192000 ||
+            burst <= 0 || burst > rate / 160 || burst > limit) return 0;
+        // Cover at least one whole short period, including 192/240/256-frame
+        // endpoints, while bounding the added application delay to 6.25 ms.
+        return std::min({limit, std::max(burst, rate / 200), burst * 2});
     }
 
-    static int outputTarget(int reserve, int current, int burst, int capacity, int rate) noexcept
+    static int outputTarget(int block, int current, int burst, int capacity, int rate) noexcept
     {
-        if (reserve <= 0 || rate < 8000 || rate > 192000 || burst <= 0 ||
-            burst > rate / 333 || (current != burst && current != 2 * burst) ||
-            2 * burst > capacity) return 0;
-        // Some split endpoints already underrun with two bursts (96/192).
-        // Ask once before playback. Do not reduce a larger driver grant.
+        if ((block != 16 && block != 32) || rate < 8000 || rate > 192000 ||
+            burst <= 0 || burst > 6LL * rate / 1000 || current <= 0 ||
+            current > 2 * burst || capacity < 2 * burst) return 0;
+        // Independent of input presence, layout and capture reserve. Do not
+        // shrink a larger driver grant or resize a non-live stream.
         if (3 * burst <= capacity && 3 * burst <= rate / 128) return 3 * burst;
-        return current == burst ? 2 * burst : 0;
+        return current < 2 * burst ? 2 * burst : 0;
     }
 
     // On a converted input, one 96-frame native burst can yield only
     // 88 or 89 client frames. Keep one extra period upstream after priming
     // so that steady pulls need not exhaust the converter on every read.
-    // Only for the 44.1 kHz split low-latency route with a deep input FIFO.
+    // Only for 44.1 kHz low-latency streams with a deep input FIFO.
     static int sourceMargin(int target, int burst, int capacity, int rate, int clock) noexcept
     {
         if (rate != 44100 || (clock > 0 && clock != 48000) ||

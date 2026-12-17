@@ -20,6 +20,7 @@ public:
         if (frames <= 0) return;
         position_ += frames;
         left_.valid = right_.valid = 0;
+        sharedHistory_ = true;
     }
 
     void observe(const float* left, const float* right, int frames, Path path) noexcept
@@ -28,10 +29,15 @@ public:
         if (left == nullptr) { skip(frames); return; }
         paths_ |= path;
         if (right == nullptr) right = left;
+        // A mono route gives the writer the same pointer twice. Process
+        // one history until a stereo segment actually needs the other.
+        const bool share = sharedHistory_ && left == right;
+        if (!share && sharedHistory_) right_ = left_;
+        sharedHistory_ = share;
         for (int i = 0; i < frames; ++i, ++position_)
         {
             const bool a = left_.push(left[i]);
-            const bool b = right_.push(right[i]);
+            const bool b = !share && right_.push(right[i]);
             if (count_ < 0 && (left_.valid == 9 || right_.valid == 9))
                 count_ = 0;
             if (!a && !b) continue;
@@ -81,6 +87,7 @@ private:
     };
 
     Channel left_, right_;
+    bool sharedHistory_ = true;
     std::int64_t position_ = 0, count_ = -1, first_ = -1, last_ = -1;
     int paths_ = 0;
 };
