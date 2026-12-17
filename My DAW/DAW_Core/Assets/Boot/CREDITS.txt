@@ -1,17 +1,9 @@
-APEX three-second cinematic startup, 84 frames at 28 fps per orientation.
-Frames are derived from the approved APEX-Sin-Hats-3s-PC.mp4 and
-APEX-Sin-Hats-3s-Mobile.mp4. The embedded master is APEX-Sin-Hats-3s.wav,
-48 kHz stereo PCM. Art, animation and final mix prepared for APEX.
+APEX cinematic startup • Mothership
+Three seconds, 84 frames at 28 fps per orientation. Art and animation for APEX.
+The original frames from APEX-Sin-Hats-3s-PC.mp4 and APEX-Sin-Hats-3s-Mobile.mp4
+are unchanged.
 
-Orchestral sample source: Versilian Studios Chamber Orchestra 2 Community Edition.
-https://github.com/sgossner/VSCO-2-CE
-
-Audio sources credited in the original boot design:
-Jacob's ladder.wav, jensfelger, Freesound 367456
-https://freesound.org/people/jensfelger/sounds/367456/
-Jacob's ladder 2.wav, jensfelger, Freesound 367455
-https://freesound.org/people/jensfelger/sounds/367455/
-Thunder, Close, Fission9, Freesound 505113
-https://freesound.org/people/Fission9/sounds/505113/
-All three recordings are released under CC0 1.0.
-https://creativecommons.org/publicdomain/zero/1.0/
+APEX-Mothership.wav was synthesised for APEX from oscillators, filtered noise,
+Doppler sweeps, metallic resonances and stereo reflections. No sampled audio.
+The shared Windows and Android asset contains 144,000 stereo frames at 48 kHz
+in signed 32-bit PCM. The main landing coincides with the wordmark at 2.000 s.
