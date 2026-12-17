@@ -812,6 +812,121 @@ def use_duplex_capabilities():
 
 use_duplex_capabilities()
 
+# Auto applies only to 16. A larger slice is legal only for the opted-in
+# APEX client, which preallocates 512+ frames on Oboe. All other listeners
+# continue to receive JUCE's original maximum, including multi-client setups.
+DEVICE_EDITS.append(('    virtual ~AudioIODeviceCallback()  = default;', """    virtual ~AudioIODeviceCallback()  = default;
+   #if JUCE_ANDROID
+   #define APEX_OBOE_LIVE_AUTO 1
+    virtual int apexPreparedGroupLimit() const noexcept { return 0; }
+    virtual bool tryApexGroup (const float* const*, int, float* const*, int,
+                               int, const AudioIODeviceCallbackContext&) { return false; }
+   #endif"""))
+revise(DEVICE_EDITS, 'getMicSyncMode()', '    virtual int getMicSyncMode()',
+       '''    virtual int getApexLiveGroup() const noexcept { return 0; }
+    virtual int getMicSyncMode()''')
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       '    int getMicSyncMode() const noexcept override',
+       '''    int getApexLiveGroup() const noexcept override
+    {
+        return session != nullptr ? session->autoGroup.load (std::memory_order_relaxed) : 0;
+    }
+    int getMicSyncMode() const noexcept override''')
+revise(OBOE_EDITS, 'std::atomic<int> nativeCalls',
+       '        std::atomic<int> nativeCalls',
+       '''        std::atomic<int> autoGroup { 0 };
+        std::atomic<int> nativeCalls''')
+revise(OBOE_EDITS, 'int maxNativeCallbackFrames',
+       '        bool captureReady = false;',
+       '''        apex_oboe::LiveLoadGuard loadGuard;
+        bool captureReady = false;''')
+revise(OBOE_EDITS, 'startupInput.reset();', '            startupInput.reset();',
+       '''            startupInput.reset();
+            loadGuard = {};
+            autoGroup.store (bufferSize);''')
+revise(OBOE_EDITS, 'nativeLate.fetch_add',
+       '''                if (static_cast<double> (duration) > ticksPerFrame * numFrames)
+                    nativeLate.fetch_add (1, std::memory_order_relaxed);''',
+       '''                const bool missed = static_cast<double> (duration) > ticksPerFrame * numFrames;
+                if (missed)
+                    nativeLate.fetch_add (1, std::memory_order_relaxed);
+                if (bufferSize == 16)
+                {
+                    const auto stamp = takePoll.load (std::memory_order_acquire);
+                    const int inputXR = inputErrors.load (std::memory_order_relaxed);
+                    const int outputXR = outputErrors.load (std::memory_order_relaxed);
+                    const int depth = micQueued.load (std::memory_order_relaxed);
+                    const int limit = loadGuard.observe (bufferSize, sampleRate, numFrames, missed,
+                        inputXR, outputXR, depth, micBurst.load (std::memory_order_relaxed),
+                        stamp == takePoll.load (std::memory_order_acquire) ? stamp : (stamp | 1u));
+                    autoGroup.store (limit, std::memory_order_relaxed);
+                }''')
+# Avoid increasing a healthy three-period output queue in response to CPU
+# overload at 16. Retain one/two-period recovery for short driver grants.
+revise(OBOE_EDITS, 'struct LatencyProbe final', 'sink->getSampleRate(), sessionRef.bufferSize);',
+       '''sink->getSampleRate(),
+                                sessionRef.sampledQueue.load() < 3 * sink->getFramesPerBurst()
+                                    ? sessionRef.bufferSize : 0);''')
+MANAGER_EDITS.extend([
+    ("        maximumSize = device->getCurrentBufferSizeSamples();",
+     """        maximumSize = device->getCurrentBufferSizeSamples();
+       #if JUCE_ANDROID
+        apexLiveDevice = maximumSize == 16 ? device : nullptr;
+       #endif"""),
+    ("    int maximumSize = 0;\n};",
+     """    int maximumSize = 0;
+   #if JUCE_ANDROID
+    AudioIODevice* apexLiveDevice = nullptr;
+   #endif
+};"""),
+    ("""        int position = 0;
+
+        while (position < numSamples)
+        {
+            const auto blockLength = jmin (maximumSize, numSamples - position);""",
+     """        int position = 0;
+       #if JUCE_ANDROID
+        // Read once for this complete native delivery. This is a cached
+        // atomic value. It never polls the driver or requests more input.
+        const int group = apexLiveDevice != nullptr ? apexLiveDevice->getApexLiveGroup() : 0;
+        bool tryLarger = group == 32 || group == 96;
+       #endif
+        while (position < numSamples)
+        {
+            const auto blockLength = jmin (maximumSize, numSamples - position);"""),
+    ("""            inner.audioDeviceIOCallbackWithContext (storedInputChannels.data(),""",
+     """           #if JUCE_ANDROID
+            if (tryLarger && numSamples - position > maximumSize)
+            {
+                const int count = jmin (group, numSamples - position);
+                if (inner.tryApexGroup (storedInputChannels.data(), numInputChannels,
+                                        storedOutputChannels.data(), numOutputChannels, count, context))
+                {
+                    position += count;
+                    continue;
+                }
+                tryLarger = false;
+            }
+           #endif
+            inner.audioDeviceIOCallbackWithContext (storedInputChannels.data(),"""),
+    ("""    AudioIODeviceCallback* getAudioIODeviceCallback() { return &enforcer; }""",
+     """    AudioIODeviceCallback* getAudioIODeviceCallback() { return &enforcer; }
+
+   #if JUCE_ANDROID
+    bool tryApexGroup (const float* const* in, int ni, float* const* out, int no,
+                       int n, const AudioIODeviceCallbackContext& context) override
+    {
+        // The manager also takes this recursive critical section. Keep
+        // registration stable from checking capacity through dispatch.
+        const ScopedLock lock (owner.audioCallbackLock);
+        if (owner.callbacks.size() != 1 || owner.callbacks.getUnchecked (0)->apexPreparedGroupLimit() < n)
+            return false;
+        owner.audioDeviceIOCallbackInt (in, ni, out, no, n, context);
+        return true;
+    }
+   #endif"""),
+])
+
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;

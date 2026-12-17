@@ -164,7 +164,7 @@ public:
             case Status::unavailable: text += "Counters unavailable"; break;
             case Status::changed:     text += "Audio stream changed"; break;
             case Status::measured:
-                text += juce::String(r.rate) + " Hz   Max " + juce::String(r.block)
+                text += juce::String(r.rate) + " Hz   Req " + juce::String(r.block)
                       + "   Q " + queue(r.initialQueue);
                 if (r.finalQueue != r.initialQueue) text += " > " + queue(r.finalQueue);
                 if (r.nativeFrames > 0) text += "   CB " + value(r.nativeFrames);
@@ -229,7 +229,12 @@ public:
         const auto count = [](int n) { return n >= 0 ? juce::String(n) : juce::String("--"); };
         const auto observed = device->getObservedCallbackFrames();
         const auto modes = device->getDuplexPerformanceModes();
-        return "Live   Max " + juce::String(frames) + "   CB "
+        juce::String live = "Live   Max " + juce::String(frames);
+       #if defined(APEX_OBOE_LIVE_AUTO)
+        if (frames == 16 && device->getApexLiveGroup() >= 16)
+            live = "Live  Auto 16  DSP cap " + juce::String(device->getApexLiveGroup());
+       #endif
+        return live + "   CB "
             + (observed > 0 ? juce::String(observed) : juce::String("--"))
             + "   Q " + (queue > 0 ? juce::String(queue) : juce::String("--"))
             + "   " + modes
@@ -436,7 +441,7 @@ private:
         selectComboText(sampleRateBox_, juce::String(juce::roundToInt(pendingRequest_.sampleRate)), true);
         selectComboText(bufferBox_, DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(pendingRequest_.typeName)
                                   && pendingRequest_.bufferSize < 192
-            ? juce::String(pendingRequest_.bufferSize) + " (experimental)"
+            ? androidLiveLabel(pendingRequest_.bufferSize)
             : DAW::DevicePanelModelCore::formatBufferSizeLabel(pendingRequest_.bufferSize), true);
 
         const bool valid = updateStatusFromValidation();
@@ -464,6 +469,14 @@ private:
             statusLabel_.setText(text, juce::dontSendNotification);
     }
    #endif
+
+    static juce::String androidLiveLabel(int size)
+    {
+       #if JUCE_ANDROID && defined(APEX_OBOE_LIVE_AUTO)
+        if (size == 16) return "16 (Auto 16/32/96)";
+       #endif
+        return juce::String(size) + " (experimental)";
+    }
 
     void setComboItems(juce::ComboBox& box, const juce::StringArray& items)
     {
@@ -585,7 +598,7 @@ private:
         juce::StringArray bufferItems;
         for (const int b : availableBuffers_)
             bufferItems.add (DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(typeName) && b < 192
-                ? juce::String(b) + " (experimental)"
+                ? androidLiveLabel(b)
                 : DAW::DevicePanelModelCore::formatBufferSizeLabel (b));
         if (bufferItems.isEmpty())
             bufferItems.add (juce::String (pendingRequest_.bufferSize));
@@ -614,7 +627,7 @@ private:
             }
             selectComboText(sampleRateBox_, juce::String(juce::roundToInt(pendingRequest_.sampleRate)), true);
             selectComboText(bufferBox_, pendingRequest_.bufferSize < 192
-                ? juce::String(pendingRequest_.bufferSize) + " (experimental)"
+                ? androidLiveLabel(pendingRequest_.bufferSize)
                 : DAW::DevicePanelModelCore::formatBufferSizeLabel(pendingRequest_.bufferSize), true);
         }
     }

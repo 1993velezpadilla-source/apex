@@ -50,7 +50,7 @@ def main():
     if any(token in startup for token in ("owner.autoMic", "getName()", "endsWith", "USB", "pairedWithUsb")):
         raise RuntimeError("Capture protection must be independent of product and connector names")
     if ("apex_oboe::canTrackDuplex" not in startup or "if (outputAAudio &&" not in startup
-            or "sessionRef.bufferSize);" not in source):
+            or "loadGuard.observe (bufferSize" not in source or "sessionRef.bufferSize : 0);" not in source):
         raise RuntimeError("Missing duplex capabilities or independent output protection")
     writer = sdk / "modules/juce_audio_formats/format/juce_AudioFormatWriter.cpp"
     writer_text = writer.read_text()

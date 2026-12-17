@@ -10,12 +10,15 @@
 #include <cstdio>
 #include <vector>
 
+#define JUCE_ANDROID 1
 #define jassert(x) assert(x)
 constexpr int jmin(int a, int b) { return std::min(a,b); }
 struct AudioIODeviceCallbackContext {};
 struct AudioIODevice
 {
     int limit, inputs;
+    int liveGroup=16;
+    int getApexLiveGroup() const noexcept { return liveGroup; }
     struct Mask { int count; int countNumberOfSetBits() const { return count; } };
     int getCurrentBufferSizeSamples() const { return limit; }
     Mask getActiveInputChannels() const { return {inputs}; }
@@ -24,6 +27,8 @@ struct AudioIODevice
 struct AudioIODeviceCallback
 {
     virtual ~AudioIODeviceCallback() = default;
+    virtual bool tryApexGroup(const float* const*,int,float* const*,int,int,
+                              const AudioIODeviceCallbackContext&){return false;}
     virtual void audioDeviceAboutToStart(AudioIODevice*) = 0;
     virtual void audioDeviceStopped() = 0;
     virtual void audioDeviceIOCallbackWithContext(const float* const*,int,float* const*,int,int,
@@ -35,6 +40,14 @@ struct Recorder final : AudioIODeviceCallback
 {
     int limit=0, channels=0, processed=0, maxBlock=0, calls=0;
     DAW::TakeSignalProbe probe;
+    bool allowAuto=false;
+    bool tryApexGroup(const float* const* in,int ni,float* const* out,int no,int n,
+                      const AudioIODeviceCallbackContext& ctx) override
+    {
+        if(!allowAuto)return false;
+        audioDeviceIOCallbackWithContext(in,ni,out,no,n,ctx);
+        return true;
+    }
     void audioDeviceAboutToStart(AudioIODevice* d) override { limit=d->limit; channels=d->inputs; }
     void audioDeviceStopped() override {}
     void audioDeviceIOCallbackWithContext(const float* const* in, int nin, float* const* out,
@@ -101,8 +114,74 @@ static void capture(int rate,int block,int channels,int burst,int micBurst)
     assert(count==0 && first==-1 && paths==1);
 }
 
+static void testLoadGuard()
+{
+    using apex_oboe::LiveLoadGuard;
+    auto tick = [](LiveLoadGuard& g,int in,int out,int q,unsigned poll,bool late=false) {
+        return g.observe(16,44100,96,late,in,out,q,96,poll);
+    };
+    LiveLoadGuard g;
+    for (unsigned i=0; i<12000; ++i)
+        assert(tick(g,0,0,384,2*(i/115+1),i%111==2)==16);
+    // An isolated underrun, a stale observation and a counter reset do not arm it.
+    assert(tick(g,0,1,384,222)==16);
+    assert(tick(g,0,22,4500,223)==16);
+    for (int k=0;k<500;++k) assert(tick(g,0,1,4800,222)==16);
+    for (unsigned p=224;p<240;p+=2) assert(tick(g,0,0,384,p)==16);
+    assert(tick(g,0,1,384,240)==16);
+    assert(tick(g,0,2,384,242)==32);
+    for (int k=0;k<300;++k) assert(tick(g,0,2,384,244)==32);
+    assert(tick(g,0,3,384,246)==32);
+    assert(tick(g,7,10,900,248)==96);
+    for (int k=0;k<5000;++k) assert(tick(g,7,10,384,250)==96);
+    g={};
+    assert(tick(g,3657,435,365,2)==16);
+    assert(tick(g,3657,435,710,4)==16);
+    assert(tick(g,3657,435,820,6)==32);
+    g={};
+    for (int i=0;i<2;++i) assert(tick(g,-1,-1,-1,0,true)==16);
+    assert(tick(g,-1,-1,-1,0,true)==32);
+    for (int i=0;i<230;++i) assert(tick(g,-1,-1,-1,0,true)==32);
+    for (int i=0;i<5;++i) assert(tick(g,-1,-1,-1,0,true)==32);
+    assert(tick(g,-1,-1,-1,0,true)==96);
+    for (int limit : {32,48,64,96,128,256,512})
+        assert(g.observe(limit,48000,96,true,3657,435,5800,96,32)==limit);
+
+    // Exercise the actual patched JUCE dispatch across both changes, with
+    // variable native tails and with opt-out. No duplication, FIFO or drift.
+    for(bool accepts : {true,false}) for(int ch:{1,2})
+    {
+        Recorder recorder;
+        recorder.allowAuto=accepts;
+        AudioIODevice d{16,ch};
+        CallbackMaxSizeEnforcer split(recorder);
+        split.audioDeviceAboutToStart(&d);
+        int sent=0;
+        for(int limit:{16,32,96})
+        {
+            d.liveGroup=limit;
+            recorder.limit=accepts ? limit : 16;
+            for(int n:{96,95,1,16,17,31,32,48,65,96,191,192,240,256,511})
+            {
+                float a[512],b[512],l[512]{},r[512]{};
+                for(int i=0;i<n;++i){ a[i]=float(sent+i+1)/1048576.f; b[i]=-a[i]; }
+                const float* ins[]{a,b}; float* outs[]{l,r};
+                const int before=recorder.calls;
+                split.audioDeviceIOCallbackWithContext(ins,ch,outs,2,n,{});
+                assert(recorder.calls-before==(n+recorder.limit-1)/recorder.limit);
+                for(int i=0;i<n;++i) assert(l[i]==a[i] && r[i]==(ch==1?a[i]:b[i]));
+                sent+=n;
+                assert(recorder.processed==sent);
+            }
+        }
+        split.audioDeviceStopped();
+    }
+    std::puts("APEX_AUTO16_PASS 16/32/96, 96-frame dispatches 6/3/1, mono/stereo variable tails, fixed clients, stale polls, overload and reset");
+}
+
 int main()
 {
+    testLoadGuard();
     using namespace apex_oboe;
     int cases=0;
     for(int rate:{44100,48000,96000})

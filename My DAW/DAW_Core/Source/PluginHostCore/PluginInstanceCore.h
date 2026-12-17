@@ -1668,6 +1668,12 @@ public:
             return;
 
         const std::uint64_t keyGen = keyRegistry.getChangeGeneration();
+       #if JUCE_ANDROID
+        // Keep the immutable registry alive across this parameter pass. A
+        // tiny audio block otherwise reloads the same shared map twice per
+        // parameter. Gesture state and the actual binding are still live.
+        const auto parameterMap = registry.getSnapshotRT();
+       #endif
 
         for (int i = 0; i < parameterInfos_.size(); ++i)
         {
@@ -1690,6 +1696,16 @@ public:
                 binding.keyGeneration = keyGen;
             }
 
+           #if JUCE_ANDROID
+            apex::automation::AutomationParameter* mirrored = nullptr;
+            if (parameterMap != nullptr)
+            {
+                const auto it = parameterMap->find(binding.apexPid);
+                if (it != parameterMap->end())
+                    mirrored = it->second.get();
+            }
+           #endif
+
             // User gestures are DSP-authoritative while active. The generic
             // PPQ evaluator already yields to Touch/Trim and held Latch/Write,
             // but this in-process plugin sink previously ignored that fence
@@ -1698,7 +1714,9 @@ public:
             // after release starts at the actual manual parameter value.
             if (binding.apexPid != apex::automation::kInvalidParameterID)
             {
+               #if ! JUCE_ANDROID
                 auto mirrored = registry.findRT(binding.apexPid);
+               #endif
                 if (mirrored != nullptr
                     && mirrored->getBoundPluginParameter() == pluginParam)
                 {
@@ -1731,7 +1749,11 @@ public:
             if (!hasAutomation)
             {
                 lastAutomationValues_[(size_t)i] = currentValue;
+               #if JUCE_ANDROID
+                if (mirrored != nullptr)
+               #else
                 if (auto mirrored = registry.findRT(binding.apexPid))
+               #endif
                     if (mirrored->getBoundPluginParameter() == pluginParam
                         && std::abs(mirrored->getNormalizedValue() - currentValue) > 0.0001f)
                         // Passive DSP/host synchronization is NOT an editor
@@ -1766,7 +1788,11 @@ public:
 
             if (binding.apexPid != apex::automation::kInvalidParameterID)
             {
+               #if JUCE_ANDROID
+                if (auto* automationParam = mirrored)
+               #else
                 if (auto automationParam = registry.findRT (binding.apexPid))
+               #endif
                 {
                     // The instance-local parameter is the DSP authority. A
                     // registry entry must never redirect this write to the
@@ -1805,6 +1831,13 @@ public:
         const double lastPPQ = ppqAtSample(samplePosition + maxSamples - 1);
         auto& laneStore = apex::automation::AutomationLaneStore::getInstance();
         const auto ppqLaneMap = laneStore.getEffectiveLaneSnapshotRT();
+       #if JUCE_ANDROID
+        // Neither source can split this block. applyAutomationAtSample still
+        // handles key refresh, manual gestures and smoother history.
+        if ((automationSnap == nullptr || automationSnap->lanes.empty())
+            && (ppqLaneMap == nullptr || ppqLaneMap->empty()))
+            return maxSamples;
+       #endif
         auto& keyRegistry = apex::automation::AutomationParameterKeyRegistry::getInstance();
         const auto keyGeneration = keyRegistry.getChangeGeneration();
         int best = maxSamples;

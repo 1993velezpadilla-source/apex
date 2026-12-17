@@ -2583,6 +2583,27 @@ private:
             && samplePosition <= lane.points.back().timeSamples;
     }
 
+    // In the Android live path, bypass empty snapshots before constructing
+    // any per-clip IDs. Keep desktop lookups unchanged.
+    static bool hasRenderLanes(const AutomationSnapshot* snapshot) noexcept
+    {
+       #if JUCE_ANDROID
+        return snapshot != nullptr && !snapshot->lanes.empty();
+       #else
+        return snapshot != nullptr;
+       #endif
+    }
+
+    static const AutomationSnapshot::LaneSnapshot* renderLane(
+        const AutomationSnapshot* snapshot, const TrackID& trackId, const juce::String& paramId)
+    {
+       #if JUCE_ANDROID
+        return snapshot->findLaneRT(trackId, paramId);
+       #else
+        return snapshot->findLane(trackId, paramId);
+       #endif
+    }
+
     static float getPitchValueInsideDrawnRegion(const AutomationSnapshot::LaneSnapshot& lane,
                                                 int64_t samplePosition,
                                                 float naturalPitch) noexcept
@@ -3823,13 +3844,13 @@ private:
         auto& volumeRamp = getOrCreateVolumeRamp(track->getID());
         float trackVolume = track->getVolume();
         float trackPan = track->getPan();
-        if (automationSnap != nullptr)
+        if (hasRenderLanes(automationSnap))
         {
-            if (auto* lane = automationSnap->findLane(track->getID(), AutomationLaneCore::trackVolumeParameterId))
+            if (auto* lane = renderLane(automationSnap, track->getID(), AutomationLaneCore::trackVolumeParameterId))
                 if (lane->enabled)
                     trackVolume = lane->getValueAtSample((int64_t)position, trackVolume);
 
-            if (auto* lane = automationSnap->findLane(track->getID(), AutomationLaneCore::trackPanParameterId))
+            if (auto* lane = renderLane(automationSnap, track->getID(), AutomationLaneCore::trackPanParameterId))
                 if (lane->enabled)
                     trackPan = lane->getValueAtSample((int64_t)position, trackPan);
         }
@@ -4135,8 +4156,8 @@ private:
 
         // Bus mute — snapshot-aware
         float busGain = busTrack ? busTrack->getVolume() : 1.0f;
-        if (busTrack && automationSnap != nullptr)
-            if (auto* lane = automationSnap->findLane(busTrack->getID(), AutomationLaneCore::trackVolumeParameterId))
+        if (busTrack && hasRenderLanes(automationSnap))
+            if (auto* lane = renderLane(automationSnap, busTrack->getID(), AutomationLaneCore::trackVolumeParameterId))
                 if (lane->enabled)
                     busGain = lane->getValueAtSample((int64_t)position, busGain);
 
@@ -4550,20 +4571,29 @@ private:
                     fadeOutCurve  = ac->getFadeOutCurve();
                     if (automationManager_ != nullptr)
                     {
-                        auto automationSnap = automationManager_->getSnapshotPublisher().get();
-                        if (automationSnap != nullptr)
+                       #if JUCE_ANDROID
+                        const auto ownedClipSnapshot = automationSnapshot == nullptr
+                            ? automationManager_->getSnapshotPublisher().get()
+                            : std::shared_ptr<const AutomationSnapshot>{};
+                        const auto* automationSnap = automationSnapshot != nullptr
+                            ? automationSnapshot : ownedClipSnapshot.get();
+                       #else
+                        const auto ownedClipSnapshot = automationManager_->getSnapshotPublisher().get();
+                        const auto* automationSnap = ownedClipSnapshot.get();
+                       #endif
+                        if (hasRenderLanes(automationSnap))
                         {
                             const auto blockSamplePos = (int64_t)(playPos + bufferStart);
-                            if (auto* lane = automationSnap->findLane(ac->getTrackID(), AutomationLaneCore::makeClipGainParameterId(ac->getID())))
+                            if (auto* lane = renderLane(automationSnap, ac->getTrackID(), AutomationLaneCore::makeClipGainParameterId(ac->getID())))
                                 if (lane->enabled)
                                     clipGain = getClipGainValueInsideDrawnRegion(*lane, blockSamplePos, clipGain);
-                            if (auto* lane = automationSnap->findLane(ac->getTrackID(), AutomationLaneCore::makeClipPanParameterId(ac->getID())))
+                            if (auto* lane = renderLane(automationSnap, ac->getTrackID(), AutomationLaneCore::makeClipPanParameterId(ac->getID())))
                                 if (lane->enabled)
                                     clipPan = getClipPanValueInsideDrawnRegion(*lane, blockSamplePos, clipPan);
-                            if (auto* lane = automationSnap->findLane(ac->getTrackID(), AutomationLaneCore::makeClipFadeInParameterId(ac->getID())))
+                            if (auto* lane = renderLane(automationSnap, ac->getTrackID(), AutomationLaneCore::makeClipFadeInParameterId(ac->getID())))
                                 if (lane->enabled)
                                     fadeInLength = getClipFadeLengthInsideDrawnRegion(*lane, blockSamplePos, fadeInLength, (int) clipTimelineLength);
-                            if (auto* lane = automationSnap->findLane(ac->getTrackID(), AutomationLaneCore::makeClipFadeOutParameterId(ac->getID())))
+                            if (auto* lane = renderLane(automationSnap, ac->getTrackID(), AutomationLaneCore::makeClipFadeOutParameterId(ac->getID())))
                                 if (lane->enabled)
                                     fadeOutLength = getClipFadeLengthInsideDrawnRegion(*lane, blockSamplePos, fadeOutLength, (int) clipTimelineLength);
                             // A clip pitch/stretch lane OWNS its parameter: the
@@ -4571,10 +4601,10 @@ private:
                             // the clip is unaffected outside them (identity
                             // fallback, not the clip's static value). This is
                             // what makes "the effect runs dot to dot" true.
-                            if (auto* lane = automationSnap->findLane(ac->getTrackID(), AutomationLaneCore::makeClipPitchParameterId(ac->getID())))
+                            if (auto* lane = renderLane(automationSnap, ac->getTrackID(), AutomationLaneCore::makeClipPitchParameterId(ac->getID())))
                                 if (lane->enabled)
                                     clipPitch = getPitchValueInsideDrawnRegion(*lane, blockSamplePos, 0.0f);
-                            if (auto* lane = automationSnap->findLane(ac->getTrackID(), AutomationLaneCore::makeClipStretchParameterId(ac->getID())))
+                            if (auto* lane = renderLane(automationSnap, ac->getTrackID(), AutomationLaneCore::makeClipStretchParameterId(ac->getID())))
                                 if (lane->enabled)
                                     clipStretch = getStretchValueInsideDrawnRegion(*lane, blockSamplePos, 1.0f);
                         }

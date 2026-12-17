@@ -33,6 +33,77 @@ int openCapture(int requested, bool autoMic, Open open)
     return requested;
 }
 
+// The output callback already contains the audio for this entire delivery.
+// Auto groups only those frames, never waits for another delivery. Level is
+// monotone until the stream is restarted so that it cannot oscillate during REC.
+// Transport/record remain uninterrupted, no change to HW or capture timebase.
+class LiveLoadGuard
+{
+public:
+    int observe(int request, int rate, int frames, bool late, int inErrors, int outErrors,
+                int micFrames, int burst, unsigned poll) noexcept
+    {
+        if (request != 16 || rate < 8000 || rate > 192000 || frames <= 0 || frames > 8192)
+            return request;
+        if (level_ == 96) return level_;
+        const bool fresh = (poll & 1u) == 0 && poll != lastPoll_;
+        if (fresh) lastPoll_ = poll;
+        if (hold_ > 0)
+        {
+            hold_ -= frames;
+            if (fresh) { lastIn_ = inErrors; lastOut_ = outErrors; previousMic_ = micFrames; }
+            return level_;
+        }
+
+        // Only real native overruns count. Six tiny DSP timers do not
+        // represent six missed device deadlines.
+        if (late)
+        {
+            if (lateWindow_ <= 0) { misses_ = 0; lateWindow_ = rate / 10; }
+            ++misses_;
+        }
+        lateWindow_ -= std::min(frames, std::max(0, lateWindow_));
+        bool escalate = misses_ >= (level_ == 16 ? 3 : 6);
+        if (fresh)
+        {
+            const int in = delta(inErrors, lastIn_), out = delta(outErrors, lastOut_);
+            lastIn_ = inErrors; lastOut_ = outErrors;
+            // Measure the actual mic queue, including the app reserve. Allow
+            // normal arrival phase differences and a single transient reading.
+            const int base = std::clamp(burst, 1, rate / 50);
+            const int high = std::max(rate / 70, base * 6);
+            const bool rising = micFrames >= high && previousMic_ >= 0
+                             && micFrames - previousMic_ >= base;
+            const bool persistent = micFrames >= high && previousMic_ >= high;
+            previousMic_ = micFrames;
+            const int errors = std::max(in, out);
+            if (level_ == 16)
+                escalate |= errors >= 2 || (errors && recentFault_ > 0) ||
+                            (rising && errors) || persistent;
+            else
+                escalate |= errors >= 4 || (errors >= 2 && recentFault_ > 0) ||
+                            (persistent && rising && errors);
+            if (errors) recentFault_ = 4;
+            else if (recentFault_ > 0) --recentFault_;
+        }
+        if (escalate)
+        {
+            level_ = level_ == 16 ? 32 : 96;
+            hold_ = rate / 2;
+            lateWindow_ = misses_ = recentFault_ = 0;
+        }
+        return level_;
+    }
+private:
+    static int delta(int now, int before) noexcept
+    {
+        return before >= 0 && now > before ? now - before : 0;
+    }
+    int level_ = 16, hold_ = 0, lateWindow_ = 0, misses_ = 0, recentFault_ = 0;
+    int lastIn_ = -1, lastOut_ = -1, previousMic_ = -1;
+    unsigned lastPoll_ = 0;
+};
+
 // Observe device output failures only, on the telemetry thread (250 ms).
 // Ignore the first second. A pair of underruns within two seconds can
 // trigger a single one-burst request. Never chase load on a healthy stream.
