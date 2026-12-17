@@ -85,7 +85,19 @@ static void testDspFrames()
     dsp.observe(96);
     assert(dsp.other == 7 && dsp.otherSize == 7 && dsp.at96 == 192 && dsp.maximum == 96);
     dsp.observe(64);
-    assert(dsp.other == 71 && dsp.otherSize == -1 && dsp.at96 == 192 && dsp.total() == 455);
+    assert(dsp.other == 7 && dsp.otherSize == 7 && dsp.at64 == 64 && dsp.at96 == 192 && dsp.total() == 455);
+    dsp.observe(5);
+    assert(dsp.other == 12 && dsp.otherSize == -1 && dsp.total() == 460);
+
+    // CB96 can be 64+32 before the guard groups one complete delivery.
+    dsp = {};
+    dsp.observe(64);
+    dsp.observe(32);
+    assert(dsp.maximum == 64 && dsp.total() == 96 && dsp.other == 0);
+    assert(dsp.tenthsOfPercent(dsp.at64) == 667 && dsp.tenthsOfPercent(dsp.at32) == 333);
+    dsp.observe(96);
+    assert(dsp.tenthsOfPercent(dsp.at64) == 333 && dsp.tenthsOfPercent(dsp.at32) == 167);
+    assert(dsp.tenthsOfPercent(dsp.at96) == 500 && dsp.total() == 192);
 
     dsp = {}; // Auto 32 handles one full native block at 32, then two at 96.
     for (int i = 0; i < 3; ++i) dsp.observe(32);
@@ -100,7 +112,7 @@ static void testDspFrames()
     dsp = {}; // new take starts without the previous peak or distribution
     dsp.observe(16);
     assert(dsp.tenthsOfPercent(dsp.at16) == 1000 && dsp.maximum == 16);
-    assert(dsp.at32 == 0 && dsp.at96 == 0 && dsp.other == 0 && dsp.otherSize == 0);
+    assert(dsp.at32 == 0 && dsp.at64 == 0 && dsp.at96 == 0 && dsp.other == 0 && dsp.otherSize == 0);
     for (int i = 0; i < 70000; ++i) dsp.observe(96);
     assert(dsp.at16 == 16 && dsp.at96 == 6720000 && dsp.total() == 6720016);
     assert(dsp.tenthsOfPercent(dsp.at96) == 1000 && dsp.tenthsOfPercent(dsp.at16) == 0);

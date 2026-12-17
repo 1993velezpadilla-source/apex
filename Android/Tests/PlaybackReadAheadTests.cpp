@@ -82,7 +82,11 @@ void slices()
     Cursor cur;
     // Include a non-aligned tail, mono, baked stereo, overlapping fades,
     // non-integer source rates, and reads crossing a prepared window.
-    constexpr int widths[] = {16, 32, 16, 32, 7, 21, 1, 32, 32, 19};
+    constexpr int widths[][10] = {
+        {16, 32, 16, 32, 7, 21, 1, 32, 32, 19},
+        {64, 32, 64, 64, 64, 96, 33, 21, 1, 95},
+        {96, 96, 96, 96, 96, 96, 96, 96, 96, 96}
+    };
     for (const double ratio : {1.0, 48000.0 / 44100.0, 44100.0 / 48000.0, 0.5, 64.0})
         for (int mode = 0; mode < 8; ++mode)
             for (int shape = 0; shape < 4; ++shape)
@@ -101,12 +105,15 @@ void slices()
                     s.inCurve = shape;
                     s.outCurve = 3 - shape;
                 }
-                int pos = 0;
-                for (unsigned b = 0; pos < s.length; ++b)
+                for (const auto& pattern : widths)
                 {
-                    const int n = std::min(widths[b % std::size(widths)], int(s.length) - pos);
-                    verify(c, cur, b, s, pos, n);
-                    pos += n;
+                    int pos = 0;
+                    for (unsigned b = 0; pos < s.length; ++b)
+                    {
+                        const int n = std::min(pattern[b % std::size(pattern)], int(s.length) - pos);
+                        verify(c, cur, b, s, pos, n);
+                        pos += n;
+                    }
                 }
             }
 }
@@ -172,6 +179,48 @@ void preparedWindow()
     verify(c, cur, 5, s, Cache::window, 32);
 }
 
+void auto64()
+{
+    PCM pcm;
+    Cache c;
+    Cursor cur;
+    auto s = pcm.source();
+    verify(c, cur, 1, s, 0, 64);
+    // Simulate the 32-frame remainder delivered immediately after 64.
+    const auto tail = legacy(s, 64, 0);
+    pcm.l[64] = 1.0f;
+    std::array<float, 64> left{}, right{};
+    CHECK(c.read(cur, 2, s, 64, 32, left.data(), right.data()));
+    CHECK(left[0] == tail && left[0] != legacy(s, 64, 0));
+
+    // A complete protected callback consumes no cache, even with an edit.
+    s.pan = -0.3f;
+    Cursor full;
+    verify(c, full, 3, s, 96, 96);
+    CHECK(full.slot == Cache::capacity);
+
+    // A 64-frame endpoint may consume a prepared suffix and fresh PCM
+    // within the same slice. Verify the seam and both stereo channels.
+    verify(c, cur, 4, s, 192, 64);
+    const auto prepared = legacy(s, 256, 1);
+    pcm.r[256] = 1.0f;
+    CHECK(c.read(cur, 5, s, 256, 64, left.data(), right.data()));
+    CHECK(right[0] == prepared && right[0] != legacy(s, 256, 1));
+    for (int i = 1; i < 64; ++i)
+    {
+        CHECK(left[i] == legacy(s, 256 + i, 0));
+        CHECK(right[i] == legacy(s, 256 + i, 1));
+    }
+    // Revalidate gain and PCM generation even on a pending 32-frame tail.
+    s.gain *= 0.5f;
+    verify(c, cur, 6, s, 320, 64);
+    ++s.generation;
+    pcm.r.fill(0.125f);
+    verify(c, cur, 7, s, 384, 32);
+    verify(c, cur, 8, s, 416, 96);
+    verify(c, cur, 9, s, 512, 1);
+}
+
 void capacity()
 {
     PCM pcm;
@@ -198,7 +247,7 @@ void boundaries()
     Cache c;
     Cursor cur;
     const auto s = pcm.source();
-    for (int n : {-1, 0, 33, 96}) verify(c, cur, 1, s, 0, n, false);
+    for (int n : {-1, 0, 97, 128}) verify(c, cur, 1, s, 0, n, false);
     verify(c, cur, 1, s, -1, 1, false);
     verify(c, cur, 1, s, 512, 2, false);
     verify(c, cur, 1, s, std::numeric_limits<std::int64_t>::max(), 32, false);
@@ -236,6 +285,7 @@ int main()
     slices();
     edits();
     preparedWindow();
+    auto64();
     capacity();
     boundaries();
     std::printf("APEX_PLAYBACK_READ_AHEAD_PASS channelSamples=%d\n", samplesChecked);

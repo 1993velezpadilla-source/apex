@@ -8,7 +8,7 @@ namespace DAW::TakeDiagnostics {
 // Six 16-frame calls and one 96-frame call cover equal amounts of audio.
 struct DspFrames
 {
-    std::uint64_t at16 = 0, at32 = 0, at96 = 0, other = 0;
+    std::uint64_t at16 = 0, at32 = 0, at64 = 0, at96 = 0, other = 0;
     int maximum = 0, otherSize = 0; // -1 if the remaining sizes differ
 
     void observe(int frames) noexcept
@@ -17,6 +17,7 @@ struct DspFrames
         if (frames > maximum) maximum = frames;
         if (frames == 16) at16 += 16;
         else if (frames == 32) at32 += 32;
+        else if (frames == 64) at64 += 64;
         else if (frames == 96) at96 += 96;
         else
         {
@@ -26,7 +27,7 @@ struct DspFrames
         }
     }
 
-    std::uint64_t total() const noexcept { return at16 + at32 + at96 + other; }
+    std::uint64_t total() const noexcept { return at16 + at32 + at64 + at96 + other; }
 
     // For the message-thread display only. Keep raw totals until Stop.
     int tenthsOfPercent(std::uint64_t frames) const noexcept

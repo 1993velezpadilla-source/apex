@@ -4,8 +4,45 @@
 #include <cmath>
 #include <iostream>
 
+static void testAuto64()
+{
+    using apex_oboe::LiveLoadGuard;
+    constexpr int rate = 44100, burst = 96, requested = 64;
+    LiveLoadGuard guard;
+    const auto tick = [&](unsigned poll, int in, int out, int depth, bool late = false)
+    {
+        return guard.observe(requested, rate, burst, late, in, out, depth, burst, poll);
+    };
+    // A full healthy take with occasional late deliveries remains at 64.
+    assert(tick(0, -1, -1, -1) == 64);
+    for (unsigned cb = 0; cb < 47546; ++cb)
+        assert(tick(2 * (cb / 115 + 1), 0, 0, 384, cb % 26 == 0) == 64);
+    // One overrun, a torn poll and stale readings do not force a change.
+    assert(tick(830, 0, 1, 384) == 64);
+    assert(tick(831, 90, 20, 10161) == 64);
+    assert(tick(830, 90, 20, 10161) == 64);
+    for (unsigned stamp = 832; stamp < 848; stamp += 2)
+        assert(tick(stamp, 0, 1, 384) == 64);
+    assert(tick(848, 0, 2, 384) == 96);
+    for (unsigned cb = 0; cb < 47546; ++cb)
+        assert(tick(850 + 2 * (cb / 115), 0, 2, 384) == 96);
+    // Reopening restores 64. Sustained overload, a burst of XRuns or
+    // a persistently backed-up microphone each protect the next delivery.
+    guard = {};
+    for (int i = 0; i < 5; ++i) assert(tick(2, -1, -1, -1, true) == 64);
+    assert(tick(2, -1, -1, -1, true) == 96);
+    guard = {};
+    assert(tick(2, 0, 0, 384) == 64);
+    assert(tick(4, 2, 0, 384) == 96);
+    guard = {};
+    assert(tick(2, -1, -1, 10161) == 64);
+    assert(tick(4, -1, -1, 10161) == 96);
+    std::cout << "APEX_AUTO64_PASS CB96, isolated and repeated errors, deadline pressure, backlog and reopen\n";
+}
+
 int main()
 {
+    testAuto64();
     struct Stream {
         int queued=0, burst=192, dropped=0, calls=0;
         struct Available {

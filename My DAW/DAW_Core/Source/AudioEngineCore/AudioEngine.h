@@ -2449,18 +2449,20 @@ private:
             automationSnapshot = ownedSnapshot.get();
         }
 
+        // No lane can be active in an empty snapshot. Reset exactly as on
+        // a failed lookup, before repeating the source range calculation.
+        if (!hasRenderLanes(automationSnapshot))
+        {
+            resetClipTapeStopState(audioClip->getID());
+            return;
+        }
+
         const auto clipStart = audioClip->getStartPosition();
         const auto clipLength = audioClip->getProcessedTimelineLength();
         const auto readPlan = SoundEngine::ApexSourceReadContractCore::makeReadPlan(
             playPos, numSamples, clipStart, clipLength);
 
         if (!readPlan.intersects || readPlan.count <= 0)
-        {
-            resetClipTapeStopState(audioClip->getID());
-            return;
-        }
-
-        if (automationSnapshot == nullptr)
         {
             resetClipTapeStopState(audioClip->getID());
             return;
@@ -3117,6 +3119,13 @@ private:
 
     bool addLiveInputToTrackBuffer(Track& track, int numSamples) noexcept
     {
+        // Per-slice monitor tracing hashes the track ID and updates several
+        // atomics. The recording diagnostics use separate, always-on counters.
+       #if APEX_AUDIO_DEBUG_LOGS || (!JUCE_ANDROID && !JUCE_WINDOWS)
+        constexpr bool collectMonitorStats = true;
+       #else
+        constexpr bool collectMonitorStats = false;
+       #endif
         const bool monitorTargetOn = shouldMonitorLiveInputForTrack(track);
         // Use find + emplace instead of operator[] to avoid implicit insertion.
         auto it = liveInputMonitorGainByTrack_.find(track.getID());
@@ -3128,7 +3137,7 @@ private:
         float& smoothedGain = it->second;
         const float targetGain = monitorTargetOn ? 1.0f : 0.0f;
 
-        if (monitorTargetOn)
+        if (monitorTargetOn && collectMonitorStats)
         {
             diagMonitorBlocks_.fetch_add(1, std::memory_order_relaxed);
             diagLastMonitorSmoothedGain_.store(smoothedGain, std::memory_order_relaxed);
@@ -3142,7 +3151,7 @@ private:
 
         if (!haveValidLiveInput)
         {
-            if (monitorTargetOn)
+            if (monitorTargetOn && collectMonitorStats)
             {
                 if (liveInputBuffer_ == nullptr || liveInputValidChannels_ <= 0 || numSamples <= 0)
                     diagMonitorZeroInputRejects_.fetch_add(1, std::memory_order_relaxed);
@@ -3172,7 +3181,7 @@ private:
             juce::FloatVectorOperations::add(dstL, inL, numSamples);
             juce::FloatVectorOperations::add(dstR, inR, numSamples);
             smoothedGain = 1.0f;
-            if (monitorTargetOn)
+            if (monitorTargetOn && collectMonitorStats)
             {
                 diagMonitorMixedBlocks_.fetch_add(1, std::memory_order_relaxed);
                 diagLastMonitorSmoothedGain_.store(smoothedGain, std::memory_order_relaxed);
@@ -3197,7 +3206,7 @@ private:
         if (targetGain == 0.0f && smoothedGain < liveInputMonitorEpsilon_)
             smoothedGain = 0.0f;
 
-        if (monitorTargetOn)
+        if (monitorTargetOn && collectMonitorStats)
         {
             diagMonitorMixedBlocks_.fetch_add(1, std::memory_order_relaxed);
             diagLastMonitorSmoothedGain_.store(smoothedGain, std::memory_order_relaxed);
@@ -3701,7 +3710,8 @@ private:
         // The immutable outgoing span below is also used by the send pass.
         // Avoid two unused copies for every track in every tiny live slice.
         const auto outgoing = snap->outgoingEdges(nodeMeta->id);
-        bool needsPreFx = numSamples > 32 || inOfflineVocalRender_ || offlineStemRenderMask_;
+        bool needsPreFx = numSamples > SoundEngine::PlaybackReadAhead::window
+            || inOfflineVocalRender_ || offlineStemRenderMask_;
         if (!needsPreFx)
             for (const auto& edge : outgoing)
                 if (edge.type == ConnectionType::Sidechain && edge.tapPoint == TapPoint::PreFX
@@ -4709,7 +4719,8 @@ private:
                 // A new clip/ramp/transform always goes through the normal
                 // dispatch. Source generation and effective automation are
                 // checked again even when this slice falls inside a window.
-                if (plainPlayback && readAhead_ && numSamples <= 32 && ac && !useTunedAudio
+                if (plainPlayback && readAhead_ && numSamples <= SoundEngine::PlaybackReadAhead::window
+                    && ac && !useTunedAudio
                     && !tuned.hasRenderedSource && srcBuf && srcChans > 0
                     && renderHistory.pathValid && renderHistory.path == kIdentityDirectRenderPath
                     && tpMode != TimePitchModeIds::Resample && !clipReversed

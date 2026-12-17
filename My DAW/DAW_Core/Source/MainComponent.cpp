@@ -1,6 +1,7 @@
 #include "UICore/ApexSelectionSheet.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "MainComponent.h"
+#include "DeviceCore/DeviceCapabilityCore.h"
 #include "LinkAudio/Converter.h"
 #include "AutoKeyCore/LiveTuneTracksPanel.h"
 #include "StartupProgressCore.h"
@@ -81,7 +82,8 @@ namespace
             if (xml->hasTagName("ApexAndroidAudio") && block >= 16 && block <= 32768
                 && rate >= 8000 && rate <= 384000)
             {
-                setup.bufferSize = block;
+                // Preserve the saved sample rate when migrating an old 16-frame preference.
+                setup.bufferSize = juce::jmax(DAW::DeviceCapability::minimumBufferSize, block);
                 setup.sampleRate = (double)rate;
             }
         }
@@ -8707,6 +8709,10 @@ bool MainComponent::repairInvalidCurrentAudioDevice()
         setup.sampleRate = 48000.0;
     if (setup.bufferSize <= 0)
         setup.bufferSize = 512;
+   #if JUCE_WINDOWS
+    else if (setup.bufferSize < DAW::DeviceCapability::minimumBufferSize)
+        setup.bufferSize = 0; // let the guarded driver select an available default
+   #endif
 
     prepareForAudioDeviceMutation();
     const auto error = getOwnedDeviceManager().setAudioDeviceSetup(setup, true);
@@ -8796,6 +8802,11 @@ void MainComponent::restartZombieAsioDevice()
 
     juce::AudioDeviceManager::AudioDeviceSetup setup;
     dm.getAudioDeviceSetup(setup);
+
+   #if JUCE_WINDOWS
+    if (setup.bufferSize > 0 && setup.bufferSize < DAW::DeviceCapability::minimumBufferSize)
+        setup.bufferSize = 0;
+   #endif
 
     juce::Logger::writeToLog("[ASIO-VERIFY] full close+reopen attempt "
         + juce::String(asioZombieRestartAttempts_) + "/" + juce::String(kMaxAsioZombieRestartAttempts)

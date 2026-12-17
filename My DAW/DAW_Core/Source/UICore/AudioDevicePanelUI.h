@@ -158,7 +158,7 @@ public:
         juce::String text = "Last take   ";
         const auto value = [](int n) { return n < 0 ? juce::String("--") : juce::String(n); };
         const auto queue = [&](int n) { return value(n > 0 ? n : -1); };
-        const bool showDsp = (r.block == 16 || r.block == 32) && r.dsp.total() > 0;
+        const bool showDsp = (r.block == 32 || r.block == 64) && r.dsp.total() > 0;
         switch (r.status)
         {
             case Status::empty:       text += "No recording yet"; break;
@@ -184,16 +184,19 @@ public:
                         if (t == 1000 && count != r.dsp.total()) return ">99.9%";
                         return (t % 10 == 0 ? juce::String(t / 10) : juce::String(t / 10.0, 1)) + "%";
                     };
-                    text += r.nativeCalls >= 0 ? "   DSP " : "\nDSP ";
-                    // Show short native remainders only when present. A
-                    // 16-frame tail in Auto 32 still counts as 16 frames.
-                    if (r.block == 16 || r.dsp.at16 > 0)
-                        text += "16 " + share(r.dsp.at16) + "  ";
-                    text += "32 " + share(r.dsp.at32);
+                    text += r.nativeCalls >= 0 ? "   DSP" : "\nDSP";
+                    // Include the requested size even at 0%. An unsplit
+                    // 96-frame delivery differs from a 64 + 32 split.
+                    if (r.dsp.at16 > 0)
+                        text += " 16 " + share(r.dsp.at16);
+                    if (r.block == 32 || r.dsp.at32 > 0)
+                        text += " 32 " + share(r.dsp.at32);
+                    if (r.block == 64 || r.dsp.at64 > 0)
+                        text += " 64 " + share(r.dsp.at64);
                     if (r.dsp.at96 > 0)
-                        text += "  96 " + share(r.dsp.at96);
+                        text += " 96 " + share(r.dsp.at96);
                     if (r.dsp.other > 0)
-                        text += "  " + (r.dsp.otherSize > 0 ? value(r.dsp.otherSize) : juce::String("Other"))
+                        text += " " + (r.dsp.otherSize > 0 ? value(r.dsp.otherSize) : juce::String("Other"))
                               + " " + share(r.dsp.other);
                 }
                 else if (r.nativeCalls >= 0)
@@ -259,7 +262,7 @@ public:
         juce::String live = "Live   Max " + juce::String(frames);
        #if defined(APEX_OBOE_LIVE_AUTO)
         const auto group = device->getApexLiveGroup();
-        if ((frames == 16 || frames == 32) && group >= frames)
+        if ((frames == 32 || frames == 64) && group >= frames)
             live = "Live  Auto " + juce::String(frames) + "  DSP cap " + juce::String(group);
        #endif
         juce::String idleTrim;
@@ -462,9 +465,22 @@ private:
         combo.setBounds(row.reduced(0, 4));
     }
 
+    DeviceRequest panelSnapshot() const
+    {
+        auto current = session_.snapshotCurrent();
+       #if JUCE_WINDOWS
+        // A driver panel can change its buffer independently of JUCE's
+        // cached setup. Reading the active device must not restart it.
+        if (auto* device = deviceManager_.getCurrentAudioDevice(); device && device->isOpen())
+            if (const int actual = device->getCurrentBufferSizeSamples(); actual > 0)
+                current.bufferSize = actual;
+       #endif
+        return current;
+    }
+
     void refreshFromSnapshot()
     {
-        pendingRequest_ = session_.snapshotCurrent();
+        pendingRequest_ = panelSnapshot();
 
         setComboItems(backendBox_, model_.getTypeNames());
         selectComboText(backendBox_, pendingRequest_.typeName, false);
@@ -472,10 +488,7 @@ private:
         repopulateDeviceLists();
         repopulateRateAndBufferLists();
         selectComboText(sampleRateBox_, juce::String(juce::roundToInt(pendingRequest_.sampleRate)), true);
-        selectComboText(bufferBox_, DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(pendingRequest_.typeName)
-                                  && pendingRequest_.bufferSize < 192
-            ? androidLiveLabel(pendingRequest_.bufferSize)
-            : DAW::DevicePanelModelCore::formatBufferSizeLabel(pendingRequest_.bufferSize), true);
+        selectComboText(bufferBox_, bufferChoiceLabel(pendingRequest_.typeName, pendingRequest_.bufferSize), true);
 
         const bool valid = updateStatusFromValidation();
        #if JUCE_ANDROID
@@ -506,10 +519,17 @@ private:
     static juce::String androidLiveLabel(int size)
     {
        #if JUCE_ANDROID && defined(APEX_OBOE_LIVE_AUTO)
-        if (size == 16) return "16 (Auto 16/32/96)";
         if (size == 32) return "32 (Auto 32/96)";
+        if (size == 64) return "64 (Auto 64/96)";
        #endif
         return juce::String(size) + " (experimental)";
+    }
+
+    static juce::String bufferChoiceLabel(const juce::String& type, int size)
+    {
+        if (size < DeviceCapability::minimumBufferSize) return {};
+        return DevicePanelModelCore::usesAndroidOboeCapabilities(type) && size < 192
+            ? androidLiveLabel(size) : DevicePanelModelCore::formatBufferSizeLabel(size);
     }
 
     void setComboItems(juce::ComboBox& box, const juce::StringArray& items)
@@ -572,7 +592,7 @@ private:
 
     bool hasPendingChanges() const
     {
-        auto current = session_.snapshotCurrent();
+        auto current = panelSnapshot();
 
         return pendingRequest_.typeName.trim() != current.typeName.trim()
             || pendingRequest_.outputDeviceName.trim() != current.outputDeviceName.trim()
@@ -604,10 +624,8 @@ private:
         selectComboText(inputBox_, pendingRequest_.inputDeviceName, false);
     }
 
-    /** Device-authoritative rate/buffer lists for the currently selected
-        type+output device. Falls back to the current snapshot values when
-        enumeration yields nothing, so the combos are never empty. Pushes
-        the lists into the session for validate/commit enforcement. */
+    /** Fall back to a valid current size only. An external driver running
+        below the minimum is reported in status, never as a custom choice. */
     void repopulateRateAndBufferLists()
     {
         const auto typeName = backendBox_.getText().isNotEmpty()
@@ -631,11 +649,9 @@ private:
 
         juce::StringArray bufferItems;
         for (const int b : availableBuffers_)
-            bufferItems.add (DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(typeName) && b < 192
-                ? androidLiveLabel(b)
-                : DAW::DevicePanelModelCore::formatBufferSizeLabel (b));
-        if (bufferItems.isEmpty())
-            bufferItems.add (juce::String (pendingRequest_.bufferSize));
+            bufferItems.add (bufferChoiceLabel(typeName, b));
+        if (bufferItems.isEmpty() && pendingRequest_.bufferSize >= DeviceCapability::minimumBufferSize)
+            bufferItems.add (bufferChoiceLabel(typeName, pendingRequest_.bufferSize));
         setComboItems (bufferBox_, bufferItems);
 
         // Rebuilding a route's lists must not blank the current selections.
@@ -660,9 +676,7 @@ private:
                 pendingRequest_.bufferSize = nearest;
             }
             selectComboText(sampleRateBox_, juce::String(juce::roundToInt(pendingRequest_.sampleRate)), true);
-            selectComboText(bufferBox_, pendingRequest_.bufferSize < 192
-                ? androidLiveLabel(pendingRequest_.bufferSize)
-                : DAW::DevicePanelModelCore::formatBufferSizeLabel(pendingRequest_.bufferSize), true);
+            selectComboText(bufferBox_, bufferChoiceLabel(typeName, pendingRequest_.bufferSize), true);
         }
     }
 
@@ -794,7 +808,10 @@ private:
         stopTimer();
        #endif
         const auto validation = session_.validate(pendingRequest_);
-        if (validation.ok)
+        if (pendingRequest_.bufferSize > 0 && pendingRequest_.bufferSize < DeviceCapability::minimumBufferSize)
+            statusLabel_.setText("Driver reports " + juce::String(pendingRequest_.bufferSize)
+                                + " samples. Select 32 or higher.", juce::dontSendNotification);
+        else if (validation.ok)
             statusLabel_.setText("Ready to apply.", juce::dontSendNotification);
         else
             statusLabel_.setText(validation.reason, juce::dontSendNotification);
@@ -897,8 +914,8 @@ private:
                 if (beforeDeviceMutation_)
                     beforeDeviceMutation_();
                 currentDevice->showControlPanel();
+                model_.invalidateDeviceCache();
                 refreshFromSnapshot();
-                statusLabel_.setText("Driver control panel opened.", juce::dontSendNotification);
                 return;
             }
         }
@@ -943,10 +960,15 @@ private:
             {
                 juce::AudioDeviceManager::AudioDeviceSetup setup;
                 self->deviceManager_.getAudioDeviceSetup(setup);
-                if (self->beforeDeviceMutation_)
-                    self->beforeDeviceMutation_();
-                self->deviceManager_.setAudioDeviceSetup(setup, true);
+                if (setup.bufferSize >= DeviceCapability::minimumBufferSize
+                    && d->getCurrentBufferSizeSamples() >= DeviceCapability::minimumBufferSize)
+                {
+                    if (self->beforeDeviceMutation_)
+                        self->beforeDeviceMutation_();
+                    self->deviceManager_.setAudioDeviceSetup(setup, true);
+                }
             }
+            self->model_.invalidateDeviceCache();
             self->refreshFromSnapshot();
         });
     }
@@ -1059,9 +1081,10 @@ private:
         if (onSettingsConfirmed)
             onSettingsConfirmed();
 
-        if (closeAfterApply_)
+        const bool close = closeAfterApply_ && activeBuffer >= DeviceCapability::minimumBufferSize;
+        closeAfterApply_ = false;
+        if (close)
         {
-            closeAfterApply_ = false;
             setVisible(false);
             if (onPanelClosed)
                 onPanelClosed();

@@ -22,10 +22,35 @@ inline juce::Array<double> professionalSampleRates()
     return { 32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 };
 }
 
+inline constexpr int minimumBufferSize = 32;
+
 /** Buffer sizes APEX may offer, ascending (32 is ultra-low-latency). */
 inline juce::Array<int> supportedBufferSizeLadder()
 {
-    return { 32, 64, 128, 256, 512, 1024, 2048 };
+    return { minimumBufferSize, 64, 128, 256, 512, 1024, 2048 };
+}
+
+/** Resolve an ASIO open or recovery on the message thread. Respect the
+    driver's actual sizes (including nonstandard values). Return zero only
+    when an explicit capability list offers no usable size. */
+inline int chooseAsioBufferSize(const juce::Array<int>& available, int driverDefault,
+                                int requested) noexcept
+{
+    constexpr int safeDefault = 512;
+    if (available.isEmpty())
+    {
+        if (requested >= minimumBufferSize) return requested;
+        if (requested > 0 && driverDefault >= minimumBufferSize) return driverDefault;
+        return driverDefault > safeDefault ? driverDefault : safeDefault;
+    }
+
+    const int fallback = driverDefault > safeDefault ? driverDefault : safeDefault;
+    const int target = requested > 0 ? requested : fallback;
+    int best = 0;
+    for (const int n : available)
+        if (n >= minimumBufferSize && (best == 0 || std::abs(n - target) < std::abs(best - target)))
+            best = n;
+    return best;
 }
 
 /** deviceRates ∩ professional set, ascending by professional-set order, deduped.
@@ -51,9 +76,9 @@ inline juce::Array<int> filterSupportedBufferSizes(const juce::Array<int>& devic
     return out;
 }
 
-/** Android Oboe advertises burst-aligned buffers (not a power-of-two
-    ladder) and route-specific rates. Keep all positive reported values;
-    do not manufacture capabilities or modify the desktop policy. */
+/** Android Oboe advertises burst-aligned buffers and route-specific rates.
+    Keep the reported values within the live range, including non-powers
+    of two. Do not manufacture capabilities or modify the desktop policy. */
 inline juce::Array<double> androidReportedSampleRates(const juce::Array<double>& deviceRates)
 {
     juce::Array<double> out;
@@ -68,7 +93,7 @@ inline juce::Array<int> androidReportedBufferSizes(const juce::Array<int>& devic
 {
     juce::Array<int> out;
     for (const auto size : deviceSizes)
-        if (size > 0)
+        if (size >= minimumBufferSize)
             out.addIfNotAlreadyThere (size);
     out.sort();
     return out;
@@ -107,12 +132,15 @@ struct CapabilityCheckResult
     const char* reason = "";
 };
 
-/** Pure capability-membership check. Empty lists = advisory mode (no
-    enforcement; JUCE/driver nearest-match + read-back govern). */
+/** Empty lists disable membership checks. The application minimum
+    still applies to explicit requests, including custom combo text. */
 inline CapabilityCheckResult checkAgainstSupportedConfig(double sampleRate, int bufferSize,
                                                          const juce::Array<double>& rates,
                                                          const juce::Array<int>& sizes)
 {
+    if (bufferSize < minimumBufferSize)
+        return { false, "Select a buffer size of at least 32 samples." };
+
     if (! rates.isEmpty())
     {
         bool found = false;

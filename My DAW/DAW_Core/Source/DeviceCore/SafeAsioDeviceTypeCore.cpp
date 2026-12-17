@@ -1,4 +1,5 @@
 #include "SafeAsioDeviceTypeCore.h"
+#include "DeviceCapabilityCore.h"
 #include <windows.h>
 #include <limits>
 #include <cstdlib>
@@ -466,7 +467,6 @@ namespace DAW {
 namespace
 {
     static constexpr double kFallbackSampleRate = 48000.0;
-    static constexpr int kFallbackBufferSize = 512;
 
     double sanitiseSampleRate (const juce::Array<double>& availableRates, double requested)
     {
@@ -491,34 +491,6 @@ namespace
         }
 
         return bestRate > 0.0 ? bestRate : kFallbackSampleRate;
-    }
-
-    int sanitiseBufferSize (const juce::Array<int>& availableSizes,
-                            int defaultBufferSize,
-                            int requested)
-    {
-        if (availableSizes.isEmpty())
-            return requested > 0 ? requested : juce::jmax (defaultBufferSize, kFallbackBufferSize);
-
-        int bestSize = 0;
-        int bestDistance = (std::numeric_limits<int>::max)();
-        const int defaultSize = juce::jmax (defaultBufferSize, kFallbackBufferSize);
-        const int targetSize = requested > 0 ? requested : defaultSize;
-
-        for (auto size : availableSizes)
-        {
-            if (size <= 0)
-                continue;
-
-            const int distance = std::abs (size - targetSize);
-            if (distance < bestDistance)
-            {
-                bestDistance = distance;
-                bestSize = size;
-            }
-        }
-
-        return bestSize > 0 ? bestSize : defaultSize;
     }
 
     juce::String validateOpenedAsioState (juce::AudioIODevice& device, bool* driverCrashedOut = nullptr)
@@ -663,6 +635,10 @@ int GuardedAsioDevice::getDefaultBufferSize()
     int size = 0;
     if (inner_ != nullptr)
         seh::tryGetDefaultBufferSize (inner_.get(), size);
+    // Query the list only for a legacy undersized default. An open
+    // stream always reports its real size through getCurrentBufferSizeSamples.
+    if (size > 0 && size < DeviceCapability::minimumBufferSize)
+        return DeviceCapability::chooseAsioBufferSize (getAvailableBufferSizes(), size, size);
     return size;
 }
 
@@ -758,9 +734,12 @@ juce::String GuardedAsioDevice::open (const juce::BigInteger& inputChannels,
         else if (err.isEmpty())
         {
             sampleRate = sanitiseSampleRate (availableSampleRates, sampleRate);
-            bufferSizeSamples = sanitiseBufferSize (availableBufferSizes, defaultBufferSize, bufferSizeSamples);
+            bufferSizeSamples = DeviceCapability::chooseAsioBufferSize (
+                availableBufferSizes, defaultBufferSize, bufferSizeSamples);
 
-            if (! seh::tryOpen (inner_.get(), safeInputChannels, safeOutputChannels, sampleRate, bufferSizeSamples, err))
+            if (bufferSizeSamples == 0)
+                err = "ASIO driver offers no buffer of 32 samples or more. Check its control panel.";
+            else if (! seh::tryOpen (inner_.get(), safeInputChannels, safeOutputChannels, sampleRate, bufferSizeSamples, err))
                 err = "ASIO driver crashed during open (guarded)";
             else if (err.isEmpty())
             {

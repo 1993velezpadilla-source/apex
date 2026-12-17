@@ -34,7 +34,7 @@ void stallDuringTake()
 {
     // Reproduce a full 34,921-delivery take, then recover on idle hardware
     // polls. The DSP subdivisions must not count as idle device callbacks.
-    for (const int dsp : {16, 32})
+    for (const int dsp : {16, 32, 64})
     {
         Recovery r;
         const int reserve = Reserve::targetFor(dsp, rate, burst, true);
@@ -280,5 +280,5 @@ int main()
     deadlines();
     immediateRecord();
     monitor();
-    std::puts("APEX_IDLE_MIC_RECOVERY_PASS 16/32, 34921 recording callbacks, 230.4ms over-capacity, stale polls, short reads, bounded idle drain, stereo seam");
+    std::puts("APEX_IDLE_MIC_RECOVERY_PASS 16/32/64, 34921 recording callbacks, 230.4ms over-capacity, stale polls, short reads, bounded idle drain, stereo seam");
 }

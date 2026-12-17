@@ -52,12 +52,20 @@ public:
     bool read(Cursor& cursor, std::uint64_t block, const Source& src,
               std::int64_t offset, int n, float* dstL, float* dstR) noexcept
     {
-        if (n <= 0 || n > 32 || offset < 0 || src.length < n || offset > src.length - n
+        if (n <= 0 || n > window || offset < 0 || src.length < n || offset > src.length - n
             || src.length > std::numeric_limits<int>::max()
             || !dstL || !dstR || src.fadeIn < 0 || src.fadeOut < 0
             || src.start < 0 || src.end <= src.start || !src.left || !src.right
             || !(src.ratio > 0.0 && src.ratio <= 64.0))
             return false;
+
+        // A full native delivery has no tail to save. Render into isolated
+        // clip scratch directly, without taking a slot or copying a window.
+        if (n == window)
+        {
+            render(src, offset, n, dstL, dstR);
+            return true;
+        }
 
         // Admission never scans the pool. Prefer a normal render to evicting
         // a voice still playing or refilling an unbounded number of windows.
@@ -73,20 +81,29 @@ public:
         }
         auto& item = slots[cursor.slot];
         const auto pos = offset - item.first;
-        if (!item.used || item.block + 1 != block || item.next != offset
-            || pos < 0 || pos + n > item.frames || !item.src.matches(src))
+        // A 64+32 split consumes one window. Consecutive 64-frame deliveries
+        // can also consume the remaining 32 before refilling, without
+        // computing the same 32 samples twice or waiting on another callback.
+        int prefix = 0;
+        if (item.used && item.block + 1 == block && item.next == offset
+            && pos >= 0 && pos < item.frames && item.src.matches(src))
+        {
+            prefix = std::min(n, item.frames - static_cast<int>(pos));
+            std::copy_n(item.l.data() + pos, prefix, dstL);
+            std::copy_n(item.r.data() + pos, prefix, dstR);
+        }
+        if (prefix < n)
         {
             item.src = src;
-            item.first = offset;
-            item.frames = static_cast<int>(std::min<std::int64_t>(window, src.length - offset));
-            fill(item, src);
+            item.first = offset + prefix;
+            item.frames = static_cast<int>(std::min<std::int64_t>(window, src.length - item.first));
+            render(src, item.first, item.frames, item.l.data(), item.r.data());
+            std::copy_n(item.l.data(), n - prefix, dstL + prefix);
+            std::copy_n(item.r.data(), n - prefix, dstR + prefix);
             item.used = true;
         }
         item.block = block;
         item.next = offset + n;
-        const auto index = static_cast<int>(offset - item.first);
-        std::copy_n(item.l.data() + index, n, dstL);
-        std::copy_n(item.r.data() + index, n, dstR);
         return true;
     }
 
@@ -104,13 +121,12 @@ private:
     std::array<Slot, capacity> slots{};
     unsigned hand = 0;
 
-    static void fill(Slot& item, const Source& src) noexcept
+    static void render(const Source& src, std::int64_t begin, int frames,
+                       float* dstL, float* dstR) noexcept
     {
         using Mix = ApexClipGainFadeCore;
         float l, r;
         Mix::panGains(src.pan, src.baked, l, r);
-        const int frames = item.frames;
-        const auto begin = item.first;
         // The common native-rate interior is contiguous. Preserve the
         // multiply order of mixIdentitySample, including non-unity gain.
         if (src.ratio == 1.0 && begin + frames <= src.end - src.start
@@ -119,8 +135,8 @@ private:
             const auto first = src.start + begin;
             for (int i = 0; i < frames; ++i)
             {
-                item.l[i] = 0.0f + (src.left[first + i] * src.gain) * l;
-                item.r[i] = 0.0f + (src.right[first + i] * src.gain) * r;
+                dstL[i] = 0.0f + (src.left[first + i] * src.gain) * l;
+                dstR[i] = 0.0f + (src.right[first + i] * src.gain) * r;
             }
             return;
         }
@@ -132,14 +148,14 @@ private:
             const auto delta = std::llround(static_cast<double>(p) * src.ratio);
             if (delta >= src.end - src.start)
             {
-                item.l[i] = item.r[i] = 0.0f;
+                dstL[i] = dstR[i] = 0.0f;
                 continue;
             }
             const auto k = src.start + delta;
             const float f = Mix::fade(p, static_cast<int>(src.length),
                                       src.fadeIn, src.fadeOut, src.inCurve, src.outCurve);
-            item.l[i] = 0.0f + Mix::mixIdentitySample(src.left[k], src.gain, l, f);
-            item.r[i] = 0.0f + Mix::mixIdentitySample(src.right[k], src.gain, r, f);
+            dstL[i] = 0.0f + Mix::mixIdentitySample(src.left[k], src.gain, l, f);
+            dstR[i] = 0.0f + Mix::mixIdentitySample(src.right[k], src.gain, r, f);
         }
     }
 };

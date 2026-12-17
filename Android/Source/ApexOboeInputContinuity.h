@@ -10,6 +10,12 @@ constexpr bool nativeCadence(int frames) noexcept
 {
     return frames > 0 && frames <= 256;
 }
+// Auto 32 and 64 share the same duplex policy, independent of the
+// endpoint name or connector. Accept 16 for legacy callers only.
+constexpr bool autoLiveBlock(int frames) noexcept
+{
+    return frames == 32 || frames == 64 || frames == 16;
+}
 constexpr int defaultLiveBlock = 128;
 
 enum class CaptureResult { failed, standard, lowLatency };
@@ -43,10 +49,10 @@ public:
     int observe(int request, int rate, int frames, bool late, int inErrors, int outErrors,
                 int micFrames, int burst, unsigned poll) noexcept
     {
-        if (request != 16 && request != 32) return request;
-        // The session resets this guard at stream start. A direct 32
-        // request must never start at 16, even before the first valid poll.
-        if (request == 32 && level_ == 16) level_ = 32;
+        if (!autoLiveBlock(request)) return request;
+        // A new stream starts at the requested size, even before its
+        // first valid poll. Never step down in the middle of a take.
+        level_ = std::max(request, level_);
         if (rate < 8000 || rate > 192000 || frames <= 0 || frames > 8192)
             return level_;
         if (level_ == 96) return level_;
@@ -85,16 +91,16 @@ public:
                             (rising && errors) || persistent;
             else
             {
-                const int threshold = request == 32 ? 1 : 2;
+                const int threshold = request == 16 ? 2 : 1;
                 escalate |= errors >= 2 * threshold || (errors >= threshold && recentFault_ > 0) || backedUp ||
                             (persistent && rising && (errors || wasRising_));
             }
             // Two successive burst-sized rises warn of a growing monitor
             // delay even if the driver has no XRuns counter.
             wasRising_ = rising;
-            // Polling is every 250 ms. In direct 32 mode cover spaced
+            // Polling is every 250 ms. In 32 and 64 modes cover spaced
             // output glitches (~46 in 98 s), but never promote on one XRun.
-            if (errors) recentFault_ = request == 32 ? 10 : 4;
+            if (errors) recentFault_ = request == 16 ? 4 : 10;
             else if (recentFault_ > 0) --recentFault_;
         }
         if (escalate)
@@ -238,7 +244,7 @@ public:
             return 0;
         // In Auto modes allow a third period after repeated, measured
         // output underruns. The driver may reject it. Never shrink or re-open.
-        const bool step = (liveBlock == 16 || liveBlock == 32) && current == 2 * burst
+        const bool step = autoLiveBlock(liveBlock) && current == 2 * burst
                        && current + burst <= 9LL * rate / 1000;
         if ((!step && current != burst) || capacity < current + burst) return 0;
         attempted_ = true;
@@ -404,7 +410,7 @@ public:
 
     static int targetFor(int block, int rate, int burst, bool duplex) noexcept
     {
-        if (!duplex || (block != 16 && block != 32) || rate < 8000 || rate > 192000 ||
+        if (!duplex || !autoLiveBlock(block) || rate < 8000 || rate > 192000 ||
             burst <= 0 || burst > rate / 160 || burst > limit) return 0;
         // Cover at least one whole short period, including 192/240/256-frame
         // endpoints, while bounding the added application delay to 6.25 ms.
@@ -413,7 +419,7 @@ public:
 
     static int outputTarget(int block, int current, int burst, int capacity, int rate) noexcept
     {
-        if ((block != 16 && block != 32) || rate < 8000 || rate > 192000 ||
+        if (!autoLiveBlock(block) || rate < 8000 || rate > 192000 ||
             burst <= 0 || burst > 6LL * rate / 1000 || current <= 0 ||
             current > 2 * burst || capacity < 2 * burst) return 0;
         // Independent of input presence, layout and capture reserve. Do not

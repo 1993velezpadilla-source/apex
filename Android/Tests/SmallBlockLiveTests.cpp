@@ -29,9 +29,12 @@ static void testReserve()
     assert(R::targetFor(32,44100,96,true) == 192);
     assert(R::targetFor(16,48000,96,true) == 192);
     assert(R::targetFor(32,44100,96,false) == 0);
-    assert(R::targetFor(64,44100,96,true) == 0);
+    assert(R::targetFor(64,44100,96,true) == 192);
+    assert(R::targetFor(64,44100,96,false) == 0);
+    assert(R::targetFor(128,44100,96,true) == 0);
     assert(R::targetFor(32,44100,0,true) == 0);
     assert(R::outputTarget(32,96,96,5760,44100) == 288);
+    assert(R::outputTarget(64,96,96,5760,44100) == 288);
     assert(R::outputTarget(0,96,96,5760,44100) == 0);
     assert(R::outputTarget(32,192,96,5760,44100) == 288);
     assert(R::outputTarget(32,288,96,5760,44100) == 0);
@@ -149,7 +152,7 @@ int main()
     testReserve();
     int trials = 0;
     for (int rate : {44100,48000})
-        for (int n : {16,32,48,96})
+        for (int n : {16,32,48,64,96})
             for (int phase = 0; phase < 96; ++phase)
             {
                 Capture input;

@@ -108,7 +108,7 @@ static void capture(int rate,int block,int channels,int burst,int micBurst)
         assert(total==recorder.processed && total+fifo.held()==input);
     }
     split.audioDeviceStopped();
-    assert(fifo.stretched()==0 && rescued>0 && recorder.maxBlock==block);
+    assert(fifo.stretched()==0 && rescued>0 && recorder.maxBlock==std::min(block,burst));
     std::int64_t count=-1,first=-1; int paths=0;
     recorder.probe.mergeInto(count,first,paths);
     assert(count==0 && first==-1 && paths==1);
@@ -231,12 +231,12 @@ static void testLoadGuard()
                 level=guard.observe(16,rate,burst,i%2==0,-1,-1,-1,burst,0);
             assert(level==96);
         }
-    for (int limit : {48,64,96,128,256,512})
+    for (int limit : {48,96,128,256,512})
         assert(g.observe(limit,48000,96,true,3657,435,5800,96,32)==limit);
 
     // Exercise the actual patched JUCE dispatch across both changes, with
     // variable native tails and with opt-out. No duplication, FIFO or drift.
-    for(int request : {16,32}) for(bool accepts : {true,false}) for(int ch:{1,2})
+    for(int request : {32,64}) for(bool accepts : {true,false}) for(int ch:{1,2})
     {
         Recorder recorder;
         recorder.allowAuto=accepts;
@@ -244,12 +244,12 @@ static void testLoadGuard()
         CallbackMaxSizeEnforcer split(recorder);
         split.audioDeviceAboutToStart(&d);
         int sent=0;
-        for(int limit:{16,32,96})
+        for(int limit:{request,96})
         {
             if(limit<request)continue;
             d.liveGroup=limit;
             recorder.limit=accepts ? limit : request;
-            for(int n:{96,95,1,16,17,31,32,48,65,96,191,192,240,256,511})
+            for(int n:{96,128,64,63,95,1,16,17,31,32,48,65,96,191,192,240,256,511})
             {
                 float a[512],b[512],l[512]{},r[512]{};
                 for(int i=0;i<n;++i){ a[i]=float(sent+i+1)/1048576.f; b[i]=-a[i]; }
@@ -264,7 +264,7 @@ static void testLoadGuard()
         }
         split.audioDeviceStopped();
     }
-    std::puts("APEX_AUTO16_PASS 16/32/96, 96-frame dispatches 6/3/1, mono/stereo variable tails, fixed clients, stale polls, overload and reset");
+    std::puts("APEX_LIVE_GROUPS_PASS 32/64/96, 96-frame dispatches 3/2/1, mono/stereo variable tails, fixed clients, stale polls, overload and reset");
 }
 
 int main()
@@ -274,7 +274,7 @@ int main()
     using namespace apex_oboe;
     int cases=0;
     for(int rate:{44100,48000,96000})
-        for(int limit:{16,32})
+        for(int limit:{16,32,64})
             for(int inputs:{1,2})
                 for(int period:{48,96,128,192,240,256})
                     for(int mic:{96,192,240})
@@ -296,8 +296,8 @@ int main()
     assert(CaptureReserve::outputTarget(16,256,256,4096,44100)==512);
     assert(CaptureReserve::outputTarget(16,256,256,400,44100)==0);
     assert(CaptureReserve::outputTarget(16,240,240,4096,32000)==0);
-    assert(CaptureReserve::outputTarget(64,96,96,5760,48000)==0);
-    for(int block:{16,32,128})
+    assert(CaptureReserve::outputTarget(64,96,96,5760,48000)==288);
+    for(int block:{16,32,64,128})
     {
         OutputGuard g;
         for(int i=0;i<6;++i) assert(g.observe(0,288,96,5760,44100,block)==0);
@@ -306,12 +306,12 @@ int main()
         assert(g.observe(8,288,96,5760,44100,block)==0);
         OutputGuard two;
         for(int i=0;i<6;++i)assert(!two.observe(0,192,96,5760,44100,block));
-        assert(two.observe(2,192,96,5760,44100,block)==((block==16 || block==32) ? 288 : 0));
+        assert(two.observe(2,192,96,5760,44100,block)==((block==16 || block==32 || block==64) ? 288 : 0));
         assert(two.observe(4,288,96,5760,44100,block)==0);
     }
     OutputGuard bounded;
     for(int i=0;i<5;++i) assert(!bounded.observe(0,288,96,5760,44100,16));
     assert(!bounded.observe(2,288,96,340,44100,16));
     assert(!bounded.observe(4,384,128,5760,44100,16));
-    std::printf("APEX_LIVE16_PASS %d duplex configurations, exact channel sequence, JUCE 96 -> 6 x 16, bounded output recovery\n",cases);
+    std::printf("APEX_LIVE_CAPTURE_PASS %d duplex configurations, exact channel sequence, JUCE 96 -> 64+32 or 3 x 32, bounded output recovery\n",cases);
 }

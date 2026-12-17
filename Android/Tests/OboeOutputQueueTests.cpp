@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include "../Source/ApexOboeInputContinuity.h"
 
 namespace
 {
@@ -111,13 +112,27 @@ int main()
                 require(lostFrames(block, block, burst) > 0);
         }
     Endpoint pixelBurst {96, 4096};
-    for (int limit : {16, 32})
+    for (int limit : {16, 32, 64})
     {
         configure(&pixelBurst, limit);
         require(pixelBurst.requested == limit && pixelBurst.actual == 96);
     }
-    configure(&pixelBurst, 64);
-    require(pixelBurst.actual == 96); // previous APEX floor forced 192
+    // The initial request above is separate from the guarded low-latency
+    // margin requested at stream start and a driver's eventual grant.
+    for (int limit : {32, 64})
+        for (int rate : {44100, 48000})
+        {
+            using Reserve = apex_oboe::CaptureReserve;
+            require(Reserve::outputTarget(limit, 96, 96, 5760, rate) == 288);
+            require(Reserve::outputTarget(limit, 96, 96, 192, rate) == 192);
+            require(Reserve::outputTarget(limit, 288, 96, 5760, rate) == 0);
+            apex_oboe::OutputGuard guard;
+            for (int i = 0; i < 5; ++i)
+                require(!guard.observe(0, 192, 96, 5760, rate, limit));
+            require(!guard.observe(1, 192, 96, 5760, rate, limit));
+            require(guard.observe(2, 192, 96, 5760, rate, limit) == 288);
+            require(!guard.observe(5, 192, 96, 5760, rate, limit));
+        }
     configure(&pixelBurst, 128);
     require(pixelBurst.actual == 192); // a driver can still round this up
     configure(&pixelBurst, 256);

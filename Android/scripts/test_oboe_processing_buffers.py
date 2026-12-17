@@ -36,10 +36,10 @@ def main():
         raise RuntimeError("Timing probes must stay off the callback thread")
     if "liveShortReads.fetch_add" not in callback or "stream->getFramesPerBurst()" not in callback:
         raise RuntimeError("Missing live input diagnostics or hardware burst information")
-    if ("for (const int trial : { 16, 32, 48, 64," not in source
+    if ("for (const int trial : { 32, 48, 64," not in source
             or "stream->getFramesPerBurst(), captureClock, sampleRate" not in callback
             or "nativeLate.fetch_add" not in callback or "nativeCalls.fetch_add" not in callback):
-        raise RuntimeError("Live 16/32 request, capture priming or device-deadline counter missing")
+        raise RuntimeError("Live 32/64 request, capture priming or device-deadline counter missing")
     if "startupInput.delivered (received)" not in callback:
         raise RuntimeError("Startup trim must stop after first delivered sample")
     if "&& ! (apex_oboe::nativeCadence (newBufferSize) && builder.willUseAAudio())" not in source:
@@ -52,7 +52,7 @@ def main():
     if ("apex_oboe::canTrackDuplex" not in startup or "if (outputAAudio &&" not in startup
             or "loadGuard.observe (bufferSize" not in source or "sessionRef.bufferSize);" not in source):
         raise RuntimeError("Missing duplex capabilities or independent output protection")
-    if ("if (bufferSize == 16 || bufferSize == 32)" not in callback
+    if (callback.count("apex_oboe::autoLiveBlock (bufferSize)") != 2
             or "idleFrames == numFrames" not in callback
             or not callback.index("owner.process (") < callback.index("idleRecovery.request (")
             < callback.index("trim > 0 && idle") < callback.index("trim, 0);")
@@ -90,6 +90,11 @@ def main():
     if "AndroidHighPerformanceAudioHelpers::getDefaultBufferSize" in source:
         raise RuntimeError("Oboe fell back to the 40/100 ms playback default")
     manager = (devices / "audio_io/juce_AudioDeviceManager.cpp").read_text()
+    if ("if (sizes[i] < 32)" not in source
+            or "getDefaultBufferSize() : jmax (32, bufferSize)" not in source
+            or "return jmax (32, bufferSize);" not in manager
+            or "maximumSize == 32 || maximumSize == 64" not in manager):
+        raise RuntimeError("An Oboe preference or additional route can bypass the 32-frame floor")
     start = manager.split("void AudioDeviceManager::audioDeviceAboutToStartInt", 1)[1].split("sendChangeMessage();", 1)[0]
     if "tempBuffer.setSize" not in start:
         raise RuntimeError("Android mix scratch must be reserved before first callback")

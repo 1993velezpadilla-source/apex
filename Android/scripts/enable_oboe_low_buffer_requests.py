@@ -1037,6 +1037,27 @@ OBOE_EDITS.extend([
                 }'''),
 ])
 
+# Retire 16 as a user request. The native callback may still be shorter
+# than 32, so do not clamp its size or round up the last DSP slice.
+revise(OBOE_EDITS, 'for (const int trial :', '        for (const int trial : { 16, 32,',
+       '''        for (int i = sizes.size(); --i >= 0;)
+            if (sizes[i] < 32)
+                sizes.remove (i);
+        for (const int trial : { 32,''')
+OBOE_EDITS.append((
+    'actualBufferSize = (bufferSize <= 0) ? getDefaultBufferSize() : bufferSize;',
+    'actualBufferSize = (bufferSize <= 0) ? getDefaultBufferSize() : jmax (32, bufferSize);'))
+revise(MANAGER_EDITS, 'Enumeration is advisory', '        return bufferSize;',
+       '        return jmax (32, bufferSize);')
+revise(MANAGER_EDITS, 'apexLiveDevice = (', 'maximumSize == 16 || maximumSize == 32',
+       'maximumSize == 32 || maximumSize == 64')
+revise(OBOE_EDITS, 'captureClock = in', 'in != nullptr && bufferSize <= 32',
+       'in != nullptr && apex_oboe::autoLiveBlock (bufferSize)')
+revise(OBOE_EDITS, 'const bool smallDuplex', 'duplexSync && (bufferSize == 16 || bufferSize == 32)',
+       'duplexSync && apex_oboe::autoLiveBlock (bufferSize)')
+revise(OBOE_EDITS, 'nativeLate.fetch_add', 'if (bufferSize == 16 || bufferSize == 32)',
+       'if (apex_oboe::autoLiveBlock (bufferSize))')
+
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;

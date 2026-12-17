@@ -37,6 +37,20 @@ public:
                 expectEquals (sizes[i], expected[i]);
         }
 
+        beginTest ("ASIO recovery respects the application floor and the driver's reported sizes");
+        {
+            using DAW::DeviceCapability::chooseAsioBufferSize;
+            expectEquals (chooseAsioBufferSize ({ 128, 16, 32, 64 }, 16, 16), 32);
+            expectEquals (chooseAsioBufferSize ({ 128, 16, 64 }, 16, 16), 64);
+            expectEquals (chooseAsioBufferSize ({ 16, 64, 128 }, 64, 32), 64);
+            expectEquals (chooseAsioBufferSize ({ 16, 48, 96 }, 16, 48), 48);
+            expectEquals (chooseAsioBufferSize ({ 16, 31, 0 }, 16, 16), 0);
+            expectEquals (chooseAsioBufferSize ({}, 16, 16), 512);
+            expectEquals (chooseAsioBufferSize ({}, 128, 16), 128);
+            expectEquals (chooseAsioBufferSize ({}, 16, 64), 64);
+            expectEquals (chooseAsioBufferSize ({ 16, 32, 64, 512 }, 512, 512), 512);
+        }
+
         beginTest ("rate intersection keeps only device-supported professional rates");
         {
             juce::Array<double> deviceRates { 96000.0, 44100.0, 22050.0, 192000.0, 44100.0, 48000.5 };
@@ -65,6 +79,18 @@ public:
 
             expect (DAW::DeviceCapability::filterSupportedBufferSizes ({}).isEmpty());
             expect (DAW::DeviceCapability::filterSupportedBufferSizes ({ 24, 8192 }).isEmpty());
+        }
+
+        beginTest ("Oboe offers 32 or higher only when reported by the route");
+        {
+            const auto sizes = DAW::DeviceCapability::androidReportedBufferSizes (
+                { 96, 16, 8, 64, 32, 24, 31, 32, 48 });
+            expect (sizes == juce::Array<int> { 32, 48, 64, 96 });
+            expect (!DAW::DeviceCapability::checkAgainstSupportedConfig (44100.0, 16, {}, sizes).ok);
+            expect (DAW::DeviceCapability::checkAgainstSupportedConfig (44100.0, 32, {}, sizes).ok);
+            expect (DAW::DeviceCapability::checkAgainstSupportedConfig (44100.0, 64, {}, sizes).ok);
+            expect (DAW::DeviceCapability::androidReportedBufferSizes ({ 16, 64 }) == juce::Array<int> { 64 });
+            expect (DAW::DeviceCapability::androidReportedBufferSizes ({ 16, 24 }).isEmpty());
         }
 
         beginTest ("Oboe preserves native burst-aligned sizes and non-desktop rates");
@@ -132,7 +158,18 @@ public:
 
     void runTest() override
     {
-        beginTest ("empty capability lists disable enforcement (advisory mode)");
+        beginTest ("buffer minimum applies with and without enumerated capabilities");
+        {
+            for (const int n : { 1, 8, 16, 24, 31 })
+            {
+                expect (!DAW::DeviceCapability::checkAgainstSupportedConfig (48000.0, n, {}, {}).ok);
+                expect (!DAW::DeviceCapability::checkAgainstSupportedConfig (48000.0, n, {}, { n }).ok);
+            }
+            expect (DAW::DeviceCapability::checkAgainstSupportedConfig (48000.0, 32, {}, {}).ok);
+            expect (DAW::DeviceCapability::checkAgainstSupportedConfig (48000.0, 64, {}, { 16, 64 }).ok);
+        }
+
+        beginTest ("empty capability lists disable membership checks (advisory mode)");
         {
             const auto report = DAW::DeviceCapability::checkAgainstSupportedConfig (12345.0, 47, {}, {});
             expect (report.ok);
