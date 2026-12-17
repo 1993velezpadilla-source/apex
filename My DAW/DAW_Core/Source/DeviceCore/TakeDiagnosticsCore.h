@@ -35,6 +35,8 @@ struct Report
     int micStart = -1, micEnd = -1, micPeak = -1, corrected = -1;
     std::uint32_t callbacks = 0;
     std::int64_t padded = -1, rejected = -1, missing = -1;
+    std::int64_t jumps = -1, firstJump = -1;
+    int signalPaths = 0;
 
     int nativeFrames = -1, nativeCalls = -1, nativeLate = -1, clipFades = -1;
     int reserve = -1, bridged = -1, lost = -1, stretch = -1;

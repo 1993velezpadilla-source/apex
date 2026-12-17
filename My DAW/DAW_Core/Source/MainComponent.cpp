@@ -1222,6 +1222,9 @@ MainComponent::MainComponent()
         lastTake_.padded = stats.paddedFrames;
         lastTake_.rejected = stats.rejectedFrames;
         lastTake_.missing = stats.missingFrames;
+        lastTake_.jumps = stats.jumps;
+        lastTake_.firstJump = stats.firstJump;
+        lastTake_.signalPaths = stats.signalPaths;
         if (stagedAudioDevicePanel_) stagedAudioDevicePanel_->setLastTake(lastTake_);
     });
    #endif
@@ -8903,7 +8906,7 @@ void MainComponent::fitPhoneAudioDevicePanel()
     if (available.isEmpty()) return;
     const int width = juce::jlimit(340, 460, available.getWidth());
    #if JUCE_ANDROID
-    constexpr int height = 410;
+    constexpr int height = 426;
    #else
     constexpr int height = 352;
    #endif

@@ -31,9 +31,22 @@ static void testReserve()
     assert(R::targetFor(32,44100,96,false) == 0);
     assert(R::targetFor(64,44100,96,true) == 0);
     assert(R::targetFor(32,44100,0,true) == 0);
-    assert(R::outputTarget(192,96,96,5760,44100) == 192);
+    assert(R::outputTarget(192,96,96,5760,44100) == 288);
     assert(R::outputTarget(0,96,96,5760,44100) == 0);
-    assert(R::outputTarget(192,192,96,5760,44100) == 0);
+    assert(R::outputTarget(192,192,96,5760,44100) == 288);
+    assert(R::outputTarget(192,288,96,5760,44100) == 0);
+    assert(R::outputTarget(192,384,96,5760,44100) == 0);
+    assert(R::outputTarget(192,96,96,192,44100) == 192);
+    assert(R::outputTarget(192,192,96,192,44100) == 0);
+    assert(R::outputTarget(192,96,96,5760,0) == 0);
+    assert(R::outputTarget(192,80,96,5760,44100) == 0);
+    assert(R::outputTarget(220,128,128,5760,44100) == 256);
+    assert(R::sourceMargin(192,96,5760,44100,48000) == 96);
+    assert(R::sourceMargin(192,96,5760,44100,0) == 96);
+    assert(R::sourceMargin(192,96,5760,48000,48000) == 0);
+    assert(R::sourceMargin(192,96,192,44100,48000) == 0);
+    assert(R::sourceMargin(192,96,5760,44100,44100) == 0);
+    assert(R::sourceMargin(0,96,5760,44100,48000) == 0);
     assert(R::outputTarget(192,96,96,96,44100) == 0);
     R r;
     float a[512]{}, b[512]{};
@@ -92,8 +105,47 @@ static void testReserve()
     std::puts("APEX_RESERVE_PASS exact, mono, stereo, delayed input, starvation, clock drift and reset");
 }
 
+// Model nonblocking reads from a 48 kHz producer in 96-frame bursts.
+// Its release phase varies independently of the 44.1 kHz USB endpoint.
+// A short read is NOT a lost frame. Check the actual sample sequence too.
+static int convertedPulls(int margin, int phase, bool jitter)
+{
+    apex_oboe::CaptureReserve fifo;
+    fifo.reset(192,margin);
+    float a[512] {}, b[512] {};
+    float* channels[] = {a,b};
+    int input=0, output=0, partial=0;
+    for (int i=1; i<=38544; ++i)
+    {
+        const int available = int(((phase + i*96LL*48000/44100)/96)*96*44100/48000);
+        const int want=fifo.request(96,512,2,true);
+        const int read=(jitter && i%911==0) ? 0 : std::min(want,available-input);
+        assert(read>=0 && want<=512);
+        for (int j=0; j<read; ++j) { a[j]=float(++input); b[j]=-a[j]; }
+        const int n=fifo.process(channels,read);
+        if (i>=5) assert(n==96);
+        for (int j=0; j<n; ++j)
+            assert(a[j]==float(++output) && b[j]==-a[j]);
+        if (fifo.rescued()) ++partial;
+        assert(input==output+fifo.held());
+    }
+    assert(fifo.stretched()==0);
+    fifo.reset(192,margin);
+    assert(!fifo.ready() && fifo.held()==0);
+    return partial;
+}
+
 int main()
 {
+    int oldReads=0, newReads=0;
+    for (int phase=0; phase<96; phase+=8)
+    {
+        oldReads+=convertedPulls(0,phase,false);
+        newReads+=convertedPulls(96,phase,false);
+        assert(convertedPulls(96,phase,true)>=42);
+    }
+    std::printf("APEX_INPUT_CADENCE_PASS 12 phases: partial pulls %d -> %d, zero loss\n",oldReads,newReads);
+    assert(oldReads>0 && newReads < oldReads/10);
     testReserve();
     int trials = 0;
     for (int rate : {44100,48000})

@@ -191,6 +191,13 @@ public:
             const auto frames = [](std::int64_t n) { return n < 0 ? juce::String("--") : juce::String(static_cast<juce::int64>(n)); };
             text += "\nWAV   Pad " + frames(r.padded) + "   Reject " + frames(r.rejected)
                   + "   Missing " + frames(r.missing);
+            if (r.jumps >= 0 && r.signalPaths != 0)
+            {
+                const auto path = r.signalPaths == 1 ? "Dry" : (r.signalPaths == 2 ? "Post FX" : "Mixed");
+                text += "\nREC  " + juce::String(path) + "   Suspect jumps " + frames(r.jumps);
+                if (r.firstJump >= 0 && r.rate > 0 && r.status == Status::measured)
+                    text += "   First " + juce::String(static_cast<double>(r.firstJump) / r.rate, 3) + " s";
+            }
         }
         lastTakeLabel_.setColour(juce::Label::textColourId,
             r.hasEvents() ? juce::Colour(0xffffbf69u) : Col::VocalTune::text());
@@ -360,7 +367,7 @@ public:
         layoutRow(area, backendLabel_, backendBox_);
         layoutRow(area, outputLabel_, outputBox_);
        #if JUCE_ANDROID
-        lastTakeLabel_.setBounds(area.removeFromTop(92));
+        lastTakeLabel_.setBounds(area.removeFromTop(108));
         outputChannelsLabel_.setVisible(false);
         outputChannelsBox_.setVisible(false);
        #else

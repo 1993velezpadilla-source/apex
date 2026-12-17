@@ -5,6 +5,9 @@
 #include "../TransportCore/TransportController.h"
 #include "../AudioEngineCore/AudioFileManager.h"
 #include "RecordingDiskWriterCore.h"
+#if JUCE_ANDROID
+ #include "TakeSignalProbe.h"
+#endif
 #include "RecordingClipFinalizerCore.h"
 #include "LoopPlaylistTakePlanCore.h"
 #include "LoopPlaylistTakeFinalizerCore.h"
@@ -211,6 +214,10 @@ public:
         int64_t paddedFrames = 0;    // recorder-inserted silence accepted by the FIFO
         int64_t rejectedFrames = 0;  // failed FIFO submissions
         int64_t missingFrames = 0;   // accepted frames missing from the finalized WAV
+
+        int64_t jumps = -1;
+        int64_t firstJump = -1; // zero-based frame in the take
+        int signalPaths = 0; // 1 = DRY, 2 = POST, 3 = both
 
         void addTrack(int64_t padded, const RecordingDiskWriterCore::DiagnosticsSnapshot& writer,
                       bool failed, int verifiedFrames) noexcept
@@ -519,8 +526,13 @@ public:
 
             const bool writeAccepted = rec->writer.pushSamples(chans, writableSamples);
            #if JUCE_ANDROID
-            if (writeAccepted && !inputAvailable)
+            if (writeAccepted && inputAvailable)
+                rec->signal.observe(chans[0], chans[1], writableSamples, TakeSignalProbe::dry);
+            else if (writeAccepted)
+            {
                 rec->paddedFrames += writableSamples;
+                rec->signal.skip(writableSamples);
+            }
            #endif
             if (liveWaveform != nullptr)
                 RecordingWriterStateCore::publishWriteResult(
@@ -596,6 +608,10 @@ public:
                 printBuffer_.getReadPointer(1)
             };
             const bool writeAccepted = rec->writer.pushSamples(channels, numSamples);
+           #if JUCE_ANDROID
+            if (writeAccepted)
+                rec->signal.observe(channels[0], channels[1], numSamples, TakeSignalProbe::post);
+           #endif
             auto* liveWaveform = rec->liveWaveform;
             if (liveWaveform != nullptr)
             {
@@ -785,6 +801,7 @@ private:
             const int samplesWritten = RecordingClipFinalizerCore::verifiedFrameCount(
                 rec->outputFile,sampleRate_);
            #if JUCE_ANDROID
+            rec->signal.mergeInto(writeStats.jumps, writeStats.firstJump, writeStats.signalPaths);
             writeStats.addTrack(rec->paddedFrames, rec->writer.getDiagnosticsSnapshot(),
                                 rec->writerFailed.load(std::memory_order_acquire), samplesWritten);
            #endif
@@ -1163,6 +1180,7 @@ private:
         bool                    recordWet     { false };
         SoundEngine::PlaylistRecordCoverage coverage; // audio callback only
        #if JUCE_ANDROID
+        TakeSignalProbe signal;
         int64_t paddedFrames = 0; // same owner as coverage, read only after callback drain
        #endif
         juce::File              outputFile;
@@ -1216,6 +1234,7 @@ private:
             if(!accepted)return false;
            #if JUCE_ANDROID
             rec.paddedFrames += chunk;
+            rec.signal.skip(chunk);
            #endif
             if(rec.liveWaveform!=nullptr)rec.liveWaveform->pushPeak(0.f,0.f,chunk);
             remaining-=chunk;

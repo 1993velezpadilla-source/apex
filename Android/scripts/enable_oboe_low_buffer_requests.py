@@ -744,6 +744,32 @@ OBOE_EDITS.append((
         }"""))
 
 
+# The extra period is held upstream, outside the two-burst software FIFO.
+# Subtract that intentional margin for clock steering only. Display real
+# queue depths and keep the full measured latency for record compensation.
+revise(OBOE_EDITS, 'apex_oboe::StartupInput startupInput;',
+       '        apex_oboe::CaptureReserve captureReserve;',
+       """        apex_oboe::CaptureReserve captureReserve;
+        int sourceMargin = 0;""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            captureReserve.reset (reserve);',
+       """            sourceMargin = reserve > 0 && in->getPerformanceMode() == oboe::PerformanceMode::LowLatency
+                ? apex_oboe::CaptureReserve::sourceMargin (reserve, micBurst.load(), micCapacity.load(),
+                                                           sampleRate, captureClock) : 0;
+            captureReserve.reset (reserve, sourceMargin);""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       """            // On the split route avoid switching from one to two bursts
+            // after a pair of audible XRuns. Keep JUCE's DSP limit unchanged.""",
+       """            // Choose the output margin at open, independently of JUCE's DSP limit.""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            reserveTarget.store (reserve);',
+       '            reserveTarget.store (reserve + sourceMargin);')
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                    const int span = micBacklog.observe (queued, sessionRef.micBurst.load(),',
+       """                    const int excess = queued < 0 || queued > sessionRef.micCapacity.load()
+                        ? -1 : jmax (0, queued - sessionRef.sourceMargin);
+                    const int span = micBacklog.observe (excess, sessionRef.micBurst.load(),""")
+
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;

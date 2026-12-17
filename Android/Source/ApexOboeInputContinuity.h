@@ -220,14 +220,31 @@ public:
 
     static int outputTarget(int reserve, int current, int burst, int capacity, int rate) noexcept
     {
-        if (reserve <= 0 || burst <= 0 || burst > rate / 333 || current != burst ||
-            2LL * burst > capacity) return 0;
-        return 2 * burst;
+        if (reserve <= 0 || rate < 8000 || rate > 192000 || burst <= 0 ||
+            burst > rate / 333 || (current != burst && current != 2 * burst) ||
+            2 * burst > capacity) return 0;
+        // Some split endpoints already underrun with two bursts (96/192).
+        // Ask once before playback. Do not reduce a larger driver grant.
+        if (3 * burst <= capacity && 3 * burst <= rate / 128) return 3 * burst;
+        return current == burst ? 2 * burst : 0;
     }
 
-    void reset(int target) noexcept
+    // On a converted input, one 96-frame native burst can yield only
+    // 88 or 89 client frames. Keep one extra period upstream after priming
+    // so that steady pulls need not exhaust the converter on every read.
+    // Only for the 44.1 kHz split low-latency route with a deep input FIFO.
+    static int sourceMargin(int target, int burst, int capacity, int rate, int clock) noexcept
+    {
+        if (rate != 44100 || (clock > 0 && clock != 48000) ||
+            burst <= 0 || burst > rate / 400 || target != 2 * burst ||
+            capacity < 6 * burst || target + burst > limit) return 0;
+        return burst;
+    }
+
+    void reset(int target, int margin = 0) noexcept
     {
         target_ = std::clamp(target, 0, limit);
+        prefill_ = target_ > 0 ? target_ + std::clamp(margin, 0, limit - target_) : 0;
         ready_ = target_ == 0;
         held_ = lowFrames_ = period_ = phase_ = stretched_ = 0;
         rescued_ = false;
@@ -256,7 +273,10 @@ public:
         if (period_ == 0 && lowFrames_ >= 1024)
             period_ = held_ < target_ / 3 ? 1024 : 2048;
         const int extra = period_ && phase_ + frames >= period_ ? 1 : 0;
-        return wanted_ = std::clamp(frames + target_ - held_ - extra, 0, std::min(storage, maxRead));
+        // Asking for more than the room in a single pull is safe: priming
+        // can span several callbacks. Once ready, never re-prime during REC.
+        const int fill = ready_ ? target_ : prefill_;
+        return wanted_ = std::clamp(frames + fill - held_ - extra, 0, std::min(storage, maxRead));
     }
 
     int process(float* const* planes, int received) noexcept
@@ -264,7 +284,7 @@ public:
         received = std::clamp(received, 0, wanted_);
         if (frames_ <= 0 || !target_) return received;
         const int total = held_ + received;
-        if (!ready_ && total < frames_ + target_)
+        if (!ready_ && total < frames_ + prefill_)
         {
             for (int ch=0; ch<channels_; ++ch)
                 std::copy_n(planes[ch], received, saved_[ch] + held_);
@@ -304,7 +324,7 @@ public:
             std::copy_n(x + used, left, saved_[ch]);
         }
         held_ = left;
-        rescued_ = hadAudio && received < frames_ - int(wraps) && count == frames_;
+        rescued_ = hadAudio && received < std::min(wanted_, frames_ - int(wraps)) && count == frames_;
         if (wraps) ++stretched_;
         phase_ += steps;
         if (wraps || count < frames_) period_ = phase_ = 0;
@@ -312,7 +332,7 @@ public:
     }
 
 private:
-    int target_=0, held_=0, frames_=0, channels_=0, wanted_=0;
+    int target_=0, prefill_=0, held_=0, frames_=0, channels_=0, wanted_=0;
     int lowFrames_=0, period_=0, phase_=0, stretched_=0;
     bool ready_=true, rescued_=false;
     float history_[2][2] {};

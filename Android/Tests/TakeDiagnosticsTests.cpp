@@ -1,10 +1,62 @@
 #include "../../My DAW/DAW_Core/Source/DeviceCore/TakeDiagnosticsCore.h"
+#include "../../My DAW/DAW_Core/Source/RecordingCore/TakeSignalProbe.h"
+#include <array>
 #include <cassert>
 #include <climits>
 #include <initializer_list>
 
+static void testTakeSignalProbe()
+{
+    using Probe = DAW::TakeSignalProbe;
+    std::array<float, 256> left {}, right {};
+    std::int64_t count = -1, first = -1;
+    int paths = 0;
+    Probe clean;
+    clean.skip(32);
+    clean.mergeInto(count, first, paths);
+    assert(count == -1 && first == -1 && paths == 0);
+    for (int i = 0; i < 256; ++i)
+    {
+        left[i] = float(i) / 256.f;
+        right[i] = 0.75f * std::sin(0.65f * float(i));
+    }
+    clean.observe(left.data(), right.data(), 256, Probe::dry);
+    clean.mergeInto(count, first, paths);
+    assert(count == 0 && first == -1 && paths == Probe::dry);
+
+    left.fill(0.f);
+    right.fill(0.f);
+    left[31] = right[31] = -0.5f; // pulse returns across callback boundary
+    for (int i = 96; i < 256; ++i) right[i] = 0.4f; // right channel only
+    left[161] = 0.025f; // subthreshold pulse
+    const auto originalLeft = left, originalRight = right;
+    for (int block : {1, 7, 16, 32, 96, 256})
+    {
+        Probe stereo;
+        for (int i = 0; i < 256; i += block)
+            stereo.observe(left.data()+i, right.data()+i, std::min(block,256-i), Probe::post);
+        std::int64_t n = -1, t = -1;
+        int route = 0;
+        stereo.mergeInto(n, t, route);
+        assert(n == 2 && t == 31 && route == Probe::post);
+        if (block == 32) stereo.mergeInto(count, first, paths);
+    }
+    assert(left == originalLeft && right == originalRight);
+    assert(count == 2 && first == 31 && paths == 3);
+    Probe mono;
+    left.fill(0.3f);
+    mono.observe(left.data(), nullptr, 9, Probe::dry);
+    mono.skip(3);
+    left.fill(-0.2f);
+    left[8] = 0.5f;
+    mono.observe(left.data(), left.data(), 256, Probe::dry);
+    mono.mergeInto(count, first, paths);
+    assert(count == 3 && first == 20 && paths == 3);
+}
+
 int main()
 {
+    testTakeSignalProbe();
     using namespace DAW::TakeDiagnostics;
     using Status = Report::Status;
     const Snapshot a { 3, 1, 4, 48000, 128, 192, 10, 5, 9, 15, true };
