@@ -17,6 +17,7 @@ struct Snapshot
     std::uint32_t callbacks = 0;
 
     int nativeFrames = -1, nativeCalls = -1, nativeLate = -1, clipFades = -1;
+    int reserve = -1, bridged = -1, lost = -1, stretch = -1;
 
     bool valid() const noexcept
     {
@@ -36,10 +37,11 @@ struct Report
     std::int64_t padded = -1, rejected = -1, missing = -1;
 
     int nativeFrames = -1, nativeCalls = -1, nativeLate = -1, clipFades = -1;
+    int reserve = -1, bridged = -1, lost = -1, stretch = -1;
 
     bool hasEvents() const noexcept
     {
-        return gaps > 0 || input > 0 || output > 0 || cpu > 0 || nativeLate > 0 || clipFades > 0
+        return gaps > 0 || lost > 0 || input > 0 || output > 0 || cpu > 0 || nativeLate > 0 || clipFades > 0
             || padded > 0 || rejected > 0 || missing > 0;
     }
 };
@@ -72,7 +74,14 @@ inline Report compare(const Snapshot& a, const Snapshot& b) noexcept
     result.nativeLate = delta(a.nativeLate, b.nativeLate);
     result.nativeFrames = result.nativeCalls > 0 ? b.nativeFrames : -1;
     result.clipFades = delta(a.clipFades, b.clipFades);
-    if (a.hasInput) result.corrected = delta(a.corrected, b.corrected);
+    if (a.hasInput)
+    {
+        result.corrected = delta(a.corrected, b.corrected);
+        result.reserve = a.reserve == b.reserve ? b.reserve : -1;
+        result.bridged = delta(a.bridged, b.bridged);
+        result.lost = delta(a.lost, b.lost);
+        result.stretch = delta(a.stretch, b.stretch);
+    }
     // The endpoint poll is asynchronous. Two reads of one poll or a torn
     // update cannot establish a zero (or non-zero) XRun count for the take.
     if (a.poll != 0 && b.poll > a.poll && ((a.poll | b.poll) & 1u) == 0)

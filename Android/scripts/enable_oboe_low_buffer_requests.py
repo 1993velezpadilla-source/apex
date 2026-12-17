@@ -633,6 +633,117 @@ revise(OBOE_EDITS, 'startupInput.prime',
        'numFrames, stream->getFramesPerBurst());',
        'numFrames, stream->getFramesPerBurst(), captureClock, sampleRate);')
 
+# Recover transient capture starvation at tiny processing sizes. The reserve is
+# prepared only at stream start. Neither starting REC nor the UI can reprime it.
+revise(DEVICE_EDITS, 'getNativeCallbackCount', '   #endif',
+       """   #define APEX_CAPTURE_RESERVE 1
+    virtual int getInputReserveTarget() const noexcept { return -1; }
+    virtual int getBridgedInputReads() const noexcept { return -1; }
+    virtual int getMissingInputFrames() const noexcept { return -1; }
+    virtual int getInputStretchFrames() const noexcept { return -1; }
+   #endif""")
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       '    int getNativeCallbackCount() const noexcept override',
+       """    int getInputReserveTarget() const noexcept override
+    {
+        return session != nullptr ? session->reserveTarget.load() : -1;
+    }
+    int getBridgedInputReads() const noexcept override
+    {
+        return session != nullptr ? session->bridgedReads.load (std::memory_order_relaxed) : -1;
+    }
+    int getMissingInputFrames() const noexcept override
+    {
+        return session != nullptr ? session->missingLiveFrames.load (std::memory_order_relaxed) : -1;
+    }
+    int getInputStretchFrames() const noexcept override
+    {
+        return session != nullptr ? session->stretchFrames.load (std::memory_order_relaxed) : -1;
+    }
+    int getNativeCallbackCount() const noexcept override""")
+revise(OBOE_EDITS, 'std::atomic<int> liveShortReads',
+       '        std::atomic<int> liveShortReads { 0 };',
+       """        std::atomic<int> reserveTarget { 0 }, reservedInput { 0 }, bridgedReads { 0 };
+        std::atomic<int> missingLiveFrames { 0 }, stretchFrames { 0 };
+        std::atomic<int> liveShortReads { 0 };""")
+revise(OBOE_EDITS, 'apex_oboe::StartupInput startupInput;',
+       '        apex_oboe::MicSlew micSlew;',
+       """        apex_oboe::MicSlew micSlew;
+        apex_oboe::CaptureReserve captureReserve;""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            micCapacity.store (in != nullptr ? in->getBufferCapacityInFrames() : 0);',
+       """            micCapacity.store (in != nullptr ? in->getBufferCapacityInFrames() : 0);
+            const bool splitAudio = pairedWithUsb && in != nullptr && out != nullptr
+                && in->getAudioApi() == oboe::AudioApi::AAudio && out->getAudioApi() == oboe::AudioApi::AAudio;
+            const int usbBurst = splitAudio ? out->getFramesPerBurst() : 0;
+            const int reserve = apex_oboe::CaptureReserve::targetFor (bufferSize, sampleRate,
+                jmax (micBurst.load(), usbBurst), splitAudio);
+            captureReserve.reset (reserve);
+            captureReady = false;
+            reserveTarget.store (reserve);
+            reservedInput.store (0);
+            bridgedReads.store (0);
+            stretchFrames.store (0);
+            missingLiveFrames.store (0);
+            // On the split route avoid switching from one to two bursts
+            // after a pair of audible XRuns. Keep JUCE's DSP limit unchanged.
+            if (reserve > 0 && out->getPerformanceMode() == oboe::PerformanceMode::LowLatency)
+            {
+                const int initial = apex_oboe::CaptureReserve::outputTarget (
+                    reserve, sampledQueue.load(), usbBurst, out->getBufferCapacityInFrames(), sampleRate);
+                if (initial > 0)
+                {
+                    const auto grant = out->setBufferSizeInFrames (initial);
+                    if (grant) sampledQueue.store (grant.value());
+                }
+            }""")
+revise(OBOE_EDITS, 'startupInput.prime',
+       '                    if (numInputChannels > 0)',
+       '                    if (numInputChannels > 0 && captureReserve.held() == 0)')
+revise(OBOE_EDITS, 'startupInput.prime',
+       '                    const int wanted = micSlew.request (numFrames, room, numInputChannels, span);',
+       """                    const int demand = micSlew.request (numFrames, room, numInputChannels, span);
+                    const int wanted = captureReserve.request (demand, room, numInputChannels,
+                        span == 0 && syncEnabled.load (std::memory_order_relaxed));""")
+revise(OBOE_EDITS, '++inputShortReads;',
+       '                    const int received = micSlew.process (inputStreamSampleBuffer.getArrayOfWritePointers(), captured);',
+       """                    auto* const* planes = inputStreamSampleBuffer.getArrayOfWritePointers();
+                    const int delivered = captureReserve.process (planes, captured);
+                    const int received = micSlew.process (planes, delivered);
+                    if (captureReserve.target() > 0)
+                    {
+                        reservedInput.store (captureReserve.held(), std::memory_order_relaxed);
+                        stretchFrames.store (captureReserve.stretched(), std::memory_order_relaxed);
+                        if (captureReserve.rescued() && received == numFrames)
+                            bridgedReads.fetch_add (1, std::memory_order_relaxed);
+                    }""")
+revise(OBOE_EDITS, '++inputShortReads;',
+       """                        if (captureReady)
+                            liveShortReads.fetch_add (1, std::memory_order_relaxed);""",
+       """                        if (captureReady)
+                        {
+                            liveShortReads.fetch_add (1, std::memory_order_relaxed);
+                            missingLiveFrames.fetch_add (numFrames - received, std::memory_order_relaxed);
+                        }""")
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       """                    sessionRef.micQueued.store (queued);
+                    if (queued > sessionRef.micHigh.load())
+                        sessionRef.micHigh.store (queued);""",
+       """                    // MicBacklog above sees hardware only. The displayed
+                    // backlog also includes audio already held in this session.
+                    const int total = queued < 0 ? -1 : queued + sessionRef.reservedInput.load();
+                    sessionRef.micQueued.store (total);
+                    if (total > sessionRef.micHigh.load())
+                        sessionRef.micHigh.store (total);""")
+OBOE_EDITS.append((
+    "        int getInputLatencyInSamples() override     { return inputLatency; }",
+    """        int getInputLatencyInSamples() override
+        {
+            const int driver = inputLatency.load();
+            return driver >= 0 ? driver + reservedInput.load() : driver;
+        }"""))
+
+
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;

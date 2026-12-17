@@ -30,7 +30,13 @@ public:
     {
         setOpaque(true);
 
+       #if JUCE_ANDROID && defined(APEX_PREVIEW_BUILD)
+        configureLabel(titleLabel_, juce::String::fromUTF8 (u8"AUDIO DEVICE 😈  #")
+                                      + juce::String(APEX_PREVIEW_BUILD));
+        titleLabel_.setMinimumHorizontalScale(0.8f);
+       #else
         configureLabel(titleLabel_, juce::String::fromUTF8 (u8"AUDIO DEVICE 😈"));
+       #endif
         titleLabel_.setFont(juce::Font(13.0f, juce::Font::bold));
         addAndMakeVisible(titleLabel_);
 
@@ -173,6 +179,10 @@ public:
                         : juce::String(n * 1000.0 / r.rate, 1); };
                     text += "\nMic ms " + ms(r.micStart) + " > " + ms(r.micEnd)
                           + "  Peak " + ms(r.micPeak) + "   Sync " + value(r.corrected);
+                    if (r.reserve > 0) text += "/" + value(r.stretch);
+                    if (r.reserve >= 0)
+                        text += "\nReserve " + value(r.reserve) + "   Bridged " + value(r.bridged)
+                              + "   Lost " + value(r.lost);
                 }
                 break;
         }
@@ -350,11 +360,7 @@ public:
         layoutRow(area, backendLabel_, backendBox_);
         layoutRow(area, outputLabel_, outputBox_);
        #if JUCE_ANDROID
-       #if JUCE_ANDROID
-        lastTakeLabel_.setBounds(area.removeFromTop(78));
-       #else
-        lastTakeLabel_.setBounds(area.removeFromTop(62));
-       #endif
+        lastTakeLabel_.setBounds(area.removeFromTop(92));
         outputChannelsLabel_.setVisible(false);
         outputChannelsBox_.setVisible(false);
        #else

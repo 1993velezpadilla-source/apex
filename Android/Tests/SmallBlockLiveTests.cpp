@@ -21,8 +21,80 @@ struct Stereo
     float* getWritePointer(int ch) { return x[ch]; }
 };
 
+// The missing samples become available again on the next pull. Do not
+// confuse this with a device permanently losing part of the waveform.
+static void testReserve()
+{
+    using R = apex_oboe::CaptureReserve;
+    assert(R::targetFor(32,44100,96,true) == 192);
+    assert(R::targetFor(16,48000,96,true) == 192);
+    assert(R::targetFor(32,44100,96,false) == 0);
+    assert(R::targetFor(64,44100,96,true) == 0);
+    assert(R::targetFor(32,44100,0,true) == 0);
+    assert(R::outputTarget(192,96,96,5760,44100) == 192);
+    assert(R::outputTarget(0,96,96,5760,44100) == 0);
+    assert(R::outputTarget(192,192,96,5760,44100) == 0);
+    assert(R::outputTarget(192,96,96,96,44100) == 0);
+    R r;
+    float a[512]{}, b[512]{};
+    float* planes[] = {a,b};
+    for (int channels : {1,2})
+    {
+        r.reset(192);
+        int input=0, output=0, covered=0;
+        for (int i=0; i<160; ++i)
+        {
+            const int want = r.request(96,512,channels,true);
+            const int pending=(i+1)*96-input;
+            const int got=(i>=10 && i<=130 && i%10==0) ? 0 : std::min(want,pending);
+            for (int k=0; k<got; ++k) { a[k]=static_cast<float>(++input); b[k]=-a[k]; }
+            const int n=r.process(planes,got);
+            assert(n==(i<2 ? 0 : 96));
+            for (int k=0; k<n; ++k)
+            {
+                assert(a[k]==float(++output));
+                if (channels==2) assert(b[k]==-a[k]);
+            }
+            if (r.rescued()) ++covered;
+            assert(input==output+r.held());
+        }
+        assert(covered==13 && r.stretched()==0 && r.held()==192);
+        for (int i=0; i<7; ++i)
+        {
+            r.request(96,512,channels,true);
+            assert(r.process(planes,0)==(i<2 ? 96 : 0));
+        }
+        assert(r.held()==0 && r.ready());
+    }
+    // A persistent slower input should not drain the FIFO. Preserve a
+    // monotonic ramp with phase-locked channels during fractional steps.
+    r.reset(192);
+    int input=0, output=0;
+    float last=0;
+    for (int i=0; i<12000; ++i)
+    {
+        const int want=r.request(96,512,2,true);
+        const int got=std::min(want,96-(i%50==49 ? 1 : 0));
+        for (int k=0;k<got;++k) { a[k]=float(++input); b[k]=-a[k]; }
+        const int n=r.process(planes,got);
+        if (i>1) assert(n==96);
+        for(int k=0;k<n;++k)
+        {
+            assert(a[k]==-b[k] && a[k]-last>.8f && a[k]-last<1.2f);
+            last=a[k];
+        }
+        output+=n;
+        assert(input+r.stretched()==output+r.held());
+    }
+    assert(r.stretched()>0 && r.held()>0);
+    r.reset(0);
+    assert(r.request(32,512,2,true)==32 && r.process(planes,12)==12 && r.held()==0);
+    std::puts("APEX_RESERVE_PASS exact, mono, stereo, delayed input, starvation, clock drift and reset");
+}
+
 int main()
 {
+    testReserve();
     int trials = 0;
     for (int rate : {44100,48000})
         for (int n : {16,32,48,96})

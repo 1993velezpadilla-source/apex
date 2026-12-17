@@ -110,6 +110,8 @@ def main() -> int:
         if not (run_number > 0 and 0 < attempt < 100 and version_code <= 2100000000):
             raise ValueError("Invalid Android preview version code")
         android.set("androidVersionCode", str(version_code))
+        # The Preview panel must identify the exact APK in a take screenshot.
+        root.set("defines", " ".join([*defines, f"APEX_PREVIEW_BUILD={version_code}"]))
     # Projucer's Android exporter emits headerPath relative to the generated
     # Builds/AndroidFull directory (and then prefixes ../ from app/).
     # Two parent segments are needed to reach DAW_Core/Source from Builds.

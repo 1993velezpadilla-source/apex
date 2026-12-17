@@ -8864,6 +8864,12 @@ void MainComponent::observeTakeBoundary(bool starting)
         now.nativeLate = device->getNativeOverruns();
         now.clipFades = appCore_.getAudioEngine().getClipRecoveryCount();
        #endif
+       #if defined(APEX_CAPTURE_RESERVE)
+        now.reserve = device->getInputReserveTarget();
+        now.bridged = device->getBridgedInputReads();
+        now.lost = device->getMissingInputFrames();
+        now.stretch = device->getInputStretchFrames();
+       #endif
         now.poll = device->getTakePollSequence();
        #if defined(APEX_OBOE_MIC_SYNC)
         now.micQueue = device->getMicQueuedFrames();
@@ -8897,7 +8903,7 @@ void MainComponent::fitPhoneAudioDevicePanel()
     if (available.isEmpty()) return;
     const int width = juce::jlimit(340, 460, available.getWidth());
    #if JUCE_ANDROID
-    constexpr int height = 396;
+    constexpr int height = 410;
    #else
     constexpr int height = 352;
    #endif

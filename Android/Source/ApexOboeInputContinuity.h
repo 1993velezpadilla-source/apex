@@ -201,6 +201,124 @@ private:
     bool active_ = false;
 };
 
+// Built-in microphone paired with a USB output. Prime once when opening
+// the stream, then keep a bounded prefix of actual captured audio. An early
+// output callback can consume that prefix without a wait or a silence splice.
+// The recorder sees the same time series as monitoring, upstream of FX.
+class CaptureReserve
+{
+public:
+    static constexpr int limit = 384;
+    static constexpr int maxRead = 8192;
+
+    static int targetFor(int block, int rate, int burst, bool paired) noexcept
+    {
+        if (!paired || block < 16 || block > 32 || rate < 8000 || rate > 192000 ||
+            burst <= 0 || burst > rate / 250) return 0;
+        return std::min({limit, rate / 200, burst * 2});
+    }
+
+    static int outputTarget(int reserve, int current, int burst, int capacity, int rate) noexcept
+    {
+        if (reserve <= 0 || burst <= 0 || burst > rate / 333 || current != burst ||
+            2LL * burst > capacity) return 0;
+        return 2 * burst;
+    }
+
+    void reset(int target) noexcept
+    {
+        target_ = std::clamp(target, 0, limit);
+        ready_ = target_ == 0;
+        held_ = lowFrames_ = period_ = phase_ = stretched_ = 0;
+        rescued_ = false;
+    }
+    int held() const noexcept { return held_; }
+    bool ready() const noexcept { return ready_; }
+    int stretched() const noexcept { return stretched_; }
+    bool rescued() const noexcept { return rescued_; }
+    int target() const noexcept { return target_; }
+
+    int request(int frames, int storage, int channels, bool autoSync) noexcept
+    {
+        rescued_ = false;
+        frames_ = frames;
+        channels_ = channels;
+        if (frames <= 0) return wanted_ = 0;
+        if (frames > maxRead || storage < frames || channels < 1 || channels > 2)
+            reset(0);
+        if (!target_) return wanted_ = frames;
+
+        // A slower microphone will eventually drain any fixed reserve. Only
+        // replenish after a sustained low-water interval. Finish one active
+        // fractional transition before returning to the exact-rate path.
+        const bool low = ready_ && autoSync && held_ < target_ * 2 / 3;
+        lowFrames_ = low ? std::min(2048, lowFrames_ + frames) : 0;
+        if (period_ == 0 && lowFrames_ >= 1024)
+            period_ = held_ < target_ / 3 ? 1024 : 2048;
+        const int extra = period_ && phase_ + frames >= period_ ? 1 : 0;
+        return wanted_ = std::clamp(frames + target_ - held_ - extra, 0, std::min(storage, maxRead));
+    }
+
+    int process(float* const* planes, int received) noexcept
+    {
+        received = std::clamp(received, 0, wanted_);
+        if (frames_ <= 0 || !target_) return received;
+        const int total = held_ + received;
+        if (!ready_ && total < frames_ + target_)
+        {
+            for (int ch=0; ch<channels_; ++ch)
+                std::copy_n(planes[ch], received, saved_[ch] + held_);
+            held_ = total;
+            return 0;
+        }
+        const bool hadAudio = ready_;
+        ready_ = true;
+        const bool wraps = period_ && phase_ + frames_ >= period_
+                                   && total >= frames_ - 1 && total > 0;
+        const int count = std::min(frames_, total + int(wraps));
+        const int used = count - int(wraps);
+        const int left = total - used;
+        const int steps = period_ ? std::min(count, period_ - phase_) : 0;
+        for (int ch=0; ch<channels_; ++ch)
+        {
+            auto* dst = planes[ch];
+            std::copy_n(saved_[ch], held_, scratch_ + 2);
+            std::copy_n(dst, received, scratch_ + 2 + held_);
+            float* x = scratch_ + 2;
+            x[-2]=history_[ch][0];
+            x[-1]=history_[ch][1];
+            // Delay the read position by one frame over a long ramp. Both
+            // channels use the same phase, with no changes to sample count.
+            for (int i=0; i<steps; ++i)
+            {
+                const float t = 1.f - float(phase_ + i + 1) / float(period_);
+                if (t == 0.f) { dst[i] = x[i-1]; continue; }
+                const float a=x[i-2], b=x[i-1], c=x[i], d=x[std::min(i+1,total-1)];
+                dst[i] = b + t * ((c-b) + (t-1.f) *
+                    (0.5f*(a-2.f*b+c) + (t+1.f)*((d-a)+3.f*(b-c))/6.f));
+            }
+            if (count > steps)
+                std::copy_n(x + steps - int(wraps), count-steps, dst + steps);
+            history_[ch][0] = x[used-2];
+            history_[ch][1] = x[used-1];
+            std::copy_n(x + used, left, saved_[ch]);
+        }
+        held_ = left;
+        rescued_ = hadAudio && received < frames_ - int(wraps) && count == frames_;
+        if (wraps) ++stretched_;
+        phase_ += steps;
+        if (wraps || count < frames_) period_ = phase_ = 0;
+        return count;
+    }
+
+private:
+    int target_=0, held_=0, frames_=0, channels_=0, wanted_=0;
+    int lowFrames_=0, period_=0, phase_=0, stretched_=0;
+    bool ready_=true, rescued_=false;
+    float history_[2][2] {};
+    float saved_[2][maxRead + limit], scratch_[maxRead + limit + 2];
+};
+
 // Single producer, private to each Oboe input session. The exact-rate path
 // does not copy, delay or interpolate input. Only a sustained, measured
 // excess can provide lookahead. Both channels share one phase and read plan.

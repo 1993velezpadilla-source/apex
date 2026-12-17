@@ -55,6 +55,20 @@ int main()
         s = compare(from, to);
         assert(s.clipFades == -1 && s.nativeLate == -1 && s.nativeFrames == -1);
     }
+    {
+        auto from = a;
+        from.reserve = 192; from.bridged = 10; from.stretch = 5; from.lost = 17;
+        auto to = from;
+        to.bridged += 13; to.stretch += 6;
+        auto s = compare(from, to);
+        assert(s.bridged == 13 && s.stretch == 6 && s.lost == 0 && !s.hasEvents());
+        to.lost += 23; ++to.gaps;
+        s = compare(from, to);
+        assert(s.hasEvents() && s.gaps == 1 && s.lost == 23);
+        to.stream++;
+        s = compare(from, to);
+        assert(s.reserve == -1 && s.bridged == -1 && s.lost == -1);
+    }
     const auto muted = b;
     b.poll += 2;
     r = compare(muted, b);
