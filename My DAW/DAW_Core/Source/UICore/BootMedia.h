@@ -6,9 +6,11 @@ namespace DAW {
 class BootMedia final
 {
 public:
-    static constexpr int framesPerSecond = 21;
-    static constexpr int frameCount = 84;
-    static constexpr int durationMs = frameCount * 1000 / framesPerSecond;
+    static constexpr int framesPerSecond = 24;
+    static constexpr int durationMs = 3000;
+    // The last stored image is the complete logo. frameAt holds it through
+    // the decay so the splash never decodes identical copies of that frame.
+    static constexpr int frameCount = 52;
 
     BootMedia()
     {
