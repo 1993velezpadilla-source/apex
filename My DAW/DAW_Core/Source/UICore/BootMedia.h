@@ -10,7 +10,7 @@ public:
     static constexpr int durationMs = 3000;
     // The last stored image is the complete logo. frameAt holds it through
     // the decay so the splash never decodes identical copies of that frame.
-    static constexpr int frameCount = 52;
+    static constexpr int frameCount = 46;
 
     BootMedia()
     {
