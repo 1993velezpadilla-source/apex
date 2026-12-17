@@ -87,7 +87,7 @@ int main()
 {
     int cases = 0;
     for (int burst : {48, 96, 192, 240})
-        for (int requested : {32, 64, 96, 128, 192, 256, 512, 1024, 4096})
+        for (int requested : {16, 32, 48, 64, 96, 128, 192, 256, 512, 1024, 4096})
         {
             Endpoint endpoint {burst, 4096};
             configure(&endpoint, requested);
@@ -103,7 +103,7 @@ int main()
             ++cases;
         }
     for (int burst : {96, 192, 240})
-        for (int block : {128, 256, 512, 1024})
+        for (int block : {16, 32, 48, 64, 128, 256, 512, 1024})
         {
             burstHint = burst;
             require(lostFrames(captureCapacity(block), block, burst) == 0);
@@ -111,6 +111,11 @@ int main()
                 require(lostFrames(block, block, burst) > 0);
         }
     Endpoint pixelBurst {96, 4096};
+    for (int limit : {16, 32})
+    {
+        configure(&pixelBurst, limit);
+        require(pixelBurst.requested == limit && pixelBurst.actual == 96);
+    }
     configure(&pixelBurst, 64);
     require(pixelBurst.actual == 96); // previous APEX floor forced 192
     configure(&pixelBurst, 128);

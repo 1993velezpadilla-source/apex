@@ -15,6 +15,9 @@
 #include "VolumeRampCore.h"
 #include "ConnectionGainRampCore.h"
 #include "MuteFadeCore.h"
+#if JUCE_ANDROID
+#include "ClipReadEdge.h"
+#endif
 #include "../MasterCore/MasterPdcCore.h"
 #include "../PDCCore/LiveMonitoringBypassCore.h"
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
@@ -132,6 +135,9 @@ public:
                                         bool captureThisBlock) noexcept;
 
     AudioEngine() = default;
+   #if JUCE_ANDROID
+    int getClipRecoveryCount() const noexcept { return clipRecoveries_.load(std::memory_order_relaxed); }
+   #endif
 
     // Research/QA only: configure or remove after device callbacks drain.
     // No application feature enables this path. Publication is single-writer.
@@ -921,6 +927,9 @@ public:
 
         sampleRate_ = sampleRate;
         blockSize_  = blockSize;
+       #if JUCE_ANDROID
+        for (auto& edge : clipEdges_) edge.valid = false;
+       #endif
         // Pre-allocate all buffers for the worst-case block size (8192).
         // This prevents crashes when ASIO4ALL or other drivers reconfigure
         // to a larger buffer mid-session — the allocated capacity never shrinks.
@@ -2031,6 +2040,10 @@ private:
         void setPath(int value) noexcept { path=value; pathValid=true; }
     };
     std::unordered_map<ClipID, ClipRenderHistory, JuceStringHash> clipRenderHistory_;
+   #if JUCE_ANDROID
+    std::array<ClipReadEdge, 256> clipEdges_{};
+    std::atomic<int> clipRecoveries_{0};
+   #endif
     uint64_t                         processCounter_ = 0;
     int64_t                          pluginPlayheadDebugSampleCounter_ = 0;
     bool                             masterWasProcessed_ = false;
@@ -2772,6 +2785,9 @@ private:
 
     void resetAllClipDSPState()
     {
+       #if JUCE_ANDROID
+        for (auto& edge : clipEdges_) edge.valid = false;
+       #endif
         for (auto& [id, dsp] : clipDspMap_)
             if (dsp)
                 resetClipTimePitch(*dsp);
@@ -3467,8 +3483,12 @@ private:
                           bool logRoutesThisBlock,
                            const apex::automation::NativeSoloBlockState& soloState)
     {
-        // Thread-local preFx buffer for parallel safety
+       #if JUCE_ANDROID
+        // This entry is sequential. The parallel entry supplies its own scratch.
+        auto& localPreFx = preFxBuffer_;
+       #else
         thread_local juce::AudioBuffer<float> localPreFx;
+       #endif
         processTrackNodeExt(nodeMeta, snap, numSamples, isPlaying, position,
                             anySolo, fbSnap, automationSnap, logRoutesThisBlock,
                             trackBuffer_, localPreFx, soloState);
@@ -3516,7 +3536,12 @@ private:
         auto* nodeBufPtr = localBuffers.audio;
         if (nodeBufPtr == nullptr) return;
 
-        trackBuf.clear();
+#if JUCE_ANDROID
+        if (!inOfflineVocalRender_ && !offlineStemRenderMask_ && numSamples > 0 && numSamples <= trackBuf.getNumSamples())
+            trackBuf.clear(0, numSamples);
+        else
+#endif
+            trackBuf.clear();
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // Synthetic source follows the same plugin/fader/send route as clips.
         if(graphPdcTrackInputForTests_!=nullptr)
@@ -3565,6 +3590,24 @@ private:
             playlistCallbackAudit_->compare(track->getID(),position,numSamples,
                                              trackBuf,playlistLegacyComplete);
 
+       #if JUCE_ANDROID
+        // Isolated clip plane only. The sequential graph owns these slots.
+        if (isPlaying && !inOfflineVocalRender_ && !offlineStemRenderMask_
+            && &trackBuf == &trackBuffer_ && clips_ && transport_
+            && transport_->isRecording() && track->getRole() == TrackRole::Audio
+            && !track->isArmed() && !shouldMonitorLiveInputForTrack(*track))
+        {
+            const auto ni = snap->nodeIndexById.find(nodeMeta->id);
+            if (ni != snap->nodeIndexById.end())
+            {
+                const auto slot = static_cast<std::size_t>(ni->second);
+                if (slot < clipEdges_.size()
+                    && clipEdges_[slot].process(trackBuf, numSamples, playlistLegacyComplete,
+                                                snap->version, processCounter_, position))
+                    clipRecoveries_.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+       #endif
         liveInputWasAdded = addLiveInputToTrackBuffer(*track, numSamples);
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // Local clips/live input exist BEFORE incoming routed tracks are
@@ -3598,8 +3641,8 @@ private:
         }
 
         // Capture pre-FX snapshot before the plugin chain runs (for PreFX tap)
-        // thread_local buffer: grows once on first encounter, then stays grown.
-        // Should never need to grow after initial warm-up.
+        // Android's sequential path reuses the preallocated engine scratch.
+        // Parallel processing supplies a separate buffer per worker.
         if (preFxBuf.getNumSamples() < numSamples || preFxBuf.getNumChannels() < 2)
             preFxBuf.setSize(2, juce::jmax(numSamples, blockSize_), false, false, true);
         for (int ch = 0; ch < 2; ++ch)
@@ -4256,7 +4299,12 @@ private:
             bool audible = !resolveNativeMutedRT(*track, nullptr);
             if (anySolo) audible = audible && track->isSoloed();
 
-            trackBuffer_.clear();
+#if JUCE_ANDROID
+            if (!inOfflineVocalRender_ && !offlineStemRenderMask_ && numSamples > 0 && numSamples <= trackBuffer_.getNumSamples())
+                trackBuffer_.clear(0, numSamples);
+            else
+#endif
+                trackBuffer_.clear();
 
             if (clips_)
             {

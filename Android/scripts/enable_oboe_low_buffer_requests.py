@@ -575,6 +575,64 @@ revise(OBOE_EDITS, '++inputShortReads;',
                     if (pairedWithUsb && micSlew.adjusted() != micAdjusted.load (std::memory_order_relaxed))
                         micAdjusted.store (micSlew.adjusted(), std::memory_order_relaxed);""")
 
+
+# A requested maximum is a processing limit, not an Android device guarantee.
+# CallbackMaxSizeEnforcer subdivides a larger native delivery. Keep the queue
+# request independent, never reblock the microphone to obtain a smaller number.
+revise(OBOE_EDITS, 'for (const int trial :', '{ 32, 48, 64,', '{ 16, 32, 48, 64,')
+revise(DEVICE_EDITS, 'getMicSyncMode', '   #endif',
+       """   #define APEX_OBOE_NATIVE_BUDGET 1
+    virtual int getNativeCallbackCount() const noexcept { return -1; }
+    virtual int getNativeOverruns() const noexcept { return -1; }
+   #endif""")
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       '    int getMicSyncMode() const noexcept override',
+       """    int getNativeCallbackCount() const noexcept override
+    {
+        return session != nullptr ? session->nativeCalls.load (std::memory_order_relaxed) : -1;
+    }
+    int getNativeOverruns() const noexcept override
+    {
+        return session != nullptr ? session->nativeLate.load (std::memory_order_relaxed) : -1;
+    }
+    int getMicSyncMode() const noexcept override""")
+revise(OBOE_EDITS, 'std::atomic<int> liveShortReads',
+       '        std::atomic<int> liveShortReads { 0 };',
+       """        std::atomic<int> nativeCalls { 0 }, nativeLate { 0 };
+        double ticksPerFrame = 0.0;
+        std::atomic<int> liveShortReads { 0 };""")
+revise(OBOE_EDITS, 'startupInput.reset();', '            startupInput.reset();',
+       """            startupInput.reset();
+            nativeCalls.store (0);
+            nativeLate.store (0);
+            ticksPerFrame = static_cast<double> (Time::getHighResolutionTicksPerSecond()) / jmax (1, sampleRate);""")
+revise(OBOE_EDITS, 'maxNativeCallbackFrames = jmax',
+       '                maxNativeCallbackFrames = jmax (maxNativeCallbackFrames, numFrames);',
+       """                const auto nativeStart = Time::getHighResolutionTicks();
+                maxNativeCallbackFrames = jmax (maxNativeCallbackFrames, numFrames);""")
+revise(OBOE_EDITS, 'No hardware timestamp queries in the output callback.',
+       '                // No hardware timestamp queries in the output callback.',
+       """                // Count once per Oboe delivery including input pull, ALL
+                // JUCE slices and conversion. No stream timestamp or driver calls.
+                const auto duration = Time::getHighResolutionTicks() - nativeStart;
+                if (static_cast<double> (duration) > ticksPerFrame * numFrames)
+                    nativeLate.fetch_add (1, std::memory_order_relaxed);
+                nativeCalls.fetch_add (1, std::memory_order_relaxed);""")
+
+# Converted input availability uses client frames, while the underlying
+# burst may still be expressed in hardware frames. Cache its rate at start.
+revise(OBOE_EDITS, 'std::atomic<int> liveShortReads',
+       '        double ticksPerFrame = 0.0;',
+       """        double ticksPerFrame = 0.0;
+        int captureClock = 0;""")
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            micBurst.store (in != nullptr ? in->getFramesPerBurst() : 0);',
+       """            captureClock = in != nullptr && bufferSize <= 32 ? in->getHardwareSampleRate() : 0;
+            micBurst.store (in != nullptr ? in->getFramesPerBurst() : 0);""")
+revise(OBOE_EDITS, 'startupInput.prime',
+       'numFrames, stream->getFramesPerBurst());',
+       'numFrames, stream->getFramesPerBurst(), captureClock, sampleRate);')
+
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;

@@ -33,6 +33,28 @@ int main()
     b = a; b.hasInput = false; assert(compare(a, b).status == Status::changed);
     assert(compare({}, a).status == Status::unavailable);
     assert(compare(a, {}).status == Status::unavailable);
+    // 96 native frames, three 32-frame slices. One slow slice does
+    // not imply that the entire callback ran past its budget.
+    {
+        auto from = a;
+        from.block = 32;
+        from.clipFades = 0; from.nativeCalls = 7; from.nativeLate = 2;
+        auto to = from;
+        to.nativeFrames = 96; to.nativeCalls += 100; to.callbacks = 300;
+        to.cpu += 1;
+        auto s = compare(from, to);
+        assert(s.nativeLate == 0 && s.nativeCalls == 100 && s.nativeFrames == 96);
+        assert(s.cpu == 1 && s.callbacks == 300);
+        to.cpu = from.cpu;
+        to.clipFades = 1;
+        assert(compare(from,to).hasEvents());
+        to.clipFades = 0;
+        ++to.nativeLate;
+        assert(compare(from,to).hasEvents());
+        to.stream++;
+        s = compare(from, to);
+        assert(s.clipFades == -1 && s.nativeLate == -1 && s.nativeFrames == -1);
+    }
     const auto muted = b;
     b.poll += 2;
     r = compare(muted, b);

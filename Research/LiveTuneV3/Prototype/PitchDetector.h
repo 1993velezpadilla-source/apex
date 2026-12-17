@@ -8,6 +8,11 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace apex::v3 {
 struct PitchEstimate { bool voiced; double hz; double confidence; };
@@ -156,18 +161,17 @@ public:
         const int hi = static_cast<int>(std::ceil(sr / low));
         if (hi > maxLag || hi <= lo || n < 2 * hi + 2) return invalid;
         const int span = n - hi - 1;
-        // The two initial windows overlap (lo-1 < span). Validate each
-        // sample once before use and keep each sum in original sample order.
+        // The two initial windows overlap. A non-finite input in either
+        // window makes its sum of squares non-finite. Finite float squares
+        // and their sums fit in a double. Check the uncovered tail directly.
         const int shift=lo-1;
-        for (int i=0; i<shift; ++i)
-            if (!std::isfinite(x[i])) return invalid;
         double sx=0, xx=0, sy=0, yy=0;
         for (int i=0; i<span; ++i) {
-            if (!std::isfinite(x[i+shift])) return invalid;
             const double a=x[i], b=x[i+shift];
             sx+=a; xx+=a*a;
             sy+=b; yy+=b*b;
         }
+        if (!std::isfinite(xx) || !std::isfinite(yy)) return invalid;
         for (int i=span+shift; i<n; ++i)
             if (!std::isfinite(x[i])) return invalid;
         const double vx = xx - sx * sx / span;
@@ -184,7 +188,38 @@ public:
         // Separate dot accumulators shorten the dependency chain.
         // FFT lengths are powers of two, so the reciprocal is exact.
         const double fftScale=fast?1./planned:0.;
-        for (int lag=lo-1; lag<=hi+1; ++lag) {
+        const auto nextVariance=[&](int lag) noexcept {
+            const double vy=yy-sy*sy/span;
+            if(lag<hi+1){
+                const double outgoing=x[lag],incoming=x[lag+span];
+                sy+=incoming-outgoing; yy+=incoming*incoming-outgoing*outgoing;
+            }
+            return vy;
+        };
+        int begin=lo-1;
+       #if (defined(__GNUC__) || defined(__clang__)) && (defined(__SSE2__) || (defined(__aarch64__) && defined(__ARM_NEON)))
+        // Advance the rolling sums in their original order. Only the two
+        // independent square roots and divisions run side by side. Use a
+        // positive placeholder for inactive lanes and zero their results.
+        // A final unpaired lag is handled by the scalar path below.
+        if(fast){
+            for(;begin<=hi;begin+=2){
+                const double a=nextVariance(begin);
+                const double b=nextVariance(begin+1);
+                const bool validA=a>span*1e-10,validB=b>span*1e-10;
+                const Batch norm=vx*Batch{validA?a:1.,validB?b:1.};
+                const Batch dot=load(&real[begin])*fftScale;
+               #if defined(__aarch64__)
+                const Batch rho=dot/vsqrtq_f64(norm);
+               #else
+                const Batch rho=dot/_mm_sqrt_pd(norm);
+               #endif
+                corr[begin]=validA?std::clamp(double(rho[0]),-1.,1.):0.;
+                corr[begin+1]=validB?std::clamp(double(rho[1]),-1.,1.):0.;
+            }
+        }
+       #endif
+        for (int lag=begin; lag<=hi+1; ++lag) {
             double centered=0;
             if(fast) centered=real[lag]*fftScale;
             else {
@@ -199,16 +234,12 @@ public:
                 for (; i<span; ++i) xy0+=double(x[i])*x[i+lag];
                 centered=(xy0+xy1)+(xy2+xy3)-sx*sy/span;
             }
-            const double vy=yy-sy*sy/span;
+            const double vy=nextVariance(lag);
             corr[lag]=vy>span*1e-10?std::clamp(centered/std::sqrt(vx*vy),-1.0,1.0):0;
-            if(lag<hi+1){
-                const double outgoing=x[lag],incoming=x[lag+span];
-                sy+=incoming-outgoing; yy+=incoming*incoming-outgoing*outgoing;
-            }
         }
         double best = 0;
         for (int lag = lo; lag <= hi; ++lag)
-            if (corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) best = std::max(best, corr[lag]);
+            if (corr[lag] > best && corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) best = corr[lag];
         if (best < minPeriodicity) return invalid;
         for (int lag = lo; lag <= hi; ++lag) {
             const double a = corr[lag - 1], b = corr[lag], c = corr[lag + 1];

@@ -16,6 +16,8 @@ struct Snapshot
     int micQueue = -1, micPeak = -1, corrected = -1;
     std::uint32_t callbacks = 0;
 
+    int nativeFrames = -1, nativeCalls = -1, nativeLate = -1, clipFades = -1;
+
     bool valid() const noexcept
     {
         return device != 0 && stream != 0 && rate > 0 && block > 0;
@@ -33,9 +35,12 @@ struct Report
     std::uint32_t callbacks = 0;
     std::int64_t padded = -1, rejected = -1, missing = -1;
 
+    int nativeFrames = -1, nativeCalls = -1, nativeLate = -1, clipFades = -1;
+
     bool hasEvents() const noexcept
     {
-        return gaps > 0 || input > 0 || output > 0 || cpu > 0 || padded > 0 || rejected > 0 || missing > 0;
+        return gaps > 0 || input > 0 || output > 0 || cpu > 0 || nativeLate > 0 || clipFades > 0
+            || padded > 0 || rejected > 0 || missing > 0;
     }
 };
 
@@ -63,6 +68,10 @@ inline Report compare(const Snapshot& a, const Snapshot& b) noexcept
     result.gaps = a.hasInput ? delta(a.gaps, b.gaps) : -1;
     result.cpu = delta(a.cpu, b.cpu);
     result.callbacks = b.callbacks - a.callbacks;
+    result.nativeCalls = delta(a.nativeCalls, b.nativeCalls);
+    result.nativeLate = delta(a.nativeLate, b.nativeLate);
+    result.nativeFrames = result.nativeCalls > 0 ? b.nativeFrames : -1;
+    result.clipFades = delta(a.clipFades, b.clipFades);
     if (a.hasInput) result.corrected = delta(a.corrected, b.corrected);
     // The endpoint poll is asynchronous. Two reads of one poll or a torn
     // update cannot establish a zero (or non-zero) XRun count for the take.

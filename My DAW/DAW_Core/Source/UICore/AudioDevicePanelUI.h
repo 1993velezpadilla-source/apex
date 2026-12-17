@@ -161,9 +161,13 @@ public:
                 text += juce::String(r.rate) + " Hz   Max " + juce::String(r.block)
                       + "   Q " + queue(r.initialQueue);
                 if (r.finalQueue != r.initialQueue) text += " > " + queue(r.finalQueue);
+                if (r.nativeFrames > 0) text += "   CB " + value(r.nativeFrames);
                 text += "\nGaps " + value(r.gaps) + "   XRuns In " + value(r.input)
                       + "  Out " + value(r.output) + "   Late " + value(r.cpu)
                       + "/" + (r.callbacks ? juce::String(static_cast<juce::int64>(r.callbacks)) : juce::String("--"));
+                if (r.nativeCalls >= 0)
+                    text += "\nCB late " + value(r.nativeLate) + "/" + value(r.nativeCalls)
+                          + "   Clip fades " + value(r.clipFades);
                 {
                     const auto ms = [&](int n) { return (n < 0 || r.rate <= 0) ? juce::String("--")
                         : juce::String(n * 1000.0 / r.rate, 1); };
@@ -346,7 +350,11 @@ public:
         layoutRow(area, backendLabel_, backendBox_);
         layoutRow(area, outputLabel_, outputBox_);
        #if JUCE_ANDROID
+       #if JUCE_ANDROID
+        lastTakeLabel_.setBounds(area.removeFromTop(78));
+       #else
         lastTakeLabel_.setBounds(area.removeFromTop(62));
+       #endif
         outputChannelsLabel_.setVisible(false);
         outputChannelsBox_.setVisible(false);
        #else

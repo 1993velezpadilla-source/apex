@@ -77,7 +77,8 @@ public:
     void reset() noexcept { pending_ = true; }
     void delivered(int frames) noexcept { if (frames > 0) pending_ = false; }
     template<class Stream, class Sample>
-    void prime(Stream& stream, Sample* scratch, int capacity, int frames, int outputBurst) noexcept
+    void prime(Stream& stream, Sample* scratch, int capacity, int frames, int outputBurst,
+               int captureClock = 0, int clientRate = 0) noexcept
     {
         if (!pending_) return;
         const auto available = stream.getAvailableFrames();
@@ -93,9 +94,15 @@ public:
         // Retain a quarter of that common unit for phase jitter. Unknown
         // or mismatched endpoint cadence keeps the original full margin.
         const int common = outputBurst == burst ? std::gcd(frames, burst) : 0;
-        const int margin = burst - common + (common + 3) / 4;
+        // The optional resampling stream converts the available frame count
+        // but passes through the underlying burst. Do not take a GCD between
+        // different clocks. Reserve one input period in client units, rounded up.
+        const bool converted = captureClock > 0 && clientRate > 0 && captureClock != clientRate;
+        const auto margin = converted
+            ? (1LL * burst * clientRate + captureClock - 1) / captureClock
+            : burst - common + (common + 3) / 4;
         if (queued - frames <= margin) return;
-        const int excess = std::min(capacity, queued - frames - margin);
+        const int excess = std::min(capacity, queued - frames - static_cast<int>(margin));
         (void) stream.read(scratch, excess, 0);
     }
 private:

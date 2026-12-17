@@ -36,6 +36,10 @@ def main():
         raise RuntimeError("Timing probes must stay off the callback thread")
     if "liveShortReads.fetch_add" not in callback or "stream->getFramesPerBurst()" not in callback:
         raise RuntimeError("Missing live input diagnostics or hardware burst information")
+    if ("for (const int trial : { 16, 32, 48, 64," not in source
+            or "stream->getFramesPerBurst(), captureClock, sampleRate" not in callback
+            or "nativeLate.fetch_add" not in callback or "nativeCalls.fetch_add" not in callback):
+        raise RuntimeError("Live 16/32 request, capture priming or device-deadline counter missing")
     if "startupInput.delivered (received)" not in callback:
         raise RuntimeError("Startup trim must stop after first delivered sample")
     if "&& ! (apex_oboe::nativeCadence (newBufferSize) && builder.willUseAAudio())" not in source:
@@ -95,6 +99,10 @@ def main():
                         str(root / "Android/Tests/TakeDiagnosticsTests.cpp"),
                         "-o", str(take_binary)], check=True)
         subprocess.run([str(take_binary)], check=True)
+        live = Path(directory) / "live-small-blocks"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                        str(root / "Android/Tests/SmallBlockLiveTests.cpp"), "-o", str(live)], check=True)
+        subprocess.run([str(live)], check=True)
         queue_binary = Path(directory) / "oboe-output-queue"
         subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-I", directory, str(root / "Android/Tests/OboeOutputQueueTests.cpp"),
