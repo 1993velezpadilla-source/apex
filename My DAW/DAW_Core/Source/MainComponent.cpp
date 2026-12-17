@@ -9366,6 +9366,19 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
     const int validInputChannels = DAW::RecordingInputValidityCore::clampCallbackChannels(
         numInputChannels, liveCallbackInputBuffer_.getNumChannels());
 
+   #if JUCE_ANDROID && defined(APEX_OBOE_IDLE_RECOVERY)
+    // Grant permission for this slice only. Both sides must be idle;
+    // failed admission and any other client leave recovery disallowed.
+    const auto idleForInput = [this]() noexcept
+    {
+        return !appCore_.getTransport().isPlaying()
+            && !appCore_.getTransport().isRecording()
+            && !appCore_.getRecordingEngine().isRecording();
+    };
+    const bool idleBefore = context.apexIdleFrames != nullptr
+        && *context.apexIdleFrames >= 0 && validInputChannels > 0 && idleForInput();
+   #endif
+
     DAW::AudioDeviceBlockAdapterCore::forEachPreparedChunk(
         numSamples, maximumPreparedSamples,
         [this, inputChannelData, numInputChannels, validInputChannels, &outputBuffer]
@@ -9415,6 +9428,11 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
                 safeSamples,
                 validInputChannels);
         });
+
+   #if JUCE_ANDROID && defined(APEX_OBOE_IDLE_RECOVERY)
+    if (idleBefore && idleForInput())
+        *context.apexIdleFrames += numSamples;
+   #endif
 
     if (callbackAuditEnabled_)
     {

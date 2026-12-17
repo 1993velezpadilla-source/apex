@@ -812,7 +812,7 @@ def use_duplex_capabilities():
 
 use_duplex_capabilities()
 
-# Auto applies only to 16. A larger slice is legal only for the opted-in
+# Base Auto 16 patch. A larger slice is legal only for the opted-in
 # APEX client, which preallocates 512+ frames on Oboe. All other listeners
 # continue to receive JUCE's original maximum, including multi-client setups.
 DEVICE_EDITS.append(('    virtual ~AudioIODeviceCallback()  = default;', """    virtual ~AudioIODeviceCallback()  = default;
@@ -927,6 +927,114 @@ MANAGER_EDITS.extend([
         return true;
     }
    #endif"""),
+])
+
+# Auto 32 has the same single-client contract as Auto 16. Never delay
+# an input frame to form a larger DSP group than the current delivery.
+revise(MANAGER_EDITS, 'apexLiveDevice = maximumSize',
+       'apexLiveDevice = maximumSize == 16 ? device : nullptr;',
+       'apexLiveDevice = (maximumSize == 16 || maximumSize == 32) ? device : nullptr;')
+revise(MANAGER_EDITS, 'bool tryLarger =',
+       'bool tryLarger = group == 32 || group == 96;',
+       'bool tryLarger = group > maximumSize && (group == 32 || group == 96);')
+revise(OBOE_EDITS, 'nativeLate.fetch_add',
+       'if (bufferSize == 16)', 'if (bufferSize == 16 || bufferSize == 32)')
+
+# A stack-local vote is valid for just this synchronous native callback.
+# A stopped recorder, stopped transport and one admitted APEX client must
+# agree for every slice. No delayed timer, device restart or retained pointer.
+DEVICE_EDITS.append(('    const uint64_t* hostTimeNs = nullptr;',
+                     '''    const uint64_t* hostTimeNs = nullptr;
+   #if JUCE_ANDROID
+   #define APEX_OBOE_IDLE_RECOVERY 1
+    int* apexIdleFrames = nullptr;
+   #endif'''))
+revise(MANAGER_EDITS, 'numOutputChannels > tempBuffer.getNumChannels()',
+       '        if (numOutputChannels > tempBuffer.getNumChannels()',
+       '''        if (context.apexIdleFrames != nullptr && (callbacks.size() != 1 || testSound != nullptr))
+            *context.apexIdleFrames = -1;
+        if (numOutputChannels > tempBuffer.getNumChannels()''')
+revise(DEVICE_EDITS, 'getApexLiveGroup()',
+       '    virtual int getApexLiveGroup()',
+       '''    virtual int getApexIdleTrimmed() const noexcept { return 0; }
+    virtual int getApexLiveGroup()''')
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       '    int getApexLiveGroup() const noexcept override',
+       '''    int getApexIdleTrimmed() const noexcept override
+    {
+        return session != nullptr ? session->idleTrimmed.load (std::memory_order_relaxed) : 0;
+    }
+    int getApexLiveGroup() const noexcept override''')
+revise(OBOE_EDITS, 'std::atomic<int> autoGroup',
+       '        std::atomic<int> autoGroup',
+       '''        std::atomic<int> rawMicQueue { -1 }, idleTrimmed { 0 };
+        std::atomic<int> autoGroup''')
+revise(OBOE_EDITS, 'apex_oboe::LiveLoadGuard loadGuard;',
+       '        apex_oboe::LiveLoadGuard loadGuard;',
+       '''        apex_oboe::IdleMicRecovery idleRecovery;
+        apex_oboe::LiveLoadGuard loadGuard;''')
+revise(OBOE_EDITS, 'startupInput.reset();', '            loadGuard = {};',
+       '''            loadGuard = {};
+            idleRecovery = {};
+            rawMicQueue.store (-1);
+            idleTrimmed.store (0);''')
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                    sessionRef.micQueued.store (total);',
+       '''                    sessionRef.rawMicQueue.store (queued);
+                    sessionRef.micQueued.store (total);''')
+
+OBOE_EDITS.extend([
+    ('''                  float* const* outputChannelData, int numOutputChannels, int32_t numFrames)''',
+     '''                  float* const* outputChannelData, int numOutputChannels, int32_t numFrames,
+                  const AudioIODeviceCallbackContext& apexContext)'''),
+    ('''                                                  numFrames,
+                                                  {});''',
+     '''                                                  numFrames,
+                                                  apexContext);'''),
+    ('''                owner.process (inputStreamSampleBuffer.getArrayOfReadPointers(), numInputChannels,
+                               outputStreamSampleBuffer.getArrayOfWritePointers(), numOutputChannels,
+                               numFrames);''',
+     '''                int idleFrames = 0;
+                AudioIODeviceCallbackContext apexContext {};
+                const bool smallDuplex = duplexSync && (bufferSize == 16 || bufferSize == 32)
+                                      && captureReady && captureReserve.ready() && captureReserve.target() > 0;
+                if (smallDuplex) apexContext.apexIdleFrames = &idleFrames;
+                owner.process (inputStreamSampleBuffer.getArrayOfReadPointers(), numInputChannels,
+                               outputStreamSampleBuffer.getArrayOfWritePointers(), numOutputChannels,
+                               numFrames, apexContext);
+
+                if (smallDuplex && inputStream != nullptr)
+                {
+                    const auto sequence = takePoll.load (std::memory_order_acquire);
+                    const int hardware = rawMicQueue.load (std::memory_order_relaxed);
+                    const int faults = inputErrors.load (std::memory_order_relaxed);
+                    const bool idle = idleFrames == numFrames;
+                    const int trim = idleRecovery.request (idle,
+                        syncEnabled.load (std::memory_order_relaxed) && captureReserve.held() > 0,
+                        numFrames, sampleRate, micBurst.load(), micCapacity.load(), hardware, faults,
+                        sequence == takePoll.load (std::memory_order_acquire) ? sequence : (sequence | 1u));
+                    if (trim > 0 && idle)
+                    {
+                        // Only after the whole delivery has finished and before
+                        // handing the monitor mix to the endpoint. Zero timeout.
+                        const auto source = inputStream->getNativeStream();
+                        const auto pulled = source->read (inputStreamNativeBuffer.data(), trim, 0);
+                        const int used = pulled ? jlimit (0, trim, static_cast<int> (pulled.value())) : 0;
+                        idleRecovery.completed (trim, used, numFrames);
+                        if (used > 0)
+                        {
+                            OboeAudioIODeviceBufferHelpers<SampleType>::convertFromOboe (
+                                inputStreamNativeBuffer.data(), inputStreamSampleBuffer, used);
+                            const int retired = captureReserve.replaceIdlePrefix (
+                                inputStreamSampleBuffer.getArrayOfWritePointers(), used, micSlew.held());
+                            micSlew.forgetIdleTail (sampleRate);
+                            reservedInput.store (captureReserve.held(), std::memory_order_relaxed);
+                            idleTrimmed.fetch_add (retired, std::memory_order_relaxed);
+                        }
+                    }
+                    idleRecovery.smoothMonitor (outputStreamSampleBuffer.getArrayOfWritePointers(),
+                                                numOutputChannels, numFrames, sampleRate, idle);
+                }'''),
 ])
 
 MANAGER_HEADER_EDITS = [(

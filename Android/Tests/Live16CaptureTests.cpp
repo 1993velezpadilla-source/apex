@@ -114,6 +114,58 @@ static void capture(int rate,int block,int channels,int burst,int micBurst)
     assert(count==0 && first==-1 && paths==1);
 }
 
+static void testAuto32()
+{
+    using apex_oboe::LiveLoadGuard;
+    auto tick = [](LiveLoadGuard& g,int in,int out,int q,unsigned poll,bool late=false) {
+        return g.observe(32,44100,96,late,in,out,q,96,poll);
+    };
+    LiveLoadGuard g;
+    assert(g.observe(32,0,0,true,0,0,0,96,0)==32);
+    // A cumulative counter on open isn't an error in this stream. Replaying
+    // a single poll, an odd writer stamp or an isolated glitch can't promote.
+    assert(tick(g,27747,565,365,2)==32);
+    assert(tick(g,27747,566,1600,4,true)==32);
+    for (int k=0;k<500;++k)
+        assert(tick(g,99999,99999,10160,k%2?4:5)==32);
+    for(unsigned p=6; p<=24; p+=2) assert(tick(g,27747,566,365,p)==32);
+    assert(tick(g,27747,567,365,26)==32);
+    // Evenly spaced 46 output XRuns in ~98 seconds can be nine polls apart.
+    for(unsigned p=28; p<44; p+=2) assert(tick(g,27747,567,365,p)==32);
+    assert(tick(g,27747,568,365,44)==96);
+    for(unsigned p=46; p<1046; p+=2) assert(tick(g,0,0,365,p)==96);
+
+    // Independent input/output failures and the measured 95801 extremes.
+    for (const auto& bad : {std::array<int,3>{0,2,365}, {2,0,365},
+                            {0,1152,365}, {27747,565,10160}})
+    {
+        g={};
+        assert(tick(g,0,0,365,2)==32);
+        assert(tick(g,bad[0],bad[1],bad[2],4)==96);
+    }
+    // Reopening resets. A saturated mic can stop growing while still
+    // sounding an entire syllable late, even without hardware XRun counters.
+    for (int rate:{44100,48000,96000})
+        for (int burst:{48,96,192,240})
+        {
+            g={};
+            const int healthy=std::max(rate/125,burst*4);
+            const int full=rate*230/1000;
+            for(unsigned i=0;i<48000;++i)
+                assert(g.observe(32,rate,burst,i%100==0,-1,-1,healthy,burst,2*(i/115+1))==32);
+            assert(g.observe(32,rate,burst,false,-1,-1,full,burst,1000)==32);
+            assert(g.observe(32,rate,burst,false,-1,-1,full,burst,1002)==96);
+        }
+    g={};
+    for(int i=0;i<5;++i) assert(tick(g,-1,-1,-1,0,true)==32);
+    assert(tick(g,-1,-1,-1,0,true)==96);
+    g={};
+    assert(tick(g,-1,-1,365,2)==32);
+    assert(tick(g,-1,-1,740,4)==32);
+    assert(tick(g,-1,-1,865,6)==96);
+    std::puts("APEX_AUTO32_PASS repeated XRuns, sustained overload, rising and saturated mic queues, stale polls and reopen");
+}
+
 static void testLoadGuard()
 {
     using apex_oboe::LiveLoadGuard;
@@ -179,23 +231,24 @@ static void testLoadGuard()
                 level=guard.observe(16,rate,burst,i%2==0,-1,-1,-1,burst,0);
             assert(level==96);
         }
-    for (int limit : {32,48,64,96,128,256,512})
+    for (int limit : {48,64,96,128,256,512})
         assert(g.observe(limit,48000,96,true,3657,435,5800,96,32)==limit);
 
     // Exercise the actual patched JUCE dispatch across both changes, with
     // variable native tails and with opt-out. No duplication, FIFO or drift.
-    for(bool accepts : {true,false}) for(int ch:{1,2})
+    for(int request : {16,32}) for(bool accepts : {true,false}) for(int ch:{1,2})
     {
         Recorder recorder;
         recorder.allowAuto=accepts;
-        AudioIODevice d{16,ch};
+        AudioIODevice d{request,ch,request};
         CallbackMaxSizeEnforcer split(recorder);
         split.audioDeviceAboutToStart(&d);
         int sent=0;
         for(int limit:{16,32,96})
         {
+            if(limit<request)continue;
             d.liveGroup=limit;
-            recorder.limit=accepts ? limit : 16;
+            recorder.limit=accepts ? limit : request;
             for(int n:{96,95,1,16,17,31,32,48,65,96,191,192,240,256,511})
             {
                 float a[512],b[512],l[512]{},r[512]{};
@@ -216,6 +269,7 @@ static void testLoadGuard()
 
 int main()
 {
+    testAuto32();
     testLoadGuard();
     using namespace apex_oboe;
     int cases=0;
@@ -252,7 +306,7 @@ int main()
         assert(g.observe(8,288,96,5760,44100,block)==0);
         OutputGuard two;
         for(int i=0;i<6;++i)assert(!two.observe(0,192,96,5760,44100,block));
-        assert(two.observe(2,192,96,5760,44100,block)==(block==16 ? 288 : 0));
+        assert(two.observe(2,192,96,5760,44100,block)==((block==16 || block==32) ? 288 : 0));
         assert(two.observe(4,288,96,5760,44100,block)==0);
     }
     OutputGuard bounded;

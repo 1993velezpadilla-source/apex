@@ -43,7 +43,10 @@ public:
     int observe(int request, int rate, int frames, bool late, int inErrors, int outErrors,
                 int micFrames, int burst, unsigned poll) noexcept
     {
-        if (request != 16) return request;
+        if (request != 16 && request != 32) return request;
+        // The session resets this guard at stream start. A direct 32
+        // request must never start at 16, even before the first valid poll.
+        if (request == 32 && level_ == 16) level_ = 32;
         if (rate < 8000 || rate > 192000 || frames <= 0 || frames > 8192)
             return level_;
         if (level_ == 96) return level_;
@@ -70,18 +73,28 @@ public:
             const bool rising = micFrames >= high && previousMic_ >= 0
                              && micFrames - previousMic_ >= base;
             const bool persistent = micFrames >= high && previousMic_ >= high;
+            // A saturated device can report a flat queue for the rest of
+            // the take. Two fresh polls above both 25 ms and eight bursts
+            // count even if XRuns are unsupported and growth has stopped.
+            const int excess = std::max(rate / 40, base * 8);
+            const bool backedUp = micFrames >= excess && previousMic_ >= excess;
             previousMic_ = micFrames;
             const int errors = std::max(in, out);
             if (level_ == 16)
                 escalate |= errors >= 2 || (errors && recentFault_ > 0) ||
                             (rising && errors) || persistent;
             else
-                escalate |= errors >= 4 || (errors >= 2 && recentFault_ > 0) ||
+            {
+                const int threshold = request == 32 ? 1 : 2;
+                escalate |= errors >= 2 * threshold || (errors >= threshold && recentFault_ > 0) || backedUp ||
                             (persistent && rising && (errors || wasRising_));
+            }
             // Two successive burst-sized rises warn of a growing monitor
             // delay even if the driver has no XRuns counter.
             wasRising_ = rising;
-            if (errors) recentFault_ = 4;
+            // Polling is every 250 ms. In direct 32 mode cover spaced
+            // output glitches (~46 in 98 s), but never promote on one XRun.
+            if (errors) recentFault_ = request == 32 ? 10 : 4;
             else if (recentFault_ > 0) --recentFault_;
         }
         if (escalate)
@@ -101,6 +114,98 @@ private:
     int lastIn_ = -1, lastOut_ = -1, previousMic_ = -1;
     bool wasRising_ = false;
     unsigned lastPoll_ = 0;
+};
+
+// Recover stalled microphone clocks only with a whole, explicitly idle
+// native delivery. The engine has already consumed the current delivery.
+// No discarded sample is fed to the writer, and the reserve is refreshed
+// with a contiguous prefix before the next delivery. Ordinary clock drift continues to use MicSlew.
+class IdleMicRecovery
+{
+public:
+    int request(bool idle, bool enabled, int frames, int rate, int burst,
+                int capacity, int hardware, int xruns, unsigned poll) noexcept
+    {
+        if (!idle || !enabled || frames < 1 || rate < 8000 || rate > 192000 ||
+            burst < 1 || std::max(frames, burst) > rate / 80 || capacity <= 0)
+        {
+            pending_ = high_ = idleFrames_ = 0;
+            if (!idle || !enabled) spent_ = 0;
+            if (!(poll & 1u)) { lastPoll_ = poll; lastErrors_ = xruns; }
+            return 0;
+        }
+        idleFrames_ = std::min(rate, idleFrames_ + frames);
+        if (poll & 1u) return 0;
+        const int group = std::max(burst, frames);
+        if (poll != lastPoll_)
+        {
+            const bool contiguous = lastPoll_ && poll - lastPoll_ == 2u;
+            lastPoll_ = poll;
+            const bool fault = lastErrors_ >= 0 && xruns > lastErrors_;
+            lastErrors_ = xruns;
+            pending_ = 0;
+            // An over-capacity frame distance is not a count of readable
+            // frames. Only consider it with new capture errors and cap the
+            // pull by actual storage. Never act on an old or isolated spike.
+            if (!contiguous) high_ = 0;
+            // A broken frame counter must not keep muting the idle monitor.
+            // Re-arm only after a healthy reading or a new idle interval.
+            if (hardware >= 0 && hardware <= group * 4) spent_ = 0;
+            if (hardware < std::max(rate / 40, group * 8) ||
+                (hardware > capacity && !fault))
+                high_ = 0;
+            else
+                high_ = std::min(2, high_ + 1);
+            if (high_ == 2 && idleFrames_ >= rate / 4)
+            {
+                // Leave producer headroom even if polling overlapped a
+                // regular pull. Limit the lifetime and size of each ticket.
+                pending_ = std::max(0, std::min({hardware - group * 3,
+                                                 capacity - group * 3, rate / 16, rate / 4 - spent_}));
+                ticket_ = rate / 16;
+            }
+        }
+        if (ticket_ <= 0) pending_ = 0;
+        if (pending_ == 0) return 0;
+        ticket_ -= frames;
+        const int count = std::min({pending_, group * 4, 1024});
+        pending_ -= count;
+        spent_ += count;
+        return count;
+    }
+
+    void completed(int wanted, int read, int framesToSeam) noexcept
+    {
+        if (read != wanted) pending_ = high_ = 0;
+        // Cover the seam when it actually reaches the monitor behind
+        // the retained reserve. Only the hardware monitor mix is ramped.
+        if (read > 0) through_ = std::max(0, framesToSeam) + 1;
+    }
+
+    void smoothMonitor(float* const* out, int channels, int n, int rate, bool idle) noexcept
+    {
+        if (!through_ && gain_ == 1.0f) return;
+        if (!idle) through_ = 0;
+        const float rise = 1.0f / float(std::max(1, rate / 1000));
+        const float fall = std::max(rise, 1.0f / float(std::max(1, through_ - 1)));
+        for (int i=0; i<n; ++i)
+        {
+            if (through_ > 0)
+            {
+                gain_ = std::max(0.0f, gain_ - fall);
+                --through_;
+            }
+            else
+                gain_ = std::min(1.0f, gain_ + rise);
+            for (int ch=0; ch<channels; ++ch)
+                out[ch][i] *= gain_;
+        }
+    }
+private:
+    unsigned lastPoll_ = 0;
+    int lastErrors_ = -1, high_ = 0, pending_ = 0, idleFrames_ = 0, ticket_ = 0;
+    int through_ = 0, spent_ = 0;
+    float gain_ = 1.0f;
 };
 
 // Observe device output failures only, on the telemetry thread (250 ms).
@@ -131,9 +236,9 @@ public:
         window_ = 0;
         if (rate < 8000 || rate > 192000 || burst <= 0 || burst > 3LL * rate / 1000)
             return 0;
-        // At 16 frames allow a third period after repeated, measured
+        // In Auto modes allow a third period after repeated, measured
         // output underruns. The driver may reject it. Never shrink or re-open.
-        const bool step = liveBlock == 16 && current == 2 * burst
+        const bool step = (liveBlock == 16 || liveBlock == 32) && current == 2 * burst
                        && current + burst <= 9LL * rate / 1000;
         if ((!step && current != burst) || capacity < current + burst) return 0;
         attempted_ = true;
@@ -343,6 +448,26 @@ public:
     bool rescued() const noexcept { return rescued_; }
     int target() const noexcept { return target_; }
 
+    // Called only AFTER a completely idle delivery and a nonempty
+    // catch-up read. Replace the old prefix atomically on its sole owner
+    // thread. Even immediate REC gets one contiguous microphone timeline.
+    int replaceIdlePrefix(float* const* planes, int received, int slewHeld) noexcept
+    {
+        if (!ready_ || !target_ || received <= 0 || received > maxRead ||
+            channels_ < 1 || channels_ > 2 || !planes) return 0;
+        const int old = held_ + std::clamp(slewHeld, 0, 2);
+        held_ = std::min({old, received, target_});
+        for (int ch = 0; ch < channels_; ++ch)
+        {
+            const int first = received - held_;
+            std::copy_n(planes[ch] + first, held_, saved_[ch]);
+            history_[ch][0] = planes[ch][std::max(0, first - 2)];
+            history_[ch][1] = planes[ch][std::max(0, first - 1)];
+        }
+        lowFrames_ = period_ = phase_ = 0;
+        return old + received - held_;
+    }
+
     int request(int frames, int storage, int channels, bool autoSync) noexcept
     {
         rescued_ = false;
@@ -437,6 +562,13 @@ public:
     {
         held_ = phase_ = period_ = adjusted_ = holdOff_ = 0;
         previous_[0] = previous_[1] = 0;
+    }
+    void forgetIdleTail(int rate) noexcept
+    {
+        // The telemetry worker may still report the old high level.
+        // Keep the session's correction counter, forget its fractional read.
+        held_ = phase_ = period_ = 0;
+        holdOff_ = rate / 4;
     }
     int adjusted() const noexcept { return adjusted_; }
     int held() const noexcept { return held_; }

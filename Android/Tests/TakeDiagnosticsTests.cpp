@@ -76,22 +76,34 @@ static void testDspFrames()
     for (int i = 0; i < 6; ++i) dsp.observe(16);
     for (int i = 0; i < 3; ++i) dsp.observe(32);
     dsp.observe(96);
-    assert(dsp.at16 == 96 && dsp.at32 == 96 && dsp.other == 96);
-    assert(dsp.maximum == 96 && dsp.otherSize == 96 && dsp.total() == 288);
+    assert(dsp.at16 == 96 && dsp.at32 == 96 && dsp.at96 == 96 && dsp.other == 0);
+    assert(dsp.maximum == 96 && dsp.otherSize == 0 && dsp.total() == 288);
     assert(dsp.tenthsOfPercent(dsp.at16) == 333);
     assert(dsp.tenthsOfPercent(dsp.at32) == 333);
-    assert(dsp.tenthsOfPercent(dsp.other) == 333);
+    assert(dsp.tenthsOfPercent(dsp.at96) == 333);
     dsp.observe(7);  // a short tail must never be claimed as 16, 32 or 96
     dsp.observe(96);
-    assert(dsp.other == 199 && dsp.otherSize == -1 && dsp.maximum == 96);
+    assert(dsp.other == 7 && dsp.otherSize == 7 && dsp.at96 == 192 && dsp.maximum == 96);
+    dsp.observe(64);
+    assert(dsp.other == 71 && dsp.otherSize == -1 && dsp.at96 == 192 && dsp.total() == 455);
+
+    dsp = {}; // Auto 32 handles one full native block at 32, then two at 96.
+    for (int i = 0; i < 3; ++i) dsp.observe(32);
+    dsp.observe(96);
+    dsp.observe(96);
+    assert(dsp.tenthsOfPercent(dsp.at32) == 333 && dsp.tenthsOfPercent(dsp.at96) == 667);
+    dsp.observe(16);
+    dsp.observe(3);
+    assert(dsp.at16 == 16 && dsp.at32 == 96 && dsp.at96 == 192 && dsp.other == 3);
+    assert(dsp.total() == 307 && dsp.otherSize == 3);
 
     dsp = {}; // new take starts without the previous peak or distribution
     dsp.observe(16);
     assert(dsp.tenthsOfPercent(dsp.at16) == 1000 && dsp.maximum == 16);
-    assert(dsp.at32 == 0 && dsp.other == 0 && dsp.otherSize == 0);
+    assert(dsp.at32 == 0 && dsp.at96 == 0 && dsp.other == 0 && dsp.otherSize == 0);
     for (int i = 0; i < 70000; ++i) dsp.observe(96);
-    assert(dsp.at16 == 16 && dsp.otherSize == 96 && dsp.total() == 6720016);
-    assert(dsp.tenthsOfPercent(dsp.other) == 1000 && dsp.tenthsOfPercent(dsp.at16) == 0);
+    assert(dsp.at16 == 16 && dsp.at96 == 6720000 && dsp.total() == 6720016);
+    assert(dsp.tenthsOfPercent(dsp.at96) == 1000 && dsp.tenthsOfPercent(dsp.at16) == 0);
 }
 
 int main()

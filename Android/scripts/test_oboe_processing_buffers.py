@@ -52,6 +52,12 @@ def main():
     if ("apex_oboe::canTrackDuplex" not in startup or "if (outputAAudio &&" not in startup
             or "loadGuard.observe (bufferSize" not in source or "sessionRef.bufferSize);" not in source):
         raise RuntimeError("Missing duplex capabilities or independent output protection")
+    if ("if (bufferSize == 16 || bufferSize == 32)" not in callback
+            or "idleFrames == numFrames" not in callback
+            or not callback.index("owner.process (") < callback.index("idleRecovery.request (")
+            < callback.index("trim > 0 && idle") < callback.index("trim, 0);")
+            < callback.index("idleRecovery.smoothMonitor (") < callback.index("convertToOboe (")):
+        raise RuntimeError("Missing small-block protection or unsafe idle recovery ordering")
     writer = sdk / "modules/juce_audio_formats/format/juce_AudioFormatWriter.cpp"
     writer_text = writer.read_text()
     if writer_text.count("apexWriterWake.shouldNotify") != 1 or writer_text.index("fifo.finishedWrite") >= writer_text.index("apexWriterWake.shouldNotify"):
@@ -109,7 +115,7 @@ def main():
         first = manager.index("class CallbackMaxSizeEnforcer ")
         last = manager.index("\n};", first) + 3
         (Path(directory) / "ApexPinnedSizeEnforcer.inc").write_text(manager[first:last])
-        for probe in ("Live16CaptureTests", "WriterWakeTests", "PlaybackReadAheadTests"):
+        for probe in ("Live16CaptureTests", "WriterWakeTests", "PlaybackReadAheadTests", "IdleMicRecoveryTests"):
             binary = Path(directory) / probe
             subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                             "-I", directory, str(root / ("Android/Tests/" + probe + ".cpp")),

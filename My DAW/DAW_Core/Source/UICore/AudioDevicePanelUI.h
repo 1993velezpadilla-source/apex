@@ -158,6 +158,7 @@ public:
         juce::String text = "Last take   ";
         const auto value = [](int n) { return n < 0 ? juce::String("--") : juce::String(n); };
         const auto queue = [&](int n) { return value(n > 0 ? n : -1); };
+        const bool showDsp = (r.block == 16 || r.block == 32) && r.dsp.total() > 0;
         switch (r.status)
         {
             case Status::empty:       text += "No recording yet"; break;
@@ -174,7 +175,7 @@ public:
                       + "/" + (r.callbacks ? juce::String(static_cast<juce::int64>(r.callbacks)) : juce::String("--"));
                 if (r.nativeCalls >= 0)
                     text += "\nCB late " + value(r.nativeLate) + "/" + value(r.nativeCalls);
-                if (r.block == 16 && r.dsp.total() > 0)
+                if (showDsp)
                 {
                     const auto share = [&](std::uint64_t count) -> juce::String
                     {
@@ -184,9 +185,15 @@ public:
                         return (t % 10 == 0 ? juce::String(t / 10) : juce::String(t / 10.0, 1)) + "%";
                     };
                     text += r.nativeCalls >= 0 ? "   DSP " : "\nDSP ";
-                    text += "16 " + share(r.dsp.at16) + "   32 " + share(r.dsp.at32);
+                    // Show short native remainders only when present. A
+                    // 16-frame tail in Auto 32 still counts as 16 frames.
+                    if (r.block == 16 || r.dsp.at16 > 0)
+                        text += "16 " + share(r.dsp.at16) + "  ";
+                    text += "32 " + share(r.dsp.at32);
+                    if (r.dsp.at96 > 0)
+                        text += "  96 " + share(r.dsp.at96);
                     if (r.dsp.other > 0)
-                        text += "   " + (r.dsp.otherSize > 0 ? value(r.dsp.otherSize) : juce::String("Other"))
+                        text += "  " + (r.dsp.otherSize > 0 ? value(r.dsp.otherSize) : juce::String("Other"))
                               + " " + share(r.dsp.other);
                 }
                 else if (r.nativeCalls >= 0)
@@ -200,7 +207,7 @@ public:
                     if (r.reserve >= 0)
                         text += "\nReserve " + value(r.reserve) + "   Bridged " + value(r.bridged)
                               + "   Lost " + value(r.lost);
-                    if (r.block == 16 && r.dsp.total() > 0 && r.nativeCalls >= 0)
+                    if (showDsp && r.nativeCalls >= 0)
                         text += "   Clip fades " + value(r.clipFades);
                 }
                 break;
@@ -213,7 +220,9 @@ public:
             if (r.jumps >= 0 && r.signalPaths != 0)
             {
                 const auto path = r.signalPaths == 1 ? "Dry" : (r.signalPaths == 2 ? "Post FX" : "Mixed");
-                text += "\nREC  " + juce::String(path) + "   Suspect jumps " + frames(r.jumps);
+                text += "\nREC  " + juce::String(path)
+                      + (r.input > 0 ? "   Input overrun   Jumps " : "   Suspect jumps ")
+                      + frames(r.jumps);
                 if (r.firstJump >= 0 && r.rate > 0 && r.status == Status::measured)
                     text += "   First " + juce::String(static_cast<double>(r.firstJump) / r.rate, 3) + " s";
             }
@@ -249,8 +258,14 @@ public:
         const auto modes = device->getDuplexPerformanceModes();
         juce::String live = "Live   Max " + juce::String(frames);
        #if defined(APEX_OBOE_LIVE_AUTO)
-        if (frames == 16 && device->getApexLiveGroup() >= 16)
-            live = "Live  Auto 16  DSP cap " + juce::String(device->getApexLiveGroup());
+        const auto group = device->getApexLiveGroup();
+        if ((frames == 16 || frames == 32) && group >= frames)
+            live = "Live  Auto " + juce::String(frames) + "  DSP cap " + juce::String(group);
+       #endif
+        juce::String idleTrim;
+       #if defined(APEX_OBOE_IDLE_RECOVERY)
+        if (const auto n = device->getApexIdleTrimmed(); n > 0)
+            idleTrim = "  Idle trim " + juce::String(n);
        #endif
         return live + "   CB "
             + (observed > 0 ? juce::String(observed) : juce::String("--"))
@@ -259,7 +274,7 @@ public:
             + "\nI/O ~" + ms(device->getInputLatencyInSamples()) + "/"
             + ms(device->getOutputLatencyInSamples()) + " ms   "
             + juce::String(device->getActiveInputChannels().countNumberOfSetBits()) + "ch  B"
-            + juce::String(device->getCaptureBurst()) + "  Cap" + juce::String(device->getCaptureCapacity())
+            + juce::String(device->getCaptureBurst()) + "  Cap" + juce::String(device->getCaptureCapacity()) + idleTrim
             + "\nGaps " + count(shortReads) + "   XRuns In " + count(device->getCaptureXRuns())
             + "  Out " + count(device->getPlaybackXRuns()) + "   Late " + count(manager.getCallbackOverruns());
     }
@@ -492,6 +507,7 @@ private:
     {
        #if JUCE_ANDROID && defined(APEX_OBOE_LIVE_AUTO)
         if (size == 16) return "16 (Auto 16/32/96)";
+        if (size == 32) return "32 (Auto 32/96)";
        #endif
         return juce::String(size) + " (experimental)";
     }
