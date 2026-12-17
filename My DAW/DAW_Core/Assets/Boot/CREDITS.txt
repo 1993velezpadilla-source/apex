@@ -1,13 +1,14 @@
-APEX cinematic startup • Mothership V7
+APEX cinematic startup • Mothership V8
 Three seconds, 24 fps. Art and animation for APEX.
 The single eye opening comes from APEX-Boot-Wordmark-A-PC.mp4 and
 APEX-Boot-Wordmark-A-Mobile.mp4. The metallic wordmark and engine credit
 are from the corresponding APEX Mothership V4 videos. Each orientation
 uses 46 distinct frame slots. The last image holds through the audio decay.
 
-APEX-Mothership-V7.wav is original sound design for APEX. The atmospheric
+APEX-Mothership-V8.wav is original sound design for APEX. The atmospheric
 approach flows into a descending turbine, flexing hull and a single
-pressure wave. The sub-bass builds after contact, then falls to silence
+pressure wave. After 220 ms of the V7 impact, the engine gives way
+to a diffuse room response and sustained low end that fades to silence
 under the stationary logo.
 The 48 kHz stereo master uses 144,000 frames of signed 32-bit PCM.
 The complete logo and impact coincide at frame 45, sample frame 90,000
