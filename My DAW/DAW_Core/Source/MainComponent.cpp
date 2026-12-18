@@ -1,6 +1,7 @@
 #include "UICore/BootAudioHandoff.h"
 #include "UICore/ApexSelectionSheet.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
+#include "PluginHostCore/PluginInstanceCore.h"
 #include "MainComponent.h"
 #include "DeviceCore/DeviceCapabilityCore.h"
 #include "LinkAudio/Converter.h"
@@ -853,10 +854,28 @@ namespace
               transport_(transport),
               ownerComponent_(ownerComponent)
         {
-            setUsingNativeTitleBar(true);
+            // Clip effects own a separate editor, without the track Mix and
+            // automation strip. Reserve the same draggable title area here.
+            setUsingNativeTitleBar(false);
+            setTitleBarButtonsRequired(minimiseButton | maximiseButton | closeButton, false);
+            setTitleBarHeight(DAW::editorfit::HeaderLayout::height);
+            setDraggable(true);
             setResizable(true, false);
             setResizeLimits(240, 160, 3200, 1800);
+            if (auto* limits = getConstrainer())
+                limits->setMinimumOnscreenAmounts(0x10000, 0x10000,
+                    DAW::editorfit::HeaderLayout::height + 10, DAW::editorfit::HeaderLayout::minGrip + 10);
             setDropShadowEnabled(true);
+        }
+
+        void paint(juce::Graphics& g) override
+        {
+            juce::ResizableWindow::paint(g);
+            auto grip = getTitleBarArea();
+            if (grip.isEmpty()) return;
+            for (auto* b : { getMinimiseButton(), getMaximiseButton(), getCloseButton() })
+                if (b && b->isVisible()) grip.setRight(juce::jmin(grip.getRight(), b->getX()));
+            DAW::PluginInstanceCore::PluginEditorWindow::paintHeaderGrip(g, grip.toFloat(), getName());
         }
 
         std::function<void()> onCloseRequested;
@@ -2969,8 +2988,16 @@ MainComponent::MainComponent()
             auto* windowRaw = window.get();
             windowRaw->setComponentID(windowKey);
             windowRaw->setContentOwned(editor.release(), true);
-            windowRaw->centreWithSize(juce::jmax(360, windowRaw->getContentComponent() ? windowRaw->getContentComponent()->getWidth() : 640),
-                                      juce::jmax(240, windowRaw->getContentComponent() ? windowRaw->getContentComponent()->getHeight() : 420));
+            // The owned editor has already sized the window including its
+            // border and title. Do not deduct the header from the editor.
+            windowRaw->centreWithSize(juce::jmax(360, windowRaw->getWidth()),
+                                      juce::jmax(240, windowRaw->getHeight()));
+            if (auto* screen = juce::Desktop::getInstance().getDisplays().getDisplayForRect(windowRaw->getBounds()))
+            {
+                const auto bar = windowRaw->getTitleBarArea();
+                windowRaw->setTopLeftPosition(DAW::PluginInstanceCore::PluginEditorWindow::keepHandleVisible(
+                    windowRaw->getPosition(), screen->userArea, bar.getX(), bar.getY()));
+            }
             windowRaw->onCloseRequested = [this, windowRaw, windowKey]
             {
                 if (bubbleTaskbar_) bubbleTaskbar_->unregisterWindow(windowKey);

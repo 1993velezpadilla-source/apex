@@ -37,11 +37,15 @@ inline bool writePluginHostDiagnosticFrames(const juce::File& folder)
             window->setSize(size.x,size.y);
             auto* host=window->getContentComponent();
             if(host==nullptr)return false;
+            const int editorHeight = host->getHeight() - editorfit::HeaderLayout::height;
+            for (int x : {1, editorfit::HeaderLayout::minGrip - 1})
+                for (int y : {1, editorfit::HeaderLayout::height - 1})
+                    if (host->getComponentAt(x,y) != host) return false;
             const auto visual=probe->getBoundsInParent();
             if(visual.getX()<0||visual.getY()<0)return false;
-            if(mode<2&&(visual.getWidth()>host->getWidth()||visual.getHeight()>host->getHeight()-34))return false;
+            if(mode<2&&(visual.getWidth()>host->getWidth()||visual.getHeight()>editorHeight))return false;
             if(mode<2&&(std::abs(visual.getCentreX()-host->getWidth()/2)>2
-                        ||std::abs(visual.getCentreY()-(host->getHeight()-34)/2)>2))return false;
+                        ||std::abs(visual.getCentreY()-(editorHeight)/2)>2))return false;
             if(mode==2)
             {
                 auto* surface=probe->getParentComponent();

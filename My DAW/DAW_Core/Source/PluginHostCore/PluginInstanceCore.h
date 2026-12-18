@@ -395,6 +395,29 @@ public:
             DBG("[PluginEditorWindow] fitToScreen: bounds=" + getBounds().toString());
         }
 
+        static void paintHeaderGrip(juce::Graphics& g, juce::Rectangle<float> grip, const juce::String& title)
+        {
+            // The grip is paint-only. All of its pixels, including the
+            // title on wider windows, belong to the host's drag handler.
+            const bool showName = grip.getWidth() >= 132.f;
+            const float cx = showName ? grip.getX() + 21.f : grip.getCentreX();
+            const float cy = grip.getCentreY();
+            g.setColour(juce::Colour(0x30ffffff));
+            g.fillRect(grip.getRight()-3.f, cy-10.f, 1.f, 20.f);
+            g.setColour(juce::Colour(0xffc0b9cf));
+            for (int y : {-1, 1})
+                for (int x : {-3, -1, 1, 3})
+                    g.fillEllipse(cx + x*3.f - 1.45f, cy + y*3.f - 1.45f, 2.9f, 2.9f);
+            if (showName)
+            {
+                g.setFont(juce::Font(11.f, juce::Font::bold));
+                g.setColour(juce::Colour(0xffe4e1ed));
+                g.drawText(title, grip.withTrimmedLeft(42.f).withTrimmedRight(10.f),
+                           juce::Justification::centredLeft, true);
+            }
+
+        }
+
         static juce::Point<int> keepHandleVisible(juce::Point<int> pos, juce::Rectangle<int> area,
                                                   int left, int top)
         {
@@ -795,25 +818,7 @@ public:
                 g.setColour(juce::Colour(0x50000000));
                 g.fillRect(header.getX(), header.getBottom() - 1.0f, header.getWidth(), 1.0f);
 
-                // The grip is paint-only. All of its pixels, including the
-                // title on wider windows, belong to the host's drag handler.
-                auto grip = grip_.toFloat();
-                const bool showName = grip.getWidth() >= 132.f;
-                const float cx = showName ? 21.f : grip.getCentreX();
-                const float cy = grip.getCentreY();
-                g.setColour(juce::Colour(0x30ffffff));
-                g.fillRect(grip.getRight()-3.f, cy-10.f, 1.f, 20.f);
-                g.setColour(juce::Colour(0xffc0b9cf));
-                for (int y : {-1, 1})
-                    for (int x : {-3, -1, 1, 3})
-                        g.fillEllipse(cx + x*3.f - 1.45f, cy + y*3.f - 1.45f, 2.9f, 2.9f);
-                if (showName)
-                {
-                    g.setFont(juce::Font(11.f, juce::Font::bold));
-                    g.setColour(juce::Colour(0xffe4e1ed));
-                    g.drawText(owner_.getName(), grip.withTrimmedLeft(42.f).withTrimmedRight(10.f),
-                               juce::Justification::centredLeft, true);
-                }
+                paintHeaderGrip(g, grip_.toFloat(), owner_.getName());
 
                 // ── Content area fill ──
                 g.setColour(juce::Colour(0xFF1A1A1C));
