@@ -181,7 +181,9 @@ private:
                 click.tick(left,right,v[0],v[1],v[2],refL,refR,active>.0001f);
                 left+=opt*((refL-left)-left);right+=opt*((refR-right)-right);
             } else modulation.tick(left,right,K==Kind::Chorus,v[0],v[1],v[2],v[3],v[4]);
-            const float gain=std::pow(10.f,v[size_t(count-1)]*.05f);
+            // Preserve the exact dry path at nominal 0 dB across compilers.
+            const float db=v[size_t(count-1)];
+            const float gain=std::abs(db)<1.e-6f ? 1.f : std::pow(10.f,db*.05f);
             left=refL+active*(left*gain-refL);right=refR+active*(right*gain-refR);
             l[n]=r?left:(left+right)*.5f;if(r)r[n]=right;
             inPeak=std::max(inPeak,std::max(std::abs(dryL),std::abs(dryR)));

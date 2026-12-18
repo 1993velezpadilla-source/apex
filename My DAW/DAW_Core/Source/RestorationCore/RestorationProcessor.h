@@ -60,7 +60,7 @@ public:
         setLatencySamples(design.mode==Mode::Peak?crest[0].latency():SpectralRepair::size);
         for(auto* ramp:{&amount,&trim,&difference,&enabled}) ramp->reset(rate,.012);
         amount.setCurrentAndTargetValue(amountRaw->load()*.01f);
-        trim.setCurrentAndTargetValue(juce::Decibels::decibelsToGain(trimRaw->load()));
+        trim.setCurrentAndTargetValue(trimGain());
         difference.setCurrentAndTargetValue(diffRaw->load()); enabled.setCurrentAndTargetValue(1-bypassRaw->load());
         prepared=true; reset();
     }
@@ -90,6 +90,12 @@ public:
             state.replaceState(juce::ValueTree::fromXml(*xml));
     }
 private:
+    float trimGain() const noexcept {
+        // A normalized JUCE slider round trip can return -4e-7 dB at
+        // nominal zero. Keep the original signal exact at unity.
+        const float db=trimRaw->load();
+        return std::abs(db)<1.e-6f ? 1.f : juce::Decibels::decibelsToGain(db);
+    }
     // Single audio writer. The meter reader only exchanges the maximum for zero.
     static void publishPeak(std::atomic<float>& meter,float value) {
         if(value>meter.load(std::memory_order_relaxed)) meter.store(value,std::memory_order_relaxed);
@@ -101,7 +107,7 @@ private:
         if(channels<1) return;
         float maxDelta=0,maxOut=0;
         amount.setTargetValue(amountRaw->load()*.01f);
-        trim.setTargetValue(juce::Decibels::decibelsToGain(trimRaw->load()));
+        trim.setTargetValue(trimGain());
         difference.setTargetValue(diffRaw->load());
         enabled.setTargetValue(1-bypassRaw->load());
         auto samples=b.getArrayOfWritePointers();
