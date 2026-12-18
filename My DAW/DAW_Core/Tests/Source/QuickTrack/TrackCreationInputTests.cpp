@@ -1229,6 +1229,61 @@ public:
             expect(maxAbs < 1.0f, "no overshoot");
         }
 
+       #if JUCE_WINDOWS
+        beginTest("Live track clears only the current slice and silences it again on growth");
+        {
+            EngineHarness h;
+            h.addTrack("Live voice")->setArmed(true);
+            juce::AudioBuffer<float> input(1, 64);
+            for (int i = 0; i < 64; ++i)
+                input.setSample(0, i, 0.5f);
+
+            struct Probe
+            {
+                int frames = 0;
+                float peak = 0.0f;
+                float last[2] {};
+            } probe;
+            h.engine.setPostFaderRecordTap(&probe, [](void* context, const TrackID&,
+                const juce::AudioBuffer<float>& track, int n, bool capture) noexcept
+            {
+                auto& p = *static_cast<Probe*>(context);
+                if (!capture || track.getNumChannels() < 2 || track.getNumSamples() < 64)
+                    return;
+                p.frames = n;
+                p.peak = track.getMagnitude(0, n);
+                // Test only: frame 63 was seeded by a full block before shrinking.
+                for (int ch = 0; ch < 2; ++ch)
+                    p.last[ch] = track.getSample(ch, 63);
+            });
+            h.engine.setPostFaderRecordCaptureEnabled(true);
+            const auto render = [&](int n)
+            {
+                juce::AudioBuffer<float> out(2, n);
+                probe.frames = 0;
+                h.engine.setLiveInputBuffer(&input, n, 1);
+                h.processInto(out);
+                expectEquals(probe.frames, n);
+                return out.getMagnitude(0, n);
+            };
+            for (int i = 0; i < 8; ++i)
+                render(64);
+            const auto seeded = probe;
+            expect(seeded.last[0] > 0.1f && seeded.last[1] > 0.1f);
+            input.clear();
+            for (int n : { 32, 7, 1, 33, 64 })
+            {
+                expectEquals(render(n), 0.0f);
+                expectEquals(probe.peak, 0.0f);
+                for (int ch = 0; ch < 2; ++ch)
+                    expectEquals(probe.last[ch], n < 64 ? seeded.last[ch] : 0.0f);
+            }
+            h.engine.clearLiveInputBuffer();
+            h.engine.setPostFaderRecordCaptureEnabled(false);
+            h.engine.setPostFaderRecordTap(nullptr, nullptr);
+        }
+       #endif
+
         beginTest("MixerPolaritySwitchAffectsRealRoutedAudioWithoutTouchingSource");
         {
             EngineHarness h;
