@@ -72,6 +72,7 @@ public:
             ArrangementEditor::ArrangementRulerCore ruler(zoom);
             DAW::ApplicationState state;
             DAW::TransportController transport(state);
+            ruler.isLoopEnabled = [&] { return transport.isLooping(); };
             int selections = 0, seeks = 0;
             ruler.onLoopRegionChanged = [&](double a, double b)
             {
@@ -94,6 +95,7 @@ public:
                 ruler.mouseUp(event(to));
             };
             stroke(30,30);
+            transport.setLooping(true);
             stroke(10,90);
             stroke(90,60);
             expectEquals(seeks,1);
@@ -121,6 +123,10 @@ public:
             DAW::renderPlaybackBlock(&transport, 6, true, render);
             expect(samples == std::vector<int64_t>({58,59,60,61,62,63}));
         }
+        beginTest("Ruler pans at maximum zoom without changing a disabled range or seeking");
+        testRulerPan();
+        beginTest("Curve squares follow the envelope, keep both nodes and coalesce history");
+        testHandleGestures();
         beginTest("Clip preview gestures select visible dots in two dimensions and preserve preset shapes");
         testPreviewPointGestures();
         undoManager.clear();
@@ -195,6 +201,149 @@ public:
     }
 
 private:
+    void testRulerPan()
+    {
+        ArrangementEditor::TimelineZoomController zoom;
+        zoom.apply({16000.0, 60.0});
+        juce::Viewport viewport;
+        juce::Component content;
+        ArrangementEditor::ArrangementRulerCore ruler(zoom);
+        content.setSize(2000000, 800);
+        content.addAndMakeVisible(ruler);
+        viewport.setSize(360, 180);
+        viewport.setViewedComponent(&content, false);
+        viewport.setViewPosition(1200000, 120);
+        ruler.setScrollOffsetX(1200000);
+        ruler.setLoopRegion(75.0, 76.0);
+        bool enabled = false;
+        ruler.isLoopEnabled = [&] { return enabled; };
+        int edits = 0, seeks = 0;
+        double time = -1.0;
+        ruler.onLoopRegionChanged = [&](double, double) { ++edits; };
+        ruler.onPlayheadMoved = [&](double t) { ++seeks; time = t; };
+        const auto input = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        auto event = [&](float from, float x)
+        {
+            return juce::MouseEvent(input, {x, 12.f}, juce::ModifierKeys::leftButtonModifier,
+                1, 0, 0, 0, 0, &ruler, &ruler, now, {from, 12.f}, now, 1, x != from);
+        };
+        ruler.mouseDown(event(180,180));
+        ruler.mouseDrag(event(180,120));
+        ruler.mouseUp(event(180,60));
+        expect(viewport.getViewPosition() == juce::Point<int>(1200120,120));
+        ruler.setScrollOffsetX(1200120);
+        ruler.mouseDown(event(40,40));
+        ruler.mouseUp(event(40,160));
+        expect(viewport.getViewPosition() == juce::Point<int>(1200000,120));
+        ruler.setScrollOffsetX(1200000);
+        ruler.mouseDown(event(80,80));
+        ruler.cancelForPinch();
+        ruler.mouseUp(event(80,140));
+        ruler.mouseDown(event(20,20));
+        enabled = true;
+        ruler.mouseUp(event(20,140));
+        expectEquals(edits, 0);
+        expectEquals(seeks, 0);
+        ruler.mouseDown(event(30,30));
+        ruler.mouseUp(event(30,130));
+        expectEquals(edits, 1);
+        expectEquals(viewport.getViewPositionX(), 1200000);
+        enabled = false;
+        ruler.mouseDown(event(160,160));
+        ruler.mouseUp(event(160,160));
+        expectEquals(seeks, 1);
+        expectWithinAbsoluteError(time, 75.01, 1.e-8);
+        viewport.setViewedComponent(nullptr, false);
+    }
+
+    void testHandleGestures()
+    {
+        using Handle = DAW::AutomationTensionHandleCore;
+        using Shape = DAW::AutomationCurveType;
+        using Store = apex::automation::AutomationLaneStore;
+        using Registry = apex::automation::AutomationParameterKeyRegistry;
+        using P = juce::Point<float>;
+        DAW::UndoManager history;
+        history.clear();
+        for (const auto size : { juce::Point<int>(280, 260), juce::Point<int>(650, 96),
+                                  juce::Point<int>(1200, 200) })
+        {
+            DAW::AutomationManagerCore manager;
+            DAW::AutomationUIHelper helper(manager);
+            DAW::TrackID track("segment-handle-test");
+            const auto parameter = DAW::AutomationLaneCore::trackVolumeParameterId;
+            auto& lane = helper.getOrCreateLane(track, parameter);
+            lane.addPoint(200, 1.f);
+            lane.addPoint(2200, 0.f);
+            DAW::AutomationLaneComponent overlay(helper, track, parameter);
+            overlay.setSize(size.x, size.y);
+            overlay.setPointTools(true, false);
+            overlay.setSamplesPerPixel(10);
+            overlay.setSampleRate(48000.0);
+            overlay.setTempoBpm(90.0);
+            const auto now = juce::Time::getCurrentTime();
+            const auto input = juce::Desktop::getInstance().getMainMouseSource();
+            auto event = [&](P down, P pos)
+            {
+                return juce::MouseEvent(input, pos, juce::ModifierKeys::leftButtonModifier,
+                    1, 0, 0, 0, 0, &overlay, &overlay, now, down, now, 1, pos != down);
+            };
+            const P left(20.f, size.y * 0.5f), right(220.f, (float)size.y - 7.f);
+            const auto before = lane.points;
+            const auto grip = Handle::position(lane.points[0], left, right);
+            overlay.mouseDown(event(grip, grip));
+            overlay.mouseUp(event(grip, grip));
+            expect(!history.canUndo() && pointsEqual(lane.points, before));
+            overlay.mouseDown(event(grip, grip));
+            overlay.mouseDrag(event(grip, grip.translated(0, -8)));
+            overlay.mouseDrag(event(grip, grip.translated(1, -14)));
+            overlay.mouseUp(event(grip, grip.translated(1, -24)));
+            expectEquals((int)lane.points.size(), 2);
+            const auto moved = Handle::position(lane.points[0], left, right);
+            expect(moved.y < grip.y && moved.x > grip.x && lane.points[0].tensionToNext < 0.f);
+            expect(lane.points[0].timeSamples == 200 && lane.points[1].timeSamples == 2200
+                && lane.points[0].value == 1.f && lane.points[1].value == 0.f);
+            const auto after = lane.points;
+            const auto id = Registry::getInstance().findID(Registry::trackVolumeKey(track));
+            auto compareReaders = [&]
+            {
+                auto mirror = Store::getInstance().findLaneRT(id);
+                expect(mirror != nullptr);
+                if (mirror)
+                    expectWithinAbsoluteError(apex::automation::AutomationLane::evaluateAt(
+                        *mirror->getSnapshot(), 1200.0 * 90.0 / (60.0 * 48000.0)),
+                        lane.getValueAtSample(1200, 0.f), 1.e-5f);
+            };
+            compareReaders();
+            history.undo();
+            expect(!history.canUndo() && pointsEqual(lane.points, before));
+            compareReaders();
+            history.redo();
+            expect(pointsEqual(lane.points, after));
+            compareReaders();
+            overlay.mouseDown(event(moved, moved));
+            overlay.mouseUp(event(moved, moved.translated(-19.f, 1.f)));
+            expect(lane.points[0].tensionToNext > after[0].tensionToNext);
+            history.undo();
+            expect(pointsEqual(lane.points, after));
+            history.clear();
+            Store::getInstance().removeLane(id);
+        }
+        Handle::Drag finger { {80.f, 40.f}, {3.f, -160.f}, 0.f, Shape::Smooth };
+        expect(finger.update({82, 38}, true, false) == 0.f && !finger.active);
+        expect(finger.update({83, 18}, true, false) > 0.f && finger.active);
+        for (auto type : DAW::getAllAutomationCurveTypes())
+        {
+            if (type == Shape::Hold) continue;
+            const DAW::AutomationPoint a { 0, 0.f, type, 0.42f };
+            const auto p = Handle::position(a, {0, 100}, {100, 0});
+            expect(p.x > 0 && p.x < 100);
+            expectWithinAbsoluteError(1.f - p.y / 100.f,
+                DAW::AutomationCurveEvalCore::shapePosition(p.x / 100.f, type, 0.42f), 1.e-5f);
+        }
+    }
+
     void testPreviewPointGestures()
     {
         for (auto size : { juce::Point<int>(300, 180), juce::Point<int>(640, 112),

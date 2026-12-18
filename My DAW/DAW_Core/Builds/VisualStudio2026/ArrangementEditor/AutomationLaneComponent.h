@@ -10,6 +10,7 @@
 #include "../../../Source/UICore/ApexPointerPolicy.h"
 #include "../../../Source/UICore/AutomationPointVisual.h"
 #include "../../../Source/AutomationCore/AutomationPointHit.h"
+#include "../../../Source/AutomationCore/AutomationTensionHandleCore.h"
 #include "../../../Source/AutomationCore/AutomationLaneCurveClipboardCore.h"
 #include "../../../Source/AutomationCore/AutomationMusicalLfoCore.h"
 #include "../../../Source/AutomationCore/AutomationFreehandStrokeCore.h"
@@ -137,7 +138,7 @@ public:
                 juce::jmax(0.0, static_cast<double>(point.timeSamples) * ppqPerSample),
                 normaliseForApex(parameterId, point.value),
                 toApexCurveType(point.curveToNext),
-                juce::jlimit(-1.0f, 1.0f, point.tensionToNext)
+                juce::jlimit(-1.0f, 1.0f, point.tensionToNext), (int)point.curveToNext
             });
         }
         (void) apexStore.replaceOrCreateLanePoints(id, std::move(ppqPoints));
@@ -171,7 +172,7 @@ public:
                 juce::jmax(0.0, (double)point.timeSamples * ppqPerSample),
                 point.value, // hosted VST3 uses native JUCE normalized [0,1]
                 toApexCurveType(point.curveToNext),
-                juce::jlimit(-1.0f, 1.0f, point.tensionToNext)
+                juce::jlimit(-1.0f, 1.0f, point.tensionToNext), (int)point.curveToNext
             });
         (void) apexStore.replaceOrCreateLanePoints(id, std::move(converted));
     }
@@ -235,7 +236,7 @@ public:
                 replacement.points.push_back({
                     (double)point.timeSamples * ppqPerSample,
                     normalized, toApexCurveType(point.curveToNext),
-                    point.tensionToNext
+                    point.tensionToNext, (int)point.curveToNext
                 });
             }
             // A duplicated native destination rejects the entire group.
@@ -299,7 +300,7 @@ public:
                 replacement.points.push_back({
                     (double)point.timeSamples * ppqPerSample,
                     point.value, toApexCurveType(point.curveToNext),
-                    juce::jlimit(-1.0f, 1.0f, point.tensionToNext)
+                    juce::jlimit(-1.0f, 1.0f, point.tensionToNext), (int)point.curveToNext
                 });
             }
             prepared.push_back(std::move(replacement));
@@ -354,8 +355,10 @@ public:
             g.strokePath(*curvePath_, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
-        // Draw points
+        // Keep the editable circular endpoints distinct at dense zoom.
+        drawTensionIndicators(g);
         drawPoints(g);
+        if (tensionDragActive_) drawTensionReadout(g);
 
         // Transient pencil preview; live DSP is untouched until mouseUp.
         if (freehandDrawing_ && !freehandStroke_.empty())
@@ -373,8 +376,6 @@ public:
             g.strokePath(preview, juce::PathStrokeType(2.0f));
         }
 
-        // Draw tension indicators
-        drawTensionIndicators(g);
 
     }
 
@@ -435,10 +436,20 @@ public:
             return;  // pencil owns this gesture; no point/segment drag
         }
 
-        // Check for point click (highest priority)
-        const int nearest = nearestPoint(e, *lane);
-        if (nearest >= 0)
+        // Resolve both targets BEFORE finger navigation / tap insertion.
+        // Even indices are nodes, odd indices are curve handles. A large
+        // touch radius must not give an adjacent dot automatic priority.
+        const auto target = nearestEditTarget(e, *lane);
+        if (target >= 0 && (target & 1) != 0)
         {
+            const auto segment = (size_t)(target / 2);
+            if (e.mods.isPopupMenu()) showSegmentContextMenu(e, segment);
+            else if (canEdit) startTensionDrag(segment, e);
+            return;
+        }
+        if (target >= 0)
+        {
+            const int nearest = target / 2;
             selectedPointIndex_ = nearest;
             if (e.mods.isPopupMenu())
                 showPointContextMenu(e, (size_t)nearest);
@@ -461,23 +472,7 @@ public:
             return;
         }
 
-        // Check for tension handle click
-        for (size_t i = 0; i + 1 < lane->points.size(); ++i)
-        {
-            if (isClickOnTensionHandle(e, lane->points[i], lane->points[i + 1]))
-            {
-                if (e.mods.isPopupMenu())
-                {
-                    DBG("[AUTO-RECOVERY] lane rightClick hit=tension");
-                    showSegmentContextMenu(e, i);
-                    return;
-                }
-
-                if (canEdit)
-                    startTensionDrag(i, e);
-                return;
-            }
-        }
+        if (!e.mods.isPopupMenu()) return;
 
         // Check for segment click
         for (size_t i = 0; i + 1 < lane->points.size(); ++i)
@@ -514,7 +509,7 @@ public:
             << " y=" << e.y);
         if (drawTool_ || eraseTool_ || ApexPointerPolicy::shouldKineticPan(e) || e.mods.isPopupMenu()) return;
         const auto* lane = helper_.findLane(trackId_, parameterId_);
-        if (lane && nearestPoint(e, *lane) >= 0) return;
+        if (lane && nearestEditTarget(e, *lane) >= 0) return;
         insertPointAtClickLocation(e);
     }
 
@@ -539,28 +534,7 @@ public:
             return;
         }
 
-        if (!tensionDragActive_)
-            return;
-
-        // Calculate tension change based on vertical drag
-        float deltaY = (float)(tensionDragStartY_ - e.y);
-        float dragSensitivity = 0.01f;  // per pixel
-        float newTension = tensionDragStartValue_ + deltaY * dragSensitivity;
-
-        // Clamp to -1..+1
-        newTension = juce::jlimit(-0.99f, 0.99f, newTension);
-
-        // Update tension
-        helper_.setSegmentTension(trackId_, parameterId_, 
-                                 (int)tensionDragSegmentIndex_, newTension);
-            syncApexLaneFromCoreLane();
-
-        // Trigger repaint for visual feedback
-        DBG("[AUTO-RECOVERY] lane mouseDrag mode=tension");
-        DBG("[AUTO-RECOVERY] dragTension segment=" << (int)tensionDragSegmentIndex_
-            << " tension=" << newTension);
-        invalidateCurvePath();
-        repaint();
+        if (tensionDragActive_) dragTension(e);
     }
 
     void mouseUp(const juce::MouseEvent& e) override
@@ -606,13 +580,28 @@ public:
 
         if (tensionDragActive_)
         {
+            dragTension(e); // coalesced events can arrive only on release
             tensionDragActive_ = false;
-
-            // Publish final state
-            helper_.publishSnapshot();
-
-            invalidateCurvePath();
+            const auto* point = editedSegment();
+            if (point && point->tensionToNext != tensionDrag_.start)
+            {
+                // Toolbar undo/redo does not pass through this lane's keyPressed.
+                auto refresh = [safe = juce::Component::SafePointer<AutomationLaneComponent>(this)]
+                {
+                    if (!safe) return;
+                    safe->syncApexLaneFromCoreLane();
+                    safe->invalidateCurvePath();
+                    safe->repaint();
+                };
+                undoManager_.doAction(std::make_unique<SetTensionAction>(
+                    helper_, trackId_, parameterId_, (int)tensionDragSegmentIndex_,
+                    point->tensionToNext, tensionDrag_.start, std::move(refresh)));
+            }
+            else if (point && !tensionDrag_.active && e.source.isTouch()
+                     && e.getLengthOfMousePress() >= 500)
+                showSegmentContextMenu(e, tensionDragSegmentIndex_);
             repaint();
+            return;
         }
 
         if (pointDragActive_)
@@ -655,6 +644,17 @@ public:
             invalidateCurvePath();
             repaint();
         }
+    }
+
+    bool ownsTouchEdit() const noexcept
+    {
+        return pointer_ && pointer_->isTouch()
+            && (pointDragActive_ || tensionDragActive_ || freehandDrawing_ || eraseOnTap_);
+    }
+
+    void cancelForPinch()
+    {
+        if (pointer_ && pointer_->isTouch()) cancelPointerEdit();
     }
 
     bool keyPressed(const juce::KeyPress& key) override
@@ -816,19 +816,32 @@ private:
         float x2 = timeSamplesToX(pointB.timeSamples, bounds);
         float y2 = valueToY(pointB.value, bounds);
 
-        // Draw smooth curve from pointA to pointB
+        if (curveType == AutomationCurveType::Hold)
+        {
+            path.lineTo(x2, y1);
+            path.lineTo(x2, y2);
+            return;
+        }
+        if (y1 == y2 || (curveType == AutomationCurveType::Linear && tension == 0.f))
+        {
+            path.lineTo(x2, y2);
+            return;
+        }
+
+        // Include the handle itself in the sampled path. Even on a step
+        // or pulse the line then runs through the actual hit target.
+        const float handle = AutomationTensionHandleCore::anchor(curveType, tension);
+        auto addVertex = [&](float t)
+        {
+            const float shape = AutomationCurveEvalCore::shapePosition(t, curveType, tension);
+            path.lineTo(x1 + (x2 - x1) * t, y1 + (y2 - y1) * shape);
+        };
         for (int seg = 1; seg <= numSegments; ++seg)
         {
-            float t = (float)seg / (float)numSegments;  // 0..1
-
-            // Evaluate curve shape at this normalized position
-            float shapedT = AutomationCurveEvalCore::shapePosition(t, curveType, tension);
-
-            // Interpolate position
-            float x = x1 + (x2 - x1) * t;
-            float y = y1 + (y2 - y1) * shapedT;
-
-            path.lineTo(x, y);
+            const float t = (float)seg / (float)numSegments;
+            if (handle < t && handle > (float)(seg - 1) / (float)numSegments)
+                addVertex(handle);
+            addVertex(t);
         }
     }
 
@@ -856,55 +869,81 @@ private:
         }
     }
 
+    juce::Point<float> screenPoint(const AutomationPoint& point) const noexcept
+    {
+        const auto b = getLocalBounds().toFloat();
+        return { timeSamplesToX(point.timeSamples, b), valueToY(point.value, b) };
+    }
+
+    // Drawing and input share the exact same location, including non-linear
+    // curves and almost vertical segments. Hold has no adjustable tension.
+    template <class Visitor>
+    void visitHandles(const AutomationLaneCore& lane, float firstX, float lastX, Visitor visit) const
+    {
+        const auto& points = lane.points;
+        if (points.size() < 2) return;
+        auto it = std::lower_bound(points.begin(), points.end(), firstX,
+            [this](const AutomationPoint& p, float x) { return screenPoint(p).x < x; });
+        if (it != points.begin()) --it;
+        for (auto i = (size_t)(it - points.begin()); i + 1 < points.size(); ++i)
+        {
+            const auto left = screenPoint(points[i]);
+            if (left.x > lastX) break;
+            if (points[i].curveToNext == AutomationCurveType::Hold) continue;
+            const auto right = screenPoint(points[i + 1]);
+            const auto pos = AutomationTensionHandleCore::position(points[i], left, right);
+            if (pos.x >= firstX && pos.x <= lastX)
+                visit(i, pos, juce::jmin(pos.getDistanceFrom(left), pos.getDistanceFrom(right)));
+        }
+    }
+
     void drawTensionIndicators(juce::Graphics& g)
     {
-        auto* lane = helper_.findLane(trackId_, parameterId_);
-        if (!lane || lane->points.size() < 2)
-            return;
-
-        const auto& points = lane->points;
-        auto bounds = getLocalBounds().toFloat();
-
-        // Draw tension indicators at segment midpoints
-        for (size_t i = 0; i < points.size() - 1; ++i)
+        const auto* lane = helper_.findLane(trackId_, parameterId_);
+        if (!lane) return;
+        const auto clip = g.getClipBounds().expanded(tensionDragActive_ ? 90 : 9);
+        visitHandles(*lane, (float)clip.getX(), (float)clip.getRight(),
+            [&](size_t i, juce::Point<float> pos, float room)
         {
-            const auto& pointA = points[i];
-            const auto& pointB = points[i + 1];
-
-            // Midpoint time
-            int64_t midTime = (pointA.timeSamples + pointB.timeSamples) / 2;
-            float midX = timeSamplesToX(midTime, bounds);
-
-            // Midpoint value (approximate)
-            float midValue = (pointA.value + pointB.value) * 0.5f;
-            float midY = valueToY(midValue, bounds);
-
-            // Clamp to bounds
-            if (midX >= bounds.getX() && midX <= bounds.getRight())
+            const bool active = tensionDragActive_ && i == tensionDragSegmentIndex_;
+            const float side = active ? 12.f : juce::jlimit(5.f, 10.f, room - 3.f);
+            const auto box = juce::Rectangle<float>(side, side).withCentre(pos);
+            const auto ink = active ? juce::Colour(0xffffdc56) : juce::Colour(0xffb4fcff);
+            if (active)
             {
-                // Draw tension value as small indicator
-                float tension = pointA.tensionToNext;
-
-                // Color based on tension direction
-                if (tension > 0.1f)
-                {
-                    g.setColour(juce::Colours::orange);  // Ease-out (back-loaded)
-                }
-                else if (tension < -0.1f)
-                {
-                    g.setColour(juce::Colours::lightblue);  // Ease-in (front-loaded)
-                }
-                else
-                {
-                    g.setColour(juce::Colours::grey);  // Neutral
-                }
-
-                // Draw small square as tension indicator
-                float tensionRadius = 2.0f + std::abs(tension) * 3.0f;  // Size varies with tension
-                g.drawRect(midX - tensionRadius, midY - tensionRadius, 
-                          tensionRadius * 2.0f, tensionRadius * 2.0f, 1.0f);
+                g.setColour(ink.withAlpha(0.19f));
+                g.fillRoundedRectangle(box.expanded(5.f), 5.f);
             }
-        }
+            g.setColour(juce::Colour(0xff020a12));
+            g.fillRoundedRectangle(box.expanded(1.25f), 2.5f);
+            g.setColour(ink);
+            g.fillRoundedRectangle(box, 1.6f);
+            if (side >= 8.f)
+            {
+                g.setColour(juce::Colour(0xff053241));
+                g.fillRoundedRectangle(box.reduced(2.1f), 0.8f);
+            }
+        });
+    }
+
+    void drawTensionReadout(juce::Graphics& g) const
+    {
+        const auto* a = editedSegment();
+        if (!a || getHeight() < 40) return;
+        auto area = getLocalBounds();
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+            area = area.getIntersection(getLocalArea(vp, vp->getLocalBounds()));
+        if (area.getWidth() < 84 || area.getHeight() < 32) return;
+        const auto pos = AutomationTensionHandleCore::position(*a, screenPoint(*a), screenPoint(a[1]));
+        const auto value = AutomationTensionHandleCore::effectiveTension(a->curveToNext, a->tensionToNext);
+        auto label = juce::Rectangle<int>(80, 21).withCentre(pos.toInt().translated(0,
+            pos.y - area.getY() >= 49 ? -38 : 38)).constrainedWithin(area.reduced(2));
+        g.setColour(juce::Colour(0xf3091221));
+        g.fillRoundedRectangle(label.toFloat(), 5.f);
+        g.setColour(juce::Colour(0xffffdc56));
+        g.setFont(12.f);
+        g.drawText(juce::String("Curve ") + (value > 0.f ? "+" : "") + juce::String(value, 2),
+                   label, juce::Justification::centred);
     }
 
     // ========================================================================
@@ -940,20 +979,25 @@ private:
 
     bool tensionDragActive_ = false;
     size_t tensionDragSegmentIndex_ = 0;
-    int tensionDragStartY_ = 0;
-    float tensionDragStartValue_ = 0.0f;
+    AutomationTensionHandleCore::Drag tensionDrag_;
+    int64_t tensionLeftTime_ = 0, tensionRightTime_ = 0;
     bool cancelMultiTouchEdit(const juce::MouseEvent& e)
     {
         if (!ApexPointerPolicy::isMultiTouchEdit(e, pointer_)) return false;
-        if (!pointer_) return true;
+        if (pointer_) cancelPointerEdit();
+        return true;
+    }
+
+    void cancelPointerEdit()
+    {
         if (pointMoved_ && pointDragBeforeState_.isValid())
         {
             helper_.restoreLaneState(trackId_, parameterId_, pointDragBeforeState_);
             syncApexLaneFromCoreLane();
         }
-        if (tensionDragActive_)
+        if (tensionDragActive_ && tensionDrag_.active && editedSegment())
         {
-            helper_.setSegmentTension(trackId_, parameterId_, (int)tensionDragSegmentIndex_, tensionDragStartValue_);
+            helper_.setSegmentTension(trackId_, parameterId_, (int)tensionDragSegmentIndex_, tensionDrag_.start);
             syncApexLaneFromCoreLane();
         }
         pointer_.reset();
@@ -963,7 +1007,6 @@ private:
         insertOnTap_ = eraseOnTap_ = false;
         invalidateCurvePath();
         repaint();
-        return true;
     }
     std::optional<juce::MouseInputSource> pointer_;
     bool drawTool_ = false, eraseTool_ = false;
@@ -1017,29 +1060,23 @@ private:
         return hit.nearest;
     }
 
-    bool isClickOnTensionHandle(const juce::MouseEvent& e, 
-                               const AutomationPoint& a,
-                               const AutomationPoint& b)
+    int nearestEditTarget(const juce::MouseEvent& e, const AutomationLaneCore& lane) const
     {
-        return isTensionHandleAt((float)e.x, (float)e.y, a, b);
-    }
-
-    bool isTensionHandleAt(float clickX, float clickY,
-                           const AutomationPoint& a,
-                           const AutomationPoint& b)
-    {
-        auto bounds = getLocalBounds().toFloat();
-
-        // Midpoint of segment
-        int64_t midTime = (a.timeSamples + b.timeSamples) / 2;
-        float midValue = (a.value + b.value) * 0.5f;
-
-        float x = bounds.getX() + (float)midTime / samplesPerPixel_;
-        float y = valueToY(midValue, bounds);
-
-        float clickRadius = 4.0f;
-        return clickX >= x - clickRadius && clickX <= x + clickRadius &&
-               clickY >= y - clickRadius && clickY <= y + clickRadius;
+        const bool finger = e.source.isTouch();
+        AutomationPointHit hit(e.position.x, e.position.y, finger);
+        const int node = nearestPoint(e, lane);
+        if (node >= 0)
+        {
+            const auto p = screenPoint(lane.points[(size_t)node]);
+            hit.consider(node * 2, p.x, p.y);
+        }
+        const float radius = finger ? 20.f : 8.f;
+        visitHandles(lane, e.position.x - radius, e.position.x + radius,
+            [&](size_t i, juce::Point<float> p, float)
+            {
+                hit.consider((int)i * 2 + 1, p.x, p.y);
+            });
+        return hit.nearest;
     }
 
     bool isClickOnSegment(const juce::MouseEvent& e,
@@ -1079,18 +1116,40 @@ private:
         return false;
     }
 
-    void startTensionDrag(size_t segmentIndex, const juce::MouseEvent& e)
+    const AutomationPoint* editedSegment() const
     {
-        tensionDragActive_ = true;
-        tensionDragSegmentIndex_ = segmentIndex;
-        tensionDragStartY_ = e.y;
-        tensionDragStartValue_ = 0.0f;
+        const auto* lane = helper_.findLane(trackId_, parameterId_);
+        if (!lane || tensionDragSegmentIndex_ + 1 >= lane->points.size()) return nullptr;
+        const auto* point = &lane->points[tensionDragSegmentIndex_];
+        return point->timeSamples == tensionLeftTime_ && point[1].timeSamples == tensionRightTime_
+            && point->curveToNext == tensionDrag_.curve ? point : nullptr;
+    }
 
-        if (auto* lane = helper_.findLane(trackId_, parameterId_))
-        {
-            if (segmentIndex < lane->points.size())
-                tensionDragStartValue_ = lane->points[segmentIndex].tensionToNext;
-        }
+    void startTensionDrag(size_t i, const juce::MouseEvent& e)
+    {
+        const auto* lane = helper_.findLane(trackId_, parameterId_);
+        if (!lane || i + 1 >= lane->points.size()) return;
+        const auto& a = lane->points[i];
+        const auto& b = lane->points[i + 1];
+        selectedPointIndex_ = -1;
+        tensionDragActive_ = true;
+        tensionDragSegmentIndex_ = i;
+        tensionLeftTime_ = a.timeSamples;
+        tensionRightTime_ = b.timeSamples;
+        tensionDrag_ = { e.position, screenPoint(b) - screenPoint(a), a.tensionToNext, a.curveToNext };
+        repaint();
+    }
+
+    void dragTension(const juce::MouseEvent& e)
+    {
+        const auto* point = editedSegment();
+        if (!point || !isDrawingEnabled()) return;
+        const auto value = tensionDrag_.update(e.position, e.source.isTouch(), e.mods.isShiftDown());
+        if (value == point->tensionToNext) return;
+        helper_.setSegmentTension(trackId_, parameterId_, (int)tensionDragSegmentIndex_, value);
+        syncApexLaneFromCoreLane();
+        invalidateCurvePath();
+        repaint();
     }
 
     void startPointDrag(size_t pointIndex, const juce::MouseEvent& e)
@@ -1370,6 +1429,7 @@ private:
                         type, oldType);
 
                     undoManager_.doAction(std::move(action));
+                    syncApexLaneFromCoreLane();
                     invalidateCurvePath();
                     repaint();
                 }
@@ -1391,6 +1451,7 @@ private:
                     helper_, trackId_, parameterId_, (int)segmentIndex, oldTension);
 
                 undoManager_.doAction(std::move(action));
+                syncApexLaneFromCoreLane();
                 invalidateCurvePath();
                 repaint();
             }
@@ -1809,7 +1870,7 @@ private:
                 juce::jmax(0.0, timeSeconds) * ppqPerSecond,
                 normaliseForApex(parameterId_, point.value),
                 toApexCurveType(point.curveToNext),
-                juce::jlimit(-1.0f, 1.0f, point.tensionToNext)
+                juce::jlimit(-1.0f, 1.0f, point.tensionToNext), (int)point.curveToNext
             });
         }
 

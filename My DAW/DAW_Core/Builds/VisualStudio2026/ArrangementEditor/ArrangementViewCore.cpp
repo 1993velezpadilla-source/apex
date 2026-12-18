@@ -1506,6 +1506,8 @@ namespace ArrangementEditor
         // containing both fingers yields one coherent pinch.
         int touchCount = 0;
         int gestureAreaFingerCount = 0;
+        bool ownsDirectGesture = false;
+        DAW::AutomationLaneComponent* editingLane = nullptr;
         juce::Point<float> firstTouch, secondTouch;
         juce::Point<float> firstGestureFinger, secondGestureFinger;
         // Capture the VALUE, not a pointer: getMouseSources() returns the array
@@ -1538,6 +1540,24 @@ namespace ArrangementEditor
                 secondGestureFinger = source.getScreenPosition();
             ++gestureAreaFingerCount;
 
+            // The pinned ruler and automation handles process their own
+            // movement. Count their contacts for pinch, never for a second
+            // simultaneous one-finger viewport scroll or long press.
+            if (hit == &m_ruler)
+            {
+                ownsDirectGesture = true;
+                continue;
+            }
+            if (auto* lane = dynamic_cast<DAW::AutomationLaneComponent*>(hit))
+            {
+                if (lane->ownsTouchEdit())
+                {
+                    editingLane = lane;
+                    ownsDirectGesture = true;
+                    continue;
+                }
+            }
+
             // A touch captured by an interactive audio region/handle must
             // NEVER also pan the arrangement. Newly tapped, previously
             // unselected regions explicitly delegate their first drag to
@@ -1563,8 +1583,17 @@ namespace ArrangementEditor
             ++touchCount;
         }
 
+        if (ownsDirectGesture && gestureAreaFingerCount == 1)
+        {
+            m_touchScrollActive = m_smoothedTouchValid = m_twoFingerGestureActive = false;
+            m_holdActive = m_holdDragging = false;
+            m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
+            return false;
+        }
         if (gestureAreaFingerCount >= 2)
         {
+            m_ruler.cancelForPinch();
+            if (editingLane != nullptr) editingLane->cancelForPinch();
             touchCount = 2;
             firstTouch = firstGestureFinger;
             secondTouch = secondGestureFinger;

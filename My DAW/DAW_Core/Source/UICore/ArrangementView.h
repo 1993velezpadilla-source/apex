@@ -112,11 +112,11 @@ public:
         core_->setAudioEngineBridge(&clipManager_, audioFiles_, &trackManager_, 44100.0,
                                     clipRegionPlugins, pluginFormatManager);
         core_->setAutomationManager(automation_);
+        core_->m_ruler.isLoopEnabled = [this] { return transport_.isLooping(); };
         core_->onLoopRangeEdited = [this](double start, double end)
         {
             const double rate = juce::jmax(1.0, core_->m_engineSampleRate);
             const auto first = (SamplePosition)std::llround(start * rate);
-            rangeJustEdited_ = end > start;
             if (end <= start)
             {
                 transport_.setLooping(false);
@@ -1619,10 +1619,8 @@ void trackPropertyChanged(Track* track) override
             const double playheadSeconds = (double)transport_.getPosition() / sr;
             const auto loop = transport_.getLoopRange();
             const bool looping = transport_.isLooping();
-            if (looping) rangeJustEdited_ = false;
-            const bool highlight = looping || rangeJustEdited_;
-            core_->displayLoopRange(highlight ? loop.first / sr : -1.0,
-                                    highlight ? loop.second / sr : -1.0);
+            core_->displayLoopRange(looping ? loop.first / sr : -1.0,
+                                    looping ? loop.second / sr : -1.0);
             core_->setPlayheadPosition(playheadSeconds);
             // Stereo peaks are published atomically by the real master audio
             // thread. Sample on the UI thread only: never allocate/lock or
@@ -2064,7 +2062,6 @@ void trackPropertyChanged(Track* track) override
     ApplicationState& state_;
     MarkerManager& markers_;
     TransportController& transport_;
-    bool rangeJustEdited_ = false;
     AudioFileManager* audioFiles_ = nullptr;
     AutomationManagerCore* automation_ = nullptr;
 

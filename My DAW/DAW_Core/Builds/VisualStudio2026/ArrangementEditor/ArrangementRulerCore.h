@@ -2,7 +2,7 @@
 // ArrangementRulerCore.h
 // Time ruler at the top of the arrangement view.
 // Shows bars + beats, playhead position, loop region.
-// Clicking moves playhead, dragging sets loop region.
+// Click to seek. Drag to pan, or to edit the range while looping.
 // ===========================================================================
 #pragma once
 #include <JuceHeader.h>
@@ -28,6 +28,9 @@ namespace ArrangementEditor
         void mouseDrag(const juce::MouseEvent& e) override;
         void mouseUp(const juce::MouseEvent& e) override;
 
+        // Query transport at input time, including between presentation ticks.
+        std::function<bool()> isLoopEnabled;
+        void cancelForPinch();
         std::function<void(double)> onPlayheadMoved;
         std::function<void(double, double)> onLoopRegionChanged;
 
@@ -44,7 +47,10 @@ namespace ArrangementEditor
         int m_pointer = -1;
         double m_loopAnchor = 0.0;
         double m_savedStart = -1.0, m_savedEnd = -1.0;
-        bool m_draggingLoop = false;
+        bool m_editLoop = false;
+        bool m_dragging = false;
+        int m_scrollStart = 0;
+        bool loopEnabled() const { return isLoopEnabled && isLoopEnabled(); }
         juce::Point<int> m_dragStart;
 
         void timerCallback() override;

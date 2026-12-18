@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AutomationTypes.h"
+#include "../AutomationCore/AutomationCurveEvalCore.h"
 #include "AutomationParameterKeyCore.h"
 #include "AutomationModeStateCore.h"
 #include <JuceHeader.h>
@@ -184,6 +185,10 @@ namespace apex::automation
                                          const Breakpoint& b,
                                          float t) noexcept
         {
+            if (a.arrangerCurve >= 0)
+                return DAW::AutomationCurveEvalCore::evaluate(a.normalizedValue, b.normalizedValue, t,
+                    DAW::automationCurveTypeFromStoredInt(a.arrangerCurve), a.curveTension);
+
             switch (a.curveType)
             {
                 case CurveType::Hold:
@@ -556,6 +561,8 @@ namespace apex::automation
                     pointTree.setProperty ("normalizedValue", bp.normalizedValue, nullptr);
                     pointTree.setProperty ("curveType", (int) bp.curveType, nullptr);
                     pointTree.setProperty ("curveTension", bp.curveTension, nullptr);
+                    if (bp.arrangerCurve >= 0)
+                        pointTree.setProperty ("arrangerCurve", bp.arrangerCurve, nullptr);
                     laneTree.addChild (pointTree, -1, nullptr);
                 }
 
@@ -621,6 +628,9 @@ namespace apex::automation
                     bp.normalizedValue = juce::jlimit (0.0f, 1.0f, (float) pointTree.getProperty ("normalizedValue", 0.0f));
                     bp.curveType = (CurveType) juce::jlimit (0, 3, (int) pointTree.getProperty ("curveType", (int) CurveType::Linear));
                     bp.curveTension = juce::jlimit (-1.0f, 1.0f, (float) pointTree.getProperty ("curveTension", 0.0f));
+                    const int shape = (int) pointTree.getProperty ("arrangerCurve", -1);
+                    if (shape >= 0 && shape <= (int) DAW::AutomationCurveType::Pulse)
+                        bp.arrangerCurve = shape;
                     points.push_back (bp);
                 }
 

@@ -34,6 +34,7 @@ namespace ArrangementEditor
     ArrangementRulerCore::ArrangementRulerCore(const TimelineZoomController& zoom)
         : m_zoom(zoom)
     {
+        setViewportIgnoreDragFlag(true);
         setSize(800, 32);
     }
 
@@ -149,7 +150,7 @@ namespace ArrangementEditor
         drawGrid(g);
 
         // Loop region
-        if (m_loopStart >= 0.0 && m_loopEnd > m_loopStart)
+        if (loopEnabled() && m_loopStart >= 0.0 && m_loopEnd > m_loopStart)
             drawLoopRegion(g);
 
         // Playhead
@@ -292,7 +293,7 @@ namespace ArrangementEditor
         ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
             [safe = juce::Component::SafePointer<ArrangementRulerCore>(this)](int result)
             {
-                if (result == 1 && safe && safe->onLoopRegionChanged)
+                if (result == 1 && safe && safe->loopEnabled() && safe->onLoopRegionChanged)
                     safe->onLoopRegionChanged(0.0, 0.0);
             });
     }
@@ -300,31 +301,48 @@ namespace ArrangementEditor
     void ArrangementRulerCore::timerCallback()
     {
         stopTimer();
-        if (m_cancelled || m_draggingLoop || m_pointer < 0) return;
+        if (m_cancelled || m_dragging || m_pointer < 0 || !m_editLoop || !loopEnabled()) return;
         m_pointer = -1;
         showRangeMenu();
     }
 
+    void ArrangementRulerCore::cancelForPinch()
+    {
+        if (m_pointer < 0 || m_cancelled) return;
+        stopTimer();
+        m_cancelled = true;
+        m_loopStart = m_savedStart;
+        m_loopEnd = m_savedEnd;
+        repaint();
+    }
+
     void ArrangementRulerCore::mouseDown(const juce::MouseEvent& e)
     {
-        if (m_pointer >= 0)
+        if (m_pointer >= 0 || (e.source.isTouch()
+            && juce::Desktop::getInstance().getNumDraggingMouseSources() > 1))
         {
-            m_cancelled = true;
-            m_loopStart = m_savedStart;
-            m_loopEnd = m_savedEnd;
-            repaint();
+            cancelForPinch();
             return;
         }
+        m_editLoop = loopEnabled();
         const auto time = xToTime(e.x);
-        const bool inside = m_loopEnd > m_loopStart && time >= m_loopStart && time <= m_loopEnd;
+        const bool inside = m_editLoop && m_loopEnd > m_loopStart
+            && time >= m_loopStart && time <= m_loopEnd;
         if (e.mods.isPopupMenu()) { if (inside) showRangeMenu(); return; }
         if (inside && e.source.isTouch()) startTimer(520);
         m_pointer = e.source.getIndex();
-        m_cancelled = m_draggingLoop = false;
+        m_cancelled = m_dragging = false;
         m_savedStart = m_loopStart;
         m_savedEnd = m_loopEnd;
         m_dragStart = e.getPosition();
-        m_loopAnchor = juce::jmax(0.0, xToTime(e.x));
+        m_scrollStart = m_scrollOffsetX;
+        if (!m_editLoop)
+        {
+            if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+                m_scrollStart = viewport->getViewPositionX();
+            return;
+        }
+        m_loopAnchor = juce::jmax(0.0, time);
         if (m_loopEnd > m_loopStart && m_loopStart >= 0.0)
         {
             const int d1 = std::abs(e.x - timeToX(m_loopStart));
@@ -338,11 +356,27 @@ namespace ArrangementEditor
     void ArrangementRulerCore::mouseDrag(const juce::MouseEvent& e)
     {
         if (m_pointer != e.source.getIndex() || m_cancelled) return;
+        if (m_editLoop != loopEnabled() || (e.source.isTouch()
+            && juce::Desktop::getInstance().getNumDraggingMouseSources() > 1))
+        {
+            cancelForPinch();
+            return;
+        }
+        // The ruler is pinned to the viewport. Use the original down anchor,
+        // never add cumulative motion to the already scrolled position.
         const auto delta = e.getPosition() - m_dragStart;
-        if (!m_draggingLoop && std::abs(delta.y) > 8 && std::abs(delta.y) > std::abs(delta.x))
-        { m_cancelled = true; return; }
-        if (!m_draggingLoop && std::abs(delta.x) < (e.source.isTouch() ? 6 : 3)) return;
-        m_draggingLoop = true;
+        if (!m_dragging && std::abs(delta.y) > 8 && std::abs(delta.y) > std::abs(delta.x))
+        { cancelForPinch(); return; }
+        if (!m_dragging && std::abs(delta.x) < (e.source.isTouch() ? 6 : 3)) return;
+        m_dragging = true;
+        stopTimer();
+        if (!m_editLoop)
+        {
+            if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+                viewport->setViewPosition(juce::jmax(0, m_scrollStart - delta.x),
+                                          viewport->getViewPositionY());
+            return;
+        }
         const auto current = juce::jmax(0.0, xToTime(e.x));
         m_loopStart = juce::jmin(current, m_loopAnchor);
         m_loopEnd = juce::jmax(current, m_loopAnchor);
@@ -355,19 +389,17 @@ namespace ArrangementEditor
         stopTimer();
         mouseDrag(e);
         m_pointer = -1;
-        if (!m_cancelled && m_draggingLoop && m_loopEnd > m_loopStart)
-        {
-            if (onLoopRegionChanged) onLoopRegionChanged(m_loopStart, m_loopEnd);
-        }
-        else
+        const bool commit = !m_cancelled && m_editLoop && m_dragging && m_loopEnd > m_loopStart;
+        const bool seek = !m_cancelled && !m_dragging;
+        m_dragging = false;
+        if (!commit)
         {
             m_loopStart = m_savedStart;
             m_loopEnd = m_savedEnd;
-            if (!m_cancelled && !m_draggingLoop && onPlayheadMoved)
-                onPlayheadMoved(juce::jmax(0.0, xToTime(e.x)));
         }
-        m_draggingLoop = false;
         repaint();
+        if (commit && onLoopRegionChanged) onLoopRegionChanged(m_loopStart, m_loopEnd);
+        else if (seek && onPlayheadMoved) onPlayheadMoved(juce::jmax(0.0, xToTime(e.x)));
     }
 
     double ArrangementRulerCore::xToTime(int x) const

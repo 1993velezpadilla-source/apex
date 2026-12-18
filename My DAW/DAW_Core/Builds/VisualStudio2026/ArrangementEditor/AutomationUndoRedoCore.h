@@ -276,20 +276,24 @@ public:
                     const juce::String& parameterId,
                     int segmentIndex,
                     float newTension,
-                    float oldTension)
+                    float oldTension,
+                    std::function<void()> onChanged = {})
         : helper_(helper), trackId_(trackId), parameterId_(parameterId),
-          segmentIndex_(segmentIndex), newTension_(newTension), oldTension_(oldTension)
+          segmentIndex_(segmentIndex), newTension_(newTension), oldTension_(oldTension),
+          onChanged_(std::move(onChanged))
     {
     }
 
     void redo() override
     {
         helper_.setSegmentTension(trackId_, parameterId_, segmentIndex_, newTension_);
+        if (onChanged_) onChanged_();
     }
 
     void undo() override
     {
         helper_.setSegmentTension(trackId_, parameterId_, segmentIndex_, oldTension_);
+        if (onChanged_) onChanged_();
     }
 
     juce::String getDescription() const override
@@ -304,6 +308,7 @@ private:
     int segmentIndex_;
     float newTension_;
     float oldTension_;
+    std::function<void()> onChanged_;
 };
 
 /**

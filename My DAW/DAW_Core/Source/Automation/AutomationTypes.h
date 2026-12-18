@@ -113,6 +113,10 @@ namespace apex::automation
         CurveType curveType       = CurveType::Linear;
         float     curveTension    = 0.0f;           // -1..+1, shapes Smooth/Bezier
 
+        // Optional exact shape for arranger-authored points. Legacy PPQ
+        // and recorder points keep the native four-type interpolation.
+        int arrangerCurve = -1;
+
         bool operator< (const Breakpoint& other) const noexcept
         {
             return timePPQ < other.timePPQ;
