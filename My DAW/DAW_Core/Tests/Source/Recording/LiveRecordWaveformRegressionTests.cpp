@@ -107,9 +107,13 @@ public:
             const auto samples = live.getRecordedSpan().length;
             expectEquals ((juce::int64) samples, (juce::int64) count * block);
             juce::Image image (juce::Image::ARGB, 360, 40, true);
-            juce::Graphics g (image);
-            expect (live.draw (g, image.getBounds().toFloat(), juce::Colours::white,
-                               360.0 / samples, (double) samples));
+            // Finish the drawing session before reading pixels (Direct2D
+            // can defer writes until Graphics releases the render target).
+            {
+                juce::Graphics g (image);
+                expect (live.draw (g, image.getBounds().toFloat(), juce::Colours::white,
+                                   360.0 / samples, (double) samples));
+            }
             for (int x : {0, 1, 179, 359})
                 expect (image.getPixelAt (x, 20).getAlpha() != 0);
         }

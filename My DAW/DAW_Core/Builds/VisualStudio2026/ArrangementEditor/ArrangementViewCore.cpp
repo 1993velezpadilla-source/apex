@@ -4657,7 +4657,7 @@ namespace ArrangementEditor
     void ArrangementViewCore::performSplit(const ArrangementClipModel& clipSnapshot, double splitTime)
     {
         auto* clip = m_clipState.findClip(clipSnapshot.id);
-        if (clip == nullptr || clip->locked || m_viewOnlyMode)
+        if (clip == nullptr || clip->locked || !canEditClipsNow())
             return;
 
         // The deferred blade command is tied to the source and geometry
@@ -4954,7 +4954,12 @@ namespace ArrangementEditor
                 }
                 else
                 {
-                    original->restoreState(ctx->origEngineState);
+                    {
+                        // Same short critical section as clip creation. Never hold
+                        // it over plugin work, listener calls or visual rebuilds.
+                        const juce::ScopedLock editLock(m_engineClipManager->getLock());
+                        original->restoreState(ctx->origEngineState);
+                    }
                     m_uuidToEngineId[ctx->origVisual.id] = ctx->origEngineId;
 
                     if (m_clipRegionPlugins != nullptr)
@@ -5048,7 +5053,10 @@ namespace ArrangementEditor
             DAW::Clip* right = nullptr;
             if (success)
             {
-                original->restoreState(ctx->leftEngineState);
+                {
+                    const juce::ScopedLock editLock(m_engineClipManager->getLock());
+                    original->restoreState(ctx->leftEngineState);
+                }
 
                 if (m_clipRegionPlugins != nullptr)
                 {
@@ -5153,13 +5161,13 @@ namespace ArrangementEditor
             if (!ctx->hasEngine) return true;
             if (safe->m_engineClipManager != manager || safe->m_engineAudioFiles != files
                 || (hasProjectScope && (!safe->glueProjectFile || safe->glueProjectFile() != project))
-                || (safe->glueTransportStopped && !safe->glueTransportStopped())
+                || !safe->canEditClipsNow()
                 || !safe->glueHasVocalTuneState)
                 return false;
             if (ctx->tuning)
             {
                 if (!safe->editVocalTuneIntegration || safe->editVocalTuneIntegration() != ctx->integration
-                    || !safe->glueTransportStopped
+                    || !safe->glueTransportStopped || !safe->glueTransportStopped()
                     || !ctx->integration->matchesEditSnapshot(ctx->origEngineId, *ctx->tuning)
                     || (undo ? !ctx->integration->matchesEditSnapshot(ctx->rightEngineId, *ctx->tuning)
                              : ctx->integration->hasEditingState(ctx->rightEngineId)))
@@ -5214,37 +5222,56 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::handleEraserTool(const juce::MouseEvent& e)
     {
-        auto* clip = findClipAt(e.getPosition());
-        if (clip)
+        if (!canEditClipsNow() || e.mods.isPopupMenu()) return;
+        const auto* hit = findClipAt(e.getPosition());
+        if (!hit || hit->locked) return;
+        const auto hitId = hit->id;
+        const bool group = m_selection.isSelected(hitId) && m_selection.getSelectionCount() > 1;
+        const auto targets = group ? m_selection.getSelectedIds() : std::set<juce::Uuid>{hitId};
+
+        // Capture the intent at the tap. A queued callback must never erase a
+        // different selection or part of a locked/replaced group.
+        if (m_engineClipManager)
         {
-            if (clip->locked) return;
-            if (m_engineClipManager != nullptr)
+            std::map<juce::Uuid, DAW::ClipID> expected;
+            for (const auto& id : targets)
             {
-                const auto mapped = m_uuidToEngineId.find(clip->id);
-                if (mapped == m_uuidToEngineId.end()) return;
-                // Use the same engine-level Delete command as the Edit menu,
-                // rather than reconstructing audio from an incomplete visual model.
-                // Defer removal until the renderer's pointer handler has returned.
-                const auto id = clip->id;
-                const auto engineId = mapped->second;
-                juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ArrangementViewCore>(this), id, engineId]
-                {
-                    if (!safe || safe->m_viewOnlyMode || !safe->m_engineClipManager) return;
-                    auto* model = safe->m_clipState.findClip(id);
-                    const auto mapping = safe->m_uuidToEngineId.find(id);
-                    if (!model || model->locked || mapping == safe->m_uuidToEngineId.end()
-                        || mapping->second != engineId) return;
-                    // Eraser and keyboard Delete use one checked transaction.
-                    safe->deleteAudioSnapshotsChecked({*model},"Erase Clip");
-                });
-                return;
+                const auto found = m_uuidToEngineId.find(id);
+                if (found == m_uuidToEngineId.end()) return;
+                expected.emplace(id, found->second);
             }
-            const ArrangementClipModel snapshot = *clip;
-            m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
-                "Erase Clip",
-                [this, snapshot]() { m_selection.deselectClip(snapshot.id); ClipEraserCore::eraseClip(m_clipState, snapshot.id); },
-                [this, snapshot]() { m_clipState.addClip(snapshot); m_selection.deselectAll(); m_selection.selectClip(snapshot.id); }));
+            juce::Component::SafePointer<ArrangementViewCore> safe(this);
+            juce::MessageManager::callAsync([safe, group, targets, expected, manager = m_engineClipManager]
+            {
+                if (!safe || safe->m_engineClipManager != manager || !safe->canEditClipsNow()
+                    || (group && safe->m_selection.getSelectedIds() != targets)) return;
+                std::vector<ArrangementClipModel> snapshots;
+                for (const auto& entry : expected)
+                {
+                    const auto live = safe->m_uuidToEngineId.find(entry.first);
+                    const auto* model = safe->m_clipState.findClip(entry.first);
+                    if (!model || live == safe->m_uuidToEngineId.end() || live->second != entry.second) return;
+                    snapshots.push_back(*model);
+                }
+                safe->deleteAudioSnapshotsChecked(snapshots, group ? "Erase Clips" : "Erase Clip");
+            });
+            return;
         }
+        if (group)
+        {
+            for (const auto& id : targets)
+            {
+                const auto* model = m_clipState.findClip(id);
+                if (!model || model->locked) return;
+            }
+            deleteSelectedRegions();
+            return;
+        }
+        const ArrangementClipModel snapshot = *hit;
+        m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
+            "Erase Clip",
+            [this, snapshot]() { m_selection.deselectClip(snapshot.id); ClipEraserCore::eraseClip(m_clipState, snapshot.id); },
+            [this, snapshot]() { m_clipState.addClip(snapshot); m_selection.deselectAll(); m_selection.selectClip(snapshot.id); }));
     }
 
     void ArrangementViewCore::handleDrawTool(const juce::MouseEvent& e)
@@ -8496,22 +8523,33 @@ namespace ArrangementEditor
             juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "APEX " + juce::String("Edit"), why);
             return false;
         };
-        if (snapshots.empty() || m_viewOnlyMode || glueRenderBusy || m_voiceCleanerBusy)
-            return false;
+        if (snapshots.empty() || !canEditClipsNow()) return false;
         if (!m_engineClipManager || !m_engineAudioFiles || !glueProjectFile || !glueTransportStopped
-            || !glueTransportStopped() || !m_automationManager || !m_clipRegionPlugins || !glueHasVocalTuneState)
-            return fail("Stop playback/recording. The complete clip state must be available.");
+            || !m_automationManager || !m_clipRegionPlugins || !glueHasVocalTuneState)
+            return fail("The complete clip state must be available.");
+        // Recreating per-clip processors and Vocal Tune snapshots still needs
+        // idle transport. Ordinary clips, including tracks with FX, can roll.
+        bool needsStop = false;
+        for (const auto& snapshot : snapshots)
+        {
+            const auto it = m_uuidToEngineId.find(snapshot.id);
+            if (it != m_uuidToEngineId.end()
+                && (m_clipRegionPlugins->hasPluginsForClip(it->second) || glueHasVocalTuneState(it->second)))
+                needsStop = true;
+        }
+        if (needsStop && !glueTransportStopped())
+            return fail("Stop playback to erase clips with clip FX or Vocal Tune.");
         const auto project = glueProjectFile();
         auto* manager = m_engineClipManager;
         auto* files = m_engineAudioFiles;
         const juce::Component::SafePointer<ArrangementViewCore> safe(this);
         auto* tuning=editVocalTuneIntegration?editVocalTuneIntegration():nullptr;
-        auto guard = [safe, project, manager, files, tuning]
+        auto guard = [safe, project, manager, files, tuning, needsStop]
         {
-            return safe && !safe->m_viewOnlyMode && !safe->glueRenderBusy
+            return safe && safe->canEditClipsNow()
                 && safe->m_engineClipManager == manager && safe->m_engineAudioFiles == files
                 && safe->glueProjectFile && safe->glueProjectFile() == project
-                && safe->glueTransportStopped && safe->glueTransportStopped()
+                && safe->glueTransportStopped && (!needsStop || safe->glueTransportStopped())
                 && (!tuning || (safe->editVocalTuneIntegration && safe->editVocalTuneIntegration()==tuning));
         };
         auto validate = [safe, manager](const DAW::ClipID& id)

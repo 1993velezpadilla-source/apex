@@ -8,6 +8,30 @@ namespace DAW::mobile
 {
 struct PanelBounds { int x, y, width, height; };
 
+// Per strip. The owner only passes releases that began on its thumb.
+// A completed pair consumes both taps, including on touch-enabled Windows.
+struct FaderTapPair
+{
+    std::int64_t time = 0;
+    int x = 0, y = 0;
+    bool pending = false;
+    constexpr void clear() noexcept { pending = false; }
+    constexpr bool release(std::int64_t now, int px, int py, bool clean) noexcept
+    {
+        if (!clean) { clear(); return false; }
+        const auto dt = now - time;
+        const auto dx = std::int64_t(px) - x, dy = std::int64_t(py) - y;
+        if (pending && dt > 0 && dt <= 360 && dx >= -22 && dx <= 22 && dy >= -22 && dy <= 22
+            && dx * dx + dy * dy <= 22 * 22)
+        {
+            clear();
+            return true;
+        }
+        time = now; x = px; y = py; pending = true;
+        return false;
+    }
+};
+
 // Inline mixer rows occupy the whole arranger workspace in portrait.
 constexpr int quickMixTrackWidth(int available) noexcept
 {

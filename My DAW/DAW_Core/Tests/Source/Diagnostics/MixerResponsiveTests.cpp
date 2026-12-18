@@ -1551,6 +1551,27 @@ public:
             expect (commands.redo(), label + ": Redo must succeed");
             expectWithinAbsoluteError (track.getVolume(), expectedAfterGain, 0.000001f,
                                         label + ": Redo must restore exact after gain");
+
+            commands.clearHistory();
+            callbackCount = 0;
+            if (useIntermediateUpdates)
+            {
+                strip.setQuickMix(true);
+                strip.setBounds(0, 0, 392, 96);
+            }
+            const auto thumb = beginFaderDrag(strip);
+            expect(thumb.x >= 0, label + ": thumb is reachable before reset");
+            if (thumb.x < 0) return;
+            strip.mouseUp(makeEvent(&strip, thumb));
+            strip.mouseDoubleClick(makeEvent(&strip, thumb));
+            expectWithinAbsoluteError(track.getVolume(), 1.f, 0.000001f, label + ": reset must be 0 dB");
+            expectWithinAbsoluteError(parameter->getNormalizedValue(), faderRange.dbToNorm(0.f), 0.000001f);
+            expectEquals(callbackCount, 1, label + ": one reset callback");
+            expectEquals(commands.getUndoCount(), 1, label + ": one reset command");
+            expect(commands.undo(), label + ": reset undo");
+            expectWithinAbsoluteError(track.getVolume(),expectedAfterGain,0.000001f);
+            expect(commands.redo(), label + ": reset redo");
+            expectWithinAbsoluteError(track.getVolume(),1.f,0.000001f);
         };
 
         auto* normal = tracks.createTrack ("Fader Undo Normal");

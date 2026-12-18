@@ -2817,6 +2817,13 @@ MainComponent::MainComponent()
     {
         auto* core = arrangement_->getCore();
         core->setAutomationManager(&appCore_.getAutomationManager());
+        core->clipEditAllowed = [this]
+        {
+            return activeExportLifecycleGeneration_ == 0
+                && !appCore_.isProjectStateRestoreSuspended()
+                && !appCore_.getTransport().isRecording()
+                && !appCore_.getRecordingEngine().isRecording();
+        };
         core->glueTransportStopped = [this]
         {
             return !appCore_.getTransport().isPlaying()
@@ -5870,6 +5877,8 @@ void MainComponent::projectSaved()
 {
     // Notify autosave manager that a manual save just completed ? clear userDirty
     appCore_.notifyManualSave();
+    // ProjectManager fires this only after both provider and local publication.
+    savedNotice_.showOn(*this);
 
     // Clear recovery banner on first successful manual save
     if (appCore_.isRecoveredProject() || recoveryBannerVisible_)
@@ -5905,6 +5914,7 @@ bool MainComponent::augmentProjectStateForSave(juce::ValueTree& state,
 
 void MainComponent::saveCurrentProject(std::function<void()> afterSave)
 {
+    savedNotice_.dismiss();
     if (appCore_.isRecoveredProject())
     {
         chooseProjectSaveLocation(std::move(afterSave));
@@ -5931,6 +5941,7 @@ void MainComponent::saveCurrentProject(std::function<void()> afterSave)
 
 void MainComponent::chooseProjectSaveLocation(std::function<void()> afterSave)
 {
+    savedNotice_.dismiss();
     auto currentFile = appCore_.getProjectManager().getProjectFile();
     juce::Component::SafePointer<MainComponent> safeThis(this);
     auto suggested = currentFile == juce::File()
@@ -6000,9 +6011,13 @@ bool MainComponent::saveProjectToFile(const juce::File& file)
             return augmentProjectStateForSave(state, error);
         });
 
-    if (!saved && pm.getLastSaveError().isNotEmpty())
-        juce::Logger::writeToLog("[PROJECT] MainComponent save failed: "
-                                 + pm.getLastSaveError());
+    if (!saved)
+    {
+        const auto error = pm.getLastSaveError();
+        juce::Logger::writeToLog("[PROJECT] MainComponent save failed: " + error);
+        DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved",
+            error.isEmpty() ? juce::String("Could not save this project.") : error);
+    }
 
     return saved;
 }
@@ -6022,7 +6037,12 @@ bool MainComponent::saveProjectToDocument(const juce::URL& url)
         if (name.isEmpty()) name = "Untitled.dawproj";
         auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
             .getChildFile("APEX/Projects").getChildFile(juce::Uuid().toString());
-        if (!folder.createDirectory().wasOk()) return false;
+        const auto create = folder.createDirectory();
+        if (create.failed())
+        {
+            DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", create.getErrorMessage());
+            return false;
+        }
         local = folder.getChildFile(name).withFileExtension(".dawproj");
     }
     const bool saved = pm.saveToFile(local,
@@ -6427,6 +6447,7 @@ void MainComponent::resetCurrentProjectToRawMix()
 
 void MainComponent::projectLoaded()
 {
+    savedNotice_.dismiss();
    #if JUCE_ANDROID
     takeStart_ = {};
     lastTake_ = {};

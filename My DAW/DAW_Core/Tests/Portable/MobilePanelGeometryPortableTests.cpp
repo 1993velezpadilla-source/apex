@@ -10,6 +10,17 @@ constexpr bool inside(DAW::mobile::PanelBounds p, int w, int h)
         && static_cast<long long>(p.x) + p.width <= w
         && static_cast<long long>(p.y) + p.height <= h;
 }
+constexpr bool faderDoubleTapRegression()
+{
+    DAW::mobile::FaderTapPair a, b;
+    if (a.release(100,10,10,true) || b.release(175,10,10,true)) return false;
+    if (!a.release(310,18,15,true) || a.release(380,18,15,true)) return false;
+    if (a.release(410,18,15,false) || a.release(540,18,15,true)) return false;
+    if (a.release(1000,18,15,true) || a.release(1100,50,15,true)) return false;
+    a.clear();
+    return !a.release(1200,50,15,true) && a.release(1450,51,15,true);
+}
+static_assert(faderDoubleTapRegression());
 constexpr bool quickMixControlsFit()
 {
     using namespace DAW::mobile;

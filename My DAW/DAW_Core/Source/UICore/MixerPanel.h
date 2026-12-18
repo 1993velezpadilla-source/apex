@@ -474,6 +474,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     void setQuickMix(bool enabled)
     {
         if (quickMix_ == enabled) return;
+        faderTaps_.clear();
         finishFaderDrag();
         touchBodyScrollActive_ = false;
         touchBodyPointerIndex_ = -1;
@@ -1031,7 +1032,10 @@ muteBtn_.setBounds(nextButtonBounds());
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (blockedByPinch(e)) { groupTap_.invalidate(); return; }
+        if (blockedByPinch(e)) { groupTap_.invalidate(); faderTaps_.clear(); faderTapCancelled_ = true; return; }
+        if (!e.source.isTouch() || draggingFader_ || e.mods.isPopupMenu()
+            || !faderHitTarget(true).contains(e.position) || (quickSendModeActive_ && !quickSendSource_))
+            faderTaps_.clear();
         // Keep a fader gesture owned by the finger that grabbed its handle.
         if (draggingFader_ && activeFaderPointerIndex_ >= 0
             && e.source.getIndex() != activeFaderPointerIndex_)
@@ -1091,10 +1095,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // click on an existing multi-selected strip is intentionally ignored
         // here so a drag can begin without collapsing the canonical set.
         const bool isTouch = e.source.isTouch();
-        const auto cap = getFaderThumbBounds();
-        const auto target = isTouch && !cap.isEmpty()
-            ? cap.withSizeKeepingCentre(juce::jmax(48.f, cap.getWidth()), juce::jmax(48.f, cap.getHeight()))
-            : cap;
+        const auto target = faderHitTarget(isTouch);
         if (!target.contains(e.position) && multipleSelectActive && multipleSelectActive())
         {
             groupTap_.begin(1, e.source.getIndex());
@@ -1105,6 +1106,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (target.contains(e.position))
         {
             dragStartPosition_ = e.getScreenPosition();
+            faderTapCancelled_ = false;
             faderAxisLocked_ = !isTouch;
             quickVerticalDrag_ = false;
             dragStartVolumeDb_     = FaderRangeCore::gainToDb(track_.getVolume());
@@ -1297,7 +1299,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (blockedByPinch(e)) { groupTap_.invalidate(); return; }
+        if (blockedByPinch(e)) { groupTap_.invalidate(); faderTaps_.clear(); faderTapCancelled_ = true; return; }
         if (groupTap_.activeCount > 0)
         {
             groupTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
@@ -1391,6 +1393,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
                     return;
                 }
                 if (along < 5) return;
+                faderTaps_.clear();
                 faderAxisLocked_ = true;
                 if (volumeParameter_) volumeParameter_->beginGesture();
             }
@@ -1421,39 +1424,15 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (e.mods.isRightButtonDown())
             return;
 
-        if (blockedByPinch(e) || (multipleSelectActive && multipleSelectActive())) return;
+        // Touch pairs are consumed on release, even on hosts that also
+        // synthesize mouseDoubleClick for that same contact.
+        if (e.source.isTouch() || blockedByPinch(e) || (multipleSelectActive && multipleSelectActive())
+            || (quickSendModeActive_ && !quickSendSource_) || e.mouseWasDraggedSinceMouseDown()) return;
         notifySelectionForInteraction(e.mods);
 
-        if (!e.source.isTouch() && getFaderThumbBounds().contains(e.position))
+        if (faderHitTarget(false).contains(e.position))
         {
-            const float oldGain = track_.getVolume();
-            const float resetDb = 0.0f;
-            const float resetGain = faderRange_.dbToGain(resetDb);
-
-            dragStartVolumeGain_ = oldGain;
-
-            if (volumeParameter_ != nullptr)
-            {
-                // Reset through the automation parameter — the same value authority
-                // the drag path uses. Writing track_.setVolume() directly here was
-                // overwritten on the next parameter refresh, snapping the fader back
-                // to the pre-reset value the moment it reached 0 dB.
-                volumeParameter_->beginGesture();
-                volumeParameter_->setValueFromUser(juce::jlimit(0.0f, 1.0f, faderRange_.dbToNorm(resetDb)));
-                // The parameter listener is dispatched asynchronously; keep
-                // the canonical Track value current for the one-shot commit.
-                track_.setVolume(resetGain);
-                volumeParameter_->endGesture();
-            }
-            else
-            {
-                track_.setVolume(resetGain);
-            }
-
-            commitFaderVolumeGesture();
-
-            setFaderDragging(false);
-            repaint();
+            resetFaderToUnity();
             return;
         }
 
@@ -1513,7 +1492,22 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         touchBodyScrollActive_ = false;
         touchBodyPointerIndex_ = -1;
 
+        bool reset = false;
+        if (draggingFader_ && e.source.isTouch())
+        {
+            const auto pos = e.getScreenPosition();
+            const bool clean = !faderAxisLocked_ && !faderTapCancelled_ && !blockedByPinch(e)
+                && !e.mouseWasDraggedSinceMouseDown() && e.getLengthOfMousePress() <= 300
+                && faderHitTarget(true).contains(e.position)
+                && !(multipleSelectActive && multipleSelectActive());
+            reset = faderTaps_.release(e.eventTime.toMilliseconds(), pos.x, pos.y, clean);
+        }
         finishFaderDrag();
+        if (safeThis != nullptr && reset)
+        {
+            resetFaderToUnity();
+            return;
+        }
 
         if (safeThis == nullptr)
             return;
@@ -1613,6 +1607,29 @@ private:
             activeFaderPointerIndex_ = -1;
         if (onFaderDragStateChanged)
             onFaderDragStateChanged(dragging);
+    }
+
+    juce::Rectangle<float> faderHitTarget(bool touch) const
+    {
+        const auto cap = getFaderThumbBounds();
+        return touch && !cap.isEmpty()
+            ? cap.withSizeKeepingCentre(juce::jmax(48.f, cap.getWidth()), juce::jmax(48.f, cap.getHeight()))
+            : cap;
+    }
+
+    void resetFaderToUnity()
+    {
+        dragStartVolumeGain_ = track_.getVolume();
+        // One parameter gesture, one canonical linear gain and one Undo.
+        if (volumeParameter_)
+        {
+            volumeParameter_->beginGesture();
+            volumeParameter_->setValueFromUser(juce::jlimit(0.f, 1.f, faderRange_.dbToNorm(0.f)));
+        }
+        track_.setVolume(faderRange_.dbToGain(0.f));
+        if (volumeParameter_) volumeParameter_->endGesture();
+        repaint();
+        commitFaderVolumeGesture();
     }
 
     void finishFaderDrag()
@@ -2237,6 +2254,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     mobile::PhoneTransportTapState groupTap_;
     juce::Point<int> groupTapLast_;
     int sendTapPointer_ = -1;
+    mobile::FaderTapPair faderTaps_;
+    bool faderTapCancelled_ = false;
     bool faderAxisLocked_ = false;
     float dragStartVolumeDb_ = 0.f;
     float dragStartVolumeGain_ = 1.f;

@@ -255,6 +255,49 @@ private:
     std::unique_ptr<DAW::FloatingPanelChrome>  browserChrome_;
     std::unique_ptr<DAW::PluginScanStartupDialog> scanDialog_;
     std::unique_ptr<DAW::ProjectLoadingOverlay> loadingOverlay_;
+    struct ProjectSavedNotice final : juce::Component, private juce::Timer
+    {
+        void showOn(juce::Component& host)
+        {
+            setInterceptsMouseClicks(false, false);
+            setWantsKeyboardFocus(false);
+            setAlwaysOnTop(true);
+            if (getParentComponent() != &host) host.addChildComponent(this);
+            setName("Project saved");
+            parentSizeChanged();
+            setVisible(true);
+            toFront(false);
+            startTimer(2100);
+        }
+        void parentSizeChanged() override
+        {
+            if (auto* host = getParentComponent())
+            {
+                const auto area = host->getLocalBounds().reduced(6);
+                const int w = juce::jmin(172, area.getWidth());
+                const int h = juce::jmin(36, area.getHeight());
+                setBounds(area.getCentreX() - w / 2,
+                          juce::jmin(area.getY() + 10, area.getBottom() - h), w, h);
+            }
+        }
+        void paint(juce::Graphics& g) override
+        {
+            const auto card = getLocalBounds().toFloat().reduced(1.f);
+            g.setColour(juce::Colour(0xff121725));
+            g.fillRoundedRectangle(card, 12.f);
+            g.setColour(juce::Colour(0xff5be5cc));
+            g.drawRoundedRectangle(card, 12.f, 1.25f);
+            const float cy = card.getCentreY();
+            g.drawLine(15.f, cy, 20.f, cy + 5.f, 2.2f);
+            g.drawLine(20.f, cy + 5.f, 29.f, cy - 6.f, 2.2f);
+            g.setColour(juce::Colour(0xfff4f6ff));
+            g.setFont(juce::Font(juce::FontOptions(14.f, juce::Font::bold)));
+            g.drawFittedText(getName(), getLocalBounds().withTrimmedLeft(35).withTrimmedRight(9),
+                             juce::Justification::centred, 1);
+        }
+        void dismiss() { stopTimer(); setVisible(false); }
+        void timerCallback() override { dismiss(); }
+    } savedNotice_;
     std::unique_ptr<DAW::SongwriterNotepad> songwriter_;
     std::unique_ptr<DAW::StartupPanel> startupPanel_;
     bool startupPanelMayBeShown_ = true;

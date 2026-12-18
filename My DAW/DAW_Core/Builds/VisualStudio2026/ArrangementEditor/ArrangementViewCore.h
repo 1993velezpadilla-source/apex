@@ -481,6 +481,13 @@ namespace ArrangementEditor
         std::function<bool(const DAW::Clip&)> onEngineClipIsVocalTuneBypassed;
         // Glue requires host-owned project and transport authority.
         std::function<bool()> glueTransportStopped;
+        // Timeline edits use the recording/export guard, not Glue's stop requirement.
+        std::function<bool()> clipEditAllowed;
+        bool canEditClipsNow() const
+        {
+            return !m_viewOnlyMode && !glueRenderBusy && !m_voiceCleanerBusy
+                && (clipEditAllowed ? clipEditAllowed() : (!glueTransportStopped || glueTransportStopped()));
+        }
         std::function<juce::File()> glueProjectFile;
         std::function<bool(const DAW::ClipID&)> glueHasVocalTuneState;
         std::function<apex::vocaltune::ApexTuneIntegrationCore*()> editVocalTuneIntegration;

@@ -243,6 +243,9 @@ public:
             return;
         const auto originalEngineState = originalEngine->getState();
 
+        bool recording = false;
+        view.glueTransportStopped = [] { return false; };
+        view.clipEditAllowed = [&recording] { return !recording; };
         view.performSplit(original, 1.0);
         const auto rightVisualId = findRightVisualId(view, original.id);
         expect(!rightVisualId.isNull(), "split must publish a right visual fragment");
@@ -269,7 +272,11 @@ public:
         expectEquals(rightEngine->getPlaylistId(),juce::String("another-take"));
         rightEngine->setPlaylistId(originalLane);
 
-        expect(view.m_undo.undo(), "split undo must execute");
+        recording = true;
+        expect(!view.m_undo.undo(), "recording must not consume the split");
+        expect(view.m_undo.canUndo());
+        recording = false;
+        expect(view.m_undo.undo(), "split undo must execute while playing");
         expectEquals(view.m_clipState.allClips().size(), (size_t)1);
         expect(view.m_clipState.findClip(original.id) != nullptr);
         expect(view.m_clipState.findClip(rightVisualId) == nullptr);
@@ -280,7 +287,11 @@ public:
         expect(originalEngineState.isEquivalentTo(clipManager.getClip(originalEngineId)->getState()),
                "undo must restore the exact original engine state");
 
-        expect(view.m_undo.redo(), "split redo must execute");
+        recording = true;
+        expect(!view.m_undo.redo(), "recording must not consume redo");
+        expect(view.m_undo.canRedo());
+        recording = false;
+        expect(view.m_undo.redo(), "split redo must execute while playing");
         expect(view.m_clipState.findClip(original.id) != nullptr);
         expect(view.m_uuidToEngineId[rightVisualId] == rightEngineId,
                "redo must recreate the same right reverse-map identity");
