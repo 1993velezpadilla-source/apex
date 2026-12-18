@@ -126,7 +126,7 @@ jobs:
   original-apex-release-preview:
     needs: native-audio-import
     env:
-      APEX_STABLE_PREVIEW: ${{ (github.ref_name == 'feature/android-port-project-documents' || github.ref_name == 'feature/android-port-live-optimizations' || github.ref_name == 'feature/android-port-usb-mic-sync' || github.ref_name == 'feature/android-port-live32' || github.ref_name == 'feature/android-port-capture-reserve') && '1' || '0' }}
+      APEX_STABLE_PREVIEW: ${{ (github.ref_name == 'feature/android-port-project-documents' || github.ref_name == 'feature/android-port-live-optimizations' || github.ref_name == 'feature/android-port-usb-mic-sync' || github.ref_name == 'feature/android-port-live32' || github.ref_name == 'feature/android-port-capture-reserve' || github.ref_name == 'feature/android-port-arranger-project-961') && '1' || '0' }}
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/mobile-portrait-premium-gui-20261130') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 95
