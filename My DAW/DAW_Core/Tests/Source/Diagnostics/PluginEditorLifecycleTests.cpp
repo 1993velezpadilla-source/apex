@@ -225,6 +225,48 @@ public:
         }
        #endif
 
+        beginTest("The plugin host reserves a drag handle and keeps compact actions reachable");
+        {
+            using Shell = DAW::PluginInstanceCore::PluginEditorWindow;
+            using Layout = DAW::editorfit::HeaderLayout;
+            Shell owner("Header test");
+            for (bool presets : {false, true})
+            {
+                owner.factoryBank.count = presets ? 1 : 0;
+                auto editor = std::make_unique<juce::Component>();
+                editor->setSize(240, 180);
+                Shell::SafeEditorHost host(owner, editor.release());
+                host.setVisible(true);
+                for (int width : {292, 298, 320, 350, 460, 640, 300})
+                {
+                    host.setSize(width, 240);
+                    const Layout layout(width, presets);
+                    expect(layout.grip >= 72 && layout.icon >= 36);
+                    expect(layout.mix >= 50 && layout.bypass >= 46);
+                    bool isolated = true;
+                    for (int x = 0; x < width; ++x)
+                        for (int y : {0, Layout::height / 2, Layout::height - 1})
+                            if ((host.getComponentAt(x, y) == &host) != (x < layout.grip))
+                                isolated = false;
+                    expect(isolated, "only the grip should route a press to the drag handler");
+                    std::vector<DAW::UI::ApexSelectionSheet::Choice> menu;
+                    host.addCompactActions(menu);
+                    expect(menu.empty() == !layout.overflow);
+                    expectEquals((int) menu.size(), (presets && !layout.presets ? 1 : 0)
+                                 + (layout.minimise ? 0 : 1) + (layout.mode ? 0 : 4));
+                }
+                editor = host.takeEditor();
+            }
+            for (auto screen : {juce::Rectangle<int>(0,32,396,720), juce::Rectangle<int>(-1920,0,1920,1080)})
+            {
+                for (int coord : {-5000, 5000})
+                {
+                    auto pt = Shell::keepHandleVisible({coord, coord}, screen, 10, 10);
+                    expect(screen.contains(juce::Rectangle<int>(pt.x+10,pt.y+10,72,Layout::height)));
+                }
+            }
+        }
+
         beginTest("SafeEditorHost defers native editor destruction until after window teardown");
         {
             auto probe = std::make_shared<EditorLifecycleProbe>();

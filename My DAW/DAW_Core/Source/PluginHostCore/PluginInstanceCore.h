@@ -79,8 +79,7 @@ public:
     {
     public:
         static constexpr int kSafeReaddPhase = 5;
-        static constexpr int kTitleBarH  = 32;
-        static constexpr int kHostHeaderH = 34;
+        static constexpr int kHostHeaderH = editorfit::HeaderLayout::height;
         static constexpr int kMinWindowW = 320;
         static constexpr int kMinWindowH = 120;
         static constexpr int kMaxSafeW   = 3200;
@@ -362,17 +361,24 @@ public:
         {
             juce::Logger::writeToLog("[PluginEditorWindow] settingsButtonClicked pluginKey=\"" + pluginKey_ + "\"");
 
-            std::vector<UI::ApexSelectionSheet::Choice> choices{{201,"Fit to screen","Automatically use the available display",true},
-                {200,"Default size","Restore the plugin's preferred size",true}};
+            std::vector<UI::ApexSelectionSheet::Choice> choices;
+            if (host_) host_->addCompactActions(choices);
+            choices.push_back({201,"Fit to screen","Automatically use the available display",true});
+            choices.push_back({200,"Default size","Restore the plugin's preferred size",true});
             for(int i=0;i<kNumPresets;++i)choices.push_back({100+i,kPresetLabels[i],"Window size",true});
             juce::Component::SafePointer<PluginEditorWindow> safe(this);
             UI::ApexSelectionSheet::show(*this,"PLUGIN WINDOW",std::move(choices),[safe](int result){
                 if(!safe)return;
+                if (result < 100)
+                {
+                    if (safe->host_) safe->host_->runCompactAction(result);
+                    return;
+                }
                 if(result==201){safe->fitToScreen();return;}
                 const float scale=result==200?1.0f:kPresets[juce::jlimit(0,kNumPresets-1,result-100)];
                 safe->applyScalePreset(scale);
                 if(safe->pluginKey_.isNotEmpty())PluginWindowScaleStore::getInstance().setPluginScale(safe->pluginKey_,scale);
-            });
+            }, 0, false, true);
         }
 
         void fitToScreen()
@@ -387,6 +393,15 @@ public:
                                                         juce::jmin(getHeight(), area.getHeight())));
             clampToScreen();
             DBG("[PluginEditorWindow] fitToScreen: bounds=" + getBounds().toString());
+        }
+
+        static juce::Point<int> keepHandleVisible(juce::Point<int> pos, juce::Rectangle<int> area,
+                                                  int left, int top)
+        {
+            const int right = area.getRight() - left - editorfit::HeaderLayout::minGrip;
+            const int bottom = area.getBottom() - top - kHostHeaderH;
+            return { juce::jlimit(area.getX(), juce::jmax(area.getX(), right), pos.x),
+                     juce::jlimit(area.getY(), juce::jmax(area.getY(), bottom), pos.y) };
         }
 
         void clampToScreen()
@@ -405,8 +420,8 @@ public:
             auto b = getBounds();
             b.setWidth(juce::jlimit(kMinWindowW, area.getWidth() - 20, b.getWidth()));
             b.setHeight(juce::jlimit(kMinWindowH, area.getHeight() - 20, b.getHeight()));
-            b.setX(juce::jlimit(area.getX(), area.getRight() - 80, b.getX()));
-            b.setY(juce::jlimit(area.getY(), area.getBottom() - kTitleBarH, b.getY()));
+            b.setPosition(keepHandleVisible(b.getPosition(), area, getBorderThickness().getLeft(),
+                                            getBorderThickness().getTop()));
             setBounds(b);
             DBG("[PluginEditorWindow] clampToScreen: bounds=" + b.toString() + " screen=" + area.toString());
         }
@@ -475,7 +490,7 @@ public:
 
             void paint(juce::Graphics& g) override
             {
-                auto bounds = getLocalBounds().toFloat().reduced(2.0f);
+                auto bounds = getLocalBounds().toFloat().reduced(4.f, 6.f);
                 bool hov = isMouseOver();
 
                 // Pill background — glass tint
@@ -489,6 +504,13 @@ public:
                 auto c = bounds.getCentre();
                 float r = juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.28f;
 
+                if (overflow_)
+                {
+                    g.setColour(juce::Colour(0xffe2dbee));
+                    for (int i = -1; i <= 1; ++i)
+                        g.fillEllipse(c.x + i * 5.f - 1.5f, c.y - 1.5f, 3.f, 3.f);
+                    return;
+                }
                 // Gear icon
                 g.setColour(juce::Colour(hov ? 0xF0FFFFFF : 0xAAFFFFFF));
                 g.drawEllipse(c.x - r * 0.55f, c.y - r * 0.55f, r * 1.1f, r * 1.1f, 1.2f);
@@ -521,9 +543,16 @@ public:
             void mouseEnter(const juce::MouseEvent&) override { repaint(); }
             void mouseExit(const juce::MouseEvent&) override  { repaint(); }
 
+            void setOverflow(bool enabled)
+            {
+                overflow_ = enabled;
+                setTitle(enabled ? "More plugin controls" : "Window settings");
+                repaint();
+            }
             void setScaleLabel(const juce::String& label) { scaleLabel_ = label; repaint(); }
 
         private:
+            bool overflow_ = false;
             juce::String scaleLabel_ { "100%" };
         };
 
@@ -580,10 +609,7 @@ public:
                         juce::Component::SafePointer<SafeEditorHost> safe(this);
                         UI::ApexSelectionSheet::show(*this,"AUTOMATION",std::move(modes),[safe](int choice){
                             if(!safe||choice<1||choice>4)return;
-                            const std::array<AutomationWriteMode,4> values{{AutomationWriteMode::Read,AutomationWriteMode::Write,AutomationWriteMode::Touch,AutomationWriteMode::Latch}};
-                            const auto mode=values[(std::size_t)choice-1];
-                            if(safe->owner_.onSetAutomationMode)safe->owner_.onSetAutomationMode(mode);
-                            safe->updateModeButtons(mode);
+                            safe->runCompactAction(9 + choice);
                         });
                     };
 
@@ -602,6 +628,32 @@ public:
                         if(!fitting_&&editor_){nativeEditorW_=editor_->getWidth();nativeEditorH_=editor_->getHeight();resized();}
                     };
                     startTimerHz(60);   // 60 Hz — smooth host header UI polling
+            }
+
+            void addCompactActions(std::vector<UI::ApexSelectionSheet::Choice>& choices) const
+            {
+                if (owner_.factoryBank.count > 0 && !presetButton_.isVisible())
+                    choices.push_back({1, "Presets", {}, true});
+                if (!minButton_.isVisible())
+                    choices.push_back({2, "Minimize", {}, true});
+                if (!readButton_.isVisible())
+                {
+                    const auto mode = owner_.onGetAutomationMode ? owner_.onGetAutomationMode() : AutomationWriteMode::Read;
+                    for (int i = 0; i < 4; ++i)
+                        choices.push_back({10+i, juce::String("Automation / ") + modeNames_[i], {}, true, true, mode == modes_[i]});
+                }
+            }
+
+            void runCompactAction(int id)
+            {
+                if (id == 1) { showFactoryPresets(); return; }
+                if (id == 2) { owner_.minimiseButtonPressed(); return; }
+                if (id >= 10 && id < 14)
+                {
+                    const auto mode = modes_[id - 10];
+                    if (owner_.onSetAutomationMode) owner_.onSetAutomationMode(mode);
+                    updateModeButtons(mode);
+                }
             }
 
             void showFactoryPresets()
@@ -624,7 +676,7 @@ public:
                     rows.push_back({i+1, bank.rows[i].name, detail, true, true, current});
                 }
                 juce::Component::SafePointer<SafeEditorHost> safe(this);
-                UI::ApexSelectionSheet::show(presetButton_, processor.getName() + " presets",
+                UI::ApexSelectionSheet::show(*this, processor.getName() + " presets",
                     std::move(rows), [safe, bank](int id) {
                         if (!safe || id <= 0) return;
                         if (auto* ed = dynamic_cast<juce::AudioProcessorEditor*>(safe->editor_.get()))
@@ -673,24 +725,29 @@ public:
 
             void mouseDown(const juce::MouseEvent& e) override
             {
-                if (e.y < kHostHeaderH)
+                dragStart_.reset();
+                if (grip_.contains(e.getPosition()) && !owner_.isFullScreen() && !owner_.maximized_)
                     dragStart_ = owner_.getPosition() - e.getScreenPosition();
             }
 
             void mouseDrag(const juce::MouseEvent& e) override
             {
-                if (e.mouseWasDraggedSinceMouseDown() && dragStart_.has_value())
-                    owner_.setTopLeftPosition(e.getScreenPosition() + *dragStart_);
+                if (!dragStart_ || !e.mouseWasDraggedSinceMouseDown() || owner_.isFullScreen()) return;
+                const auto screen = e.getScreenPosition();
+                auto pos = screen + *dragStart_;
+                // Let a floating window move aside without losing the handle
+                // behind the screen edge. Follow the pointer across displays.
+                const auto& displays = juce::Desktop::getInstance().getDisplays();
+                if (auto* display = displays.getDisplayForPoint(screen))
+                    pos = keepHandleVisible(pos, display->userArea, getX(), getY());
+                owner_.setTopLeftPosition(pos);
             }
 
-            void mouseUp(const juce::MouseEvent&) override
-            {
-                dragStart_.reset();
-            }
+            void mouseUp(const juce::MouseEvent&) override { dragStart_.reset(); }
 
             void mouseDoubleClick(const juce::MouseEvent& e) override
             {
-                if (e.y < kHostHeaderH)
+                if (grip_.contains(e.getPosition()) && !e.mouseWasDraggedSinceMouseDown())
                     owner_.maximiseButtonPressed();
             }
 
@@ -738,21 +795,25 @@ public:
                 g.setColour(juce::Colour(0x50000000));
                 g.fillRect(header.getX(), header.getBottom() - 1.0f, header.getWidth(), 1.0f);
 
-                // ── Plugin name — left side, light weight ──
-                auto textArea = header.reduced(14.0f, 0);
-                if(getWidth()<500) textArea.setWidth(0);
-                else textArea.setRight(juce::jmax(textArea.getX(),(float)(presetButton_.isVisible() ? presetButton_.getX() : mixControl_.getX())-10.0f));
-                g.setFont(juce::Font(10.5f, juce::Font::plain));
-
-                // Shadow pass
-                g.setColour(juce::Colour(0x30000000));
-                g.drawText(owner_.getName(), textArea.translated(0, 0.75f),
-                           juce::Justification::centredLeft, true);
-
-                // Main text — soft white
-                g.setColour(juce::Colour(0x99FFFFFF));
-                g.drawText(owner_.getName(), textArea,
-                           juce::Justification::centredLeft, true);
+                // The grip is paint-only. All of its pixels, including the
+                // title on wider windows, belong to the host's drag handler.
+                auto grip = grip_.toFloat();
+                const bool showName = grip.getWidth() >= 132.f;
+                const float cx = showName ? 21.f : grip.getCentreX();
+                const float cy = grip.getCentreY();
+                g.setColour(juce::Colour(0x30ffffff));
+                g.fillRect(grip.getRight()-3.f, cy-10.f, 1.f, 20.f);
+                g.setColour(juce::Colour(0xffc0b9cf));
+                for (int y : {-1, 1})
+                    for (int x : {-3, -1, 1, 3})
+                        g.fillEllipse(cx + x*3.f - 1.45f, cy + y*3.f - 1.45f, 2.9f, 2.9f);
+                if (showName)
+                {
+                    g.setFont(juce::Font(11.f, juce::Font::bold));
+                    g.setColour(juce::Colour(0xffe4e1ed));
+                    g.drawText(owner_.getName(), grip.withTrimmedLeft(42.f).withTrimmedRight(10.f),
+                               juce::Justification::centredLeft, true);
+                }
 
                 // ── Content area fill ──
                 g.setColour(juce::Colour(0xFF1A1A1C));
@@ -778,19 +839,22 @@ public:
 
                 writeButton_.setVisible(false);touchButton_.setVisible(false);
                 latchButton_.setVisible(false);lastTouchedLabel_.setVisible(false);
-                closeButton_.setBounds(header.removeFromRight(30).reduced(2,3));
-                fsButton_.setBounds(header.removeFromRight(30).reduced(2,3));
-                minButton_.setBounds(header.removeFromRight(30).reduced(2,3));
-                gearButton_.setBounds(header.removeFromRight(34).reduced(2,3));
-                const bool presets = owner_.factoryBank.count > 0;
-                const int total = juce::jmin(header.getWidth(), presets ? 248 : 178);
-                auto controls = header.removeFromRight(total);
-                if (presets)
-                    presetButton_.setBounds(controls.removeFromLeft(total * 70 / 248).reduced(2,3));
-                const int available = controls.getWidth();
-                mixControl_.setBounds(controls.removeFromLeft(available * 64 / 178).reduced(1,3));
-                bypassButton_.setBounds(controls.removeFromLeft(available * 54 / 178));
-                readButton_.setBounds(controls.reduced(2,3));
+                const editorfit::HeaderLayout layout(header.getWidth(), owner_.factoryBank.count > 0);
+                grip_ = header.removeFromLeft(layout.grip);
+                auto place = [&header](juce::Component& c, int width)
+                {
+                    c.setVisible(width > 0);
+                    c.setBounds(header.removeFromLeft(width));
+                };
+                place(presetButton_, layout.presets);
+                place(mixControl_, layout.mix);
+                place(bypassButton_, layout.bypass);
+                place(readButton_, layout.mode);
+                gearButton_.setOverflow(layout.overflow);
+                place(gearButton_, layout.icon);
+                place(minButton_, layout.minimise);
+                place(fsButton_, layout.icon);
+                place(closeButton_, layout.icon);
                 updateModeButtons(owner_.onGetAutomationMode?owner_.onGetAutomationMode():AutomationWriteMode::Read);
                 fitEditor(editorArea);
             }
@@ -845,7 +909,7 @@ public:
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat();
+                    auto b = getLocalBounds().toFloat().reduced(2.f, 6.f);
                     const bool hov = isMouseOver();
                     g.setColour(active_ ? juce::Colour(text_ == "Bypass" ? 0xffbb3044 : 0xFF8F4DFF) : juce::Colour(hov ? 0x28FFFFFF : 0x14FFFFFF));
                     g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
@@ -887,7 +951,7 @@ public:
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat();
+                    auto b = getLocalBounds().toFloat().reduced(2.f, 6.f);
                     g.setColour(juce::Colour(0x18FFFFFF));
                     g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
                     auto fill = b;
@@ -942,7 +1006,7 @@ public:
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat();
+                    auto b = getLocalBounds().toFloat().reduced(4.f, 6.f);
                     bool hov = isMouseOver();
                     g.setColour(juce::Colour(hov ? 0x28FFFFFF : 0x14FFFFFF));
                     g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
@@ -971,7 +1035,7 @@ public:
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat();
+                    auto b = getLocalBounds().toFloat().reduced(4.f, 6.f);
                     bool hov = isMouseOver();
                     g.setColour(juce::Colour(hov ? 0x60FF3B30 : 0x28FF3B30));
                     g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
@@ -1000,7 +1064,7 @@ public:
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat();
+                    auto b = getLocalBounds().toFloat().reduced(4.f, 6.f);
                     bool hov = isMouseOver();
                     g.setColour(juce::Colour(hov ? 0x28FFFFFF : 0x14FFFFFF));
                     g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
@@ -1008,7 +1072,7 @@ public:
                     g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 0.75f);
                     // Four-corner arrows icon
                     float cx = b.getCentreX(), cy = b.getCentreY();
-                    float s = juce::jmin(b.getWidth(), b.getHeight()) * 0.22f;
+                    float s = juce::jmin(b.getWidth(), b.getHeight()) * 0.165f;
                     g.setColour(juce::Colour(hov ? 0xF0FFFFFF : 0xAAFFFFFF));
                     juce::Path p;
                     // top-left arrow
@@ -1064,6 +1128,10 @@ public:
             int nativeEditorW_ = 0;
             int nativeEditorH_ = 0;
             bool editorResizable_ = false;
+            static constexpr AutomationWriteMode modes_[] = { AutomationWriteMode::Read,
+                AutomationWriteMode::Write, AutomationWriteMode::Touch, AutomationWriteMode::Latch };
+            static constexpr const char* modeNames_[] = { "Read", "Write", "Touch", "Latch" };
+            juce::Rectangle<int> grip_;
             std::optional<juce::Point<int>> dragStart_;
         };
 
