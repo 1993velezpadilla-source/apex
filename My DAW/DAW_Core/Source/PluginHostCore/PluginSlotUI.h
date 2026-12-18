@@ -45,7 +45,7 @@ public:
         if (hasPlugin)
         {
             auto* slot = chain_.getSlot(slotIndex_);
-            bool  bypassed = slot && slot->isBypassed();
+            bool  bypassed = slot && slot->isEffectBypassed();
 
             // Bypass indicator stripe
             if (bypassed)
@@ -251,7 +251,7 @@ private:
         if (!slot) return;
 
         juce::PopupMenu menu;
-        bool bypassed = slot->isBypassed();
+        bool bypassed = slot->isEffectBypassed();
 
         juce::Component::SafePointer<PluginSlotUI> safeThis(this);
         {

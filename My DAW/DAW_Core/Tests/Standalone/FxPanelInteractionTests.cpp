@@ -19,6 +19,33 @@ int main()
             require(b.width <= p.width && b.height <= p.height);
         }
     TouchGesture g;
+    for (int w : {180, 192, 204, 208, 220, 236, 264, 320, 600})
+    {
+        RowLayout r(w);
+        require(r.hit(-1) == Target::None && r.hit(w) == Target::None);
+        require(r.bypassEnd-r.bypassStart >= (w >= 204 ? 44 : 36));
+        require(r.removeStart-r.mixEnd >= 4);
+        require(r.mixStart-r.bypassEnd >= 38);
+        for (int x=0; x<w; ++x)
+        {
+            const auto t = r.hit(x);
+            if (x < r.bypassStart) require(t == Target::Handle);
+            else if (x < r.bypassEnd) require(t == Target::Bypass);
+            else if (x < r.mixStart) require(t == Target::Body);
+            else if (x < r.mixEnd) require(t == Target::Mix);
+            else if (x < r.removeStart || x >= r.removeEnd) require(t == Target::None);
+            else require(t == Target::Remove);
+            g.begin(t);
+            for (int dx=-8; dx<=8; ++dx)
+            {
+                auto end = r.hit(x+dx);
+                require(g.canTap(end,std::abs(dx)) == (t != Target::None && t == end && std::abs(dx)<8));
+            }
+            g.update(0,12,80);
+            g.update(0,0,120);
+            require(!g.canTap(t,0));
+        }
+    }
     for (auto target : {Target::Body, Target::Bypass, Target::Remove, Target::Mix, Target::Handle})
     {
         g.begin(target);

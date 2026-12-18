@@ -46,7 +46,35 @@ inline Bounds fit(Bounds panel, Bounds area)
     return panel;
 }
 
-enum class Target { Body, Handle, Mix, Bypass, Remove };
+enum class Target { Body, Handle, Mix, Bypass, Remove, None };
+
+// One layout for the painter, mouse and touch. Only the name opens the
+// editor. The gap and the curved right edge are deliberately inert.
+struct RowLayout
+{
+    explicit RowLayout(int w) : width(std::max(0,w))
+    {
+        const int pad = width >= 236 ? 12 : 8;
+        const int size = std::clamp((width-72)/3,0,44);
+        bypassStart = std::min(18,width);
+        bypassEnd = bypassStart + size;
+        removeEnd = std::max(bypassEnd,width-pad);
+        removeStart = removeEnd-size;
+        mixEnd = removeStart-4;
+        mixStart = mixEnd-size;
+    }
+    Target hit(int x) const noexcept
+    {
+        if (x<0 || x>=width) return Target::None;
+        if (x<bypassStart) return Target::Handle;
+        if (x<bypassEnd) return Target::Bypass;
+        if (x<mixStart) return Target::Body;
+        if (x<mixEnd) return Target::Mix;
+        if (x>=removeStart && x<removeEnd) return Target::Remove;
+        return Target::None;
+    }
+    int width, bypassStart, bypassEnd, mixStart, mixEnd, removeStart, removeEnd;
+};
 enum class Motion { Pending, Scroll, Reorder, Mix };
 
 // A touch swipe commits to scrolling. Reordering requires a deliberate hold
@@ -70,6 +98,10 @@ public:
         return motion_;
     }
     bool canTap() const { return motion_ == Motion::Pending; }
+    bool canTap(Target release, int distance) const noexcept
+    {
+        return canTap() && target_ != Target::None && release == target_ && distance < 8;
+    }
     Target target() const { return target_; }
 private:
     Target target_ = Target::Body;

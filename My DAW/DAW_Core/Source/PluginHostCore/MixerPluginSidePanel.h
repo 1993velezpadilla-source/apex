@@ -86,9 +86,9 @@ class MixerPluginSidePanel : public juce::Component,
 {
 public:
     static constexpr int kPreferredWidth  = 240;
-    static constexpr int kSlotHeight      = 36;
+    static constexpr int kSlotHeight      = 44;
     static constexpr int kHeaderH         = 48;
-    static constexpr int kControlsH       = 30;
+    static constexpr int kControlsH       = 44;
     static constexpr int kAddBtnH         = 32;
     static constexpr int kMaxVisibleSlots = 5;
 
@@ -441,40 +441,24 @@ public:
         g.setColour(a.color.violet.withAlpha(0.22f));
         g.fillRect(6, sepY, w - 12, 1);
 
-        // ── GLOBAL CONTROLS ─────────────────────────────────────────────
-        auto stripArea = getLocalBounds().removeFromTop(kHeaderH + kControlsH).withTrimmedTop(kHeaderH).reduced(4, 0);
+        // Global controls use the same bounds for every clipped repaint.
 
         if (chain_)
         {
-            // ACTIVE pill — compact
-            bypassBtnBounds_ = stripArea.removeFromLeft(74).reduced(0, 4);
-            const bool allBypassed = chain_->areAllActiveSlotsBypassed();
-            {
-                auto bb = bypassBtnBounds_.toFloat();
-                g.setColour(allBypassed ? juce::Colour(0xFFEF4444).withAlpha(0.12f)
-                                        : a.color.activeGreen.withAlpha(0.12f));
-                g.fillRoundedRectangle(bb, 4.f);
-                g.setColour(allBypassed ? juce::Colour(0xFFEF4444).withAlpha(0.30f)
-                                        : a.color.activeGreen.withAlpha(0.35f));
-                g.drawRoundedRectangle(bb, 4.f, 0.6f);
-                g.setColour(allBypassed ? juce::Colour(0xFFEF4444) : a.color.activeGreen);
-                g.fillEllipse(bb.getX() + 6.f, bb.getCentreY() - 3.f, 6.f, 6.f);
-                g.setColour(allBypassed ? juce::Colour(0xFFEF4444).withAlpha(0.80f)
-                                        : a.color.textPrimary);
-                g.setFont(juce::Font(9.f, juce::Font::bold));
-                g.drawText(allBypassed ? "BYPASS" : "ACTIVE",
-                           bb.reduced(16, 0), juce::Justification::centredLeft);
-            }
-
-            // Single MIX knob — smaller to match slot knobs
-            auto mixArea = stripArea.removeFromRight(46).reduced(2, 2);
-            mixSliderBounds_ = mixArea;
-            paintMixKnob(g, mixArea.toFloat().translated(-6, 0), chainMixValue_, a.color.violet);
-        }
-        else
-        {
-            bypassBtnBounds_ = {};
-            mixSliderBounds_ = {};
+            const bool bypass = allEffectsBypassed();
+            const auto bb = bypassBtnBounds_.toFloat().reduced(4.f,6.f);
+            g.setColour(bypass ? juce::Colour(0xffb4253b) : juce::Colour(0xff0e2621));
+            g.fillRoundedRectangle(bb, 6.f);
+            g.setColour(bypass ? juce::Colour(0xffff6473) : a.color.activeGreen.withAlpha(.5f));
+            g.drawRoundedRectangle(bb.reduced(.5f), 6.f, 1.f);
+            g.setColour(bypass ? juce::Colours::white : a.color.activeGreen);
+            g.fillEllipse(bb.getX()+8.f,bb.getCentreY()-3.f,6.f,6.f);
+            g.setColour(juce::Colours::white);
+            g.setFont(juce::Font(10.5f,juce::Font::bold));
+            g.drawText(bypass ? "BYPASS" : "ACTIVE", bb.withTrimmedLeft(20.f),
+                       juce::Justification::centredLeft);
+            paintMixKnob(g,mixSliderBounds_.withSizeKeepingCentre(42,26).toFloat(),
+                         chainMixValue_,a.color.violet);
         }
 
         // ── No-track placeholder ────────────────────────────────────────
@@ -526,7 +510,10 @@ public:
     void resized() override
     {
         auto b = getLocalBounds();
-        b.removeFromTop(getViewportTop());
+        b.removeFromTop(kHeaderH);
+        auto strip = b.removeFromTop(kControlsH);
+        bypassBtnBounds_ = strip.removeFromLeft(92);
+        mixSliderBounds_ = strip.removeFromRight(62);
         b.removeFromBottom(kAddBtnH + 20); // reserve space for Add button in bottom curve
         b = b.withTrimmedRight(8); // keep scrollbar inside the panel's right curve
         if (b.getHeight() > getMaxViewportH())
@@ -546,6 +533,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        bypassPressed_ = false;
         auto pt = e.position.toInt();
 
         auto headerArea = getLocalBounds().removeFromTop(kHeaderH);
@@ -577,10 +565,7 @@ public:
 
             if (bypassBtnBounds_.contains(pt))
             {
-                const bool allBypassed = chain_->areAllActiveSlotsBypassed();
-                chain_->setAllActiveSlotsBypassed(!allBypassed);
-                repaint(controlsArea);
-                repaintVisibleSlotWidgets();
+                bypassPressed_ = true;
                 return;
             }
 
@@ -597,6 +582,7 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (e.getDistanceFromDragStart()>=8) bypassPressed_ = false;
         if (draggingHeader_ && isSlimeAttached && !isSlimeAttached())
         {
             if (auto* slime = findParentComponentOfClass<SlimeSidePanel>())
@@ -615,8 +601,12 @@ public:
         applyChainMixValue(newValue);
     }
 
-    void mouseUp(const juce::MouseEvent&) override
+    void mouseUp(const juce::MouseEvent& e) override
     {
+        const bool toggle = bypassPressed_ && e.getDistanceFromDragStart()<8
+                            && bypassBtnBounds_.contains(e.position.toInt());
+        bypassPressed_ = false;
+        if (toggle && chain_) toggleAllEffects();
         draggingHeader_ = false;
         draggingHeaderMix_ = false;
     }
@@ -703,6 +693,7 @@ private:
     {
         bool hasPlugin = false;
         bool bypassed = false;
+        float wet = 1.f;
         bool sandboxed = false;
         bool selected = false;
         bool hovered = false;
@@ -712,6 +703,7 @@ private:
         {
             return hasPlugin == other.hasPlugin
                 && bypassed == other.bypassed
+                && wet == other.wet
                 && sandboxed == other.sandboxed
                 && selected == other.selected
                 && hovered == other.hovered
@@ -732,6 +724,7 @@ private:
     juce::Point<int> dragPointer_;
     juce::String dragDescription_;
     int lastObservedSlotCount_ = -1;
+    bool bypassPressed_ = false, lastAllBypassed_ = false;
     bool draggingHeaderMix_ = false;
     bool draggingHeader_ = false;
     bool closeHovered_ = false;
@@ -879,6 +872,40 @@ private:
                    juce::Justification::centred, false);
     }
 
+    bool allEffectsBypassed() const
+    {
+        if (!chain_) return false;
+        const bool tune = !tuneRows_.isEmpty();
+        if (tune && !tuneRows_[0]->bypassed) return false;
+        return chain_->areAllActiveSlotsBypassed() || (tune && chain_->getNumActiveSlots()==0);
+    }
+
+    void syncBypassHeader()
+    {
+        const bool current = allEffectsBypassed();
+        if (current == lastAllBypassed_) return;
+        lastAllBypassed_ = current;
+        repaint(bypassBtnBounds_);
+    }
+
+    void toggleAllEffects()
+    {
+        refreshTuneRows();
+        const bool bypass = !allEffectsBypassed();
+        chain_->setAllActiveSlotsBypassed(bypass);
+        if (tuneIntegration && !tuneRows_.isEmpty())
+        {
+            const auto clips = tuneClipsOnTrack();
+            for (const auto& id : clips)
+                if (tuneIntegration->isBypassedForClip(id) != bypass)
+                    tuneIntegration->toggleEffectBypass(id);
+            refreshTuneRows();
+        }
+        syncBypassHeader();
+        repaint(bypassBtnBounds_);
+        repaintVisibleSlotWidgets();
+    }
+
     void repaintVisibleSlotWidgets()
     {
         for (auto* widget : slotWidgets_)
@@ -991,6 +1018,7 @@ private:
     {
         tuneRows_.clear();
         slotWidgets_.clear();
+        bypassPressed_ = false;
         content_.removeAllChildren();
         if (addBtn_) { removeChildComponent(addBtn_); delete addBtn_; addBtn_ = nullptr; }
         cachedVisibleStates_.clear();
@@ -1000,6 +1028,7 @@ private:
         if (!chain_) { layoutContent(); positionAddButton(); repaint(); return; }
 
         refreshTuneRows();
+        lastAllBypassed_ = allEffectsBypassed();
         int count = chain_->getNumSlots();
         for (int i = 0; i < count; ++i)
         {
@@ -1050,12 +1079,14 @@ private:
                     if (tuneIntegration->isBypassedForClip(id) == allBypassed)
                         tuneIntegration->toggleEffectBypass(id);
                 refreshTuneRows();
+                syncBypassHeader();
             };
             row->onRemove = [this]
             {
                 const auto current = tuneClipsOnTrack();
                 for (const auto& id : current) tuneIntegration->removeEffect(id);
                 refreshTuneRows();
+                syncBypassHeader();
             };
         }
         auto& row = *tuneRows_[0];
@@ -1105,6 +1136,7 @@ private:
 
         const auto now = juce::Time::getMillisecondCounter();
         if (now - lastTuneRefresh_ >= 350) { lastTuneRefresh_ = now; refreshTuneRows(); }
+        syncBypassHeader();
         advanceDragAutoScroll();
 
         // Drive the Living Seal timeline from the existing 60 Hz poll.
@@ -1202,7 +1234,8 @@ private:
             if (auto* slot = chain->getSlot(index_))
             {
                 state.hasPlugin = true;
-                state.bypassed = slot->isBypassed();
+                state.bypassed = slot->isEffectBypassed();
+                state.wet = slot->getSlotMixNormalized();
                 state.sandboxed = slot->isSandboxed();
                 state.name = slot->getName();
             }
@@ -1218,7 +1251,7 @@ private:
 
             auto* slot = chain->getSlot(index_);
             bool hasPlugin = (slot != nullptr);
-            bool bypassed = hasPlugin && slot->isBypassed();
+            bool bypassed = hasPlugin && slot->isEffectBypassed();
             bool sandboxed = hasPlugin && slot->isSandboxed();
 
             auto& a = Theme::getInstance().apex;
@@ -1252,28 +1285,20 @@ private:
                 for (int column = 0; column < 2; ++column)
                     g.fillEllipse((float)grip.getX() + 5.0f + column * 4.0f, cy + row * 4.0f - 0.8f, 1.6f, 1.6f);
 
-            // Bypass dot — small
-            g.setColour(bypassed ? juce::Colour(0xFFFF9500)
-                                 : a.color.activeGreen);
-            g.fillEllipse((float)(b.getX() + 5), cy - 3.f, 6.f, 6.f);
-            b.removeFromLeft(14);
-
-            // Right side: scrolltrack | knob | gap | X | pad
-            const int scrollTrackW = 4;
-            const int knobAreaW = 32;
-            const int gapW = 6;
-            const int xBtnW = 14;
-            const int rightPad = 34;
-            const int rightTotal = rightPad + xBtnW + gapW + knobAreaW + scrollTrackW;
-            auto rightArea = b.removeFromRight(rightTotal);
-            rightArea.removeFromRight(rightPad);
-            auto xArea = rightArea.removeFromRight(xBtnW);
-            rightArea.removeFromRight(gapW);
-            auto knobRect = rightArea.removeFromRight(knobAreaW);
-            rightArea.removeFromRight(scrollTrackW); // scrollbar track area
-
-            // Plugin name — flexible space
-            auto nameArea = b.reduced(2, 0);
+            const fxpanel::RowLayout layout(getWidth());
+            const auto region = [this](int l,int r) {
+                return juce::Rectangle<int>(l,0,juce::jmax(0,r-l),getHeight());
+            };
+            const auto bypassArea=region(layout.bypassStart,layout.bypassEnd).toFloat();
+            const auto dot=bypassArea.getCentre();
+            const auto colour=bypassed ? juce::Colour(0xffffac32) : a.color.activeGreen;
+            g.setColour(colour.withAlpha(.11f));
+            g.fillEllipse(dot.x-10.f,dot.y-10.f,20.f,20.f);
+            g.setColour(colour);
+            g.fillEllipse(dot.x-4.5f,dot.y-4.5f,9.f,9.f);
+            const auto knobRect=region(layout.mixStart,layout.mixEnd);
+            const auto xArea=region(layout.removeStart,layout.removeEnd);
+            auto nameArea=region(layout.bypassEnd,layout.mixStart).reduced(1,0);
             if (sandboxed)
             {
                 auto badgeArea = nameArea.removeFromRight(34).reduced(1, 8);
@@ -1294,7 +1319,7 @@ private:
 
             // Delete X is always visible, including touch devices without hover.
             {
-                auto xHit = xArea.reduced(1, 8);
+                auto xHit = xArea.withSizeKeepingCentre(18,22);
                 g.setColour(juce::Colour(0xFFEF4444).withAlpha(0.40f));
                 g.fillRoundedRectangle(xHit.toFloat(), 3.f);
                 float cx = xHit.getCentreX(), cy2 = xHit.getCentreY(), s = 3.5f;
@@ -1328,49 +1353,11 @@ private:
                 return; // actions commit on release, after swipe/tap arbitration
             }
 
-            // Right side layout constants (must match paint)
-            const int scrollTrackW = 4;
-            const int knobAreaW = 32;
-            const int gapW = 6;
-            const int xBtnW = 14;
-            const int rightPad = 34;
-            const int rightTotal = rightPad + xBtnW + gapW + knobAreaW + scrollTrackW;
+            if (target == fxpanel::Target::None || target == fxpanel::Target::Remove ||
+                target == fxpanel::Target::Bypass)
+                return; // same press/release rule for mouse and emulated touch
 
-            // Delete X hit — rightmost area
-            auto rightArea = getLocalBounds().removeFromRight(rightTotal);
-            rightArea.removeFromRight(rightPad);
-            auto xArea = rightArea.removeFromRight(xBtnW).reduced(1, 8);
-            if (xArea.contains(e.position.toInt()))
-            {
-                if (owner_.onPluginChainEditRequested)
-                    owner_.onPluginChainEditRequested(*chain, [chain, this]() { chain->removePlugin(index_); }, "Remove Plugin");
-                else
-                    chain->removePlugin(index_);
-                owner_.rebuildSlots();
-                return;
-            }
-
-            // Bypass dot hit
-            auto bypassHit = getLocalBounds().toFloat();
-            bypassHit.removeFromLeft(18.f);
-            bypassHit = bypassHit.removeFromLeft(14.f);
-            if (bypassHit.contains(e.position))
-            {
-                chain->setSlotBypassed(index_, !chain->getSlot(index_)->isBypassed());
-                repaint();
-                return;
-            }
-
-            // Mini Mix knob hit — must match paint layout (left removals first)
-            auto kb = getLocalBounds();
-            kb.removeFromLeft(18); // slot number
-            kb.removeFromLeft(14); // bypass
-            auto knobRightArea = kb.removeFromRight(rightTotal);
-            knobRightArea.removeFromRight(rightPad);
-            knobRightArea.removeFromRight(xBtnW);
-            knobRightArea.removeFromRight(gapW);
-            auto mixHit = knobRightArea.removeFromRight(knobAreaW);
-            if (mixHit.contains(e.position.toInt()))
+            if (target == fxpanel::Target::Mix)
             {
                 dragMode_ = DragMode::Wet;
                 dragStartPos_ = e.getScreenPosition();
@@ -1387,18 +1374,18 @@ private:
             if (owner_.onSlotClickedWithModifiers)
                 owner_.onSlotClickedWithModifiers(index_, e.mods);
 
-            clickedForToggle_ = true;
+            clickedForToggle_ = target == fxpanel::Target::Body;
         }
 
         void mouseUp(const juce::MouseEvent& e) override
         {
             setViewportIgnoreDragFlag(false);
-            if (touchInput_)
+            const auto target = touchGesture_.target();
+            if (touchInput_ || target == fxpanel::Target::Bypass || target == fxpanel::Target::Remove)
             {
                 touchInput_ = false;
-                if (!touchGesture_.canTap() || e.getDistanceFromDragStart() >= 8) return;
-                const auto target = touchGesture_.target();
-                if (targetAt(e.position.toInt()) != target) return;
+                if (!touchGesture_.canTap(targetAt(e.position.toInt()), e.getDistanceFromDragStart())
+                    || owner_.viewport_.getViewPositionY() != touchStartView_) return;
                 auto* chain = owner_.chain_;
                 if (!chain || !chain->hasPlugin(index_)) return;
                 if (target == fxpanel::Target::Remove)
@@ -1411,11 +1398,10 @@ private:
                 }
                 if (target == fxpanel::Target::Bypass)
                 {
-                    chain->setSlotBypassed(index_, !chain->getSlot(index_)->isBypassed());
-                    repaint();
+                    toggleBypass();
                     return;
                 }
-                if (target == fxpanel::Target::Mix) return;
+                if (target != fxpanel::Target::Body) return;
                 if (owner_.onSlotClickedWithModifiers) owner_.onSlotClickedWithModifiers(index_, e.mods);
                 owner_.toggleSlotEditor(index_);
                 return;
@@ -1427,7 +1413,8 @@ private:
                 return;
             }
 
-            if (clickedForToggle_ && e.getDistanceFromDragStart() < 8)
+            if (clickedForToggle_ && e.getDistanceFromDragStart() < 8
+                && targetAt(e.position.toInt()) == fxpanel::Target::Body)
                 owner_.toggleSlotEditor(index_);
             clickedForToggle_ = false;
         }
@@ -1435,7 +1422,8 @@ private:
         void mouseDrag(const juce::MouseEvent& e) override
         {
             auto* chain = owner_.chain_;
-            if (touchInput_)
+            if (touchInput_ || touchGesture_.target() == fxpanel::Target::Bypass
+                            || touchGesture_.target() == fxpanel::Target::Remove)
             {
                 const auto delta = e.getOffsetFromDragStart();
                 const auto motion = touchGesture_.update((float)delta.x, (float)delta.y, e.getLengthOfMousePress());
@@ -1471,6 +1459,8 @@ private:
                 return;
             }
 
+            if (touchGesture_.target()!=fxpanel::Target::Handle &&
+                touchGesture_.target()!=fxpanel::Target::Body) return;
             if (dragStarted_ || e.getDistanceFromDragStart() < 8) return;
             if (!chain || !chain->hasPlugin(index_)) return;
             if (!owner_.track_) return;
@@ -1507,16 +1497,22 @@ private:
         }
 
     private:
+        void toggleBypass()
+        {
+            auto* chain = owner_.chain_;
+            if (!chain) return;
+            if (auto* slot = chain->getSlot(index_))
+            {
+                chain->setSlotBypassed(index_, !slot->isEffectBypassed());
+                owner_.syncBypassHeader();
+                repaint();
+            }
+        }
+
         fxpanel::Target targetAt(juce::Point<int> point) const
         {
-            auto right = getLocalBounds().removeFromRight(90);
-            right.removeFromRight(34);
-            if (right.removeFromRight(14).reduced(1, 8).contains(point)) return fxpanel::Target::Remove;
-            right.removeFromRight(6);
-            if (right.removeFromRight(32).contains(point)) return fxpanel::Target::Mix;
-            if (point.x >= 18 && point.x < 32) return fxpanel::Target::Bypass;
-            if (point.x < 18) return fxpanel::Target::Handle;
-            return fxpanel::Target::Body;
+            if (!getLocalBounds().contains(point)) return fxpanel::Target::None;
+            return fxpanel::RowLayout(getWidth()).hit(point.x);
         }
         bool touchInput_ = false;
         bool dragStarted_ = false;
@@ -1541,7 +1537,7 @@ private:
 
             juce::PopupMenu menu;
             menu.addItem(1, "Open Editor");
-            menu.addItem(2, slot->isBypassed() ? "Enable" : "Bypass");
+            menu.addItem(2, slot->isEffectBypassed() ? "Enable" : "Bypass");
             menu.addSeparator();
             menu.addItem(3, "Move Up",   index_ > 0);
             menu.addItem(4, "Move Down", index_ < chain->getNumSlots() - 1);
@@ -1583,9 +1579,9 @@ private:
                         if (slot)
                         {
                             if (safeThis->owner_.onPluginChainEditRequested)
-                                safeThis->owner_.onPluginChainEditRequested(*chain, [chain, safeThis]() { chain->setSlotBypassed(safeThis->index_, !chain->getSlot(safeThis->index_)->isBypassed()); }, slot->isBypassed() ? "Enable Plugin" : "Bypass Plugin");
+                                safeThis->owner_.onPluginChainEditRequested(*chain, [chain, safeThis]() { chain->setSlotBypassed(safeThis->index_, !chain->getSlot(safeThis->index_)->isEffectBypassed()); }, slot->isEffectBypassed() ? "Enable Plugin" : "Bypass Plugin");
                             else
-                                chain->setSlotBypassed(safeThis->index_, !slot->isBypassed());
+                                chain->setSlotBypassed(safeThis->index_, !slot->isEffectBypassed());
                             safeThis->repaint();
                         }
                     }

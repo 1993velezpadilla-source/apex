@@ -565,9 +565,10 @@ public:
                         const bool current = owner_.onGetSlotBypass ? owner_.onGetSlotBypass() : false;
                         if (owner_.onSetSlotBypass)
                             owner_.onSetSlotBypass(!current);
-                        bypassButton_.setToggleState(!current, juce::dontSendNotification);
+                        bypassButton_.setToggleState(owner_.onGetSlotBypass && owner_.onGetSlotBypass(), juce::dontSendNotification);
                     };
                     bypassButton_.setText("Bypass");
+                    bypassButton_.setToggleState(owner_.onGetSlotBypass && owner_.onGetSlotBypass(), juce::dontSendNotification);
                     addAndMakeVisible(bypassButton_);
 
                     setupModeButton(readButton_, AutomationWriteMode::Read, "Read");
@@ -788,7 +789,7 @@ public:
                     presetButton_.setBounds(controls.removeFromLeft(total * 70 / 248).reduced(2,3));
                 const int available = controls.getWidth();
                 mixControl_.setBounds(controls.removeFromLeft(available * 64 / 178).reduced(1,3));
-                bypassButton_.setBounds(controls.removeFromLeft(available * 54 / 178).reduced(2,3));
+                bypassButton_.setBounds(controls.removeFromLeft(available * 54 / 178));
                 readButton_.setBounds(controls.reduced(2,3));
                 updateModeButtons(owner_.onGetAutomationMode?owner_.onGetAutomationMode():AutomationWriteMode::Read);
                 fitEditor(editorArea);
@@ -839,14 +840,14 @@ public:
 
                 HeaderPillButton() { setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::PointingHandCursor)); }
                 void setText(juce::String text) { text_ = std::move(text); repaint(); }
-                void setToggleState(bool active, juce::NotificationType) { active_ = active; repaint(); }
+                void setToggleState(bool active, juce::NotificationType) { if (active_ != active) { active_ = active; repaint(); } }
                 bool getToggleState() const noexcept { return active_; }
 
                 void paint(juce::Graphics& g) override
                 {
                     auto b = getLocalBounds().toFloat();
                     const bool hov = isMouseOver();
-                    g.setColour(active_ ? juce::Colour(0xFF8F4DFF) : juce::Colour(hov ? 0x28FFFFFF : 0x14FFFFFF));
+                    g.setColour(active_ ? juce::Colour(text_ == "Bypass" ? 0xffbb3044 : 0xFF8F4DFF) : juce::Colour(hov ? 0x28FFFFFF : 0x14FFFFFF));
                     g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
                     g.setColour(active_ ? juce::Colour(0x99FFFFFF) : juce::Colour(0x28FFFFFF));
                     g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 0.8f);
@@ -1129,6 +1130,22 @@ public:
         return snapshot;
     }
     void setBypassed(bool b);
+
+    // The old host button stored a separate dry-only switch. Honour it on
+    // reload, but route all new editor taps through the chain's crossfade.
+    bool isEffectBypassed() const noexcept { return isBypassed() || getSlotMixBypass(); }
+    void requestEditorBypass(bool bypass)
+    {
+        if (auto action = editorBypassAction_.lock())
+            (*action)(*this, bypass);
+        else
+            setSlotMixBypass(bypass); // standalone editor without a chain
+    }
+    using EditorBypassAction = std::function<void(PluginInstanceCore&, bool)>;
+    void bindEditorBypass(const std::shared_ptr<EditorBypassAction>& action)
+    {
+        editorBypassAction_ = action;
+    }
     void         setPlayHead(juce::AudioPlayHead* playHead) { if (plugin_) plugin_->setPlayHead(playHead); }
     const juce::String& getPluginInstanceId() const noexcept { return pluginInstanceId_; }
     void setPluginInstanceId(const juce::String& pluginInstanceId) noexcept
@@ -2296,12 +2313,12 @@ public:
         };
         window->onGetSlotBypass = [weak, this]() -> bool
         {
-            return weak.lock() ? getSlotMixBypass() : false;
+            return weak.lock() && isEffectBypassed();
         };
         window->onSetSlotBypass = [weak, this](bool bypass)
         {
             if (weak.lock())
-                setSlotMixBypass(bypass);
+                requestEditorBypass(bypass);
         };
         window->onGetAutomationMode = []() -> AutomationWriteMode
         {
@@ -2650,6 +2667,7 @@ private:
      bool   prepared_   = false;
     bool   offlinePrepared_ = false;
     std::atomic<bool> bypassed_{false};
+    std::weak_ptr<EditorBypassAction> editorBypassAction_;
     std::shared_ptr<void> lifetimeToken_;
     // C7 process adapter state — written on the message thread in prepare(),
     // read on the audio thread in processBlockInternal(). processScratch_ is

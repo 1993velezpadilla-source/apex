@@ -213,6 +213,7 @@ public:
 
     ~PluginChainCore()
     {
+        editorBypassAction_.reset();
         closeAllEditors();
         releaseResources();
         publishEmptySnapshot();
@@ -1122,7 +1123,7 @@ public:
         // authorities.  Copy both layers while retaining the freshly-created
         // destination instance ID so the copy is independent but initially
         // identical in what the user hears/sees.
-        destination->setBypassed(src->isBypassed());
+        setSlotBypassed(idx,src->isBypassed());
         destination->setSlotMixNormalized(src->getSlotMixNormalized());
         destination->setSlotMixBypass(src->getSlotMixBypass());
         destination->setLastSlotMixAutomationValue(src->getLastSlotMixAutomationValue());
@@ -1147,6 +1148,9 @@ public:
         if (slotIndex >= 0 && slotIndex < (int)slots_.size() && slots_[slotIndex])
         {
             slots_[slotIndex]->setBypassed(bypassed);
+            // Re-enabling also clears a legacy editor-only bypass. Leave the
+            // saved wet percentage and native plugin settings untouched.
+            if (!bypassed) slots_[slotIndex]->setSlotMixBypass(false);
             if (slotIndex < (int)bypassCores_.size() && bypassCores_[slotIndex])
                 bypassCores_[slotIndex]->setTargetBypassed(bypassed);
         }
@@ -1163,25 +1167,15 @@ public:
 
     bool areAllActiveSlotsBypassed() const noexcept
     {
+        // UI follows the requested state even while transport is stopped.
+        // Crossfade progress belongs exclusively to the audio thread.
         bool hasActiveSlot = false;
-        for (int i = 0; i < (int) slots_.size(); ++i)
+        for (const auto& slot : slots_)
         {
-            if (slots_[(size_t) i] == nullptr)
-                continue;
-
+            if (!slot) continue;
             hasActiveSlot = true;
-            if (slots_[(size_t) i]->isSandboxed())
-            {
-                // Sandboxed slots publish a null chain bypass core; the proxy
-                // is the sole bypass authority for them.
-                if (! slots_[(size_t) i]->isBypassed())
-                    return false;
-                continue;
-            }
-            if (i >= (int) bypassCores_.size() || bypassCores_[(size_t) i] == nullptr || !bypassCores_[(size_t) i]->isFullyBypassed())
-                return false;
+            if (!slot->isEffectBypassed()) return false;
         }
-
         return hasActiveSlot;
     }
 
@@ -2138,6 +2132,19 @@ private:
 
     // Message-thread canonical state (UI reads/writes this directly)
     std::vector<std::shared_ptr<PluginInstanceCore>> slots_;
+    // Message-thread routing by identity survives reordering and never
+    // captures an index or keeps a removed plugin or its chain alive.
+    std::shared_ptr<PluginInstanceCore::EditorBypassAction> editorBypassAction_ =
+        std::make_shared<PluginInstanceCore::EditorBypassAction>(
+            [this](PluginInstanceCore& instance, bool bypass)
+            {
+                for (int i = 0; i < (int) slots_.size(); ++i)
+                    if (slots_[(size_t)i].get() == &instance)
+                    {
+                        setSlotBypassed(i, bypass);
+                        return;
+                    }
+            });
     std::vector<std::unique_ptr<BypassCrossfadeCore>> bypassCores_;
     // Control thread only. Placeholder entries retain their complete saved
     // Slot, including vendor state bytes, without ever loading native DLLs.
@@ -3165,6 +3172,8 @@ public:
     {
         auto snap = std::make_shared<Snapshot>();
         snap->slots = slots_;  // cheap: copies shared_ptrs, not plugins
+        for (const auto& slot : slots_)
+            if (slot) slot->bindEditorBypass(editorBypassAction_);
         snap->bypassCores.reserve(bypassCores_.size());
         for (auto& core : bypassCores_)
             snap->bypassCores.push_back(core.get());

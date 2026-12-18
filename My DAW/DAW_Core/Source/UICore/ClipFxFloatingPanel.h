@@ -68,7 +68,7 @@ public:
         }
 
         // Name + Manufacturer
-        auto textArea = b.reduced(22.f, 0.f).removeFromLeft(b.getWidth() - 90.f);
+        auto textArea = b.withTrimmedLeft(22.f).withTrimmedRight(104.f);
         g.setColour(bypassed ? FXP::C(FXP::kTextDim) : FXP::C(FXP::kText));
         g.setFont(juce::Font(juce::FontOptions{}.withHeight(10.2f).withStyle("Bold")));
         g.drawText(name, textArea.removeFromTop(getHeight() / 2 + 1), juce::Justification::centredLeft, true);
@@ -77,9 +77,8 @@ public:
         g.drawText(format + " - " + manufacturer, textArea, juce::Justification::centredLeft, true);
 
         // Buttons on the right
-        auto right = b.removeFromRight(64.f);
-        auto bypass = right.removeFromLeft(30.f).reduced(4.f, 5.f);
-        auto close = right.removeFromLeft(28.f).reduced(4.f, 5.f);
+        const auto bypass = bypassArea().withSizeKeepingCentre(30,24).toFloat();
+        const auto close = removeArea().withSizeKeepingCentre(22,24).toFloat();
 
         // Bypass button
         g.setColour(bypassed ? FXP::C(FXP::kGold).withAlpha(0.18f) : FXP::C(FXP::kGreen).withAlpha(0.2f));
@@ -101,16 +100,32 @@ public:
         g.drawLine(icon.getRight() - 3.f, icon.getY() + 4.f, icon.getRight() - 3.f, icon.getBottom() - 2.f, 0.9f);
     }
 
-    void mouseDown(const juce::MouseEvent& e) override
+private:
+    enum class Hit { None, Name, Bypass, Remove };
+    Hit down_ = Hit::None;
+    juce::Rectangle<int> removeArea() const { return getLocalBounds().withTrimmedRight(6).removeFromRight(44); }
+    juce::Rectangle<int> bypassArea() const { return removeArea().translated(-48, 0); }
+    Hit target(juce::Point<int> pt) const
     {
-        auto b = getLocalBounds();
-        auto right = b.removeFromRight(64);
-        auto bypass = right.removeFromLeft(30).reduced(4, 5);
-        auto close = right.removeFromLeft(28).reduced(4, 5);
-
-        if (close.contains(e.position.toInt())) { if (onRemove) onRemove(); return; }
-        if (bypass.contains(e.position.toInt())) { if (onToggleBypass) onToggleBypass(); return; }
-        if (onOpen) onOpen();
+        if (!getLocalBounds().contains(pt)) return Hit::None;
+        if (removeArea().contains(pt)) return Hit::Remove;
+        if (bypassArea().contains(pt)) return Hit::Bypass;
+        return pt.x >= 18 && pt.x < bypassArea().getX() ? Hit::Name : Hit::None;
+    }
+public:
+    void mouseDown(const juce::MouseEvent& e) override { down_ = target(e.position.toInt()); }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (e.getDistanceFromDragStart() >= 8) down_ = Hit::None;
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        const auto pressed = down_;
+        down_ = Hit::None;
+        if (e.getDistanceFromDragStart() >= 8 || target(e.position.toInt()) != pressed) return;
+        if (pressed == Hit::Remove) { if (onRemove) onRemove(); return; }
+        if (pressed == Hit::Bypass) { if (onToggleBypass) onToggleBypass(); return; }
+        if (pressed == Hit::Name && onOpen) onOpen();
     }
 
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
@@ -138,7 +153,7 @@ public:
     static constexpr int kPanelWidth = 320;
     static constexpr int kPanelMaxHeight = 380;
     static constexpr int kMaxVisibleRows = 6;
-    static constexpr int kRowHeight = 34;
+    static constexpr int kRowHeight = 46;
     static constexpr int kHeaderHeight = 36;
     static constexpr int kAddBtnHeight = 32;
 

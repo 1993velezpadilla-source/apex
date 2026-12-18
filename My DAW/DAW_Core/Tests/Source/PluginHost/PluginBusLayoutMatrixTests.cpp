@@ -870,6 +870,7 @@ public:
     void runTest() override
     {
         testPersistNegotiatedLayout();
+        testEditorAndChainBypass();
         testRestoreLifecycleOrderAndHostFields();
         testStateFailureContainment();
     }
@@ -902,6 +903,41 @@ public:
             expectEquals ((int) layoutTree.getProperty ("mainOutputChannels", 0), 2,
                           "persisted main output layout");
         }
+    }
+
+    void testEditorAndChainBypass()
+    {
+        beginTest ("FX bypass follows the editor and chain even with transport stopped");
+        juce::AudioPluginFormatManager fm;
+        fm.addFormat (std::make_unique<MatrixTestPluginFormat>());
+        DAW::PluginChainCore chain;
+        chain.prepare (kRate, kBlock);
+        expect (!chain.areAllActiveSlotsBypassed());
+        juce::String error;
+        const auto desc = makeDescription (*makeSpecForUid (kUidStereo));
+        expectEquals (chain.appendPlugin (desc, fm, error, true), 0);
+        auto* first = chain.getSlot (0);
+        if (!first) return;
+        first->setSlotMixNormalized (0.37f);
+        first->requestEditorBypass (true);
+        expect (first->isBypassed() && chain.areAllActiveSlotsBypassed());
+        chain.setSlotBypassed (0, false);
+        expect (!first->isEffectBypassed() && !chain.areAllActiveSlotsBypassed());
+        expectEquals (chain.appendPlugin (desc, fm, error, true), 1);
+        auto* second = chain.getSlot (1);
+        if (!second) return;
+        first->requestEditorBypass (true);
+        expect (!chain.areAllActiveSlotsBypassed());
+        chain.setAllActiveSlotsBypassed (true);
+        expect (first->isEffectBypassed() && second->isEffectBypassed() && chain.areAllActiveSlotsBypassed());
+        expect (chain.moveSlot (0, 1));
+        first->requestEditorBypass (false);
+        expect (!chain.areAllActiveSlotsBypassed() && second->isEffectBypassed() && !first->isEffectBypassed());
+        first->setSlotMixBypass (true);
+        expect (chain.areAllActiveSlotsBypassed());
+        chain.setAllActiveSlotsBypassed (false);
+        expect (!first->isEffectBypassed() && !second->isEffectBypassed());
+        expectWithinAbsoluteError (first->getSlotMixNormalized(), 0.37f, 0.00001f);
     }
 
     // Production save/restore: identity, host fields, state order, first
