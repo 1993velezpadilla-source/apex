@@ -120,17 +120,25 @@ public:
             auto* ui=dynamic_cast<Editor*>(live.get());
             juce::AudioBuffer<float> a(2,128),b(2,128);juce::MidiBuffer midi;
             float maxDifference=0;
-            for(int block=0;block<200;++block){
+            // The last 60 blocks used to leave only 160 ms of silence.
+            // Soft Backings alone holds for 145 ms before its 260 ms release.
+            // Feed 560 ms of silence so the actual reduction reaches the graph.
+            constexpr int totalBlocks = 140 + 210;
+            for(int block=0;block<totalBlocks;++block){
                 for(int c=0;c<2;++c)for(int i=0;i<128;++i){const int t=block*128+i;
                     const float amplitude=block<70?.5f:block<140?.005f:0.0f;
                     const float v=amplitude*std::sin((float)t*(c==0?.13f:.083f));a.setSample(c,i,v);b.setSample(c,i,v);}
                 plain.processBlock(a,midi);observed.processBlock(b,midi);
                 if(ui)ui->getHistory().advance(128.0/48000);
+                if(block == 199 && ui && plain.getParameterState().getRawParameterValue("hold")->load() <= 75.1f)
+                    expect(ui->getHistory().displayedReductionDb() > 1, "short hold responds within 160 ms of silence");
                 for(int c=0;c<2;++c)for(int i=0;i<128;++i)maxDifference=juce::jmax(maxDifference,std::abs(a.getSample(c,i)-b.getSample(c,i)));
             }
             expectEquals(maxDifference,0.0f,"identical output with the GUI open at preset "+juce::String(preset));
             const auto meter=observed.getMeterSnapshot();
-            expect(meter.detector>=0 && meter.gain>=0 && meter.gain<=1 && meter.sequence==200,"bounded observations from real audio");
+            expect(meter.detector>=0 && meter.gain>=0 && meter.gain<=1 && meter.sequence==totalBlocks,"bounded observations from real audio");
+            expect(!meter.open && meter.gain < juce::Decibels::decibelsToGain(-1.f), "real gate closes for " + processor.getProgramName(preset));
+            expect(ui != nullptr, "gate editor is present");
             if(ui){expect(std::isfinite(ui->getHistory().displayedDetectorDb()),"finite detector display");expect(ui->getHistory().displayedReductionDb()>1,"real closing-gate reduction reaches the graph");}
         }
     }
