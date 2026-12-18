@@ -1584,9 +1584,10 @@ private:
             editor.setColour(juce::TextEditor::textColourId, Theme::getInstance().colors.text);
             accept.onClick = editor.onReturnKey = [this]{ close(true); };
             cancel.onClick = editor.onEscapeKey = [this]{ close(false); };
-            editor.onFocusLost = [this]
+            const juce::Component::SafePointer<TrackRenameEditor> weak(this);
+            editor.onFocusLost = [weak]
             {
-                juce::MessageManager::callAsync([weak=juce::Component::SafePointer<TrackRenameEditor>(this)]
+                juce::MessageManager::callAsync([weak]
                 {
                     if (weak && !weak->hasKeyboardFocus(true)) weak->close(true);
                 });

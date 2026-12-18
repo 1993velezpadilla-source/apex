@@ -3512,6 +3512,7 @@ namespace ArrangementEditor
             repaint();
         };
 
+        rendererPtr->onDiscardUntouchedEdit = [preEdit] { preEdit->clear(); };
         rendererPtr->onEditCancel = [this, preEdit]()
         {
             const auto before = std::move(*preEdit);
@@ -3840,6 +3841,10 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::mouseDown(const juce::MouseEvent& e)
     {
+        // Split may start over a clip and end up with the second contact
+        // over empty timeline. Route either order to the same pinch owner.
+        if (e.source.isTouch() && m_toolState.getActiveTool() == EditorTool::Split
+            && beginClipPinch()) return;
         DBG("[ArrangementView] MouseDown with active tool: " << toolName(m_toolState.getActiveTool()));
 
         m_lastMousePos = e.getPosition();

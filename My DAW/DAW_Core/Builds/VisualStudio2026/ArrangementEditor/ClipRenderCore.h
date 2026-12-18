@@ -142,6 +142,7 @@ namespace ArrangementEditor
         std::function<void()> onEditLive;
         std::function<void()> onEditCommit;
         std::function<void()> onEditCancel;
+        std::function<void()> onDiscardUntouchedEdit;
         // Invalidate a captured pointer without committing a partial edit.
         void cancelPointerEdit(bool keepBlade = false);
         void dismissBlade()

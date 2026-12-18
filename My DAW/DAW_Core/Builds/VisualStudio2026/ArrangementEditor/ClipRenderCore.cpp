@@ -1174,7 +1174,9 @@ namespace ArrangementEditor
             const auto local = getParentComponent() ? e.getEventRelativeTo(getParentComponent()).getPosition() : e.getPosition();
             m_activeZone = Zone::None;
             repaint();
-            if (onEditCancel) onEditCancel();
+            // The slop guard prevented all edit deltas. Discard the snapshot
+            // without writing unchanged fade/trim data back to the engine.
+            if (onDiscardUntouchedEdit) onDiscardUntouchedEdit();
             if (open) open(screen, local);
             return;
         }
