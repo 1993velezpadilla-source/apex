@@ -41,12 +41,15 @@ inline juce::String convert(const juce::String& link,const juce::File& folder,Fo
         auto bundled=tools.getChildFile(name);
         return bundled.existsAsFile()?bundled.getFullPathName():name;
     };
-    const auto run=[](const juce::StringArray& args,auto onLine) {
+    const auto run=[](const juce::StringArray& args,auto onLine,bool liveLines=false) {
         juce::ChildProcess process;
         if (!process.start(args,juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr)) return false;
         std::thread drain([&] {
             char bytes[2048]; std::string pending;
-            for (int n; (n=process.readProcessOutput(bytes,sizeof(bytes)))>0;) {
+            // JUCE on Windows blocks until the entire requested byte count
+            // arrives. Deliver even short extractor lines before download.
+            const int readSize=liveLines ? 1 : int(sizeof(bytes));
+            for (int n; (n=process.readProcessOutput(bytes,readSize))>0;) {
                 pending.append(bytes,size_t(n));
                 size_t end;
                 while ((end=pending.find('\n'))!=std::string::npos) {
@@ -72,10 +75,15 @@ inline juce::String convert(const juce::String& link,const juce::File& folder,Fo
     extract.insert(1,"download:APEXDL %(progress._percent_str)s");
     extract.insert(1,"--progress-template");
     extract.insert(1,"--progress");
+    int lastStep=0;
     if (!run(extract,[&](const juce::String& line) {
             if (line.startsWith("APEXDL ") && line.endsWithChar('%'))
                 folder.getChildFile("download.pct").replaceWithText(line.substring(7).trim());
-        })) return "Could not download audio. Check the link and connection.";
+            else if (const auto step=readingStep(line); step>lastStep) {
+                lastStep=step;
+                folder.getChildFile("reading.step").replaceWithText(juce::String(step));
+            }
+        },true)) return "Could not download audio. Check the link and connection.";
     auto arguments=encoderArguments(folder,format);
     auto codec=readMetadata(folder).getProperty("acodec","").toString();
     if ((format==Format::mp3 && codec=="mp3") || ((format==Format::m4a || format==Format::aac) && (codec=="aac" || codec.startsWith("mp4a.40.")))

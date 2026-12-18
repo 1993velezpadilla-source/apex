@@ -1566,8 +1566,32 @@ public:
 private:
     struct TrackRenameEditor final : juce::Component
     {
+        struct ConfirmButton final : juce::Button
+        {
+            ConfirmButton() : juce::Button("Confirm rename") { setTooltip("Confirm rename"); }
+            void paintButton(juce::Graphics& g, bool over, bool down) override
+            {
+                const auto box = getLocalBounds().toFloat().reduced(0.6f);
+                const auto green = juce::Colour(0xff65f5a9);
+                g.setColour(juce::Colour(down ? 0xff115437 : over ? 0xff19563f : 0xff103c30));
+                g.fillRoundedRectangle(box, 6.f);
+                g.setColour(green.withAlpha(hasKeyboardFocus(false) ? 1.f : 0.66f));
+                g.drawRoundedRectangle(box, 6.f, 1.f);
+                const float size = juce::jmin(box.getWidth(), box.getHeight());
+                if (size < 4.f) return;
+                const auto c = box.getCentre();
+                juce::Path check;
+                check.startNewSubPath(c.x - 0.32f * size, c.y);
+                check.lineTo(c.x - 0.12f * size, c.y + 0.21f * size);
+                check.lineTo(c.x + 0.32f * size, c.y - 0.24f * size);
+                g.setColour(green);
+                g.strokePath(check, juce::PathStrokeType(0.13f * size,
+                    juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+        };
         juce::TextEditor editor;
-        juce::TextButton accept{"V"}, cancel{"X"};
+        ConfirmButton accept;
+        juce::TextButton cancel{"X"};
         std::function<void(bool)> finish;
         bool closing = false;
         TrackRenameEditor()
@@ -1575,7 +1599,6 @@ private:
             addAndMakeVisible(editor);
             addAndMakeVisible(accept);
             addAndMakeVisible(cancel);
-            accept.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff187452));
             cancel.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff942d4e));
             accept.setMouseClickGrabsKeyboardFocus(false);
             cancel.setMouseClickGrabsKeyboardFocus(false);

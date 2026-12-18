@@ -55,6 +55,20 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
             applyApexImmersiveMode();
     }
 
+    // Same milestones as LinkAudio::readingStep. Never write the URL or raw logs.
+    private static int linkReadingStep(String line) {
+        if (!line.startsWith("[")) return 0;
+        if (line.contains("Extracting URL:")) return 2;
+        if (line.contains("Downloading webpage")) return 3;
+        if (line.contains("client config")) return 4;
+        if (line.contains("API JSON")) return 5;
+        if (line.contains("Downloading player")) return 6;
+        if (line.contains("Solving JS")) return 7;
+        if (line.contains("manifest") || line.contains("m3u8 information")) return 8;
+        if (line.startsWith("[info]") && line.contains("format(s):")) return 9;
+        return 0;
+    }
+
     // Called on the APEX conversion worker. Both extraction and encoding run in this app.
     public String generateLinkAudio(String url, String directory, String[] encoderArguments) {
         try {
@@ -72,15 +86,26 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
             request.addOption("-N", "4");
             request.addOption("--newline");
             request.addOption("--progress");
+            request.addOption("--no-quiet");
             request.addOption("--no-simulate");
             request.addCommands(java.util.Arrays.asList("--print-to-file",
                 "before_dl:%(.{title,duration,filesize,filesize_approx,acodec})j", directory+"/media.json"));
             final java.io.File progress = new java.io.File(directory,"download.pct");
             final int[] lastPct = {-1};
+            final int[] lastStep = {0};
             request.addOption("--progress-template", "download:APEXDL %(progress._percent_str)s");
             request.addOption("--cache-dir", new java.io.File(getCacheDir(),"apex-media-cache").getAbsolutePath());
             extractor.execute(request, null, true, (pct, eta, line) -> {
-                if (!line.startsWith("APEXDL ")) return kotlin.Unit.INSTANCE;
+                if (!line.startsWith("APEXDL ")) {
+                    int step = linkReadingStep(line.trim());
+                    if (step > lastStep[0]) {
+                        lastStep[0] = step;
+                        try (java.io.FileWriter out = new java.io.FileWriter(new java.io.File(directory,"reading.step"))) {
+                            out.write(Integer.toString(step));
+                        } catch (java.io.IOException ignored) { }
+                    }
+                    return kotlin.Unit.INSTANCE;
+                }
                 String percent = line.substring(7).trim();
                 if (!percent.endsWith("%")) return kotlin.Unit.INSTANCE;
                 int value;

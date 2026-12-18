@@ -2,6 +2,7 @@
 #include "../../Source/UICore/SongwriterNotepad.h"
 #include "../../Source/UICore/SendTouchGesture.h"
 #include "../../Source/UICore/BubblegumV2PanelUI.h"
+#include "../../Source/LinkAudio/ConversionProgress.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -124,13 +125,44 @@ static void gestures()
     require(g.begin(4,100,100,true)&&g.release(4,101,100)==Release::Level&&!g.moved(),"clean level tap no longer eligible for toggle");
     require(g.begin(4,20,100,false)&&g.release(4,20,100)==Release::Tap,"inactive send tap failed");
 }
+static void linkReading(const juce::File& folder)
+{
+    using namespace DAW::LinkAudio;
+    ConversionProgress p;
+    juce::TemporaryFile test(folder.getChildFile("link-reading"));
+    const auto& dir=test.getFile();
+    p.update(dir);
+    require(p.status=="Reading media link... 0%", "reading must start at zero");
+    require(dir.createDirectory().wasOk(), "cannot create temporary link workspace");
+    const auto marker=dir.getChildFile("reading.step");
+    auto report=[&](const juce::String& event) {
+        require(marker.replaceWithText(juce::String(readingStep(event))), "cannot write reading milestone");
+        p.update(dir);
+    };
+    report("[generic] Extracting URL: https://example.invalid/manifest");
+    require(p.readingPercent==20, "do not interpret the URL as a manifest");
+    report("[youtube] clip: Downloading android player API JSON");
+    require(p.status=="Reading media link... 50%", "missing inline reading percentage");
+    report("[generic] clip: Downloading webpage");
+    require(p.readingPercent==50, "a retry must not regress reading progress");
+    report("[info] clip: Downloading 1 format(s): 251");
+    require(dir.getChildFile("media.json").replaceWithText("{"), "cannot write incomplete metadata");
+    p.update(dir);
+    require(p.reading && p.readingPercent==90, "incomplete metadata must not finish reading");
+    require(dir.getChildFile("media.json").replaceWithText(R"({"duration":15})"), "cannot finish metadata");
+    p.update(dir);
+    require(!p.reading && p.readingPercent==100 && p.value==ConversionProgress::readingShare,
+            "reading completion must not complete the download");
+    require(readingLabel(100)=="Reading media link... 100%", "wrong reading completion text");
+    require(dir.deleteRecursively(), "cannot clean up link test");
+}
 int main(int argc,char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     try{
         const auto folder=juce::File::getCurrentWorkingDirectory().getChildFile(argc>1?argv[1]:"interface-cleanup-frames");
         require(folder.createDirectory().wasOk(),"cannot create frames directory");
-        gestures();startup(folder);notes(folder);
+        gestures();startup(folder);notes(folder);linkReading(folder);
         std::cout<<"PASS "<<checks<<" Notes desktop/mobile lifecycle, startup actions and immediate send-touch ownership assertions\n";
     }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

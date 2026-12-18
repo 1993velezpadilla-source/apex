@@ -16,18 +16,49 @@ inline juce::String suggestedName(const juce::String& title,Format format) {
         name="_"+name;
     return name+"."+info(format).extension;
 }
+// Progress within URL resolution, independent of the download/encode total.
+// Only observable extractor milestones advance it. A slow request or retry
+// leaves the last confirmed step visible while the activity bar keeps moving.
+inline int readingStep(const juce::String& line) {
+    if (!line.startsWithChar('[')) return 0;
+    if (line.contains("Extracting URL:")) return 2;
+    if (line.contains("Downloading webpage")) return 3;
+    if (line.contains("client config")) return 4;
+    if (line.contains("API JSON")) return 5;
+    if (line.contains("Downloading player")) return 6;
+    if (line.contains("Solving JS")) return 7;
+    if (line.contains("manifest") || line.contains("m3u8 information")) return 8;
+    if (line.startsWith("[info]") && line.contains("format(s):")) return 9;
+    return 0;
+}
+inline juce::String readingLabel(int percent) {
+    return "Reading media link... " + juce::String(juce::jlimit(0,100,percent)) + "%";
+}
 struct ConversionProgress {
     static constexpr double readingShare=0.12;
     double value=0;
     bool reading=true;
+    int readingPercent=0;
     juce::var metadata;
     juce::String status;
     double measuredDuration=0;
     void update(const juce::File& folder) {
         if (!metadata.isObject()) metadata=readMetadata(folder);
         auto encoding=folder.getChildFile("encode.progress");
-        if (encoding.existsAsFile()) {
-            reading=false;
+        const bool encodingStarted=encoding.existsAsFile();
+        const auto partial=encodingStarted ? 0 : folder.getChildFile("source.media.part").getSize();
+        const auto pct=encodingStarted ? juce::String{} : folder.getChildFile("download.pct").loadFileAsString().trim();
+        if (reading && !encodingStarted && !metadata.isObject() && partial<=0 && pct.isEmpty()) {
+            if (folder.isDirectory()) {
+                const auto step=folder.getChildFile("reading.step").loadFileAsString().getIntValue();
+                readingPercent=std::max(readingPercent,10*juce::jlimit(1,9,step));
+            }
+            status=readingLabel(readingPercent);
+            return;
+        }
+        reading=false;
+        readingPercent=100;
+        if (encodingStarted) {
             double fraction=0;
             auto input=encoding.createInputStream();
             if (input) {
@@ -56,14 +87,11 @@ struct ConversionProgress {
             value=std::max(value,0.72+0.27*juce::jlimit(0.,1.,fraction));
             return;
         }
-        const auto partial=folder.getChildFile("source.media.part").getSize();
         double total=double(metadata.getProperty("filesize",0));
         if (total<=0) total=double(metadata.getProperty("filesize_approx",0));
-        auto pct=folder.getChildFile("download.pct").loadFileAsString().trim();
         double fraction=pct.isNotEmpty()?pct.getDoubleValue()/100.:(total>0?partial/total:0.);
-        if (metadata.isObject() || partial>0 || pct.isNotEmpty()) reading=false;
-        if (!reading) value=std::max(value,readingShare+(0.72-readingShare)*juce::jlimit(0.,1.,fraction));
-        status=reading ? "Reading media link" : "Downloading audio";
+        value=std::max(value,readingShare+(0.72-readingShare)*juce::jlimit(0.,1.,fraction));
+        status="Downloading audio";
         if (partial>0 && fraction<=0) status+=" ("+juce::File::descriptionOfSizeInBytes(partial)+")";
     }
 };

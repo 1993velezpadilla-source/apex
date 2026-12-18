@@ -3,6 +3,38 @@ from pathlib import Path
 from yt_dlp import YoutubeDL
 
 
+class ReadingProgress:
+    """Translate extractor events into the same milestones as LinkAudio::readingStep."""
+    def __init__(self, folder):
+        self.path = folder / "reading.step"
+        self.last = 0
+
+    def debug(self, message):
+        if not message.startswith("["):
+            return
+        for step, token in ((2, "Extracting URL:"), (3, "Downloading webpage"),
+                            (4, "client config"), (5, "API JSON"), (6, "Downloading player"),
+                            (7, "Solving JS"), (8, "manifest"), (8, "m3u8 information"),
+                            (9, "format(s):")):
+            if token not in message or (step == 9 and not message.startswith("[info]")):
+                continue
+            if step > self.last:
+                self.last = step
+                try:
+                    self.path.write_text(str(step), encoding="ascii")
+                except OSError:
+                    pass
+            break
+
+    info = debug
+
+    def warning(self, message):
+        pass
+
+    def error(self, message):
+        pass
+
+
 def download(url, directory):
     folder = Path(directory)
     metadata = folder / "media.json"
@@ -37,7 +69,8 @@ def download(url, directory):
         "concurrent_fragment_downloads": 4,
         "progress_hooks": [update],
         "cachedir": False,
-        "quiet": True,
+        "logger": ReadingProgress(folder),
+        "noprogress": True,
         "fixup": "never",
         "outtmpl": str(folder / "source.%(ext)s"),
     }

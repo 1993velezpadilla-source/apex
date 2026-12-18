@@ -21,7 +21,7 @@ public:
         generate.onClick=[this]{ begin(); };
         download.onClick=[this]{ save(); };
         add.onClick=[this]{ if(onAdd && !saved.isEmpty()) onAdd(saved); };
-        input.onTextChange=[this]{ source.reset();active.reset();progressValue=0;saved={};status.setText({},juce::dontSendNotification);refresh(false); };
+        input.onTextChange=[this]{ stopTimer();source.reset();active.reset();saved={};status.setText({},juce::dontSendNotification);refresh(false); };
         formatChoice.onChange=input.onTextChange;
         refresh(false);
     }
@@ -76,20 +76,25 @@ private:
         }
         if (!converter) return;
         saved={};source.reset();refresh(true);
-        status.setText("Reading media link",juce::dontSendNotification);
+        status.setText(LinkAudio::readingLabel(0),juce::dontSendNotification);
         SafePointer<LinkAudioPanel> safe(this);
         auto task=std::make_shared<Workspace>(LinkAudio::Format(formatChoice.getSelectedId()-1));
-        active=task; telemetry={}; progressValue=0; readingStarted=juce::Time::getMillisecondCounterHiRes();
+        active=task; telemetry={}; readingCompleteUntil=0; readingStarted=juce::Time::getMillisecondCounterHiRes();
         nextTelemetry=0; progress.update(0,true,0); startTimerHz(30);
         workers.addJob([safe,task,link,convert=converter] {
             auto error=convert(link,task->folder,task->format);
             if (error.isEmpty() && !task->nameOutput()) error="The media did not produce an audio file.";
             juce::MessageManager::callAsync([safe,task,error] {
-                if (!safe) return;
-                safe->stopTimer(); safe->active.reset();
-                if (error.isEmpty()) {safe->source=task;safe->progressValue=1.0;safe->progress.update(1,false,0);}
-                safe->status.setText(error.isEmpty()?juce::String(LinkAudio::info(task->format).label)+" ready to save.":error,juce::dontSendNotification);
-                safe->refresh(false);
+                if (!safe || safe->active!=task) return;
+                if (error.isNotEmpty()) {
+                    safe->stopTimer();
+                    safe->active.reset();
+                    safe->status.setText(error,juce::dontSendNotification);
+                    safe->refresh(false);
+                    return;
+                }
+                safe->source=task;
+                safe->timerCallback();
             });
         });
     }
@@ -134,14 +139,33 @@ private:
         if (!active) return;
         // Animation and file telemetry have independent refresh rates.
         const auto elapsed=(juce::Time::getMillisecondCounterHiRes()-readingStarted)/1000.;
-        if (elapsed>=nextTelemetry) {
+        if (!source && elapsed>=nextTelemetry) {
             telemetry.update(active->folder);
-            nextTelemetry=elapsed+0.25;
+            nextTelemetry=elapsed+(telemetry.reading ? 0.12 : 0.25);
         }
-        progressValue=telemetry.value;
-        progress.update(progressValue,telemetry.reading,elapsed);
-        status.setText(telemetry.reading ? juce::String("Reading media link...")
-                             : telemetry.status+"  "+juce::String(int(100*progressValue))+"%",juce::dontSendNotification);
+        if (!source && telemetry.reading) {
+            progress.update(0,true,elapsed);
+            status.setText(telemetry.status,juce::dontSendNotification);
+            return;
+        }
+        // Let the completed reading stage be visible even on fast links.
+        // This only changes the label and bar. The worker never waits.
+        if (readingCompleteUntil==0) {
+            readingCompleteUntil=elapsed+0.4;
+            progress.update(1,false,0);
+            status.setText(LinkAudio::readingLabel(100),juce::dontSendNotification);
+        }
+        if (elapsed<readingCompleteUntil) return;
+        if (source) {
+            stopTimer();
+            active.reset();
+            progress.update(1,false,0);
+            status.setText(juce::String(LinkAudio::info(source->format).label)+" ready to save.",juce::dontSendNotification);
+            refresh(false);
+            return;
+        }
+        progress.update(telemetry.value,false,elapsed);
+        status.setText(telemetry.status+"  "+juce::String(int(100*telemetry.value))+"%",juce::dontSendNotification);
     }
     LinkAudio::ConversionProgress telemetry;
     std::shared_ptr<Workspace> active;
@@ -169,7 +193,7 @@ private:
         bool waiting=false;
         double phase=0,fill=0;
     } progress;
-    double progressValue=0,readingStarted=0,nextTelemetry=0;
+    double readingCompleteUntil=0,readingStarted=0,nextTelemetry=0;
     juce::URL saved;
     std::shared_ptr<Workspace> source;
     juce::ThreadPool workers{1};
