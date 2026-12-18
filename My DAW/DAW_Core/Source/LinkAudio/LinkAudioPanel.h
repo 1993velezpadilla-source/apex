@@ -80,7 +80,7 @@ private:
         SafePointer<LinkAudioPanel> safe(this);
         auto task=std::make_shared<Workspace>(LinkAudio::Format(formatChoice.getSelectedId()-1));
         active=task; telemetry={}; progressValue=0; readingStarted=juce::Time::getMillisecondCounterHiRes();
-        nextTelemetry=0; progress.update(0,true,0); startTimerHz(12);
+        nextTelemetry=0; progress.update(0,true,0); startTimerHz(30);
         workers.addJob([safe,task,link,convert=converter] {
             auto error=convert(link,task->folder,task->format);
             if (error.isEmpty() && !task->nameOutput()) error="The media did not produce an audio file.";
@@ -140,25 +140,26 @@ private:
         }
         progressValue=telemetry.value;
         progress.update(progressValue,telemetry.reading,elapsed);
-        status.setText(telemetry.status+"  "+(telemetry.reading ? juce::String(int(elapsed))+" s"
-                             : juce::String(int(100*progressValue))+"%"),juce::dontSendNotification);
+        status.setText(telemetry.reading ? juce::String("Reading media link...")
+                             : telemetry.status+"  "+juce::String(int(100*progressValue))+"%",juce::dontSendNotification);
     }
     LinkAudio::ConversionProgress telemetry;
     std::shared_ptr<Workspace> active;
     class ActivityBar final : public juce::Component {
     public:
         void update(double value,bool reading,double seconds) {
-            fill=value; waiting=reading; phase=seconds-std::floor(seconds); repaint();
+            fill=value; waiting=reading; phase=0.5-0.5*std::cos(seconds*4.2); repaint();
         }
         void paint(juce::Graphics& g) override {
             const auto track=getLocalBounds().toFloat();
             g.setColour(juce::Colour(0xff29323e));g.fillRoundedRectangle(track,4);
             if (waiting) {
                 // The extractor does not expose a total while resolving a URL.
-                const float range=track.getWidth()*float(LinkAudio::ConversionProgress::readingShare);
-                const float w=range*0.4f;
-                g.setColour(juce::Colour(0xffc17bf3));
-                g.fillRoundedRectangle(track.withX(float(phase)*(range-w)).withWidth(w),4);
+                const float w=track.getWidth()*0.32f;
+                const float x=float(phase)*(track.getWidth()-w);
+                g.setGradientFill(juce::ColourGradient(juce::Colour(0xffed399d),x,0.f,
+                                                        juce::Colour(0xff65ddff),x+w,0.f,false));
+                g.fillRoundedRectangle(track.withX(x).withWidth(w),4);
             } else {
                 g.setColour(juce::Colour(0xffed399d));
                 g.fillRoundedRectangle(track.withWidth(track.getWidth()*float(fill)),4);

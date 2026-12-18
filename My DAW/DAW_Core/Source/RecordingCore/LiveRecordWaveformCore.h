@@ -12,16 +12,16 @@ namespace DAW {
  *
  * Lock-free peak buffer for live recording waveform display.
  * Written from the audio thread (pushPeak), read from the UI thread (draw).
- * Each slot holds the min/max amplitude of one audio block.
+ * Each slot holds extrema for a contiguous interval of accepted samples.
  *
  * Thread safety: single writer (audio thread), single reader (UI thread).
- * Uses a fixed-size pre-allocated ring. On overflow the oldest peaks are
- * silently dropped — the UI always shows the most-recent window.
+ * The fixed allocation retains the start of linear takes even at 32 frames.
+ * Looped takes keep a moving window for the latest pass.
  */
 class LiveRecordWaveformCore
 {
 public:
-    static constexpr int kCapacity = 65536; // peaks; @512 spp covers ~12 min @ 44100
+    static constexpr int kCapacity = 65536;
 
     LiveRecordWaveformCore()
     {
@@ -44,6 +44,7 @@ public:
                std::int64_t loopStart = 0, std::int64_t loopEnd = 0) noexcept
     {
         takeStart_ = start;
+        bucketFrames_ = 0;
         loopStart_ = loopStart;
         loopEnd_ = loopEnd;
         samplesPerPeak_.store(juce::jmax(1, samplesPerBlock), std::memory_order_relaxed);
@@ -92,14 +93,28 @@ public:
         const auto head = writeHead_.load(std::memory_order_relaxed);
         const auto end = capturedSamples_.load(std::memory_order_relaxed)
             + (samples > 0 ? samples : getSamplesPerPeak());
-        const auto slot = slotFor(head);
+        // Preserve exact short-block detail initially, then aggregate adjacent
+        // extrema by frame count. Widen progressively on extended sessions.
+        // Producer-only, constant work, no reallocations or history scans.
+        const bool linear = loopEnd_ <= takeStart_ || takeStart_ < loopStart_;
+        const auto frames = samples > 0 ? samples : getSamplesPerPeak();
+        const auto target = head < 2048 ? 1LL : (256LL << (juce::jmin<std::int64_t>(8, head / 8192)));
+        const bool extend = linear && head > 0
+            && (bucketFrames_ < target || head >= kCapacity);
+        const auto slot = slotFor(extend ? head - 1 : head);
+        if (extend)
+        {
+            minVal = juce::jmin(minVal, mins_[slot].load(std::memory_order_relaxed));
+            maxVal = juce::jmax(maxVal, maxs_[slot].load(std::memory_order_relaxed));
+        }
+        bucketFrames_ = (extend ? bucketFrames_ : 0) + frames;
         // Mark a recycled slot before replacing its peaks. A reader which
         // sees either new value will also see the invalidation or the new end.
         ends_[slot].store(0, std::memory_order_relaxed);
         mins_[slot].store(minVal, std::memory_order_release);
         maxs_[slot].store(maxVal, std::memory_order_release);
         ends_[slot].store(end, std::memory_order_release);
-        writeHead_.store(head + 1, std::memory_order_release);
+        if (!extend) writeHead_.store(head + 1, std::memory_order_release);
         capturedSamples_.store(end, std::memory_order_release);
     }
 
@@ -177,7 +192,7 @@ public:
 
         // Search the retained blocks by their real sample endpoints. A
         // callback may be shorter than the device's negotiated block size.
-        auto first = juce::jmax<std::int64_t>(0, head - kCapacity + 1);
+        auto first = head <= kCapacity ? std::int64_t{0} : head - kCapacity + 1;
         auto last = head;
         while (first < last)
         {
@@ -252,6 +267,7 @@ private:
     std::atomic<int> samplesPerPeak_ { 512 };
     std::atomic<bool> inputAvailable_ { false };
     std::atomic<bool> takeActive_ { false };
+    std::int64_t bucketFrames_ = 0; // single producer
     std::int64_t takeStart_ = 0, loopStart_ = 0, loopEnd_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LiveRecordWaveformCore)

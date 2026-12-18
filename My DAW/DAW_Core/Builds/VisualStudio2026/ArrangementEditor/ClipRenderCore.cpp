@@ -258,7 +258,22 @@ namespace ArrangementEditor
             g.setColour(accent); g.drawVerticalLine(bladeX,0.f,(float)getHeight());
             const auto marker = bladeHandleRect();
             g.setColour(juce::Colour(Col::bg)); g.fillRoundedRectangle(marker,6.f);
-            DAW::phoneui::drawGlyph(g,DAW::phoneui::Glyph::Split,marker.reduced(5.f),accent);
+            {
+                juce::Graphics::ScopedSaveState save(g);
+                g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,
+                    marker.getCentreX(), marker.getCentreY()));
+                DAW::phoneui::drawGlyph(g, DAW::phoneui::Glyph::Split,
+                    marker.reduced(marker.getWidth() * 0.12f), accent);
+            }
+            for (int i = 0; i < 2; ++i)
+            {
+                const float y = marker.getBottom() + 3.f + i * 6.f;
+                if (y + 4.f >= getHeight()) break;
+                const float x = (float) bladeX;
+                g.setColour(accent.withAlpha(i == 0 ? 1.f : 0.68f));
+                g.drawLine(x-4.f,y,x,y+4.f,1.7f);
+                g.drawLine(x+4.f,y,x,y+4.f,1.7f);
+            }
         }
 
         // Layer 12: Automation-active dim overlay
@@ -272,9 +287,10 @@ namespace ArrangementEditor
 
     juce::Rectangle<float> ClipRenderCore::bladeHandleRect() const
     {
-        return {juce::jlimit(0.f, juce::jmax(0.f, float(getWidth()-30)),
-                             float(m_bladePreviewX.load(std::memory_order_relaxed))-15.f),
-                float(m_bladePreviewY.load(std::memory_order_relaxed)), 30.f, 30.f};
+        const float side = float(juce::jmin(getWidth(), getHeight(), juce::jmax(1,clipHeaderHeight())));
+        return {juce::jlimit(0.f, juce::jmax(0.f, float(getWidth())-side),
+                             float(m_bladePreviewX.load(std::memory_order_relaxed))-side*0.5f),
+                float(m_bladePreviewY.load(std::memory_order_relaxed)), side, side};
     }
 
     void ClipRenderCore::aimTouchBlade(int screenX)
@@ -533,7 +549,7 @@ namespace ArrangementEditor
         }
     }
 
-    void ClipRenderCore::cancelPointerEdit()
+    void ClipRenderCore::cancelPointerEdit(bool keepBlade)
     {
         const bool editing = m_gainDragActive || getActiveGroupEditKind() != ClipGroupEditCore::Kind::None;
         const bool visibleGesture = editing || m_toolTapPending || m_headerTouchPending
@@ -543,7 +559,13 @@ namespace ArrangementEditor
         m_zoomGuideFraction.store(-1.f, std::memory_order_relaxed);
         m_toolTapPending = false;
         m_toolTapCancelled = true;
-        clearTouchBlade();
+        if (keepBlade && m_bladeTime >= 0.0)
+        {
+            m_touchBlade.cancel();
+            m_bladeSource.reset();
+            m_bladePreviewY.store(0, std::memory_order_relaxed);
+        }
+        else clearTouchBlade();
         m_touchMenuPending = false;
         m_headerTouchPending = false;
         m_touchPanFromUnselected = false;
@@ -562,9 +584,12 @@ namespace ArrangementEditor
 
     void ClipRenderCore::mouseDown(const juce::MouseEvent& e)
     {
+        if (e.source.isTouch())
+            if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+                if (view->beginClipPinch()) return;
         if (m_touchBlade.active)
         {
-            cancelPointerEdit();
+            cancelPointerEdit(true);
             return;
         }
         m_cancelledPointerEdit = false;
@@ -631,9 +656,9 @@ namespace ArrangementEditor
                         auto visible = getLocalBounds();
                         if (auto* vp = findParentComponentOfClass<juce::Viewport>())
                             visible = visible.getIntersection(getLocalArea(vp, vp->getLocalBounds()));
-                        m_bladeTop = juce::jmin(juce::jmax(0,visible.getBottom()-30),
-                                               juce::jmax(clipHeaderHeight()+2,visible.getY()));
-                        const int bottom = juce::jmax(m_bladeTop + 1, visible.getBottom() - 30);
+                        view->claimBlade(this);
+                        m_bladeTop = 0;
+                        const int bottom = juce::jmax(1, visible.getBottom() - int(bladeHandleRect().getHeight()));
                         m_bladePreviewY.store(m_bladeTop, std::memory_order_relaxed);
                         m_touchBlade.begin(e.source.getIndex(), e.getScreenX(), e.getScreenY(),
                                            onHandle, bottom-m_bladeTop);
@@ -727,9 +752,11 @@ namespace ArrangementEditor
             return;
         }
 
-        // A second stationary body press opens the clip menu for every input.
-        // The explicit move grip is reserved for dragging.
-        if (z == Zone::None && !isMoveHandle(e.getPosition())
+        // At overview zoom the fade and trim targets can cover the entire
+        // body. A stationary tap is still a menu gesture. Movement edits.
+        const bool compactTap = DAW::ApexPointerPolicy::isDirect(e)
+            && (getWidth() < 104 || getHeight() - clipHeaderHeight() < 54);
+        if ((compactTap || (z == Zone::None && !isMoveHandle(e.getPosition())))
             && e.mods.isLeftButtonDown() && !e.mods.isAnyModifierKeyDown())
         {
             if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
@@ -840,6 +867,7 @@ namespace ArrangementEditor
             repaint();
         }
 
+        if (m_touchMenuPending && m_activeZone != Zone::None) return;
         if (m_touchPanFromUnselected)
         {
             if (auto* parent = getParentComponent())
@@ -1139,6 +1167,17 @@ namespace ArrangementEditor
                 e.getScreenPosition().x, e.getScreenPosition().y)
             && ! s_viewOnlyMode.load(std::memory_order_relaxed);
         m_touchMenuPending = false;
+        if (requestTouchMenu && m_activeZone != Zone::None)
+        {
+            const auto open = onTouchContextMenu;
+            const auto screen = e.getScreenPosition();
+            const auto local = getParentComponent() ? e.getEventRelativeTo(getParentComponent()).getPosition() : e.getPosition();
+            m_activeZone = Zone::None;
+            repaint();
+            if (onEditCancel) onEditCancel();
+            if (open) open(screen, local);
+            return;
+        }
         // Invalidate the completed hold ring immediately (no ghost dot).
         repaint();
 
@@ -1192,6 +1231,9 @@ namespace ArrangementEditor
         {
             const auto localPos = e.getEventRelativeTo(parent).getPosition();
             const auto screenPos = e.getScreenPosition();
+            if (requestTouchMenu)
+                if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+                    view->preserveMenuSelection();
             // Parent mouseUp may commit/cancel edits and rebuild renderers.
             // Only call back after verifying this component is still alive.
             juce::Component::SafePointer<ClipRenderCore> safeThis(this);

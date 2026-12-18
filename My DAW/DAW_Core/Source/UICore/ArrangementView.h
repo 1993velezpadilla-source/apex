@@ -406,9 +406,16 @@ trackManager_.addListener(this);
 
     /** Rebind arrangement renderers after project-load audio publication.
         Uses AudioFileManager's decoded handles; it does not reopen sources. */
+    // During prepared opens, clipsRestored precedes PCM publication. Avoid
+    // probing each original (especially compressed beats) twice on the UI
+    // thread and avoid building renderers against the previous cache.
+    bool deferProjectVisuals = false;
     void projectAudioCachePublished()
     {
+        if (!core_ || deferProjectVisuals) return;
+        core_->beginEngineClipBatch(false);
         mirrorAllEngineClipsIntoArrangement();
+        core_->endEngineClipBatch();
     }
 
     void setInlinePlaylistPanel(TrackPlaylistPanel* panel, const TrackID& trackId)
@@ -1802,7 +1809,7 @@ void trackPropertyChanged(Track* track) override
 
     void mirrorEngineClipIntoArrangement(Clip* clip)
     {
-        if (clip == nullptr || core_ == nullptr)
+        if (deferProjectVisuals || clip == nullptr || core_ == nullptr)
             return;
 
         // A clip recreated by Undo/Redo defaults to visible before the host

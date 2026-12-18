@@ -312,11 +312,13 @@ void ProjectManager::prepareProjectMedia(PreparedFile& file, const std::function
         }
     }
     int done = 0;
+    const int total = (int) file.audio.size();
+    if (progress && total > 0) progress(0, total);
     for (auto& item : file.audio)
     {
-        if (progress) progress(done, (int) file.audio.size());
         item.second = decoder.prepareAudioFile(juce::File(juce::String(item.first)), true);
         ++done;
+        if (progress) progress(done, total);
     }
 }
 

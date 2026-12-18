@@ -95,6 +95,25 @@ public:
             expectEquals ((juce::int64) waveform.getRecordedSpan().length, (juce::int64) 288);
         }
 
+        beginTest ("low latency takes retain their start and tail past the old ring limit");
+        for (const int block : {32, 64, 96})
+        {
+            DAW::LiveRecordWaveformCore live;
+            live.reset (block);
+            live.setInputAvailable (true);
+            const int count = 180 * 44100 / block;
+            for (int i = 0; i < count; ++i)
+                live.pushPeak (-0.75f, 0.75f, block);
+            const auto samples = live.getRecordedSpan().length;
+            expectEquals ((juce::int64) samples, (juce::int64) count * block);
+            juce::Image image (juce::Image::ARGB, 360, 40, true);
+            juce::Graphics g (image);
+            expect (live.draw (g, image.getBounds().toFloat(), juce::Colours::white,
+                               360.0 / samples, (double) samples));
+            for (int x : {0, 1, 179, 359})
+                expect (image.getPixelAt (x, 20).getAlpha() != 0);
+        }
+
         beginTest ("the current loop take paints from its own audio");
         {
             DAW::LiveRecordWaveformCore waveform;

@@ -364,7 +364,7 @@ private:
     DAW::ActionManager::ActionRegistration regTrackAddAudio_;
     DAW::ActionManager::ActionRegistration regTrackAddMidi_;
     DAW::ActionManager::ActionRegistration regTrackDuplicate_;
-    DAW::ActionManager::ActionRegistration regTrackDeleteSelected_;
+    DAW::ActionManager::ActionRegistration regTrackDeleteSelected_, regClipDelete_;
     DAW::ActionManager::ActionRegistration regTrackRenameSelected_;
     DAW::ActionManager::ActionRegistration regTrackArmSelected_;
     DAW::ActionManager::ActionRegistration regTrackMuteSelected_;
@@ -507,6 +507,7 @@ private:
     void exportPortableProject();
     juce::ThreadPool projectDocumentWorkers_ { 1 };
     bool projectDocumentBusy_ = false;
+    bool applyingPreparedProject_ = false;
     std::unique_ptr<juce::URL> projectDocumentURL_;
     juce::File projectDocumentLocalFile_;
     bool augmentProjectStateForSave(juce::ValueTree& state, juce::String& error);

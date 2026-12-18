@@ -320,10 +320,27 @@ public:
         g.fillAll(juce::Colours::transparentBlack);
 
         const auto b = getLocalBounds().toFloat();
-        juce::ColourGradient fill(juce::Colour(0x5A173142), b.getX(), b.getY(),
-                                  juce::Colour(0x3A0D1822), b.getX(), b.getBottom(), false);
+        juce::ColourGradient fill(juce::Colour(0x70132A3C), b.getX(), b.getY(),
+                                  juce::Colour(0x520B1521), b.getX(), b.getBottom(), false);
         g.setGradientFill(fill);
         g.fillRect(b);
+
+        g.setColour(juce::Colour(0x627CD7EB));
+        g.drawHorizontalLine(0, 0.f, b.getWidth());
+        const auto* visibleLane = helper_.findLane(trackId_, parameterId_);
+        if ((!visibleLane || visibleLane->points.empty()) && b.getHeight() >= 32.f)
+        {
+            auto visible = getLocalBounds();
+            if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+                visible = visible.getIntersection(getLocalArea(vp, vp->getLocalBounds()));
+            if (visible.getWidth() > 175)
+            {
+                g.setColour(juce::Colour(0xA6B3ECFF));
+                g.setFont(11.f);
+                g.drawText("Double tap to add a point", visible.reduced(10, 2),
+                           juce::Justification::centredLeft, true);
+            }
+        }
 
         // Draw automation curve
         if (shouldRenderCurve())

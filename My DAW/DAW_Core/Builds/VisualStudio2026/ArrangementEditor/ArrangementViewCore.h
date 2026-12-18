@@ -302,6 +302,10 @@ namespace ArrangementEditor
         // scrolling immediately on DOWN, before selection listeners rebuild
         // renderers; a stationary selection must never fling the timeline.
         void stopTouchMomentumOnClipPress() noexcept;
+        bool beginClipPinch();
+        void claimBlade(ClipRenderCore* owner);
+        void preserveMenuSelection() { m_pendingExclusiveOnRelease.reset(); }
+        void deleteSelectedRegions();
         void finishUnselectedClipTouchPan() noexcept;
         ArrangementToolbarCore& getToolbar() { return m_toolbar; }
         void setCompactPhoneHeader(bool compact, bool landscape=false);
@@ -551,7 +555,7 @@ namespace ArrangementEditor
         bool m_viewOnlyBtnHovered = false;
         // Applies/removes the view-only mouse guards on clips and lanes.
         void applyViewOnlyMode();
-        void cancelOutstandingClipEdits();
+        void cancelOutstandingClipEdits(bool keepBlade = false);
 
         // ── Empty-space gesture state: 1-finger drag = scroll, hold = marquee ──
         juce::Point<int> m_gestureDownPos;

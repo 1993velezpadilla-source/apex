@@ -1595,7 +1595,7 @@ namespace ArrangementEditor
             const TimelineZoomController::Point distance{ b.x - a.x, b.y - a.y };
             if (!m_twoFingerGestureActive)
             {
-                cancelOutstandingClipEdits();
+                cancelOutstandingClipEdits(true);
                 m_twoFingerGestureActive = true;
                 m_zoomPinch.begin(centre, distance);
                 return true;
@@ -3746,7 +3746,33 @@ namespace ArrangementEditor
     // Tool state listener
     // -----------------------------------------------------------------------
 
-    void ArrangementViewCore::cancelOutstandingClipEdits()
+    void ArrangementViewCore::claimBlade(ClipRenderCore* owner)
+    {
+        for (const auto& renderer : m_clipRenderers)
+            if (renderer && renderer.get() != owner) renderer->dismissBlade();
+    }
+
+    bool ArrangementViewCore::beginClipPinch()
+    {
+        int contacts = 0;
+        for (const auto& source : juce::Desktop::getInstance().getMouseSources())
+        {
+            auto* hit = source.getComponentUnderMouse();
+            if (!source.isTouch() || !source.isDragging() || !hit
+                || (hit != this && !isParentOf(hit))) continue;
+            if (++contacts == 2)
+            {
+                // A blade owns its first press, so no parent mouseDown may
+                // have started the frame clock. Invalidate both releases now.
+                m_touchNavigationArmed = true;
+                cancelOutstandingClipEdits(true);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void ArrangementViewCore::cancelOutstandingClipEdits(bool keepBlade)
     {
         ++m_touchGestureEpoch;
         cancelClipDragForTouchNavigation();
@@ -3763,7 +3789,7 @@ namespace ArrangementEditor
         for (const auto& renderer : m_clipRenderers)
             if (renderer) pending.emplace_back(renderer.get());
         for (const auto& renderer : pending)
-            if (renderer) renderer->cancelPointerEdit();
+            if (renderer) renderer->cancelPointerEdit(keepBlade);
     }
 
     void ArrangementViewCore::activeToolChanged(EditorTool newTool)
@@ -4341,6 +4367,45 @@ namespace ArrangementEditor
         }
     }
 
+    void ArrangementViewCore::deleteSelectedRegions()
+    {
+        if (m_viewOnlyMode) return;
+        purgeInvalidSelectedClips();
+        auto selected = m_selection.getSelectedIds();
+
+        // Snapshot every clip so the whole multi-delete is one undo step.
+        std::vector<ArrangementClipModel> snapshots;
+        for (auto& id : selected)
+            if (auto* c = m_clipState.findClip(id))
+                snapshots.push_back(*c);
+
+        if (!snapshots.empty() && m_engineClipManager)
+        {
+            deleteAudioSnapshotsChecked(snapshots, snapshots.size() > 1 ? "Delete Clips" : "Delete Clip");
+            return;
+        }
+        if (!snapshots.empty())
+        {
+            m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
+                snapshots.size() > 1 ? "Delete Clips" : "Delete Clip",
+                [this, snapshots]()
+                {
+                    for (const auto& s : snapshots)
+                        m_clipState.removeClip(s.id);
+                    m_selection.deselectAll();
+                },
+                [this, snapshots]()
+                {
+                    m_selection.deselectAll();
+                    for (const auto& s : snapshots)
+                    {
+                        m_clipState.addClip(s);
+                        m_selection.selectClip(s.id);
+                    }
+                }));
+        }
+    }
+
     bool ArrangementViewCore::keyPressed(const juce::KeyPress& key)
     {
         if (key == juce::KeyPress('d', juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::altModifier, 0))
@@ -4422,40 +4487,7 @@ namespace ArrangementEditor
         // Delete selected clips
         if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
         {
-            purgeInvalidSelectedClips();
-            auto selected = m_selection.getSelectedIds();
-
-            // Snapshot every clip so the whole multi-delete is one undo step.
-            std::vector<ArrangementClipModel> snapshots;
-            for (auto& id : selected)
-                if (auto* c = m_clipState.findClip(id))
-                    snapshots.push_back(*c);
-
-            if (!snapshots.empty() && m_engineClipManager)
-            {
-                deleteAudioSnapshotsChecked(snapshots, snapshots.size() > 1 ? "Delete Clips" : "Delete Clip");
-                return true;
-            }
-            if (!snapshots.empty())
-            {
-                m_undo.executeCommand(std::make_unique<LambdaArrangementCommand>(
-                    snapshots.size() > 1 ? "Delete Clips" : "Delete Clip",
-                    [this, snapshots]()
-                    {
-                        for (const auto& s : snapshots)
-                            m_clipState.removeClip(s.id);
-                        m_selection.deselectAll();
-                    },
-                    [this, snapshots]()
-                    {
-                        m_selection.deselectAll();
-                        for (const auto& s : snapshots)
-                        {
-                            m_clipState.addClip(s);
-                            m_selection.selectClip(s.id);
-                        }
-                    }));
-            }
+            deleteSelectedRegions();
             return true;
         }
 
@@ -6403,6 +6435,15 @@ namespace ArrangementEditor
             return menu;
         };
         cb.deleteClip    = [this](ArrangementClipModel* c) { onClipDelete(c);    };
+        if (m_selection.getSelectionCount() > 1 && m_selection.isSelected(clip->id))
+        {
+            const auto selected = m_selection.getSelectedIds();
+            cb.deleteSelection = [weakOwner, selected]
+            {
+                if (weakOwner && weakOwner->m_selection.getSelectedIds() == selected)
+                    weakOwner->deleteSelectedRegions();
+            };
+        }
         cb.renameClip    = [this](ArrangementClipModel* c) { onClipRename(c);    };
         cb.openClipProperties = [this](ArrangementClipModel* c) { openClipProperties(c); };
         cb.muteClip      = [this](ArrangementClipModel* c) { onClipMute(c);      };

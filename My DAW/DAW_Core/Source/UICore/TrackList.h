@@ -1519,81 +1519,7 @@ public:
         nameArea = nameArea.removeFromLeft(96.f);
         if (nameArea.contains(e.position))
         {
-            // Custom rename overlay: text editor + checkmark (confirm) + X (cancel)
-            struct RenameOverlay : public juce::Component
-            {
-                juce::TextEditor editor;
-                juce::TextButton confirmBtn { "V" };
-                juce::TextButton cancelBtn  { "X" };
-                std::function<void(const juce::String&)> onConfirm;
-                std::function<void()> onCancel;
-
-                RenameOverlay()
-                {
-                    confirmBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF2ECC71));
-                    cancelBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFE74C3C));
-                    confirmBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
-                    cancelBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
-
-                    addAndMakeVisible(editor);
-                    addAndMakeVisible(confirmBtn);
-                    addAndMakeVisible(cancelBtn);
-
-                    confirmBtn.onClick = [this]
-                    {
-                        auto name = editor.getText().trim();
-                        if (onConfirm) onConfirm(name);
-                    };
-                    cancelBtn.onClick = [this]
-                    {
-                        if (onCancel) onCancel();
-                    };
-                    editor.onReturnKey = [this] { confirmBtn.triggerClick(); };
-                    editor.onEscapeKey = [this] { cancelBtn.triggerClick(); };
-                }
-
-                void paint(juce::Graphics& g) override
-                {
-                    g.setColour(Theme::getInstance().colors.surface);
-                    g.fillRoundedRectangle(getLocalBounds().toFloat(), 3.f);
-                    g.setColour(Theme::getInstance().colors.accent);
-                    g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 3.f, 1.f);
-                }
-
-                void resized() override
-                {
-                    auto b = getLocalBounds();
-                    const int btnH = juce::jmin(18, b.getHeight());
-                    const int btnW = 18;
-                    cancelBtn.setBounds(b.removeFromRight(btnW).withSizeKeepingCentre(btnW, btnH));
-                    confirmBtn.setBounds(b.removeFromRight(btnW).withSizeKeepingCentre(btnW, btnH));
-                    b.removeFromRight(2); // gap
-                    editor.setBounds(b);
-                }
-            };
-
-            auto* overlay = new RenameOverlay();
-            auto editorBounds = nameArea.toNearestIntEdges().reduced(4, 2);
-            // Widen to fit confirm + cancel buttons
-            editorBounds = editorBounds.withTrimmedRight(-52);
-            overlay->setBounds(editorBounds);
-            overlay->editor.setText(track_.getName(), false);
-            overlay->editor.setFont(Theme::getInstance().fonts.bold);
-            overlay->editor.selectAll();
-            overlay->editor.setColour(juce::TextEditor::backgroundColourId, Theme::getInstance().colors.surface);
-            overlay->editor.setColour(juce::TextEditor::textColourId, Theme::getInstance().colors.text);
-            overlay->editor.setColour(juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
-            overlay->editor.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
-
-            overlay->onConfirm = [this, overlay](const juce::String& name)
-            {
-                if (name.isNotEmpty()) track_.setName(name);
-                delete overlay;
-            };
-            overlay->onCancel = [overlay] { delete overlay; };
-
-            addAndMakeVisible(overlay);
-            overlay->editor.grabKeyboardFocus();
+            startTrackRename();
         }
         else if (!track_.isMaster())
         {
@@ -1638,6 +1564,92 @@ public:
     }
 
 private:
+    struct TrackRenameEditor final : juce::Component
+    {
+        juce::TextEditor editor;
+        juce::TextButton accept{"V"}, cancel{"X"};
+        std::function<void(bool)> finish;
+        bool closing = false;
+        TrackRenameEditor()
+        {
+            addAndMakeVisible(editor);
+            addAndMakeVisible(accept);
+            addAndMakeVisible(cancel);
+            accept.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff187452));
+            cancel.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff942d4e));
+            accept.setMouseClickGrabsKeyboardFocus(false);
+            cancel.setMouseClickGrabsKeyboardFocus(false);
+            editor.setFont(Theme::getInstance().fonts.bold);
+            editor.setColour(juce::TextEditor::backgroundColourId, Theme::getInstance().colors.surface);
+            editor.setColour(juce::TextEditor::textColourId, Theme::getInstance().colors.text);
+            accept.onClick = editor.onReturnKey = [this]{ close(true); };
+            cancel.onClick = editor.onEscapeKey = [this]{ close(false); };
+            editor.onFocusLost = [this]
+            {
+                juce::MessageManager::callAsync([weak=juce::Component::SafePointer<TrackRenameEditor>(this)]
+                {
+                    if (weak && !weak->hasKeyboardFocus(true)) weak->close(true);
+                });
+            };
+            juce::Desktop::getInstance().addGlobalMouseListener(this);
+        }
+        ~TrackRenameEditor() override
+        {
+            juce::Desktop::getInstance().removeGlobalMouseListener(this);
+            editor.onFocusLost = nullptr;
+        }
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (e.eventComponent != this && !isParentOf(e.eventComponent)) close(true);
+        }
+        void close(bool save)
+        {
+            if (closing) return;
+            closing = true;
+            setVisible(false);
+            juce::MessageManager::callAsync([weak=juce::Component::SafePointer<TrackRenameEditor>(this),save]
+            {
+                if (weak)
+                {
+                    auto done = weak->finish;
+                    if (done) done(save);
+                }
+            });
+        }
+        void resized() override
+        {
+            auto area = getLocalBounds();
+            const int side = juce::jmin(28, getHeight(), getWidth()/4);
+            cancel.setBounds(area.removeFromRight(side));
+            accept.setBounds(area.removeFromRight(side));
+            editor.setBounds(area);
+        }
+    };
+    std::unique_ptr<TrackRenameEditor> rename_;
+    void startTrackRename()
+    {
+        if (!rename_ || rename_->closing)
+        {
+            rename_ = std::make_unique<TrackRenameEditor>();
+            rename_->editor.setText(track_.getName(), false);
+            rename_->finish = [this](bool save)
+            {
+                const auto name = rename_->editor.getText().trim();
+                rename_.reset();
+                if (save && name.isNotEmpty() && name != track_.getName())
+                {
+                    if (onRenameTrack) onRenameTrack(track_.getID(),name);
+                    else track_.setName(name);
+                }
+            };
+            addAndMakeVisible(*rename_);
+        }
+        rename_->setBounds(getLocalBounds().withHeight(juce::jmin(34, getPrimaryHeight())).reduced(3,1));
+        rename_->toFront(false);
+        rename_->editor.grabKeyboardFocus();
+        rename_->editor.selectAll();
+    }
+
     Track& track_;
     TrackSelectionVisualCore selectionVisual_;
     juce::String currentTooltip_;
@@ -1654,7 +1666,7 @@ private:
         // A plain click on a member of an existing multi-selection is the
         // beginning of a possible drag. Do not collapse the set before the
         // drag target is known.
-        if (!hasModifier && !mods.isPopupMenu() && onGetIsMultiSelected
+        if (!hasModifier && onGetIsMultiSelected
             && onGetIsMultiSelected(track_.getID()))
             return;
 
@@ -1746,6 +1758,16 @@ private:
         if (isMulti)
         {
             {
+                juce::PopupMenu::Item d("Delete Selected Tracks");
+                d.action = [safeThis] { if (safeThis && safeThis->onMultiDeleteRequested) safeThis->onMultiDeleteRequested(safeThis->track_.getID()); };
+                menu.addItem(d);
+            }
+            if (onDeleteTrack && !track_.isMaster())
+                menu.addItem("Delete This Track", true, false, [safeThis]
+                {
+                    if (safeThis && safeThis->onDeleteTrack) safeThis->onDeleteTrack(safeThis->track_.getID());
+                });
+            {
                 juce::PopupMenu::Item r("Rename Selected Tracks (Numbered)...");
                 r.action = [safeThis] { if (safeThis && safeThis->onMultiRenameRequested) safeThis->onMultiRenameRequested(safeThis->track_.getID()); };
                 menu.addItem(r);
@@ -1769,11 +1791,6 @@ private:
                 juce::PopupMenu::Item a("Arm Selected Tracks");
                 a.action = [safeThis] { if (safeThis && safeThis->onMultiArmRequested) safeThis->onMultiArmRequested(safeThis->track_.getID()); };
                 menu.addItem(a);
-            }
-            {
-                juce::PopupMenu::Item d("Delete Selected Tracks");
-                d.action = [safeThis] { if (safeThis && safeThis->onMultiDeleteRequested) safeThis->onMultiDeleteRequested(safeThis->track_.getID()); };
-                menu.addItem(d);
             }
             menu.addSeparator();
         }
@@ -1885,23 +1902,7 @@ private:
             r.action = [safeThis]
             {
                 if (!safeThis) return;
-                auto nameArea = safeThis->getLocalBounds().toFloat();
-                nameArea.removeFromLeft(6.f);
-                nameArea = nameArea.removeFromLeft(96.f);
-
-                auto* editor = new juce::TextEditor();
-                editor->setBounds(nameArea.toNearestIntEdges().reduced(4, 2));
-                editor->setText(safeThis->track_.getName(), false);
-                editor->setFont(Theme::getInstance().fonts.bold);
-                editor->selectAll();
-                editor->setColour(juce::TextEditor::backgroundColourId, Theme::getInstance().colors.surface);
-                editor->setColour(juce::TextEditor::textColourId, Theme::getInstance().colors.text);
-                editor->setColour(juce::TextEditor::outlineColourId, Theme::getInstance().colors.accent);
-                safeThis->addAndMakeVisible(editor);
-                editor->grabKeyboardFocus();
-                editor->onReturnKey = [safeThis, editor] { if (safeThis) { if (safeThis->onRenameTrack) safeThis->onRenameTrack(safeThis->track_.getID(), editor->getText().trim()); else safeThis->track_.setName(editor->getText().trim()); } delete editor; };
-                editor->onFocusLost = [safeThis, editor] { if (safeThis) { if (safeThis->onRenameTrack) safeThis->onRenameTrack(safeThis->track_.getID(), editor->getText().trim()); else safeThis->track_.setName(editor->getText().trim()); } delete editor; };
-                editor->onEscapeKey = [editor] { delete editor; };
+                safeThis->startTrackRename();
             };
             menu.addItem(r);
         }
@@ -1934,7 +1935,7 @@ private:
             d.action = [safeThis] { if (safeThis && safeThis->onDuplicateTrack) safeThis->onDuplicateTrack(safeThis->track_.getID()); };
             menu.addItem(d);
         }
-        if (onDeleteTrack)
+        if (!isMulti && onDeleteTrack && !track_.isMaster())
         {
             juce::PopupMenu::Item del("Delete Track");
             del.action = [safeThis] { if (safeThis && safeThis->onDeleteTrack) safeThis->onDeleteTrack(safeThis->track_.getID()); };

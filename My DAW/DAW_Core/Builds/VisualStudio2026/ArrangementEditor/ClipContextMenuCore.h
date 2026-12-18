@@ -50,6 +50,7 @@ struct ClipContextCallbacks
     std::function<void(ArrangementClipModel*)>    duplicateClip;
     std::function<juce::PopupMenu(ArrangementClipModel*, bool move)> playlistDestinations;
     std::function<void(ArrangementClipModel*)>    deleteClip;
+    std::function<void()> deleteSelection;
     std::function<void(ArrangementClipModel*)>    renameClip;
     std::function<void(ArrangementClipModel*)>    openClipProperties;
     std::function<void(ArrangementClipModel*)>    muteClip;
@@ -138,7 +139,9 @@ public:
 
         // ── Standard clip edit operations ─────────────────────────────────
         // Delete must be in the FIRST radial page, never hidden behind More.
-        menu.addItem(kIdDelete, "Delete", cb.deleteClip != nullptr);
+        if (cb.deleteSelection)
+            menu.addItem(kIdDeleteSelection, "Delete selected clips", true);
+        menu.addItem(kIdDelete, cb.deleteSelection ? "Delete this clip" : "Delete", cb.deleteClip != nullptr);
         menu.addItem(kIdCut,       "Cut",       cb.cutClip       != nullptr);
         menu.addItem(kIdCopy,      "Copy",      cb.copyClip      != nullptr);
         menu.addItem(kIdDuplicate, "Duplicate", cb.duplicateClip != nullptr);
@@ -235,6 +238,7 @@ private:
         kIdDuplicate        = 3,
         kIdPaste            = 4,
         kIdDelete           = 5,
+        kIdDeleteSelection  = 26,
         kIdMute             = 6,
         kIdRename           = 7,
         kIdClipProperties   = 8,
@@ -400,6 +404,10 @@ private:
         else if (result == kIdPaste)
         {
             if (cb.pasteClip) cb.pasteClip(cb.clickTime, cb.clickTrack);
+        }
+        else if (result == kIdDeleteSelection)
+        {
+            if (cb.deleteSelection) cb.deleteSelection();
         }
         else if (result == kIdDelete)
         {

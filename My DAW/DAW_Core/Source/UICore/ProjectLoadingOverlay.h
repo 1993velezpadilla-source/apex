@@ -83,7 +83,7 @@ public:
             return;
 
         const auto elapsedMs = juce::Time::getMillisecondCounterHiRes() - shownAtMs_;
-        const int delayMs = juce::jmax(0, (int) std::ceil(kMinimumVisibleMs - elapsedMs));
+        const int delayMs = juce::jmax(progress_ >= 1.0 ? 180 : 0, (int) std::ceil(kMinimumVisibleMs - elapsedMs));
         juce::Component::SafePointer<ProjectLoadingOverlay> safeThis(this);
         auto finish = [safeThis, generation, completion = std::move(completion)]() mutable
         {
@@ -142,7 +142,11 @@ public:
 
         g.setColour(a.color.textPrimary);
         g.setFont(theme.fonts.bold.withHeight(12.0f));
-        g.drawText(stage_, inner.removeFromTop(20.0f), juce::Justification::centredLeft, true);
+        auto heading = inner.removeFromTop(20.0f);
+        auto value = heading.removeFromRight(48.0f);
+        g.drawText(stage_, heading, juce::Justification::centredLeft, true);
+        g.setColour(a.color.cyan);
+        g.drawText(juce::String(int(progress_ * 100.0)) + "%", value, juce::Justification::centredRight);
         g.setColour(a.color.textMuted);
         g.setFont(theme.fonts.regular.withHeight(10.5f));
         g.drawText(currentItem_, inner.removeFromTop(18.0f), juce::Justification::centredLeft, true);

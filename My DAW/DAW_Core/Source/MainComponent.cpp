@@ -4625,8 +4625,16 @@ MainComponent::MainComponent()
     {
         if (loadingOverlay_ == nullptr)
             return;
-        loadingOverlay_->setProgress(progress.stage, progress.currentItem,
-                                     progress.fraction, progress.determinate);
+        // Restore callbacks use their own 0..1 scale. Leave the final
+        // segment for the arrangement once all project listeners return.
+        if (applyingPreparedProject_ && progress.fraction >= 1.0) return;
+        const double overall = applyingPreparedProject_ ? 0.60 + progress.fraction * 0.31 : progress.fraction;
+        loadingOverlay_->setProgress(progress.stage, progress.currentItem, overall, progress.determinate);
+       #if JUCE_ANDROID
+        if (applyingPreparedProject_ && progress.completed == 0)
+            __android_log_print(ANDROID_LOG_INFO, "APEX_PROJECT_OPEN", "phase=%s at=%.1f",
+                progress.stage.toRawUTF8(), juce::Time::getMillisecondCounterHiRes());
+       #endif
         // Do not flush the whole peer while the model is between restore
         // stages; unrelated invalid components must never paint partial state.
         loadingOverlay_->repaint();
@@ -5607,6 +5615,11 @@ MainComponent::MainComponent()
         cableOverlay_.repaint();
     });
 
+    regClipDelete_ = am.scoped(DAW::ActionID::ClipDelete, [this]
+    {
+        if (arrangement_ && arrangement_->getCore())
+            arrangement_->getCore()->deleteSelectedRegions();
+    });
     regTrackDeleteSelected_ = am.scoped(DAW::ActionID::TrackDeleteSelected, [this]
     {
         // If multiple tracks selected, delete all
@@ -6223,14 +6236,16 @@ void MainComponent::openProjectFileWithOverlay(const juce::File& file,
                     {
                         if (auto* owner = safeThis.getComponent())
                             if (auto* overlay = owner->loadingOverlay_.get(); overlay && overlay->isCurrent(generation))
-                                overlay->setProgress("Preparing project audio", juce::String(done + 1) + " / " + juce::String(total),
+                                overlay->setProgress(done == total ? "Restoring tracks and effects" : "Preparing project audio",
+                                                     juce::String(done) + " / " + juce::String(total) + " audio files ready",
                                                      0.06 + 0.54 * done / total, true);
                     });
                 });
         }
         catch (const std::exception& e) { prepared->error = "Could not prepare project: " + juce::String(e.what()); }
         catch (...) { prepared->error = "Could not prepare project."; }
-        juce::MessageManager::callAsync([safeThis, file, generation, failureContext, onComplete, prepared]
+        // Give the last decode update a frame before the atomic model swap.
+        juce::Timer::callAfterDelay(25, [safeThis, file, generation, failureContext, onComplete, prepared]
         {
             auto* self = safeThis.getComponent();
             if (self == nullptr)
@@ -6241,7 +6256,17 @@ void MainComponent::openProjectFileWithOverlay(const juce::File& file,
                 return;
             }
 
-            const bool loaded = self->appCore_.getProjectManager().applyProjectFile(file, *prepared, true);
+            const auto apply = [&] { return self->appCore_.getProjectManager().applyProjectFile(file, *prepared, true); };
+            bool loaded = false;
+            {
+                juce::ScopedValueSetter<bool> applying(self->applyingPreparedProject_, true);
+                if (self->arrangement_)
+                {
+                    juce::ScopedValueSetter<bool> defer(self->arrangement_->deferProjectVisuals, true);
+                    loaded = apply();
+                }
+                else loaded = apply();
+            }
             const auto loadError = self->appCore_.getProjectManager().getLastLoadError();
            #if JUCE_ANDROID
             const auto decoded = std::count_if(prepared->audio.begin(), prepared->audio.end(),
@@ -6252,10 +6277,8 @@ void MainComponent::openProjectFileWithOverlay(const juce::File& file,
            #endif
             if (!loaded)
                 juce::Logger::writeToLog("[PROJECT] " + failureContext + " failed: " + loadError);
-            // Do not advertise 100% until restoreFromState, audio decode, plugin
-            // rehydration and projectLoaded() listeners have actually completed.
-            if (self->loadingOverlay_ && generation != 0)
-                self->loadingOverlay_->markLoadResult(loaded, loadError);
+            if (loaded && self->loadingOverlay_)
+                self->loadingOverlay_->setProgress("Building waveforms", file.getFileName(), 0.92, true);
 
             auto completeVisibility = [safeThis, loaded, loadError, onComplete]
             {
@@ -6284,11 +6307,22 @@ void MainComponent::openProjectFileWithOverlay(const juce::File& file,
                     onComplete(loaded);
             };
 
-            if (self->loadingOverlay_ && generation != 0)
-                self->loadingOverlay_->dismissAfterMinimumVisible(generation,
-                                                                   std::move(completeVisibility));
-            else
-                completeVisibility();
+            // No event pumping inside the callback gate. Yield only after the
+            // full engine transaction, then bind the decoded sources once.
+            juce::Timer::callAfterDelay(24, [safeThis, generation, loaded, loadError,
+                                            finish = std::move(completeVisibility)]() mutable
+            {
+                auto* owner = safeThis.getComponent();
+                if (!owner || (owner->loadingOverlay_ && !owner->loadingOverlay_->isCurrent(generation))) return;
+                if (loaded && owner->arrangement_)
+                    owner->arrangement_->projectAudioCachePublished();
+                if (owner->loadingOverlay_ && generation != 0)
+                {
+                    owner->loadingOverlay_->markLoadResult(loaded, loadError);
+                    owner->loadingOverlay_->dismissAfterMinimumVisible(generation, std::move(finish));
+                }
+                else finish();
+            });
         });
     });
 }
