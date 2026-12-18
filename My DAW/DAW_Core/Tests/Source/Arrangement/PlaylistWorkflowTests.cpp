@@ -1073,6 +1073,25 @@ public:
         };
         expect(panel.keyPressed(juce::KeyPress('M',juce::ModifierKeys::shiftModifier|juce::ModifierKeys::altModifier,0)));
         expectEquals(moveRequests,1);
+        beginTest("Automation target never steals the A toggle or record arm in landscape and desktop rows");
+        for (int width : {192, 280})
+        {
+            DAW::Track audio("automation-row", "Track 1");
+            DAW::TrackRow row(audio);
+            row.setSize(width, 58);
+            const juce::Point<float> point(width == 192 ? 128.f : 185.f, 43.f);
+            const auto now = juce::Time::getCurrentTime();
+            juce::MouseEvent tap(juce::Desktop::getInstance().getMainMouseSource(),
+                point, juce::ModifierKeys::leftButtonModifier,
+                1, 0, 0, 0, 0, &row, &row, now, point, now, 1, false);
+            for (bool visible : { true, false, true, false })
+            {
+                row.mouseDown(tap);
+                row.mouseUp(tap);
+                expect(audio.isAutomationVisible() == visible);
+                expect(!audio.isArmed());
+            }
+        }
         beginTest("Expanded headers never allocate a bitmap for all virtual take rows");
         {
             DAW::TrackRow row(*track);

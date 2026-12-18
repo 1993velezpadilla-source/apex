@@ -21,7 +21,16 @@ void testAutoKeyAndSpace(const juce::File& folder) {
         [](double){},[&](int result){projectKey=result;});
     key->prepareToPlay(48000,1024);
     std::unique_ptr<juce::AudioProcessorEditor> editor(key->createEditor());
-    auto* apply=dynamic_cast<juce::Button*>(editor->getChildComponent(1));
+    // The presence of Presets and Tune tracks changes child order.
+    auto findButton=[&](const juce::String& label) -> juce::Button* {
+        for(auto* child:editor->getChildren())
+            if(auto* button=dynamic_cast<juce::Button*>(child))
+                if(button->getButtonText()==label) return button;
+        throw std::runtime_error("Missing Auto Key control");
+    };
+    auto* apply=findButton("Send to Live Tune");
+    auto* profiles=findButton("Presets");
+    if(key->getNumPrograms()!=10 || !profiles->isEnabled()) throw std::runtime_error("Missing Auto Key profiles");
     if (!apply || apply->isEnabled()) throw std::runtime_error("Unconfirmed key can be sent");
     juce::MidiBuffer midi;
     juce::AudioBuffer<float> audio(2,1024);
@@ -49,7 +58,7 @@ void testAutoKeyAndSpace(const juce::File& folder) {
     apply->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
     if(sent!=18) throw std::runtime_error("Explicit button did not send detected key");
-    auto* project=dynamic_cast<juce::Button*>(editor->getChildComponent(3));
+    auto* project=findButton("Apply project key");
     if (!project || !project->isEnabled() || projectKey!=-1)
         throw std::runtime_error("Project key was applied before confirmation or is unavailable");
     project->triggerClick();
@@ -58,7 +67,9 @@ void testAutoKeyAndSpace(const juce::File& folder) {
     saveFrame(*editor,folder,"AutoKey");
     for (const auto size : {juce::Point<int>{360,480}, {300,255}, {740,310}}) {
         editor->setSize(size.x,size.y);
-        const auto listen=editor->getChildComponent(0)->getBounds();
+        const auto listen=findButton("Listen again")->getBounds();
+        if (!editor->getLocalBounds().contains(profiles->getBounds()) || profiles->getBounds().intersects(listen))
+            throw std::runtime_error("Analysis presets clipped or overlapping");
         if(listen.intersects(apply->getBounds()) || listen.getHeight()<44 || apply->getHeight()<44
            || !editor->getLocalBounds().contains(apply->getBounds()))
             throw std::runtime_error("Auto Key touch actions overlap or clip");
