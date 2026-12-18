@@ -54,7 +54,7 @@ public:
         const char* ids[]={"threshold","range","ratio","attack","hold","release","hysteresis","hp","lp"};
         constexpr float reference[4][9]={{-40,80,10,1,50,100,3,20,20000},{-18,50,10,1,2,100,0,20,20000},
             {-22.95f,52,100,1.2f,2,300,0,20,20000},{-18,30,5,1,20,200,0,20,20000}};
-        expectEquals(processor.getNumPrograms(),4,"only the supported preset bank");
+        expectEquals(processor.getNumPrograms(),10,"expanded preset bank");
         expectEquals(processor.getParameters().size(),9,"stable parameter count");
         for(int preset=0;preset<4;++preset){
             editor->choosePreset(preset);
@@ -113,7 +113,7 @@ public:
         editor->setVisible(true);expect(editor->getHistory().isPresentationActive(),"showing editor resumes presentation");
 
         beginTest("UI observation leaves the established gate audio unchanged");
-        for(int preset=0;preset<4;++preset){
+        for(int preset=0;preset<processor.getNumPrograms();++preset){
             Processor plain,observed;plain.setCurrentProgram(preset);observed.setCurrentProgram(preset);
             plain.prepareToPlay(48000,128);observed.prepareToPlay(48000,128);
             std::unique_ptr<juce::AudioProcessorEditor> live(observed.createEditor());live->setVisible(true);

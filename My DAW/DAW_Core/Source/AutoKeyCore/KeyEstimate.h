@@ -8,10 +8,10 @@ namespace APEX::AutoKey {
 // Results 0..11 are major, 12..23 minor, -1 means insufficient tonal evidence.
 class KeyEstimate {
 public:
-    void addSpectrum(const float* db, int bins, float binHz) {
+    void addSpectrum(const float* db, int bins, float binHz, float lowHz = 60.f, float highHz = 2200.f) {
         if (!(binHz > 0) || bins < 3) return;
-        const int end = std::min(bins - 1, int(2200 / binHz));
-        const int start = std::max(1, int(60 / binHz));
+        const int end = std::min(bins - 1, int(highHz / binHz));
+        const int start = std::max(1, int(lowHz / binHz));
         if (start >= end) return;
         const float loudest = *std::max_element(db + start, db + end);
         if (!(loudest > -68)) return;

@@ -3,6 +3,7 @@
 #include "../PluginHostCore/ApexSpaceLookAndFeel.h"
 #include "AutoKeyPanel.h"
 #include "BeatEstimate.h"
+#include "../UICore/ApexSelectionSheet.h"
 
 namespace APEX::AutoKey {
 inline constexpr auto identifier = "APEX::AutoKey";
@@ -47,21 +48,35 @@ public:
     double getTailLengthSeconds() const override { return 0; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram(int) override {}
-    const juce::String getProgramName(int) override { return {}; }
+    // Analysis only. Profiles never force a detection or apply key or BPM.
+    struct Profile { const char* name; float low, high; int stableFrames; };
+    inline static constexpr Profile profiles[] = {
+        {"Full Mix",60,2200,24}, {"Quick Check",60,2200,16},
+        {"Long Listen",60,2200,48}, {"Bass Focus",40,480,36},
+        {"Low Voice",75,1000,32}, {"High Voice",145,1550,32},
+        {"Piano",55,2700,28}, {"Acoustic Guitar",80,1750,30},
+        {"Synth Lead",120,2600,22}, {"Skip Sub Bass",160,2200,36}
+    };
+    int getNumPrograms() override { return (int)std::size(profiles); }
+    int getCurrentProgram() override { return profileIndex.load(); }
+    void setCurrentProgram(int i) override { if (i>=0 && i<getNumPrograms()) profileIndex.store(i); }
+    const juce::String getProgramName(int i) override {
+        return i>=0 && i<getNumPrograms() ? juce::String(profiles[i].name) : juce::String();
+    }
+    std::atomic<int> profileIndex{0};
     void changeProgramName(int,const juce::String&) override {}
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
     void getStateInformation(juce::MemoryBlock& dest) override {
         juce::XmlElement xml("ApexAutoKey");
+        xml.setAttribute("analysisProfile",getCurrentProgram());
         xml.setAttribute("tonality",key.load());
         xml.setAttribute("bpm", bpm.load());
         copyXmlToBinary(xml,dest);
     }
     void setStateInformation(const void* data,int size) override {
         if (auto xml = getXmlFromBinary(data,size); xml && xml->hasTagName("ApexAutoKey")) {
+            setCurrentProgram(juce::jlimit(0,getNumPrograms()-1,xml->getIntAttribute("analysisProfile",0)));
             const int k = xml->getIntAttribute("tonality",-1);
             key.store(k>=0 && k<24 ? k : -1);
             const auto v=xml->getDoubleAttribute("bpm"); bpm.store(v>=20 && v<=999 ? v : 0);
@@ -83,6 +98,24 @@ public:
     explicit Editor(Processor& processor) : AudioProcessorEditor(&processor), p(processor) {
 
         setOpaque(true);
+        addAndMakeVisible(presets);
+        presets.onClick=[this] {
+            std::vector<DAW::UI::ApexSelectionSheet::Choice> rows;
+            for (int i=0; i<p.getNumPrograms(); ++i) {
+                const auto& f=Processor::profiles[i];
+                rows.push_back({i+1, f.name, juce::String((int)f.low)+" - "+juce::String((int)f.high)
+                    +" Hz  /  "+juce::String(f.stableFrames)+" stable frames",true,true,i==p.getCurrentProgram()});
+            }
+            juce::Component::SafePointer<Editor> safe(this);
+            DAW::UI::ApexSelectionSheet::show(presets,"Auto Key presets",std::move(rows),
+                [safe](int id) {
+                    if (!safe || id<=0 || id==safe->p.getCurrentProgram()+1) return;
+                    safe->p.setCurrentProgram(id-1);
+                    if (safe->p.key.load()<0) safe->restartEstimate();
+                    else safe->status="Press Listen again for " + safe->p.getProgramName(id-1);
+                    safe->repaint();
+                },p.getCurrentProgram()+1);
+        };
         tracks.setButtonText("Tune tracks...");
         tracks.onClick=[this] { if (p.setupTracks && p.key.load()>=0) p.setupTracks(tracks,p.key.load()); };
         tracks.setEnabled(p.key.load()>=0); if (p.setupTracks) addAndMakeVisible(tracks);
@@ -130,6 +163,7 @@ public:
         const int margin=getWidth()<390?12:18;
         auto r=getLocalBounds().reduced(margin,compact?7:12);
         header=r.removeFromTop(compact?28:36);
+        presets.setBounds(header.removeFromRight(getWidth()<390?66:88).reduced(2,0));
         r.removeFromTop(compact?3:8);
         const bool twoRows=getWidth()<480;
         auto actions=r.removeFromBottom(twoRows?90:(compact?44:48));
@@ -149,11 +183,13 @@ public:
         const auto shell=getLocalBounds().toFloat();
         brushedMetal(g,shell);
         auto head=header.toFloat().reduced(14,0);
-        label(g,"Auto Key",head,juce::jmin(30.f,head.getHeight()*.82f),Colour(0xfff6f2ec),
+        label(g,"Auto Key",head,juce::jmin(header.getWidth()<245?18.f:30.f,head.getHeight()*.82f),Colour(0xfff6f2ec),
               juce::Font::bold,-.035f);
-        auto brand=head.removeFromRight(59);
-        label(g,"APEX",brand,18,Colour(0xffedb3ce),juce::Font::bold|juce::Font::italic,.025f,
-              juce::Justification::centredRight);
+        if (header.getWidth()>=330) {
+            auto brand=head.removeFromRight(59);
+            label(g,"APEX",brand,18,Colour(0xffedb3ce),juce::Font::bold|juce::Font::italic,.025f,
+                  juce::Justification::centredRight);
+        }
         const auto bpm=p.bpm.load();
         label(g, bpm>0 ? juce::String(bpm,0)+" BPM" : juce::String("-- BPM"),
               head.removeFromRight(85),16,Colour(0xffffcfdd),juce::Font::bold,0,juce::Justification::centredRight);
@@ -206,15 +242,19 @@ public:
         msg.removeFromLeft(3);label(g,status,msg,juce::jmin(13.f,msg.getHeight()*.63f),Colour(0xffe4dde0));
     }
 private:
+    void restartEstimate() {
+        estimate={}; candidate=-1; stable=0; lastFrame=-1;
+        activeProfile=p.getCurrentProgram();
+        status=p.getProgramName(activeProfile)+"  /  Play chords or melody";
+    }
     void startListening() {
         stopTimer();
         p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
         p.captureTempo.store(false); p.tempoAudio.reset();
         beat={}; checkedBins=0; tempoDrops=p.tempoAudio.dropCount();
         p.bpm.store(0); tempo.setEnabled(false); p.captureTempo.store(true);
-        estimate={}; candidate=-1; stable=0; lastFrame=-1;
+        restartEstimate();
         p.key.store(-1); tracks.setEnabled(false); apply.setEnabled(false); projectKey.setEnabled(false);
-        status="Play a section with chords or melody";
         p.analyzer.setTapMode(Analysis::SpectrumTapMode::Pre);
         startTimerHz(24); repaint();
     }
@@ -234,14 +274,16 @@ private:
             }
         }
         if (p.key.load()<0) {
+            if (activeProfile!=p.getCurrentProgram()) restartEstimate();
+            const auto& f=Processor::profiles[activeProfile];
             auto frame = p.analyzer.acquireSnapshot();
             if (!frame.isValid() || frame.index()==lastFrame) return;
             lastFrame=frame.index();
             if (frame.discontinuous()) { estimate={}; candidate=-1; stable=0; }
-            estimate.addSpectrum(frame.preDb(),Analysis::SpectrumAnalyzerCore::kSpectrumBins,frame.binHz());
+            estimate.addSpectrum(frame.preDb(),Analysis::SpectrumAnalyzerCore::kSpectrumBins,frame.binHz(),f.low,f.high);
             const int result=estimate.result();
             if (result!=candidate) { candidate=result; stable=0; }
-            if (candidate>=0 && ++stable>=24) p.key.store(candidate);
+            if (candidate>=0 && ++stable>=f.stableFrames) p.key.store(candidate);
         }
         if (p.key.load()>=0) {
             if (p.bpm.load()>0) stopTimer();
@@ -253,6 +295,8 @@ private:
         } else repaint(panel);
     }
     Processor& p;
+    int activeProfile=-1;
+    juce::TextButton presets{"Presets"};
     juce::TextButton tracks;
     Panel::Button listen{false},apply{true},tempo{true},projectKey{true};
     BeatEstimate beat;

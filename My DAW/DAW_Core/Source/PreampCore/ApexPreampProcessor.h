@@ -22,11 +22,17 @@ public:
     static constexpr const char* kFileOrIdentifier="APEX::Preamp";
     static constexpr const char* kPluginName="APEX Preamp";
     inline static constexpr const char* ids[10]={"input","drive","tone","hp","output","mix","character","link","phase","bypass"};
-    inline static constexpr const char* presetNames[6]={"APEX Default","Clean Input","Vocal Warmth","Airy Vocal","Drum Edge","Gentle Colour"};
-    inline static constexpr float presets[6][10]={
+    inline static constexpr const char* presetNames[]={"APEX Default","Clean Input","Vocal Warmth","Airy Vocal","Drum Edge","Gentle Colour",
+        "Intimate Lead","Forward Rap","Silk Doubles","Bass Weight","Acoustic Detail","Parallel Grit"};
+    inline static constexpr float presets[][10]={
         {0,6,0,0,0,100,1,1,0,0},{0,0,0,0,0,100,0,1,0,0},
         {3,9,-1,70,-1,100,1,1,0,0},{0,6,2.5f,90,0,65,1,1,0,0},
-        {0,12,-.5f,30,-2,75,2,1,0,0},{0,3,0,20,0,40,1,1,0,0}};
+        {0,12,-.5f,30,-2,75,2,1,0,0},{0,3,0,20,0,40,1,1,0,0},
+        {1,5,-1,75,-1,85,1,1,0,0}, {0,8,1,95,-1,70,2,1,0,0},
+        {0,7,-2,135,0,55,1,1,0,0}, {0,10,-1,25,-1,80,1,1,0,0},
+        {0,2,1.5f,65,0,90,0,1,0,0}, {0,17,1,120,-2,32,2,1,0,0}};
+    static constexpr int programCount = (int)std::size(presets);
+    static_assert(std::size(presetNames)==programCount);
     Processor():AudioPluginInstance(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)),params_(*this,nullptr,"ApexPreampState",layout()){}
     const juce::String getName() const override {return kPluginName;}
     void fillInPluginDescription(juce::PluginDescription& d) const override {
@@ -57,13 +63,13 @@ public:
     double getTailLengthSeconds() const override {return 2;}
     bool hasEditor() const override {return true;}juce::AudioProcessorEditor* createEditor() override;
     juce::AudioProcessorParameter* getBypassParameter() const override {return params_.getParameter("bypass");}
-    int getNumPrograms() override {return 6;}int getCurrentProgram() override {return program_.load(std::memory_order_relaxed);}
-    void setCurrentProgram(int i) override {if(i<0||i>=6)return;for(int k=0;k<10;++k)if(auto* p=params_.getParameter(ids[k]))p->setValueNotifyingHost(p->convertTo0to1(presets[i][k]));program_.store(i,std::memory_order_relaxed);}
-    const juce::String getProgramName(int i) override {return i>=0&&i<6?juce::String(presetNames[i]):juce::String();}
+    int getNumPrograms() override {return programCount;}int getCurrentProgram() override {return program_.load(std::memory_order_relaxed);}
+    void setCurrentProgram(int i) override {if(i<0||i>=programCount)return;for(int k=0;k<10;++k)if(auto* p=params_.getParameter(ids[k]))p->setValueNotifyingHost(p->convertTo0to1(presets[i][k]));program_.store(i,std::memory_order_relaxed);}
+    const juce::String getProgramName(int i) override {return i>=0&&i<programCount?juce::String(presetNames[i]):juce::String();}
     void changeProgramName(int,const juce::String&) override {}
     bool modified() const {const int p=program_.load(std::memory_order_relaxed);for(int i=0;i<10;++i)if(std::abs(params_.getRawParameterValue(ids[i])->load()-presets[p][i])>.0001f)return true;return false;}
     void getStateInformation(juce::MemoryBlock& data) override {auto state=params_.copyState();state.setProperty("program",program_.load(std::memory_order_relaxed),nullptr);if(auto xml=state.createXml())copyXmlToBinary(*xml,data);}
-    void setStateInformation(const void* data,int size) override {if(auto xml=getXmlFromBinary(data,size))if(xml->hasTagName(params_.state.getType())){auto state=juce::ValueTree::fromXml(*xml);program_.store(juce::jlimit(0,5,(int)state.getProperty("program",0)),std::memory_order_relaxed);params_.replaceState(state);}}
+    void setStateInformation(const void* data,int size) override {if(auto xml=getXmlFromBinary(data,size))if(xml->hasTagName(params_.state.getType())){auto state=juce::ValueTree::fromXml(*xml);program_.store(juce::jlimit(0,programCount-1,(int)state.getProperty("program",0)),std::memory_order_relaxed);params_.replaceState(state);}}
 private:
     Engine engine_;AP params_;std::atomic<int> program_{0};
     std::atomic<float> input_{0},output_{0};std::atomic<uint32_t> sequence_{0};

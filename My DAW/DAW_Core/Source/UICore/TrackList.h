@@ -753,7 +753,12 @@ public:
             nameBounds.removeFromLeft(16.f);
         nameBounds = nameBounds.reduced(8, 0);
         nameBounds = nameBounds.removeFromTop(nameBounds.getHeight() * 0.5f);
-        if (!master) nameBounds.removeFromRight(compactPhoneRow_ ? 40.f : 67.f);
+        if (!master)
+        {
+            const float firstControl = compactPhoneRow_ ? phoneMenuBounds_.getX()
+                : automationTargetBounds_.isEmpty() ? playlistBounds_.getX() : automationTargetBounds_.getX();
+            nameBounds.setRight(juce::jmax(nameBounds.getX(), firstControl - 4.f));
+        }
         if (master)
         {
             nameBounds.setLeft(juce::jmax(8.f, nameBounds.getX() - 4.f));
@@ -772,7 +777,6 @@ public:
         }
         else if (!master)
         {
-            playlistBounds_ = { (float)getWidth() - 71.f, 7.f, 64.f, 21.f };
             g.setColour(juce::Colour(0xff2f2944));
             g.fillRoundedRectangle(playlistBounds_, 4.f);
             g.setColour(juce::Colour(0xffa895df));
@@ -947,22 +951,27 @@ public:
         // Bottom half for buttons
         const float h = bounds.getHeight();
         const float btnRowY  = h * 0.5f;
-        const float btnH     = juce::jlimit(18.0f, 24.0f, h * 0.44f);
+        const float btnH     = juce::jmin(24.0f, h * 0.46f);
         const float btnY     = btnRowY + (h * 0.5f - btnH) * 0.5f;
 
-        // Keep the playlist chooser alone at top right. Input routing and
-        // automation target go in their own reserved slots on the BOTTOM row;
-        // the previous stacked "In 1" overlay obscured the playlist button.
-        const float kRightMargin = 10.0f;
-        const float kGap = 7.0f;
-        const float inputW = showInput ? juce::jlimit(45.0f, 66.0f, bounds.getWidth() * 0.20f) : 0.0f;
-        const float targetW = showTarget ? 40.0f : 0.0f;
+        // Keep the automation toggle stationary. The parameter and playlist
+        // share the top row. Paint and hit testing use these same rectangles.
+        const float w = bounds.getWidth();
+        const float chipH = juce::jmin(btnH, h * 0.46f);
+        const float chipY = (btnRowY - chipH) * 0.5f;
+        const float playlistW = juce::jmin(showTarget ? 54.f : 64.f, w * (showTarget ? .28f : .42f));
+        const float targetW = juce::jmin(50.f, w * .25f);
+        playlistBounds_ = automationTargetBounds_ = {};
+        if (!isMaster)
+            playlistBounds_.setBounds(bounds.getRight() - playlistW, chipY, playlistW, chipH);
+        if (showTarget)
+            automationTargetBounds_.setBounds(playlistBounds_.getX() - 4.f - targetW, chipY, targetW, chipH);
+
         const int numBtns = (isMaster ? 2 : 5) + (showPiano ? 1 : 0);
-        const float rightReserved = (showInput ? inputW + kGap : 0.0f)
-                                  + (showTarget ? targetW + kGap : 0.0f);
-        const float availW = juce::jmax(50.0f, bounds.getWidth() - kRightMargin - rightReserved);
-        const float btnW = juce::jmax(20.0f,
-            (availW - kGap * (float)(numBtns - 1)) / (float)numBtns);
+        const float kGap = juce::jlimit(2.f, 7.f, (w - 120.f) / 16.f);
+        const float inputW = showInput ? juce::jmin(66.f, w * .25f) : 0.f;
+        const float btnW = juce::jmax(0.f, (w - inputW -
+            kGap * (float)(numBtns - 1 + (showInput ? 1 : 0))) / (float)numBtns);
 
         float x = bounds.getX();
         if (showPiano)
@@ -994,24 +1003,9 @@ public:
         armBounds_.setBounds(x, btnY, btnW, btnH);     x += btnW + kGap;
         automationBounds_.setBounds(x, btnY, btnW, btnH);
 
-        // Both live BELOW the playlist chip (at y=7..28), never above it.
-        float rightX = bounds.getRight() - kRightMargin;
+        inputBounds_ = {};
         if (showInput)
-        {
-            rightX -= inputW;
-            inputBounds_.setBounds(rightX, btnY, inputW, btnH);
-            rightX -= kGap;
-        }
-        else
-            inputBounds_ = {};
-
-        if (showTarget)
-        {
-            rightX -= targetW;
-            automationTargetBounds_.setBounds(rightX, btnY, targetW, btnH);
-        }
-        else
-            automationTargetBounds_ = {};
+            inputBounds_.setBounds(bounds.getRight() - inputW, btnY, inputW, btnH);
 
         // DISABLED (product decision): per-row trim VU needle hidden — it
         // looked like a non-interactive knob. Trim metering still lives in
@@ -2540,7 +2534,8 @@ public:
         g.drawRoundedRectangle(bounds, a.metric.radiusControl, a.metric.strokeThin);
 
         g.setColour(muted ? a.color.textMuted
-                          : (visible || hasAutomation ? a.color.textPrimary : a.color.textSecondary));
+                    : visible && accent.getPerceivedBrightness() > .70f ? juce::Colour(0xff10131f)
+                    : visible || hasAutomation ? a.color.textPrimary : a.color.textSecondary);
         g.setFont(juce::Font(10.0f, juce::Font::bold));
         g.drawText("A", bounds, juce::Justification::centred, false);
     }

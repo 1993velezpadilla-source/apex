@@ -1,5 +1,6 @@
 #pragma once
 #include "AndroidPluginFullscreen.h"
+#include "NativeFactoryPresets.h"
 #include "BypassInputHistory.h"
 #include <JuceHeader.h>
 #include "PluginWindowScaleStore.h"
@@ -91,6 +92,7 @@ public:
 
         std::function<void()> onCloseRequested;
         std::function<void()> onMinimiseRequested;
+        NativeFactoryPresets::Bank factoryBank;
         std::function<float()> onGetSlotMix;
         std::function<void(float)> onSetSlotMix;
         std::function<bool()> onGetSlotBypass;
@@ -533,6 +535,12 @@ public:
             SafeEditorHost(PluginEditorWindow& owner, juce::Component* editor)
                 : owner_(owner), editor_(editor)
             {
+                if (owner_.factoryBank.count > 0)
+                {
+                    presetButton_.setText("Presets");
+                    presetButton_.onClick = [this] { showFactoryPresets(); };
+                    addAndMakeVisible(presetButton_);
+                }
                 gearButton_.onClick = [this] { owner_.showSettingsMenu(); };
                     addAndMakeVisible(gearButton_);
 
@@ -593,6 +601,34 @@ public:
                         if(!fitting_&&editor_){nativeEditorW_=editor_->getWidth();nativeEditorH_=editor_->getHeight();resized();}
                     };
                     startTimerHz(60);   // 60 Hz — smooth host header UI polling
+            }
+
+            void showFactoryPresets()
+            {
+                auto* editor = dynamic_cast<juce::AudioProcessorEditor*>(editor_.get());
+                if (!editor) return;
+                auto& processor = *editor->getAudioProcessor();
+                const auto bank = owner_.factoryBank;
+                std::vector<UI::ApexSelectionSheet::Choice> rows;
+                int selected = 0;
+                for (int i = 0; i < bank.count; ++i)
+                {
+                    const bool current = NativeFactoryPresets::recall(processor, bank, i, true);
+                    if (current) selected = i + 1;
+                    juce::String detail = "APEX original";
+                    if (bank.columns == 2)
+                        detail = juce::String((int)bank.rows[i].values[0]) + "%  /  " + processor.getName();
+                    if (juce::String(bank.rows[i].name).startsWith("Send /"))
+                        detail = "100% wet  /  FX return";
+                    rows.push_back({i+1, bank.rows[i].name, detail, true, true, current});
+                }
+                juce::Component::SafePointer<SafeEditorHost> safe(this);
+                UI::ApexSelectionSheet::show(presetButton_, processor.getName() + " presets",
+                    std::move(rows), [safe, bank](int id) {
+                        if (!safe || id <= 0) return;
+                        if (auto* ed = dynamic_cast<juce::AudioProcessorEditor*>(safe->editor_.get()))
+                            NativeFactoryPresets::recall(*ed->getAudioProcessor(), bank, id - 1);
+                    }, selected);
             }
 
             ~SafeEditorHost() override
@@ -704,7 +740,7 @@ public:
                 // ── Plugin name — left side, light weight ──
                 auto textArea = header.reduced(14.0f, 0);
                 if(getWidth()<500) textArea.setWidth(0);
-                else textArea.setRight(juce::jmax(textArea.getX(),(float)mixControl_.getX()-10.0f));
+                else textArea.setRight(juce::jmax(textArea.getX(),(float)(presetButton_.isVisible() ? presetButton_.getX() : mixControl_.getX())-10.0f));
                 g.setFont(juce::Font(10.5f, juce::Font::plain));
 
                 // Shadow pass
@@ -745,10 +781,15 @@ public:
                 fsButton_.setBounds(header.removeFromRight(30).reduced(2,3));
                 minButton_.setBounds(header.removeFromRight(30).reduced(2,3));
                 gearButton_.setBounds(header.removeFromRight(34).reduced(2,3));
-                auto controls=header.removeFromRight(178);
-                mixControl_.setBounds(controls.removeFromLeft(64).reduced(1,3));
-                bypassButton_.setBounds(controls.removeFromLeft(54).reduced(2,3));
-                readButton_.setBounds(controls.removeFromLeft(60).reduced(2,3));
+                const bool presets = owner_.factoryBank.count > 0;
+                const int total = juce::jmin(header.getWidth(), presets ? 248 : 178);
+                auto controls = header.removeFromRight(total);
+                if (presets)
+                    presetButton_.setBounds(controls.removeFromLeft(total * 70 / 248).reduced(2,3));
+                const int available = controls.getWidth();
+                mixControl_.setBounds(controls.removeFromLeft(available * 64 / 178).reduced(1,3));
+                bypassButton_.setBounds(controls.removeFromLeft(available * 54 / 178).reduced(2,3));
+                readButton_.setBounds(controls.reduced(2,3));
                 updateModeButtons(owner_.onGetAutomationMode?owner_.onGetAutomationMode():AutomationWriteMode::Read);
                 fitEditor(editorArea);
             }
@@ -1011,6 +1052,7 @@ public:
             FullscreenButton fsButton_;
             CloseButton     closeButton_;
             MixControl      mixControl_;
+            HeaderPillButton presetButton_;
             HeaderPillButton bypassButton_;
             HeaderPillButton readButton_;
             HeaderPillButton writeButton_;
@@ -2294,6 +2336,7 @@ public:
         };
         logOpen("callbacks_wired", "close=1 minimize=1 maximize=1 settings=1 bubblePerOpenPath=external");
 
+        window->factoryBank = NativeFactoryPresets::find(desc);
         window->setEditorContent(ed);
         logOpen("content_attach_success", "contentOwned=1 editorValid=1");
         window->storeNativeEditorSize(edW, edH);

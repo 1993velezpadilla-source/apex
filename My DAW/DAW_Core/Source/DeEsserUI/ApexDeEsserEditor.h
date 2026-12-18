@@ -232,7 +232,10 @@ private:
         "Limit high-frequency reduction to keep the voice natural. Double-tap to reset."};
     inline static constexpr const char* presetHints[] = {
         "Original settings", "Light control, up to 3 dB", "Everyday lead vocals, up to 6 dB",
-        "Pronounced S sounds, up to 10 dB", "Upper sibilance, up to 4 dB"};
+        "Pronounced S sounds, up to 10 dB", "Upper sibilance, up to 4 dB",
+        "Lower sh and ch sounds", "Up-front consonants", "Layered backing tracks",
+        "Bright microphone peaks", "Light top-end control"};
+    static_assert(std::size(presetHints)==std::size(Processor::presetNames));
     Processor& processor;
     SpaceUI::InstrumentEffectLook skin{SpaceUI::sibilanceFinish};
     ReductionView reduction{skin};

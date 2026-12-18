@@ -149,14 +149,14 @@ public:
         preset_.setButtonText(p.getProgramName(p.getCurrentProgram()));
         preset_.onClick=[this]{
             std::vector<DAW::UI::ApexSelectionSheet::Choice> rows;
-            for(int i=0;i<processor_.getNumPrograms();++i)rows.push_back({i+1,processor_.getProgramName(i),i==0?"APEX":"Pro-G / supported",true});
+            for(int i=0;i<processor_.getNumPrograms();++i)rows.push_back({i+1,processor_.getProgramName(i),i>0 && i<4?"Pro-G / supported":"APEX",true});
             juce::Component::SafePointer<Editor> safe(this);
             DAW::UI::ApexSelectionSheet::show(preset_,"Precision G presets",std::move(rows),
                 [safe](int id){if(safe && id>0)safe->choosePreset(id-1);},processor_.getCurrentProgram()+1);
         };
         previous_.setButtonText("<");next_.setButtonText(">");
-        previous_.onClick=[this]{choosePreset((processor_.getCurrentProgram()+3)%4);};
-        next_.onClick=[this]{choosePreset((processor_.getCurrentProgram()+1)%4);};
+        previous_.onClick=[this]{choosePreset((processor_.getCurrentProgram()+processor_.getNumPrograms()-1)%processor_.getNumPrograms());};
+        next_.onClick=[this]{choosePreset((processor_.getCurrentProgram()+1)%processor_.getNumPrograms());};
         setResizable(true,false);setResizeLimits(300,260,2560,1800);setSize(1080,620);
         updatePresetCaption();
     }

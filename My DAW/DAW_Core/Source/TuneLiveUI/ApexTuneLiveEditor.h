@@ -183,7 +183,7 @@ public:
         addAndMakeVisible(bypass_);
 
         if (processor_.isTracking() && !processor_.usesSpectralTracking()) {
-            experimentalDeclick_.setButtonText("ANTI-CLICK A/B (EXPERIMENTAL)");
+            experimentalDeclick_.setButtonText("ANTI-CLICK A/B");
             experimentalDeclick_.setTooltip(
                 "Compare original Tracking (Off) against the phase-declick research variant (On). "
                 "For clean A/B, stop playback before changing this setting.");

@@ -97,7 +97,7 @@ public:
         // Appended ID keeps existing APEX projects and automations stable.
         // OFF by default; evaluated on two licensed human singers and not
         // promoted to the regular renderer without Android monitoring QA.
-        add(kExperimentalDeclick, "tunelive.experimentalDeclick", "Anti-Click A/B Research", 0.0f, 2);
+        add(kExperimentalDeclick, "tunelive.experimentalDeclick", "Anti-Click A/B", 0.0f, 2);
     }
     bool isTracking() const noexcept { return engine_ == Engine::Tracking; }
     bool usesSpectralTracking() const noexcept { return spectralTracking_; }

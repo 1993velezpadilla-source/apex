@@ -223,7 +223,9 @@ public:
         const float duckGain=1.0f-settings_.ducking*
             std::min(0.84f,duckEnvelope_*3.0f);
         // Linear gain crossfade: exact dry at MIX=0, exact wet at MIX=100.
-        const float wetGain=mixCurrent_*duckGain;
+        // +1.5 dB after the network. Feedback, decay and direct signal stay intact.
+        constexpr float returnTrim = 1.18850223f;
+        const float wetGain=mixCurrent_*duckGain*returnTrim;
         const float dryGain=1.0f-mixCurrent_;
         left=settings_.bypass?dryL:dryL*dryGain+wetL*wetGain;
         right=settings_.bypass?dryR:dryR*dryGain+wetR*wetGain;

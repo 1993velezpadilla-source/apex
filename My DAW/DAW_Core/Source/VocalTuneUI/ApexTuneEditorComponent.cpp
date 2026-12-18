@@ -352,6 +352,19 @@ void ApexTuneEditorComponent::wireToolbar()
         markGestureUndoEnded();
     };
 
+    toolbar_->onPreset = [this] (float correction, float drift, float vibrato)
+    {
+        if (!state_) return;
+        beginUndoableChange();
+        applyToTargetNotes([=](ApexTuneNote& n) {
+            n.correctionAmount = correction;
+            n.driftAmount = drift;
+            n.modulationAmount = vibrato;
+        });
+        syncToolbarFromState();
+        notifyModified();
+    };
+
     toolbar_->onCorrectionChanged = [this] (float v)
     {
         if (! toolbarGestureActive_)

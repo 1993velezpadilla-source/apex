@@ -31,6 +31,7 @@ public:
     ~ApexTuneToolBarComponent() override;
 
     // ---- Callbacks (caller binds these) ------------------------------------
+    std::function<void (float,float,float)> onPreset;
     std::function<void (float)> onCorrectionChanged;     // 0..1
     std::function<void (float)> onDriftChanged;          // 0..1
     std::function<void (float)> onModulationChanged;     // 0..1
@@ -100,6 +101,7 @@ private:
     };
     ScaleChoice rootBox_, scaleBox_;
 
+    juce::TextButton   presetButton_ { "Presets" };
     juce::TextButton   snapButton_   { "Snap" };
     juce::TextButton   renderButton_ { "Render" };
     juce::ToggleButton bypassButton_ { "Bypass" };

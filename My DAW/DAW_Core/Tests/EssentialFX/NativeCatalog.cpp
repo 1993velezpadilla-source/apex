@@ -1,4 +1,5 @@
 #include "../../Source/PluginHostCore/ApexNativePluginFormat.h"
+#include "../../Source/PluginHostCore/NativeFactoryPresets.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -24,6 +25,28 @@ int testEssentialNativeCatalog()
         require(catalog[i]->fileOrIdentifier!=catalog[j]->fileOrIdentifier,"duplicate native identifier");
         require(catalog[i]->uniqueId!=catalog[j]->uniqueId,"duplicate native UID");
     }
+    int banks=0;
+    for (const auto* description : catalog) {
+        const auto bank=DAW::NativeFactoryPresets::find(*description);
+        if (!bank.count) continue;
+        ++banks;
+        require(bank.count>=10,"incomplete factory bank");
+        auto foreign=*description;
+        foreign.pluginFormatName="VST3";
+        require(!DAW::NativeFactoryPresets::find(foreign).count,"foreign effect received native presets");
+        juce::String error;
+        auto instance=manager.createPluginInstance(*description,48000,128,error);
+        auto saved=manager.createPluginInstance(*description,48000,128,error);
+        require(instance && saved,"preset processor unavailable");
+        for (int i=0;i<bank.count;++i) {
+            require(DAW::NativeFactoryPresets::recall(*instance,bank,i),"factory recipe failed");
+            juce::MemoryBlock data;
+            instance->getStateInformation(data);
+            saved->setStateInformation(data.getData(),(int)data.getSize());
+            require(DAW::NativeFactoryPresets::recall(*saved,bank,i,true),"recipe state not restored");
+        }
+    }
+    require(banks==8,"missing host preset button");
     int index=11;
     for(auto kind:{Kind::Wide,Kind::Flanger,Kind::DeClick,Kind::Chorus})
     {

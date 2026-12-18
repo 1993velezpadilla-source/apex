@@ -70,7 +70,8 @@ void persistence()
     Processor p;
     require(p.getParameters().size() == 3, "Changed legacy parameter count");
     require(raw(p,"frequency") == 5200 && raw(p,"threshold") == -25 && raw(p,"range") == 8, "Changed original defaults");
-    for (int i = 0; i < 5; ++i)
+    require(p.getNumPrograms()==10, "De-esser bank incomplete");
+    for (int i = 0; i < p.getNumPrograms(); ++i)
     {
         p.setCurrentProgram(i);
         require(!p.modified(), "Preset incorrectly marked modified");
@@ -88,8 +89,8 @@ void persistence()
     Processor restored; restored.setStateInformation(legacy.getData(), int(legacy.getSize()));
     require(restored.getCurrentProgram() == 0 && std::abs(raw(restored,"threshold") + 31.7f) < .001f, "Legacy state recall failed");
     p.setCurrentProgram(-1); p.setCurrentProgram(99);
-    require(p.getCurrentProgram() == 4, "Invalid program changed state");
-    std::cout << "Five presets / edited state / legacy recall: PASS\n";
+    require(p.getCurrentProgram() == p.getNumPrograms()-1, "Invalid program changed state");
+    std::cout << "Ten presets / edited state / legacy recall: PASS\n";
 }
 void gui(const juce::File& output)
 {
@@ -129,7 +130,7 @@ void gui(const juce::File& output)
     }
     editor->control(1).setValue(-36, juce::sendNotificationSync);
     require(std::abs(raw(p,"threshold") + 36) < .001f, "Dial did not reach processor");
-    for (int i=0; i<5; ++i) { editor->choosePreset(i); require(p.getCurrentProgram()==i && !p.modified(), "Preset selection failed"); }
+    for (int i=0; i<p.getNumPrograms(); ++i) { editor->choosePreset(i); require(p.getCurrentProgram()==i && !p.modified(), "Preset selection failed"); }
     // Sparse callbacks: the readout holds between audio blocks instead of blinking to zero.
     p.setCurrentProgram(0); p.reset();
     juce::AudioBuffer<float> audio(2,2048); juce::MidiBuffer midi;

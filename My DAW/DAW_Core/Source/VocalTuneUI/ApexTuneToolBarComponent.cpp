@@ -7,6 +7,7 @@
 
 #include "ApexTuneToolBarComponent.h"
 #include "ApexTuneColors.h"
+#include "../UICore/ApexSelectionSheet.h"
 #include "../VocalTuneCore/ApexScaleSnapCore.h"
 
 namespace apex { namespace vocaltune {
@@ -81,6 +82,30 @@ ApexTuneToolBarComponent::ApexTuneToolBarComponent()
     rootBox_.addListener (this);
     scaleBox_.addListener (this);
 
+    addAndMakeVisible (presetButton_);
+    presetButton_.setColour(juce::TextButton::buttonColourId, Col::VocalTune::panelDivider());
+    presetButton_.setColour(juce::TextButton::textColourOffId, Col::VocalTune::text());
+    presetButton_.onClick = [this] {
+        struct Recipe { const char* name; float correction, drift, vibrato; };
+        static constexpr Recipe recipes[] = {
+            {"Original Pitch",0,1,1}, {"Gentle Touch",.28f,.95f,1},
+            {"Natural Lead",.48f,.82f,1}, {"Smooth Ballad",.55f,.65f,1},
+            {"Straight Verse",.72f,.55f,.88f}, {"Polished Hook",.84f,.42f,.82f},
+            {"Tight Doubles",.92f,.27f,.6f}, {"Hard Tune",1,0,0},
+            {"Steady Sustain",.68f,.2f,1}, {"Vibrato Lift",.4f,.9f,1.18f}
+        };
+        std::vector<DAW::UI::ApexSelectionSheet::Choice> rows;
+        for (int i=0; i<(int)std::size(recipes); ++i)
+            rows.push_back({i+1, recipes[i].name, juce::String(juce::roundToInt(recipes[i].correction*100))
+                +"% correction  /  Drift and vibrato", true});
+        juce::Component::SafePointer<ApexTuneToolBarComponent> safe(this);
+        DAW::UI::ApexSelectionSheet::show(presetButton_, "Vocal Tune presets",std::move(rows),
+            [safe](int id) {
+                if (!safe || !safe->onPreset || id<1 || id>(int)std::size(recipes)) return;
+                const auto& r=recipes[id-1];
+                safe->onPreset(r.correction,r.drift,r.vibrato);
+            });
+    };
     addAndMakeVisible (snapButton_);
     addAndMakeVisible (renderButton_);
     addAndMakeVisible (bypassButton_);
@@ -240,7 +265,8 @@ void ApexTuneToolBarComponent::resized()
     place(modulationSlider_, modulationLabel_); place(formantSlider_, formantLabel_); place(gainSlider_, gainLabel_);
 
     lower.removeFromRight(zoomArea().getWidth());
-    const int actionWidth = juce::jmin(76, lower.getWidth()/6);
+    const int actionWidth = juce::jmin(76, lower.getWidth()/7);
+    presetButton_.setBounds(lower.removeFromLeft(actionWidth).reduced(2,1));
     bypassButton_.setBounds(lower.removeFromRight(actionWidth + 5));
     renderButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
     snapButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));

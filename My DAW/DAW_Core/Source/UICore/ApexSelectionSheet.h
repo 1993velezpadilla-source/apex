@@ -191,7 +191,7 @@ private:
         if(c.detail.isNotEmpty())
         {
             g.setFont(juce::Font(juce::FontOptions(10.5f)));g.setColour(juce::Colour(0xffa2a7bd));
-            g.drawText(c.detail,20,23,width-40,16,juce::Justification::centredLeft,true);
+            g.drawFittedText(c.detail,20,23,width-40,16,juce::Justification::centredLeft,1,0.78f);
         }
     }
     void listBoxItemClicked(int row,const juce::MouseEvent& e) override

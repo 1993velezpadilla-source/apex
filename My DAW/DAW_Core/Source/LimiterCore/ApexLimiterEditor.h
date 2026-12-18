@@ -189,13 +189,15 @@ public:
         release_.setSkewFactorFromMidPoint(250.0);
 
         preset_.setName("Factory presets");
-        preset_.addItemList({"Factory Default","Modern Vocal Master","Punchy Mix Bus","Clean Peak Control"},1);
+        preset_.addItemList({"Factory Default","Modern Vocal Master","Punchy Mix Bus","Clean Peak Control",
+                              "Vocal Safety","Drum Snap","Bass Glue","Warm Lead","Bright Pop",
+                              "Parallel Crush","Streaming Headroom","Smooth Ballad"},1);
         preset_.setTextWhenNothingSelected("Custom");
         preset_.onChange = [this] { applyPreset(preset_.getSelectedId()); };
         addAndMakeVisible(preset_);
         configureButton(previousPreset_,"<",[this] {
             const int current = preset_.getSelectedId();
-            applyPreset(current<=1 ? 4 : current-1);
+            applyPreset(current<=1 ? preset_.getNumItems() : current-1);
         });
         previousPreset_.setTooltip("Previous factory preset.");
 
@@ -684,12 +686,30 @@ private:
             state[Gain] = param(Gain).toNormal(1.5f);
             state[AutoRelease] = 1.0f;
         }
+        if (id >= 5)
+        {
+            struct Recipe { float style, gain, ceiling, attack, release; };
+            static constexpr Recipe extra[] = {
+                {0,1,-2,.15f,80}, {1,4,-1,3,65}, {3,3,-1,.8f,240},
+                {4,2,-1.5f,1,150}, {5,4,-1,.3f,100}, {2,8,-1,2,70},
+                {0,2,-2,.5f,180}, {6,2.5f,-1.2f,1.5f,320}
+            };
+            if (id - 5 < (int)std::size(extra))
+            {
+                const auto& r = extra[id-5];
+                state[LimitingStyle] = param(LimitingStyle).toNormal(r.style);
+                state[Gain] = param(Gain).toNormal(r.gain);
+                state[Ceiling] = param(Ceiling).toNormal(r.ceiling);
+                state[Attack] = param(Attack).toNormal(r.attack);
+                state[Release] = param(Release).toNormal(r.release);
+            }
+        }
         return state;
     }
 
     void applyPreset(int id)
     {
-        if (id<1 || id>4) return;
+        if (id<1 || id>preset_.getNumItems()) return;
         preset_.setSelectedId(id,juce::dontSendNotification);
         recall(factoryPreset(id));
     }
@@ -697,7 +717,7 @@ private:
     void reflectPreset()
     {
         const auto current = snapshot();
-        for (int id=1;id<=4;++id)
+        for (int id=1;id<=preset_.getNumItems();++id)
             if (current==factoryPreset(id))
             {
                 preset_.setSelectedId(id,juce::dontSendNotification);

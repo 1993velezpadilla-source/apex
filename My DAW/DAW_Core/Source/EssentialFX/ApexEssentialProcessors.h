@@ -5,44 +5,53 @@
 namespace APEX::EssentialFX {
 enum class Kind { Wide, Flanger, DeClick, Chorus };
 struct Control { const char* id; const char* name; float lo, hi, initial, skew; const char* unit; };
+inline constexpr int programCount = 10;
 struct Profile {
     const char* name; const char* title; const char* subtitle; const char* identifier;
     const char* category; int uid; int controls; std::array<Control, 6> control;
     const char* option; const char* optionId;
-    std::array<const char*, 4> presetNames;
-    std::array<std::array<float, 6>, 4> presets;
+    std::array<const char*, programCount> presetNames;
+    std::array<std::array<float, 6>, programCount> presets;
 };
 inline const Profile& profile(Kind kind) {
     static const Profile wide {
         "APEX Halo Wide", "Halo", "STEREO WIDENER", "APEX::HaloWide", "Spatial", 0x41584857, 3,
         {{{"width","WIDTH",0,200,100,1,"%"}, {"low","LOW BYPASS",20,2000,120,.4f,"Hz"},
           {"output","OUTPUT",-24,12,0,1,"dB"}, {}, {}, {}}}, "MONO CHECK", "mono",
-        {{"Natural Space","Vocal Halo","Wide Atmosphere","Bass Protected"}},
-        {{{100,120,0,0,0,0},{65,220,0,0,0,0},{170,180,-2,0,0,0},{90,450,0,0,0,0}}}
+        {{"Natural Space","Vocal Halo","Wide Atmosphere","Bass Protected",
+          "Subtle Master","Hook Doubles","Tight Center","Acoustic Pair","Air Band","Wide Pads"}},
+        {{{100,120,0,0,0,0},{65,220,0,0,0,0},{170,180,-2,0,0,0},{90,450,0,0,0,0},
+          {108,170,-0.5f},{148,240,-1},{45,130,0},{118,155,-0.5f},{155,1400,-1},{185,320,-3}}}
     };
     static const Profile flanger {
         "APEX Flux Flanger", "Flux", "STEREO FLANGER", "APEX::FluxFlanger", "Modulation", 0x41584646, 6,
         {{{"rate","RATE",.02f,10,.25f,.35f,"Hz"}, {"depth","DEPTH",0,100,60,1,"%"},
           {"delay","DELAY",.2f,10,2,.6f,"ms"}, {"feedback","FEEDBACK",-90,90,35,1,"%"},
           {"mix","MIX",0,100,40,1,"%"}, {"output","OUTPUT",-24,12,0,1,"dB"}}}, nullptr, nullptr,
-        {{"Gentle Sweep","Jet Stream","Hollow Motion","Slow Drift"}},
-        {{{.25f,60,2,35,40,0},{.18f,90,3,75,50,-3},{.7f,50,1,-65,50,-2},{.05f,85,5,40,35,0}}}
+        {{"Gentle Sweep","Jet Stream","Hollow Motion","Slow Drift",
+          "Soft Doubles","Tape Arc","Metallic Edge","Liquid Keys","Rotor","Deep Comb"}},
+        {{{.25f,60,2,35,40,0},{.18f,90,3,75,50,-3},{.7f,50,1,-65,50,-2},{.05f,85,5,40,35,0},
+          {0.32f,28,3,10,18,0},{0.09f,75,1.5f,48,32,-1},{1.1f,35,0.6f,70,38,-2},{0.4f,65,6,22,25,0},{3.5f,25,4,15,29,-1},{0.13f,70,8,-72,45,-3}}}
     };
     static const Profile click {
         "APEX De-click", "De-click", "SHORT IMPULSE REPAIR", "APEX::DeClick", "Restoration", 0x41584443, 4,
         {{{"sensitivity","SENSITIVITY",0,100,50,1,"%"}, {"width","MAX CLICK",.02f,1,.5f,.6f,"ms"},
           {"amount","REPAIR",0,100,100,1,"%"}, {"output","OUTPUT",-24,12,0,1,"dB"}, {}, {}}},
         "CLICKS ONLY", "difference",
-        {{"Vocal Cleanup","Gentle Repair","Digital Clicks","Short Pops"}},
-        {{{50,.5f,100,0,0,0},{25,.25f,75,0,0,0},{65,.08f,100,0,0,0},{65,1,100,0,0,0}}}
+        {{"Vocal Cleanup","Gentle Repair","Digital Clicks","Short Pops",
+          "Mouth Ticks","Light Vinyl","Micro Spikes","Dialogue","Transient Safe","Dense Crackle"}},
+        {{{50,.5f,100,0,0,0},{25,.25f,75,0,0,0},{65,.08f,100,0,0,0},{65,1,100,0,0,0},
+          {43,0.35f,85,0},{54,0.6f,65,0},{78,0.05f,96,0},{39,0.45f,80,0},{18,0.12f,45,0},{74,0.72f,92,0}}}
     };
     static const Profile chorus {
         "APEX Bloom Chorus", "Bloom", "THREE VOICE CHORUS", "APEX::BloomChorus", "Modulation", 0x41584243, 6,
         {{{"rate","RATE",.02f,6,.6f,.35f,"Hz"}, {"depth","DEPTH",0,100,40,1,"%"},
           {"delay","DELAY",8,30,16,1,"ms"}, {"width","STEREO",0,100,75,1,"%"},
           {"mix","MIX",0,100,35,1,"%"}, {"output","OUTPUT",-24,12,0,1,"dB"}}}, nullptr, nullptr,
-        {{"Soft Bloom","Vocal Ensemble","Lush Keys","Slow Shimmer"}},
-        {{{.6f,40,16,75,35,0},{.8f,30,18,85,25,0},{.35f,65,22,100,50,-1},{.12f,80,25,90,40,-1}}}
+        {{"Soft Bloom","Vocal Ensemble","Lush Keys","Slow Shimmer",
+          "Lead Double","Wide Hook","Glass Guitar","Tape Flutter","Dream Pads","Fast Ensemble"}},
+        {{{.6f,40,16,75,35,0},{.8f,30,18,85,25,0},{.35f,65,22,100,50,-1},{.12f,80,25,90,40,-1},
+          {0.38f,18,13,65,16,0},{0.45f,46,24,100,32,-1},{0.85f,25,12,75,24,0},{2.6f,12,9,35,20,0},{0.16f,75,28,100,55,-2},{1.6f,40,18,90,33,-1}}}
     };
     switch(kind) { case Kind::Wide: return wide; case Kind::Flanger: return flanger;
         case Kind::DeClick: return click; case Kind::Chorus: return chorus; }
@@ -110,21 +119,25 @@ public:
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
     juce::AudioProcessorParameter* getBypassParameter() const override { return state.getParameter("bypass"); }
-    int getNumPrograms() override { return 4; }
+    int getNumPrograms() override { return programCount; }
     int getCurrentProgram() override { return program.load(std::memory_order_relaxed); }
     void setCurrentProgram(int p) override {
-        if(p<0 || p>=4) return;
+        if(p<0 || p>=programCount) return;
         const auto& spec=profile(K);
         for(int i=0;i<spec.controls;++i) { auto* param=state.getParameter(spec.control[size_t(i)].id);
             param->setValueNotifyingHost(param->convertTo0to1(spec.presets[size_t(p)][size_t(i)])); }
         if(spec.optionId) state.getParameter(spec.optionId)->setValueNotifyingHost(0);
         program.store(p,std::memory_order_relaxed);
     }
-    const juce::String getProgramName(int p) override { return p>=0&&p<4?profile(K).presetNames[size_t(p)]:""; }
+    const juce::String getProgramName(int p) override { return p>=0&&p<programCount?profile(K).presetNames[size_t(p)]:""; }
     void changeProgramName(int,const juce::String&) override {}
     bool modified() const noexcept {
         const auto& spec=profile(K);const int p=program.load(std::memory_order_relaxed);
-        for(int i=0;i<spec.controls;++i) if(std::abs(read(i)-spec.presets[size_t(p)][size_t(i)])>.0001f)return true;
+        for (int i=0;i<spec.controls;++i) {
+            const float expected=spec.presets[size_t(p)][size_t(i)];
+            // Skewed frequency controls lose a few ULPs on the JUCE round trip.
+            if (std::abs(read(i)-expected)>std::max(.0001f, std::abs(expected)*.000001f)) return true;
+        }
         return optionRaw && optionRaw->load()>=.5f;
     }
     void getStateInformation(juce::MemoryBlock& data) override {
@@ -134,7 +147,7 @@ public:
     void setStateInformation(const void* data,int size) override {
         if(auto xml=getXmlFromBinary(data,size))if(xml->hasTagName(state.state.getType())) {
             auto tree=juce::ValueTree::fromXml(*xml);
-            program.store(juce::jlimit(0,3,int(tree.getProperty("program",0))),std::memory_order_relaxed);
+            program.store(juce::jlimit(0,programCount-1,int(tree.getProperty("program",0))),std::memory_order_relaxed);
             state.replaceState(tree);
         }
     }

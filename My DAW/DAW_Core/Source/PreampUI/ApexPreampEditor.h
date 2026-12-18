@@ -78,7 +78,7 @@ public:
         for(int i=0;i<3;++i){auto& b=toggles_[(size_t)i];b.setButtonText(names[i]);content_.addAndMakeVisible(b);flagAttachments_[(size_t)i]=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.parameters(),flags[i],b);}
         for(auto* b:{&previous_,&preset_,&next_})content_.addAndMakeVisible(b);
         previous_.setButtonText("<");next_.setButtonText(">");
-        previous_.onClick=[this]{choosePreset((processor_.getCurrentProgram()+5)%6);};next_.onClick=[this]{choosePreset((processor_.getCurrentProgram()+1)%6);};
+        previous_.onClick=[this]{choosePreset((processor_.getCurrentProgram()+processor_.getNumPrograms()-1)%processor_.getNumPrograms());};next_.onClick=[this]{choosePreset((processor_.getCurrentProgram()+1)%processor_.getNumPrograms());};
         preset_.onClick=[this]{
             std::vector<DAW::UI::ApexSelectionSheet::Choice> choices;
             for(int i=0;i<processor_.getNumPrograms();++i)choices.push_back({i+1,processor_.getProgramName(i),"APEX original",true});
@@ -88,7 +88,7 @@ public:
         setResizable(true,false);setResizeLimits(300,300,2560,1800);setSize(1080,620);sync();
     }
     ~Editor() override {stopTimer();visual_.setActive(false);setLookAndFeel(nullptr);}
-    void choosePreset(int i){if(i<0||i>=6)return;for(auto* id:Processor::ids)processor_.parameters().getParameter(id)->beginChangeGesture();processor_.setCurrentProgram(i);for(auto* id:Processor::ids)processor_.parameters().getParameter(id)->endChangeGesture();sync();}
+    void choosePreset(int i){if(i<0||i>=processor_.getNumPrograms())return;for(auto* id:Processor::ids)processor_.parameters().getParameter(id)->beginChangeGesture();processor_.setCurrentProgram(i);for(auto* id:Processor::ids)processor_.parameters().getParameter(id)->endChangeGesture();sync();}
     void setCharacter(int i){if(i<0||i>2)return;auto* p=processor_.parameters().getParameter("character");p->beginChangeGesture();p->setValueNotifyingHost(p->convertTo0to1((float)i));p->endChangeGesture();sync();}
     juce::Slider* getControl(int i){return i>=0&&i<6?&knobs_[(size_t)i]:nullptr;}
     Visual& getVisual() noexcept {return visual_;}

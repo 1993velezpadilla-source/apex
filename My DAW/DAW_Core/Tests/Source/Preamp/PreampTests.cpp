@@ -79,9 +79,9 @@ private:
     }
     void testState(){
         beginTest("Factory programs, stable identity and session restoration");
-        Processor p;expectEquals(p.getParameters().size(),10);expectEquals(p.getNumPrograms(),6);
+        Processor p;expectEquals(p.getParameters().size(),10);expectEquals(p.getNumPrograms(),12);
         juce::PluginDescription d;p.fillInPluginDescription(d);expectEquals(d.fileOrIdentifier,juce::String("APEX::Preamp"));expectEquals(d.uniqueId,Processor::kUniqueId);
-        for(int preset=0;preset<6;++preset){p.setCurrentProgram(preset);expect(!p.modified(),"factory values are exact");for(int i=0;i<10;++i)expectWithinAbsoluteError(p.parameters().getRawParameterValue(Processor::ids[i])->load(),Processor::presets[preset][i],.0001f,"all factory parameters");}
+        for(int preset=0;preset<p.getNumPrograms();++preset){p.setCurrentProgram(preset);expect(!p.modified(),"factory values are exact");for(int i=0;i<10;++i)expectWithinAbsoluteError(p.parameters().getRawParameterValue(Processor::ids[i])->load(),Processor::presets[preset][i],.0001f,"all factory parameters");}
         p.setCurrentProgram(2);auto* drive=p.parameters().getParameter("drive");drive->setValueNotifyingHost(drive->convertTo0to1(13.7f));
         juce::MemoryBlock data;p.getStateInformation(data);Processor restored;restored.setStateInformation(data.getData(),(int)data.getSize());
         expectEquals(restored.getCurrentProgram(),2);expect(restored.modified());expectWithinAbsoluteError(restored.parameters().getRawParameterValue("drive")->load(),13.7f,.001f);

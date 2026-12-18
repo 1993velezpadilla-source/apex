@@ -27,11 +27,11 @@ public:
         previous.setButtonText("<");next.setButtonText(">");
         previous.setTooltip("Previous APEX preset");next.setTooltip("Next APEX preset");
         for(auto* b:{&previous,&preset,&next})addAndMakeVisible(b);
-        previous.onClick=[this]{choosePreset((processor.getCurrentProgram()+3)%4);};
-        next.onClick=[this]{choosePreset((processor.getCurrentProgram()+1)%4);};
+        previous.onClick=[this]{choosePreset((processor.getCurrentProgram()+processor.getNumPrograms()-1)%processor.getNumPrograms());};
+        next.onClick=[this]{choosePreset((processor.getCurrentProgram()+1)%processor.getNumPrograms());};
         preset.onClick=[this] {
             std::vector<DAW::UI::ApexSelectionSheet::Choice> rows;
-            for(int i=0;i<4;++i)rows.push_back({i+1,processor.getProgramName(i),"APEX original",true});
+            for(int i=0;i<processor.getNumPrograms();++i)rows.push_back({i+1,processor.getProgramName(i),"APEX original",true});
             juce::Component::SafePointer<Editor> safe(this);
             DAW::UI::ApexSelectionSheet::show(preset,profile(K).name,std::move(rows),
                 [safe](int id){if(safe&&id>0)safe->choosePreset(id-1);},processor.getCurrentProgram()+1);

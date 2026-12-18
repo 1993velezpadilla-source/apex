@@ -60,10 +60,14 @@ public:
     juce::AudioProcessorValueTreeState& parameters() noexcept { return state; }
     inline static constexpr const char* ids[] = {"frequency", "threshold", "range"};
     inline static constexpr const char* presetNames[] = {
-        "APEX Default", "Gentle Vocal", "Lead Vocal", "Strong S", "Airy Vocal"};
-    inline static constexpr float presets[5][3] = {
+        "APEX Default", "Gentle Vocal", "Lead Vocal", "Strong S", "Airy Vocal",
+        "Low Shush", "Close Rap", "Soft Doubles", "Bright Condenser", "Gentle Bus"};
+    inline static constexpr float presets[][3] = {
         {5200, -25, 8}, {6000, -22, 3}, {5200, -28, 6},
-        {4500, -34, 10}, {8000, -26, 4}};
+        {4500, -34, 10}, {8000, -26, 4},
+        {3800, -27, 4}, {5600, -30, 7}, {6900, -32, 5},
+        {7500, -29, 6}, {8500, -20, 2}};
+    static_assert(std::size(presetNames)==std::size(presets));
     bool modified() const noexcept
     {
         const int p = currentProgram.load(std::memory_order_relaxed);
@@ -114,7 +118,7 @@ public:
     double getTailLengthSeconds() const override { return 0; }
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
-    int getNumPrograms() override { return 5; }
+    int getNumPrograms() override { return (int)std::size(presets); }
     int getCurrentProgram() override { return currentProgram.load(std::memory_order_relaxed); }
     void setCurrentProgram(int p) override
     {
@@ -141,7 +145,7 @@ public:
             if (xml->hasTagName(state.state.getType()))
             {
                 auto saved = juce::ValueTree::fromXml(*xml);
-                currentProgram.store(juce::jlimit(0, 4, int(saved.getProperty("program", 0))),
+                currentProgram.store(juce::jlimit(0, getNumPrograms()-1, int(saved.getProperty("program", 0))),
                                      std::memory_order_relaxed);
                 state.replaceState(saved);
             }

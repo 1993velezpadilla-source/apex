@@ -12,8 +12,9 @@ template<Kind K> void run(const juce::File& folder) {
     require(isDescription(description,K),"native identity mismatch");
     require(create(description)!=nullptr,"native factory failed");
     auto bad=description;bad.uniqueId=0;require(create(bad)==nullptr,"factory accepted wrong identity");
-    require(p.getNumPrograms()==4,"preset catalog missing");
-    for(int i=0;i<4;++i) {
+    require(p.getNumPrograms()==10,"preset catalog missing");
+    for(int i=0;i<p.getNumPrograms();++i) {
+        require(p.getProgramName(i).isNotEmpty(),"unnamed program");
         p.setCurrentProgram(i);require(!p.modified(),"preset values do not match");
         juce::MemoryBlock state;p.getStateInformation(state);Processor<K> restored;
         restored.setStateInformation(state.getData(),int(state.getSize()));
