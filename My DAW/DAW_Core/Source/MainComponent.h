@@ -192,6 +192,18 @@ public:
      *  for caption hit-testing and window-control routing. */
     DAW::DAWMenuBar* getMenuBar() const noexcept { return menuBar_.get(); }
 
+    // Restart the fade when the window becomes visible after cinematic playback.
+    void revealStartupPanel()
+    {
+        if (startupPanel_ && startupPanelMayBeShown_)
+        {
+            startupPanel_->setBounds(getLocalBounds());
+            startupPanel_->setVisible(true);
+            startupPanel_->toFront(false);
+            startupPanel_->beginEntrance();
+        }
+    }
+
 private:
     DAW::ApplicationCore appCore_;
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "ApexMessageDialog.h"
 #include <JuceHeader.h>
+#include "ApexBrand.h"
 #include <cmath>
 #include <climits>
 #include <unordered_set>
@@ -436,8 +437,7 @@ public:
 
         if (track_.isMaster())
         {
-            masterLivingEye_.update(dt);
-            repaint(masterLivingEye_.getContentBounds().toNearestInt()
+            repaint(masterEyeBounds_.expanded(2.f).getSmallestIntegerContainer()
                         .getIntersection(getLocalBounds()));
         }
     }
@@ -521,16 +521,8 @@ public:
             ApexPrimitives::drawSplatter(g, masterSplatter2_, a.color.violet,
                                          a.decor.splatterOpacity * 0.55f);
 
-            // The living eye — same treatment as the FX panel seal:
-            // dark iris, narrow pupil, follows the cursor, occasional blink.
-            {
-                const double nowMs = juce::Time::getMillisecondCounterHiRes();
-                const double cyc = std::fmod(nowMs / 1000.0, 6.8) / 6.8;
-                float blink = 0.0f;
-                if (cyc > 0.910 && cyc < 0.965)
-                    blink = (float) std::sin((cyc - 0.910) / 0.055 * juce::MathConstants<double>::pi);
-                masterLivingEye_.paint(g, 1.0f, blink);
-            }
+            ApexBrand::get().eye(g, masterEyeBounds_,
+                                 juce::Time::getMillisecondCounterHiRes() / 1000.0);
 
             // Strong magenta top edge — master hierarchy reads immediately.
             g.setColour(a.color.magenta.withAlpha(0.9f));
@@ -762,7 +754,15 @@ public:
         nameBounds = nameBounds.reduced(8, 0);
         nameBounds = nameBounds.removeFromTop(nameBounds.getHeight() * 0.5f);
         if (!master) nameBounds.removeFromRight(compactPhoneRow_ ? 40.f : 67.f);
-        g.drawText(track_.getName(), nameBounds, juce::Justification::centredLeft);
+        if (master)
+        {
+            nameBounds.setLeft(juce::jmax(8.f, nameBounds.getX() - 4.f));
+            nameBounds.setRight(juce::jmax(nameBounds.getX(), masterEyeBounds_.getX() - 1.f));
+            g.drawFittedText(track_.getName(), nameBounds.toNearestInt(),
+                             juce::Justification::centredLeft, 1, .65f);
+        }
+        else
+            g.drawText(track_.getName(), nameBounds, juce::Justification::centredLeft);
         if (!master && compactPhoneRow_)
         {
             playlistBounds_ = {};
@@ -891,13 +891,11 @@ public:
         masterDecorBounds_ = bounds;
         auto& a = Theme::getInstance().apex;
 
-        // Living eye — right-hand side, vertically centred, modest size.
-        const float eyeW = juce::jmin(76.0f, bounds.getWidth() * 0.36f);
-        const float eyeH = juce::jmin(bounds.getHeight() * 0.60f, 40.0f);
-        masterLivingEye_.setBounds(
-            juce::Rectangle<float>(bounds.getRight() - eyeW - 10.0f,
-                                   bounds.getCentreY() - eyeH * 0.5f,
-                                   eyeW, eyeH));
+        // Reserve the upper right lane. The lower half belongs to M/S.
+        const float eyeW = juce::jmin(76.f, bounds.getWidth() * .38f);
+        const float half = getPrimaryHeight() * .5f;
+        masterEyeBounds_ = {bounds.getRight() - eyeW - 5.f, 5.f,
+                            eyeW, juce::jmax(0.f, half - 6.f)};
 
         // Splatter hugging the top and bottom edges — away from the name text.
         auto topZone = bounds.withHeight(juce::jmin(14.0f, bounds.getHeight() * 0.30f));
@@ -1346,9 +1344,6 @@ public:
 
     void mouseMove(const juce::MouseEvent& e) override
     {
-        if (track_.isMaster())
-            masterLivingEye_.setGazeTarget(e.position, true);
-
         bool wasHover = resizeHover_;
         resizeHover_ = (!track_.isMaster() && e.y >= getHeight() - 5);
         bool pm = muteHover_, pp = pianoHover_, ps = soloHover_, pmon = monitorHover_, pa = armHover_, ptr = trimHover_, paut = automationHover_, pat = automationTargetHover_;
@@ -1550,9 +1545,6 @@ public:
 
     void mouseExit(const juce::MouseEvent&) override
     {
-        if (track_.isMaster())
-            masterLivingEye_.setGazeTarget({}, false);
-
         resizeHover_ = false;
         pianoHover_ = false; muteHover_ = false; soloHover_ = false; monitorHover_ = false; armHover_ = false; automationHover_ = false; automationTargetHover_ = false; trimHover_ = false;
         preFaderHover_ = false;
@@ -2250,7 +2242,7 @@ public:
 
     // MASTER decorative cache (built lazily by ensureMasterDecor)
     juce::Rectangle<float>     masterDecorBounds_ { -1.0f, -1.0f, -1.0f, -1.0f };
-    ApexLivingEye              masterLivingEye_;
+    juce::Rectangle<float>     masterEyeBounds_;
     std::vector<juce::Path>    masterSplatter_, masterSplatter2_;
 
     juce::Rectangle<float> pianoRollBounds_, muteBounds_, soloBounds_, monitorBounds_, armBounds_, trimBounds_;

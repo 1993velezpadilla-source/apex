@@ -1065,11 +1065,18 @@ private:
         DAW::BootMedia media;
         const ULONGLONG start = GetTickCount64();
         if (media.valid())
-            PlaySoundW(static_cast<LPCWSTR>(media.sound()), nullptr,
-                       SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+        {
+            // PlaySoundW borrows this memory asynchronously. Keep only the
+            // WAV alive past splash destruction, never the UI or JPEG bank.
+            auto audio = std::make_shared<juce::MemoryBlock>(media.sound(), media.soundSize());
+            if (PlaySoundW(static_cast<LPCWSTR>(audio->getData()), nullptr,
+                           SND_MEMORY | SND_ASYNC | SND_NODEFAULT))
+                juce::Timer::callAfterDelay(DAW::BootMedia::audioDurationMs + 250,
+                                           [audio] { juce::ignoreUnused(audio); });
+        }
         juce::Image movieFrame;
         int frameIndex = -1;
-        ULONGLONG finishAt = 0;
+
         bool signalled = false;
 
         for (;;)
@@ -1088,12 +1095,7 @@ private:
                 const auto next = media.frameAt(double(now - start) / 1000.0);
                 if (next != frameIndex) { movieFrame = media.frame(next).convertedToFormat(juce::Image::ARGB); frameIndex = next; }
             }
-            if (! finishAt && WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0)
-                finishAt = now;
-            const float fade = ! finishAt ? 1.0f
-                : juce::jlimit(0.0f, 1.0f, 1.0f - (now - finishAt) / 220.0f);
-            if (fade <= 0.0f) break;
-
+            if (WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) break;
             {
                 Graphics g(memoryDC);
                 // Coordinates are a responsive virtual vector canvas.
@@ -1112,7 +1114,7 @@ private:
             POINT pos = { x, y }, origin = { 0, 0 };
             SIZE dims = { w, h };
             BLENDFUNCTION blend = { AC_SRC_OVER, 0,
-                                    static_cast<BYTE>(fade * 255.0f),
+                                    255,
                                     AC_SRC_ALPHA };
             const BOOL painted = UpdateLayeredWindow(hwnd, desktop, &pos,
                                                      &dims, memoryDC, &origin,
@@ -1124,7 +1126,7 @@ private:
                 SetEvent(ready_);
                 signalled = true;
             }
-            Sleep(33); // ~30fps, only this Win32 boot worker, never DSP
+            WaitForSingleObject(stop_, 16); // wake immediately at handoff
         }
 
         if (! signalled) SetEvent(ready_);
@@ -1132,7 +1134,6 @@ private:
         DeleteObject(dib);
         DeleteDC(memoryDC);
         ReleaseDC(nullptr, desktop);
-        PlaySoundW(nullptr, nullptr, 0);
         DestroyWindow(hwnd);
         return 0;
     }

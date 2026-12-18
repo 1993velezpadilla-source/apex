@@ -1,3 +1,4 @@
+#include "UICore/BootAudioHandoff.h"
 #include "UICore/ApexSelectionSheet.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "MainComponent.h"
@@ -4654,6 +4655,7 @@ MainComponent::MainComponent()
     // must never resurrect it over an active user session.
     startupPanel_->onDismissed = [this]
     {
+        DAW::BootAudioHandoff::finish();
         startupPanelMayBeShown_ = false;
        #if JUCE_ANDROID
         // Show the genuine movable MixerWindow above the track arranger,
@@ -4667,6 +4669,7 @@ MainComponent::MainComponent()
     };
     startupPanel_->onNewProject = [this]
     {
+        DAW::BootAudioHandoff::finish();
         startupPanel_->dismiss();
         // C6-plugin-registry: the scanned-plugin registry is APPLICATION-GLOBAL
         // state and must NEVER be cleared by a project operation. Clearing it
@@ -4708,6 +4711,7 @@ MainComponent::MainComponent()
     };
     startupPanel_->onAudioSettings = [this]
     {
+        DAW::BootAudioHandoff::finish();
         if (startupPanel_)
             startupPanel_->setVisible(false);
         showAudioDevicePanel();
@@ -4717,6 +4721,8 @@ MainComponent::MainComponent()
         if (file.existsAsFile())
             openProjectFileWithOverlay(file, "Open Recent");
     };
+    if (menuBar_)
+        menuBar_->recentProjects = [this] { return startupPanel_->recentProjects(); };
     startupPanel_->onUpgradeProject = [this]
     {
         juce::Component::SafePointer<MainComponent> safeThis(this);
@@ -5813,7 +5819,7 @@ MainComponent::MainComponent()
     // enumeration/initialization. Keep all AudioDeviceManager mutations on
     // JUCE's message thread. Android must grant RECORD_AUDIO before opening
     // any input (including USB class-compliant devices).
-    juce::Timer::callAfterDelay(150, [safeForAudioInit]
+    auto openStartupAudio = [safeForAudioInit]
     {
         if (auto* self = safeForAudioInit.getComponent())
         {
@@ -5853,6 +5859,10 @@ MainComponent::MainComponent()
             self->initializeSafeStartupAudio();
             appendMainStartupTrace("audio-init.after-setAudioChannels");
         }
+    };
+    juce::Timer::callAfterDelay(150, [openStartupAudio]
+    {
+        DAW::BootAudioHandoff::whenFree(openStartupAudio);
     });
 
     // The factory tracks form the initial document; user mutations start here.
@@ -5877,6 +5887,7 @@ void MainComponent::projectSaved()
 {
     // Notify autosave manager that a manual save just completed ? clear userDirty
     appCore_.notifyManualSave();
+    if (startupPanel_) startupPanel_->addRecentFile(appCore_.getProjectManager().getProjectFile());
     // ProjectManager fires this only after both provider and local publication.
     savedNotice_.showOn(*this);
 
@@ -9696,6 +9707,7 @@ void MainComponent::releaseStoppedDeviceResources()
 
 void MainComponent::setAudioChannels(int numInputChannels, int numOutputChannels)
 {
+    DAW::BootAudioHandoff::finish(false);
     prepareForAudioDeviceMutation();
 
     if (getAudioCallbackRegisteredFlag())

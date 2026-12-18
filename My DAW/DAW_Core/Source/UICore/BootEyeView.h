@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "BootMedia.h"
+#include "BootAudioHandoff.h"
 
 namespace DAW {
 // Startup-only owner. It releases its device before MainComponent opens DAW audio.
@@ -28,6 +29,7 @@ public:
                 {
                     device.addAudioCallback(&player);
                     transport.start();
+                    BootAudioHandoff::begin([this] { releaseAudio(); });
                 }
                 else juce::Logger::writeToLog("[APEX BOOT] Output unavailable: " + error);
             }
@@ -35,10 +37,20 @@ public:
         started = juce::Time::getMillisecondCounterHiRes();
         startTimerHz(BootMedia::framesPerSecond);
     }
-    ~BootEyeView() override { releaseAudio(); }
+    ~BootEyeView() override
+    {
+        BootAudioHandoff::finish(false);
+        releaseAudio();
+    }
+    int remainingMs(int deadline) const
+    {
+        return juce::jmax(1, int(std::ceil(deadline - (juce::Time::getMillisecondCounterHiRes() - started))));
+    }
     void releaseAudio()
     {
         stopTimer();
+        if (released) return;
+        released = true;
         transport.stop();
         device.removeAudioCallback(&player);
         player.setSource(nullptr);
@@ -73,12 +85,12 @@ private:
             current = frame;
             repaint();
         }
-        if (elapsed >= BootMedia::durationMs) releaseAudio();
+        if (elapsed >= BootMedia::durationMs) stopTimer();
     }
     std::unique_ptr<BootMedia> media;
     juce::Image image;
     int current = 0;
-    bool portrait = false;
+    bool portrait = false, released = false;
     double started = 0;
     std::unique_ptr<juce::AudioFormatReader> reader;
     std::unique_ptr<juce::AudioFormatReaderSource> source;

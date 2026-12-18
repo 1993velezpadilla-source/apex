@@ -1086,7 +1086,7 @@ public:
        #if JUCE_ANDROID
         apexAndroidBootLog ("02 creating fast first-paint Android window");
        #endif
-        mainWindow.reset (new MainWindow (getApplicationName()));
+        mainWindow.reset (new MainWindow (getApplicationName(), splashScreen_ == nullptr));
        #if JUCE_WINDOWS
         const auto executable = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\.apexzip\\", "Apex.ProjectPackage");
@@ -1117,7 +1117,8 @@ public:
         }
        #endif
        #if JUCE_ANDROID || JUCE_IOS || JUCE_MAC
-        juce::Timer::callAfterDelay (DAW::BootMedia::durationMs + 100, [this]
+        mainWindow->prepareBootHandoff();
+        juce::Timer::callAfterDelay (mainWindow->untilPanel(), [this]
         {
             if (mainWindow == nullptr)
                 return;
@@ -1149,37 +1150,15 @@ public:
         // frame between destroying the splash and the DAW being ready.
         if (splashScreen_ != nullptr)
         {
-           #if JUCE_WINDOWS
-            if (auto* peer = mainWindow->getPeer())
-            {
-                HWND hwnd = (HWND) peer->getNativeHandle();
-                ShowWindow(hwnd, SW_HIDE);
-            }
-           #endif
-
             juce::MessageManager::callAsync([this]
             {
                 if (mainWindow == nullptr || splashScreen_ == nullptr)
                     return;
 
-               #if JUCE_WINDOWS
-                if (auto* peer = mainWindow->getPeer())
-                {
-                    HWND hwnd = (HWND) peer->getNativeHandle();
-                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                    UpdateWindow(hwnd);
-                    SetForegroundWindow(hwnd);
-                }
-               #else
-                mainWindow->setVisible(true);
-               #endif
-
                 DAW::StartupProgressCore::reach(92);
                 // The existing StartupPanel is presented asynchronously.
-                // Keep Evo Eye moving until its actual UI has appeared.
-                splashWaitStartedAt_ = juce::Time::getMillisecondCounter();
-                splashSlowStartupLogged_ = false;
-                startTimerHz(30);
+                // Reveal the panel after the final black frame.
+                startTimerHz(60);
             });
         }
 
@@ -1911,7 +1890,7 @@ public:
     class MainWindow    : public juce::DocumentWindow
     {
     public:
-        MainWindow (juce::String name)
+        MainWindow (juce::String name, bool showImmediately)
             : DocumentWindow (name,
                               juce::Colours::black,
                               DocumentWindow::allButtons)
@@ -1929,7 +1908,8 @@ public:
             // Paint the movie before constructing the DAW.
             // Paint a real, branded JUCE surface before beginning its startup.
             // The activity/peer owns phone dimensions, never a child component.
-            setContentOwned (new DAW::BootEyeView(), false);
+            intro = std::make_unique<DAW::BootEyeView>();
+            setContentNonOwned (intro.get(), false);
            #else
             setContentOwned (new MainComponent(), true);
            #endif
@@ -1980,7 +1960,7 @@ public:
             centreWithSize (w, h);
            #endif
 
-            setVisible (true);
+            setVisible (showImmediately);
 
            #if JUCE_ANDROID
             // setFullScreen(true) alone only fills the Android display and
@@ -2020,6 +2000,29 @@ public:
         }
 
        #if JUCE_ANDROID || JUCE_IOS || JUCE_MAC
+        std::unique_ptr<DAW::BootEyeView> intro;
+        std::unique_ptr<MainComponent> preparedDaw;
+        int untilPanel() const { return intro->remainingMs(DAW::BootMedia::durationMs); }
+
+        void prepareBootHandoff()
+        {
+            const juce::Component::SafePointer<MainWindow> safe(this);
+            // Give the first movie frame a chance to paint. Prepare the real
+            // startup UI while hidden so construction need not follow black.
+            juce::Timer::callAfterDelay(125, [safe]
+            {
+                if (safe == nullptr || safe->getMainComponent() || !safe->intro) return;
+                safe->preparedDaw = std::make_unique<MainComponent>();
+                safe->preparedDaw->setBounds(safe->getLocalBounds());
+            });
+            juce::Timer::callAfterDelay(intro->remainingMs(DAW::BootMedia::audioDurationMs), [safe]
+            {
+                if (safe == nullptr) return;
+                DAW::BootAudioHandoff::finish();
+                if (safe != nullptr && safe->getMainComponent()) safe->intro.reset();
+            });
+        }
+
         void mountDawAfterBoot()
         {
             jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
@@ -2033,10 +2036,9 @@ public:
             // to that preference overwrites Android's real landscape
             // viewport. This caused the startup panel to be centred in an
             // off-screen 1280x800 canvas and clipped on the Pixel Fold.
-            if (auto* boot = dynamic_cast<DAW::BootEyeView*>(getContentComponent()))
-                boot->releaseAudio();
-            auto* daw = new MainComponent();
+            auto* daw = preparedDaw ? preparedDaw.release() : new MainComponent();
             setContentOwned (daw, false);
+            daw->revealStartupPanel();
             resized(); // JUCE derives owned content bounds from the actual peer
            #if defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
                #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
@@ -2404,54 +2406,42 @@ private:
             return;
         }
 
-        bool startupReady = false;
-        if (auto* component = mainWindow->getMainComponent())
-        {
-            for (int i = 0; i < component->getNumChildComponents(); ++i)
-            {
-                if (auto* panel = dynamic_cast<DAW::StartupPanel*>(
-                        component->getChildComponent(i)))
-                {
-                    startupReady = panel->isShowing()
-                        && panel->getWidth() > 0 && panel->getHeight() > 0;
-                    break;
-                }
-            }
-        }
-
-        // NOT a timer-based splash: continuous blinking must stay active until
-        // the actual StartupPanel is visible. Slow plugin scans can take well
-        // over 12 seconds; removing the previous timeout avoids abruptly
-        // replacing the eye with a blank/unfinished startup screen.
-        if (! startupReady)
-        {
-            if (! splashSlowStartupLogged_
-                && juce::Time::getMillisecondCounter()
-                        - splashWaitStartedAt_ >= 12000u)
-            {
-                splashSlowStartupLogged_ = true;
-                juce::Logger::writeToLog(
-                    "[EVO EYE] StartupPanel still initializing after 12s; "
-                    "continuing periodic eye blinks until panel appears");
-            }
-            return;
-        }
-
         if (!splashScreen_->introComplete()) return;
+        if (!bootWindowRevealed_)
+        {
+            bootWindowRevealed_ = true;
+            if (auto* daw = mainWindow->getMainComponent())
+                daw->revealStartupPanel();
+            mainWindow->setVisible(true);
+           #if JUCE_WINDOWS
+            if (auto* peer = mainWindow->getPeer())
+            {
+                HWND hwnd = (HWND) peer->getNativeHandle();
+                UpdateWindow(hwnd);
+                SetForegroundWindow(hwnd);
+            }
+           #endif
+        }
+        // A launch with a project path may already be opening the document.
+        // In that case the panel is intentionally hidden. Never strand the
+        // user behind a black splash waiting for it to become visible.
+        auto* component = mainWindow->getMainComponent();
+        if (component == nullptr || !component->isShowing() || component->getLocalBounds().isEmpty())
+            return;
+
         stopTimer();
         DAW::StartupProgressCore::reach(100);
         juce::Logger::writeToLog(
-            "[APEX STARTUP PROFILE] startup-panel-visible since-boot="
+            "[APEX STARTUP PROFILE] startup-surface-visible since-boot="
             + juce::String(juce::Time::getMillisecondCounterHiRes() - startupBootBeginMs_, 1) + "ms");
         juce::Logger::writeToLog(
-            "[EVO EYE] StartupPanel visible; ending repeating eye animation");
+            "[EVO EYE] Editor ready; ending boot visuals");
         splashScreen_->finish();
         splashScreen_ = nullptr;
     }
 
     double startupBootBeginMs_ = 0.0;
-    juce::uint32 splashWaitStartedAt_ = 0;
-    bool splashSlowStartupLogged_ = false;
+    bool bootWindowRevealed_ = false;
    #if JUCE_MAC || JUCE_IOS
     juce::URL pendingAppleProject_;
    #endif

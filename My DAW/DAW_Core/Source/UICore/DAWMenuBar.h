@@ -1,6 +1,8 @@
 #pragma once
 #include <JuceHeader.h>
 #include "NotesAppearance.h"
+#include "ApexBrand.h"
+#include "RecentProjects.h"
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexPrimitives.h"
 #include "../CommandCore/CommandManager.h"
@@ -18,6 +20,8 @@ class DAWMenuBar : public juce::Component
 public:
     struct MenuItem { juce::String label; std::function<void()> action; ActionID actionId = ActionID::None; };
     struct Menu     { juce::String title; std::vector<MenuItem> items; };
+
+    std::function<RecentProjects()> recentProjects;
 
     DAWMenuBar()
     {
@@ -143,7 +147,7 @@ public:
         }
         g.setFont(t.fonts.bold);
         g.setColour(a.color.magenta);
-        g.drawText("APEX", 34, 0, 64, getHeight(), juce::Justification::centredLeft);
+        ApexBrand::get().wordmark(g, {34.f, 0.f, 72.f, (float)getHeight()}, true);
 
         // Menu titles
         g.setFont(t.fonts.regular);
@@ -401,8 +405,7 @@ private:
         g.fillAll(a.color.deepestB);
         g.setColour(a.color.magenta);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xffffc8eb), 0, 8, a.color.magenta, 0, 33, false));
-        g.setFont(juce::Font(juce::FontOptions(21.f, juce::Font::bold | juce::Font::italic)).withExtraKerningFactor(.045f));
-        g.drawText("APEX", getLocalBounds().reduced(10,0), juce::Justification::centredLeft);
+        ApexBrand::get().wordmark(g, {8.f, 0.f, (float)projectButton_.getX() - 15.f, (float)getHeight()}, true);
         g.setColour(a.color.borderSoftB);
         g.fillRect(0, getHeight()-1, getWidth(), 1);
     }
@@ -476,6 +479,15 @@ private:
 
             commands.push_back(std::move(action));
             entries.push_back({static_cast<int>(commands.size()), item.label.replace("...", ""), {}, false});
+            if (project && item.actionId == ActionID::ProjectOpen && recentProjects)
+            {
+                commands.push_back([safe]
+                {
+                    if (safe && safe->recentProjects)
+                        safe->recentProjects().show(safe->projectButton_, *safe->getTopLevelComponent());
+                });
+                entries.push_back({static_cast<int>(commands.size()), "Open Recent Project", {}, false});
+            }
         }
         UI::ApexSelectionSheet::show(*this,page,std::move(entries),
             [safe,commands=std::move(commands)](int id)
@@ -528,7 +540,7 @@ private:
             return;
         }
 
-        headerBgCache_ = juce::Image(juce::Image::ARGB, w, h, false);
+        headerBgCache_ = juce::Image(juce::Image::ARGB, w, h, true);
         juce::Graphics ig(headerBgCache_);
         const auto fb = headerBgCache_.getBounds().toFloat();
         auto& a = Theme::getInstance().apex;
@@ -748,12 +760,27 @@ private:
                     pi.shortcutKeyDescription = key;
             }
             pm.addItem(pi);
+            if (item.actionId == ActionID::ProjectOpen && recentProjects)
+                pm.addSubMenu("Open Recent Project", recentProjects().menu());
         }
 
         auto rect = menuRects_[menuIdx];
-        ::DAW::UI::showApexMenu(pm, juce::PopupMenu::Options()
-                             .withTargetComponent(this)
-                             .withTargetScreenArea(localAreaToGlobal(rect)));
+        const auto options = juce::PopupMenu::Options().withTargetComponent(this)
+            .withTargetScreenArea(localAreaToGlobal(rect)).withDeletionCheck(*this);
+        // The searchable picker flattens submenus, so preserve File's nested
+        // recent-project list as a true drop-down on desktop and tablets.
+        if (m.title == "File")
+        {
+           #if JUCE_ANDROID || JUCE_IOS
+            constexpr bool kTouchPlatform = true;
+           #else
+            constexpr bool kTouchPlatform = false;
+           #endif
+            const bool touch = juce::Desktop::getInstance().getMainMouseSource().isTouch();
+            pm.showMenuAsync(options.withStandardItemHeight(touch || kTouchPlatform ? 46 : 32));
+        }
+        else
+            ::DAW::UI::showApexMenu(pm, options);
         openMenu_ = -1;
         repaint();
     }

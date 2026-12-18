@@ -44,6 +44,10 @@ static void startup(const juce::File& folder)
                 require(bounds.getHeight()>=44&&panel.getLocalBounds().contains(bounds),"startup action clipped or too small");
                 panel.mouseUp(eventFor(panel,bounds.getCentre().toFloat()));
             }
+            const auto recent = panel.getActionBounds(5);
+            require(recent.getHeight() >= 44 && panel.getLocalBounds().contains(recent), "recent project target clipped");
+            for (int other : {0, 1, 2, 3, 14})
+                require(!recent.intersects(panel.getActionBounds(other)), "recent project target overlaps another action");
             require(panel.getActionBounds(4).isEmpty(),"removed Upgrade Project retained a hit target");
             require(panel.getActionBounds(3).isEmpty()==mobile,"Rescan Plugins platform visibility incorrect");
             if(!mobile)panel.mouseUp(eventFor(panel,panel.getActionBounds(3).getCentre().toFloat()));
@@ -55,6 +59,24 @@ static void startup(const juce::File& folder)
                 require(!mobile||button->getButtonText()!="Rescan Plugins","mobile Rescan Plugins still accessible");
             }
         }
+        const auto token = juce::Uuid().toString();
+        auto first = folder.getChildFile(token + "-first.dawproj");
+        auto next = folder.getChildFile(token + "-next.dawproj");
+        require(first.replaceWithText("a") && next.replaceWithText("b"), "recent fixture creation failed");
+        panel.setRecentFiles({first, next, first, folder.getChildFile("absent.dawproj")});
+        juce::File opened;
+        panel.onOpenRecent = [&](const auto& file) { opened = file; };
+        const auto history = panel.recentProjects();
+        require(history.files.size() == 2 && history.files.front() == first, "recent files out of order or repeated");
+        auto dropdown = history.menu();
+        require(dropdown.getNumItems() == 2, "incorrect recent menu");
+        juce::PopupMenu::MenuItemIterator it(dropdown);
+        require(it.next() && it.getItem().action != nullptr, "missing recent action");
+        panel.setRecentFiles({next, first});
+        it.getItem().action();
+        require(opened == first, "recent menu used mutable index");
+        first.deleteFile(); next.deleteFile();
+        require(panel.recentProjects().files.empty(), "deleted files still listed");
         require(newCount==(int)sizes.size()&&openCount==newCount&&audioCount==newCount,"startup action callbacks broken");
         require(upgradeCount==0&&rescanCount==(mobile?0:1),"removed startup action fired");
     }
