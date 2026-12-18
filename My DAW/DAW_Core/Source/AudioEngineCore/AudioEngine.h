@@ -3588,7 +3588,9 @@ private:
         auto* nodeBufPtr = localBuffers.audio;
         if (nodeBufPtr == nullptr) return;
 
-#if JUCE_ANDROID
+#if JUCE_ANDROID || JUCE_WINDOWS
+        // The prepared capacity covers driver changes. Each live track owns
+        // only this slice, including when a later slice grows again.
         if (!inOfflineVocalRender_ && !offlineStemRenderMask_ && numSamples > 0 && numSamples <= trackBuf.getNumSamples())
             trackBuf.clear(0, numSamples);
         else
@@ -4382,7 +4384,7 @@ private:
             bool audible = !resolveNativeMutedRT(*track, nullptr);
             if (anySolo) audible = audible && track->isSoloed();
 
-#if JUCE_ANDROID
+#if JUCE_ANDROID || JUCE_WINDOWS
             if (!inOfflineVocalRender_ && !offlineStemRenderMask_ && numSamples > 0 && numSamples <= trackBuffer_.getNumSamples())
                 trackBuffer_.clear(0, numSamples);
             else

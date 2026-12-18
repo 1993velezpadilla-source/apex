@@ -95,6 +95,52 @@ public:
     void runTest() override {
         constexpr int sr=48000;
         juce::MidiBuffer midi;
+#if JUCE_WINDOWS
+        beginTest("Live track clears only active samples, including after a short callback");
+        {
+            DAW::ApplicationState state;
+            DAW::TransportController transport(state);
+            DAW::TrackManager tracks;
+            auto* voice = tracks.createTrack("Live scratch probe");
+            DAW::RoutingGraph routing;
+            routing.addNode("Voice", DAW::RoutingNodeType::Track, voice->getID());
+            DAW::AudioEngine engine;
+            engine.setSubsystems(&tracks, nullptr, &transport, &routing);
+            engine.prepare(sr, 512);
+
+            // The hook runs immediately after the real track clear. Poison the
+            // unused tail so each larger block must clear newly active samples.
+            struct Probe { int calls = 0; bool clean = true; float tail = 0.0f; } probe;
+            engine.setGraphPdcTrackInputForTests(&probe,
+                [](void* context, const DAW::TrackID&, juce::AudioBuffer<float>& audio, int n) noexcept {
+                    auto& p = *static_cast<Probe*>(context);
+                    ++p.calls;
+                    if (p.calls > 1)
+                        p.tail = audio.getSample(0, audio.getNumSamples() - 1);
+                    for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+                    {
+                        auto* data = audio.getWritePointer(ch);
+                        for (int i = 0; i < n; ++i)
+                            p.clean = p.clean && data[i] == 0.0f;
+                        std::fill(data + n, data + audio.getNumSamples(), 0.25f);
+                    }
+                });
+            juce::AudioBuffer<float> output(2, 512);
+            int blocks = 0;
+            for (int n : { 512, 32, 64, 7, 128, 32, 512 })
+            {
+                engine.process(juce::AudioSourceChannelInfo(&output, 0, n));
+                expectEquals(probe.calls, ++blocks);
+                expect(probe.clean, "No residual audio in the active region");
+                if (blocks > 1)
+                    expect(probe.tail == 0.25f, "Live processing left unused capacity alone");
+                expect(output.getMagnitude(0, n) == 0.0f, "Inactive samples never reach the master");
+            }
+            expect(engine.renderOfflineBlock(output, 32, 0));
+            expectEquals(probe.calls, blocks + 1);
+            expect(probe.clean && probe.tail == 0.0f, "Offline export retains the full clear");
+        }
+#endif
         beginTest("Hosted JUCE plugin dynamic latency 16->32 restages actual PDC routes");
         for(const int frames:{31,64,128,256,512}) {
             DAW::TrackManager tracks;
