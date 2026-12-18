@@ -192,6 +192,16 @@ public:
      *  for caption hit-testing and window-control routing. */
     DAW::DAWMenuBar* getMenuBar() const noexcept { return menuBar_.get(); }
 
+    // While the desktop window is still hidden, check the actual laid-out
+    // destination. A shell-opened project intentionally bypasses the panel.
+    bool startupSurfaceReady() const
+    {
+        if (!isVisible() || getLocalBounds().isEmpty()) return false;
+        if (!startupPanelMayBeShown_) return true;
+        return startupPanel_ && startupPanel_->isVisible()
+            && !startupPanel_->getLocalBounds().isEmpty();
+    }
+
     // Restart the fade when the window becomes visible after cinematic playback.
     void revealStartupPanel()
     {

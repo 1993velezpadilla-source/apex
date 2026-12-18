@@ -1158,6 +1158,7 @@ public:
                 DAW::StartupProgressCore::reach(92);
                 // The existing StartupPanel is presented asynchronously.
                 // Reveal the panel after the final black frame.
+                splashWaitStartedAt_ = juce::Time::getMillisecondCounter();
                 startTimerHz(60);
             });
         }
@@ -2406,30 +2407,34 @@ private:
             return;
         }
 
-        if (!splashScreen_->introComplete()) return;
-        if (!bootWindowRevealed_)
-        {
-            bootWindowRevealed_ = true;
-            if (auto* daw = mainWindow->getMainComponent())
-                daw->revealStartupPanel();
-            mainWindow->setVisible(true);
-           #if JUCE_WINDOWS
-            if (auto* peer = mainWindow->getPeer())
-            {
-                HWND hwnd = (HWND) peer->getNativeHandle();
-                UpdateWindow(hwnd);
-                SetForegroundWindow(hwnd);
-            }
-           #endif
-        }
-        // A launch with a project path may already be opening the document.
-        // In that case the panel is intentionally hidden. Never strand the
-        // user behind a black splash waiting for it to become visible.
+        bool startupReady = false;
         auto* component = mainWindow->getMainComponent();
-        if (component == nullptr || !component->isShowing() || component->getLocalBounds().isEmpty())
-            return;
+        if (component != nullptr && mainWindow->getPeer() != nullptr)
+            startupReady = component->startupSurfaceReady();
 
+        if (! startupReady)
+        {
+            if (!splashSlowStartupLogged_ &&
+                juce::Time::getMillisecondCounter() - splashWaitStartedAt_ >= 12000u)
+            {
+                splashSlowStartupLogged_ = true;
+                juce::Logger::writeToLog("[APEX BOOT] Still waiting for the startup surface after 12 s");
+            }
+            return;
+        }
+
+        if (!splashScreen_->introComplete()) return;
         stopTimer();
+        component->revealStartupPanel();
+        mainWindow->setVisible(true);
+       #if JUCE_WINDOWS
+        if (auto* peer = mainWindow->getPeer())
+        {
+            HWND hwnd = (HWND) peer->getNativeHandle();
+            UpdateWindow(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+       #endif
         DAW::StartupProgressCore::reach(100);
         juce::Logger::writeToLog(
             "[APEX STARTUP PROFILE] startup-surface-visible since-boot="
@@ -2441,7 +2446,8 @@ private:
     }
 
     double startupBootBeginMs_ = 0.0;
-    bool bootWindowRevealed_ = false;
+    juce::uint32 splashWaitStartedAt_ = 0;
+    bool splashSlowStartupLogged_ = false;
    #if JUCE_MAC || JUCE_IOS
     juce::URL pendingAppleProject_;
    #endif
