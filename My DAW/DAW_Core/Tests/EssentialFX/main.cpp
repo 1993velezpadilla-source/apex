@@ -127,8 +127,9 @@ int main(int argc,char** argv) {
         require(folder.createDirectory().wasOk(),"cannot create frame folder");
         checks += testEssentialNativeCatalog();
         testAutoKeyAndSpace(folder);
+        run<Kind::Chorus>(folder);run<Kind::Flanger>(folder);
+        run<Kind::Wide>(folder);run<Kind::DeClick>(folder);
         testRestoration(folder);
-        run<Kind::Wide>(folder);run<Kind::Flanger>(folder);run<Kind::DeClick>(folder);run<Kind::Chorus>(folder);
         std::cout<<"PASS "<<checks<<" JUCE processor/editor assertions; frames="<<folder.getFullPathName()<<'\n';
     }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

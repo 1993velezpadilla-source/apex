@@ -42,9 +42,10 @@ struct Delay {
         const float delay = std::min(samples, float(data.size()-3));
         const auto whole = size_t(delay);
         const float u = delay-float(whole);
-        const auto i = (write+data.size()-whole)%data.size();
-        const float a=data[(i+1)%data.size()], b=data[i];
-        const float c=data[(i+data.size()-1)%data.size()], d=data[(i+data.size()-2)%data.size()];
+        const auto n = data.size();
+        const auto i = write >= whole ? write-whole : write+n-whole;
+        const float a=data[i+1==n ? 0 : i+1], b=data[i];
+        const float c=data[i==0 ? n-1 : i-1], d=data[i<2 ? i+n-2 : i-2];
         return b + .5f*u*((c-a) + u*((2*a-5*b+4*c-d) + u*(3*(b-c)+d-a)));
     }
     void push(float x) noexcept { data[write] = x; if (++write == data.size()) write = 0; }
@@ -87,32 +88,124 @@ private:
 
 class Modulation {
 public:
-    void prepare(double sr) { rate = sr; for (auto& d : lines) d.prepare(size_t(sr * .08) + 8); reset(); }
-    void reset() noexcept { for (auto& d : lines) d.reset(); phase = 0; }
-    // Feedback belongs only to the flanger; chorus uses three independent taps.
+    void prepare(double sr) {
+        rate = sr;
+        for (auto& d : lines) d.prepare(size_t(sr * .08) + 8);
+        const auto pole = [sr](double hz) { return float(1 - std::exp(-2*pi*hz/sr)); };
+        bassPole = pole(115);
+        airPole = pole(9300);
+        feedbackPole = pole(6400);
+        dcPole = pole(65);
+        reset();
+    }
+    void reset() noexcept {
+        for (auto& line : lines) line.reset();
+        tone = {};
+        phase = 0;
+    }
+
+    // The display and audio path use the same trajectories. Frequencies are
+    // multiples of 1/1000 of Rate, so every oscillator wraps continuously.
+    static constexpr double cycle = 1000.;
+    // Fold one cycle onto [-pi/2, pi/2] before evaluating the sine.
+    // The error stays below 1e-7 without a table or audio-thread setup.
+    static double waveAt(double cycles) noexcept {
+        double f = cycles - std::floor(cycles);
+        if (f > .75) f -= 1.;
+        else if (f > .25) f = .5-f;
+        const double x = 2*pi*f, z = x*x;
+        return x*(1.+z*(-1./6.+z*(1./120.+z*(-1./5040.
+                     +z*(1./362880.-z/39916800.)))));
+    }
+    static float tapMs(bool chorus, double t, int voice, int channel,
+                       float hz, float depth, float delayMs, float width) noexcept {
+        const double side = channel == 0 ? -.5 : .5;
+        if (chorus) {
+            // The middle singer stays closer to the centre. The two outside
+            // singers lean in different directions and drift independently.
+            constexpr double ratio[] = {.773, 1., 1.197};
+            constexpr double phaseOffset[] = {.083, .419, .758};
+            constexpr double spread[] = {.34, -.106, .281};
+            constexpr double driftRate[] = {.113, .157, .097};
+            constexpr float position[] = {-1.75f, .16f, 1.85f};
+            constexpr float travel[] = {4.5f, 3.2f, 3.9f};
+            const double drift = waveAt(t*driftRate[voice]+phaseOffset[voice]);
+            const double angle = t*ratio[voice] + phaseOffset[voice]
+                               + side*.01*width*spread[voice] + .049*drift;
+            // Reduce excursion at high rates to avoid large pitch dives.
+            const float motion = float(waveAt(angle)) / std::max(1.f, hz*.92f);
+            return delayMs + depth*.01f*(position[voice]+travel[voice]*motion);
+        }
+        // A curved sweep spends more time at the short end, opening the
+        // notches across the upper mids. Keep the two sides phase related.
+        const float wave = float(waveAt(t + side*.18));
+        const float shape = wave - .34f*(1.f-wave*wave);
+        return std::max(.05f, delayMs*(1.f + depth*.0095f*shape));
+    }
+
     void tick(float& left, float& right, bool chorus, float hz, float depth,
               float delayMs, float spreadOrFeedback, float mix) noexcept {
-        const float dry[] = {left, right}; float wet[2]{};
-        const float excursion = chorus ? depth * .06f : depth * .0095f * delayMs;
-        for (int c = 0; c < 2; ++c) {
+        const float dry[] = {left, right};
+        float wet[2]{};
+        const float feedback = chorus ? 0.f : spreadOrFeedback*.01f;
+        const float intensity = depth*.01f;
+        const float colour = chorus ? 1.f : std::min(1.f, intensity + std::abs(feedback));
+        const float samplesPerMs = float(rate*.001);
+        for (int c=0; c<2; ++c) {
             auto& line = lines[size_t(c)];
-            const int voices = chorus ? 3 : 1;
-            for (int v = 0; v < voices; ++v) {
-                const double offset = chorus ? v / 3.0 + c * spreadOrFeedback / 400.0 : c * .25;
-                const float lfo = float(std::sin(2 * pi * (phase + offset)));
-                const float ms = std::max(.05f, delayMs + excursion * lfo);
-                wet[c] += line.readModulated(ms * float(rate / 1000)) / float(voices);
+            auto& state = tone[size_t(c)];
+            float delayed = 0;
+            if (chorus) {
+                constexpr float weight[] = {.34f, .38f, .28f};
+                for (int v=0; v<3; ++v) {
+                    const float ms = tapMs(true,phase,v,c,hz,depth,delayMs,spreadOrFeedback);
+                    delayed += weight[v]*line.readModulated(ms*samplesPerMs);
+                }
+                line.push(dry[c]);
+                // Restore some energy lost when adding uncorrelated voices.
+                delayed *= 1.f + .39f*std::min(1.f,intensity*3.f);
+            } else {
+                const float ms = tapMs(false,phase,0,c,hz,depth,delayMs,0);
+                delayed = line.readModulated(ms*samplesPerMs);
+                // Band-limit every trip through the comb. The nonlinear
+                // return rounds resonances for both feedback polarities.
+                state.dc += dcPole*(delayed-state.dc);
+                state.loop += feedbackPole*((delayed-state.dc)-state.loop);
+                const float regen = state.loop/std::sqrt(1.f+1.6f*state.loop*state.loop);
+                line.push(dry[c]+feedback*regen);
+                delayed *= 1.f-.32f*feedback*feedback;
             }
-            line.push(dry[c] + (chorus ? 0 : spreadOrFeedback * .01f * wet[c]));
+
+            // Shape only the delayed signal. Taper the lows to leave room
+            // for the direct vocal and soften the high end before colouring.
+            state.bass += bassPole*(delayed-state.bass);
+            state.air += airPole*(delayed-state.air);
+            const float body = delayed - (chorus ? .56f : .24f)*state.bass
+                                       - (chorus ? .38f : .27f)*(delayed-state.air);
+            // Midpoint evaluation of the nonlinear residual, leaving the
+            // small-signal path at its original sample position.
+            const auto residual = [](float x) noexcept {
+                return x/std::sqrt(1.f+.68f*x*x) - x;
+            };
+            const float mid = .5f*(body+state.previous);
+            const float shaped = body+.5f*(residual(mid)+residual(body));
+            state.previous = body;
+            wet[c] = delayed + colour*(shaped-delayed);
         }
-        phase += double(hz) / rate; if (phase >= 1) phase -= 1;
-        const float amount = mix * .01f;
-        left = dry[0] + amount * (wet[0] - dry[0]);
-        right = dry[1] + amount * (wet[1] - dry[1]);
+        phase += double(hz)/rate;
+        if (phase >= cycle) phase -= cycle;
+        const float amount = mix*.01f;
+        if (amount == 0.f) return;
+        const float blend = 1.f + (chorus ? .95f : .64f)*amount*(1.f-amount);
+        left = blend*((1.f-amount)*dry[0]+amount*wet[0]);
+        right = blend*((1.f-amount)*dry[1]+amount*wet[1]);
     }
 private:
-    double rate = 48000, phase = 0;
-    std::array<Delay, 2> lines;
+    struct Tone { float bass=0, air=0, previous=0, dc=0, loop=0; };
+    double rate=48000, phase=0;
+    float bassPole=0, airPole=0, feedbackPole=0, dcPole=0;
+    std::array<Tone,2> tone{};
+    std::array<Delay,2> lines;
 };
 
 // Conservative short-impulse repair, not a de-clipper, denoiser or plosive remover.

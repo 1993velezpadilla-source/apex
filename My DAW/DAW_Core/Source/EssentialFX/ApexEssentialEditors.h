@@ -62,7 +62,7 @@ public:
         side=follow(side,idle<.2f?m.side:0.f);
         corr=follow(corr,idle<.2f?m.correlation:1.f);
         if constexpr (K==Kind::Flanger || K==Kind::Chorus)
-            if (idle<.2f) phase=std::fmod(phase+dt*dials[0].getValue(),1.);
+            if (idle<.2f) phase=std::fmod(phase+dt*dials[0].getValue(),Modulation::cycle);
         historyIn[historyWrite]=wantedIn;historyOut[historyWrite]=wantedOut;
         repairs[historyWrite]=m.repairs>lastRepairs?float(m.repairs-lastRepairs):0;
         lastRepairs=m.repairs;historyWrite=(historyWrite+1)%historyIn.size();
@@ -304,7 +304,6 @@ private:
         const bool chorus=K==Kind::Chorus;
         const int voices=chorus?3:1;
         const double delay=dials[2].getValue(),depth=dials[1].getValue(),mix=dials[4].getValue()*.01;
-        const double excursion=chorus ? depth*.06 : depth*.0095*delay;
         // Zoom around the base delay so a 2 ms chorus excursion is legible.
         const double halfRange=chorus ? 7.0 : std::max(.35,delay);
         const double bottomMs=std::max(0.,delay-halfRange), topMs=delay+halfRange;
@@ -315,11 +314,11 @@ private:
         }
         for(int channel=0;channel<2;++channel) for(int v=0;v<voices;++v) {
             juce::Path path;
-            const double offset=chorus ? v/3.+channel*dials[3].getValue()/400. : channel*.25;
             for(int i=0;i<=144;++i) {
                 const float u=i/144.f;
                 const double t=phase+u*visibleSeconds*dials[0].getValue();
-                const double ms=std::max(.05,delay+excursion*std::sin(2*pi*(t+offset)));
+                const double ms=Modulation::tapMs(chorus,t,v,channel,float(dials[0].getValue()),
+                                                  float(depth),float(delay),float(dials[3].getValue()));
                 const float x=a.getX()+u*a.getWidth(), y=a.getBottom()-float((ms-bottomMs)/(topMs-bottomMs))*a.getHeight();
                 if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
             }

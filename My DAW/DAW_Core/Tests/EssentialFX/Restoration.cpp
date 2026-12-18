@@ -69,6 +69,12 @@ void testRestoration(const juce::File& folder) {
         check(input==output,"host bypass lost alignment");
         p.state.getParameter("amount")->setValueNotifyingHost(0);
         p.prepareToPlay(rate,257);render(false);
+        if (input!=output) {
+            const auto i=std::mismatch(input.begin(),input.end(),output.begin()).first-input.begin();
+            std::cerr<<d.name<<" at "<<rate<<" Hz: sample "<<i<<" delta "<<(output[i]-input[i])
+                     <<" amount "<<p.state.getRawParameterValue("amount")->load()
+                     <<" trim "<<p.state.getRawParameterValue("trim")->load()<<std::endl;
+        }
         check(input==output,"zero amount changed input");
         juce::MemoryBlock state;p.getStateInformation(state);
         Processor recall(d);recall.setStateInformation(state.getData(),int(state.getSize()));

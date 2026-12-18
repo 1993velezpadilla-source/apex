@@ -60,6 +60,45 @@ static void modulationTests(double sr) {
     const double notch=amplitude(250),peak=amplitude(500);
     require(notch<peak*.001,"flanger comb response is incorrect");
 }
+static void colourTests(double sr) {
+    // Phase wraps must be seamless even with unequal voice speeds.
+    for(int i=0;i<2048;++i) {
+        const double t=(i-1024)/1024.;
+        require(std::abs(Modulation::waveAt(t)-std::sin(2*pi*t))<1.e-7,"oscillator accuracy");
+    }
+    for(int v=0;v<3;++v) for(int c=0;c<2;++c) {
+        auto read=[&](double t) { return Modulation::tapMs(true,t,v,c,.6f,100,8,100); };
+        require(std::abs(read(Modulation::cycle)-read(0.))<.0001f,"voice phase jump");
+        require(std::abs(read(.2)-read(1.2))>.01f,"chorus repeated all voices at base rate");
+    }
+    for(bool chorus:{true,false}) {
+        Modulation m;m.prepare(sr);
+        double side=0,mid=0;
+        for(int i=0;i<int(sr);++i) {
+            float a=tone(i,sr,211)+tone(i,sr,643)+tone(i,sr,1603), b=a;
+            realtime=true;
+            m.tick(a,b,chorus,.45f,60,chorus?17.f:2.f,chorus?95.f:68.f,35);
+            realtime=false;
+            side+=(a-b)*(a-b);mid+=(a+b)*(a+b);
+        }
+        require(mid>side && side>.001*mid,"stereo motion or mono centre lost");
+        m.reset();
+        for(int i=0;i<int(sr*.08);++i) {
+            float a=tone(i,sr,441),b=a;
+            m.tick(a,b,chorus,.6f,chorus?45.f:0.f,chorus?16.f:2.f,0,100);
+            require(a==b,"zero width or static sweep changed mono image");
+        }
+    }
+    for(float fb:{-90.f,90.f}) {
+        Modulation m;m.prepare(sr);
+        for(int i=0;i<int(sr*2.5);++i) {
+            float a=i<int(sr*.5) ? 3*tone(i,sr,220)+tone(i,sr,2345) : 0.f, b=a;
+            realtime=true;m.tick(a,b,false,10,100,10,fb,50);realtime=false;
+            require(std::abs(a)<2.f && std::abs(b)<2.f,"unstable sweep at maximum feedback");
+            if(i>int(sr*2.4))require(std::abs(a)+std::abs(b)<1.e-5f,"regeneration failed to decay");
+        }
+    }
+}
 static void clickTests(double sr) {
     for(int length:{1,3,8}) {
         DeClick d;d.prepare(sr);const int N=int(sr*.15),event=int(sr*.04);
@@ -107,7 +146,7 @@ int main() {
         require(finite(std::numeric_limits<float>::quiet_NaN())==0,"NaN guard failed");
         require(finite(std::numeric_limits<float>::infinity())==0,"infinity guard failed");
         Ramp r;r.prepare(48000,0);r.set(1);for(int n=0;n<960;++n)r.next();require(r.value==1,"ramp missed target");
-        for(double sr:{44100.,48000.,96000.,192000.}) {wideTests(sr);modulationTests(sr);clickTests(sr);}
+        for(double sr:{44100.,48000.,96000.,192000.}) {wideTests(sr);modulationTests(sr);colourTests(sr);clickTests(sr);}
         std::cout<<"PASS "<<checks<<" behavioral assertions; realtime allocation guard active\n";
     }catch(const std::exception& e){realtime=false;std::cerr<<"FAIL after "<<checks<<": "<<e.what()<<'\n';return 1;}
 }
