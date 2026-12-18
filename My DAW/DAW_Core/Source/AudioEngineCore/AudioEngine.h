@@ -3522,6 +3522,21 @@ private:
             processWithSnapshot(snap.get(), output, numSamples, isPlaying, position, anySolo, fbSnap, nullptr);
     }
 
+    void clearTrackScratch(juce::AudioBuffer<float>& buffer, [[maybe_unused]] int numSamples) const noexcept
+    {
+       #if JUCE_ANDROID || JUCE_WINDOWS
+        // The reserve covers driver changes. Clear every newly active sample
+        // when the block grows, without touching the rest of the reserve.
+        if (!inOfflineVocalRender_ && !offlineStemRenderMask_
+            && numSamples > 0 && numSamples <= buffer.getNumSamples())
+        {
+            buffer.clear(0, numSamples);
+            return;
+        }
+       #endif
+        buffer.clear();
+    }
+
     /** Process a Track node: render clips, apply plugins/vol/pan, route to outputs.
      *  Uses the internal trackBuffer_. For parallel processing (Anticipative FX),
      *  call processTrackNodeExt() with an external buffer. */
@@ -3588,14 +3603,7 @@ private:
         auto* nodeBufPtr = localBuffers.audio;
         if (nodeBufPtr == nullptr) return;
 
-#if JUCE_ANDROID || JUCE_WINDOWS
-        // The prepared capacity covers driver changes. Each live track owns
-        // only this slice, including when a later slice grows again.
-        if (!inOfflineVocalRender_ && !offlineStemRenderMask_ && numSamples > 0 && numSamples <= trackBuf.getNumSamples())
-            trackBuf.clear(0, numSamples);
-        else
-#endif
-            trackBuf.clear();
+        clearTrackScratch(trackBuf, numSamples);
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // Synthetic source follows the same plugin/fader/send route as clips.
         if(graphPdcTrackInputForTests_!=nullptr)
@@ -4384,12 +4392,7 @@ private:
             bool audible = !resolveNativeMutedRT(*track, nullptr);
             if (anySolo) audible = audible && track->isSoloed();
 
-#if JUCE_ANDROID || JUCE_WINDOWS
-            if (!inOfflineVocalRender_ && !offlineStemRenderMask_ && numSamples > 0 && numSamples <= trackBuffer_.getNumSamples())
-                trackBuffer_.clear(0, numSamples);
-            else
-#endif
-                trackBuffer_.clear();
+            clearTrackScratch(trackBuffer_, numSamples);
 
             if (clips_)
             {
