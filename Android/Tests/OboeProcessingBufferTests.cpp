@@ -123,6 +123,23 @@ int main()
     // Native callbacks may be shorter, larger or a non-multiple of the
     // engine limit. A pull must never consume future input to pad its tail.
     static_assert(apex_oboe::defaultLiveBlock == 128);
+    static_assert(std::size(apex_oboe::processingSizes) == 7);
+    int expected = 32;
+    for (const int size : apex_oboe::processingSizes)
+    {
+        require(size == expected);
+        require(apex_oboe::processingPreference(size) == size);
+        expected *= 2;
+    }
+    for (int saved = -1; saved <= 32768; ++saved)
+    {
+        int nearest = 32;
+        for (int size : apex_oboe::processingSizes)
+            if (std::abs(saved - size) <= std::abs(saved - nearest))
+                nearest = size;
+        require(apex_oboe::processingPreference(saved) == (saved <= 0 ? 128 : nearest));
+    }
+    std::cout << "APEX_BUFFER_MENU_PASS 32 to 2048, default 128, legacy preferences migrated\n";
     static_assert(!apex_oboe::liveCaptureBlock(0) && !apex_oboe::liveCaptureBlock(512));
     int liveCases = 0;
     for(int limit : {16,32,48,64,92,96,128,160,192,256,384,512,768,1024,1536,2048,4096})

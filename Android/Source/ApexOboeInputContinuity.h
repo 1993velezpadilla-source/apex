@@ -17,6 +17,24 @@ constexpr bool autoLiveBlock(int frames) noexcept
 }
 constexpr int defaultLiveBlock = 128;
 
+// User preferences only. Never round hardware bursts, queue grants or PCM.
+inline constexpr int processingSizes[] = { 32, 64, 128, 256, 512, 1024, 2048 };
+
+constexpr int processingPreference(int saved) noexcept
+{
+    if (saved <= 0)
+        return defaultLiveBlock;
+    // Migrate legacy sizes to the nearest choice. Prefer more headroom on ties.
+    int previous = processingSizes[0];
+    for (const int size : processingSizes)
+    {
+        if (saved < (previous + size) / 2)
+            return previous;
+        previous = size;
+    }
+    return previous;
+}
+
 enum class CaptureResult { failed, standard, lowLatency };
 
 // Only called at the initial open. The caller closes each rejected candidate

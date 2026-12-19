@@ -1088,6 +1088,23 @@ revise(OBOE_EDITS, 'struct LatencyProbe final',
        'sessionRef.outputStream != nullptr && apex_oboe::nativeCadence (sessionRef.bufferSize)',
        'sessionRef.outputStream != nullptr')
 
+# The panel lists processing maxima. Driver burst sizes only belong in the
+# diagnostics and must never turn into extra entries after a route change.
+old_menu, = [result for _, result in OBOE_EDITS if 'for (const int trial :' in result]
+revise(OBOE_EDITS, 'for (const int trial :', old_menu,
+       '''Array<int> sizes;
+        for (const int size : apex_oboe::processingSizes)
+            sizes.add (size);
+        return sizes;''')
+revise(OBOE_EDITS, 'actualBufferSize = (bufferSize <= 0)',
+       '(bufferSize <= 0) ? getDefaultBufferSize() : jmax (32, bufferSize)',
+       'apex_oboe::processingPreference (bufferSize)')
+revise(MANAGER_EDITS, 'Enumeration is advisory',
+       '''// APEX: Oboe negotiates the queue size itself. Enumeration is advisory;
+    // a previously negotiated non-ladder size must not revert to the default.''',
+       '''// APEX: pass legacy preferences through to Oboe open() for migration.
+    // updateCurrentSetup() then stores the resolved processing maximum.''')
+
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;
