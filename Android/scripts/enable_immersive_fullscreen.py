@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import argparse
+import os
 import xml.etree.ElementTree as ET
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
@@ -276,6 +277,16 @@ def main() -> int:
     # Android 12+ requires an explicit exported launcher. An existing false
     # value also makes the home-screen entry unable to start this Activity.
     activity.set(f"{{{ANDROID_NS}}}exported", "true")
+    # This comparison build uses an ephemeral signing key. Isolate its
+    # storage so testing Apply never requires removing FullTest or Portrait.
+    if (os.environ.get("GITHUB_REF_NAME") == "feature/android-port-buffer-output-level"
+            and package == "com.xziel.apex.fulltest" and not args.benchmark):
+        gradle = generated / "app/build.gradle"
+        config = gradle.read_text(encoding="utf-8")
+        suffix = 'android { defaultConfig { applicationIdSuffix ".leveltest" } }'
+        if suffix not in config:
+            gradle.write_text(config + "\n" + suffix + "\n", encoding="utf-8")
+        activity.set(f"{{{ANDROID_NS}}}label", "APEX Level Test")
     java = (generated / "app/src/main/java" / package.replace(".", "/")
             / (ACTIVITY_SIMPLE_NAME + ".java"))
     java.parent.mkdir(parents=True, exist_ok=True)

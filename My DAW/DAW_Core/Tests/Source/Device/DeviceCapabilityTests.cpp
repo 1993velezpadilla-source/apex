@@ -1,5 +1,8 @@
 #include <JuceHeader.h>
 #include "../../../Source/DeviceCore/DeviceCapabilityCore.h"
+#include "../../../Source/MonitorCore/MonitorEngine.h"
+#include "../../../Source/MasterCore/MasterGainRampCore.h"
+#include <array>
 
 /**
     Device-authoritative capability enumeration (2026-07-25 sample-rate /
@@ -19,6 +22,43 @@ public:
 
     void runTest() override
     {
+        beginTest ("Changing the device block preserves master, monitor, dim, mute and speaker trim from sample zero");
+        {
+            DAW::MonitorEngine monitor;
+            DAW::MonitorStateModel state;
+            DAW::SpeakerSetManager speakers;
+            DAW::MasterGainRampCore master;
+            state.monitorGain.store(0.5f);
+            state.activeSpeakerSet.store(1);
+            speakers.getSet(1).trimDb = -6.0f;
+            master.setTargetGain(0.75f);
+            std::array<float, 2048> l {}, r {};
+            for (double rate : {44100.0, 48000.0, 96000.0})
+                for (int mode : {0, 1, 2, 0})
+                    for (int n : {32, 2048, 64, 512, 128, 1024, 256, 256, 32})
+                    {
+                        state.dimActive.store(mode == 1);
+                        state.muteActive.store(mode == 2);
+                        const auto expected = mode == 2 ? 0.0f : 0.25f * 0.75f * 0.5f
+                            * std::pow(10.0f, (mode == 1 ? -24.0f : -6.0f) / 20.0f);
+                        monitor.releaseResources();
+                        monitor.prepare(rate, n, &state, &speakers);
+                        master.prepare(rate, n);
+                        l.fill(0.25f);
+                        r.fill(-0.125f);
+                        master.applyToStereoBuffer(l.data(), r.data(), n);
+                        monitor.processMonitorPath(l.data(), r.data(), n, state, speakers);
+                        bool exact = true;
+                        for (int i = 0; i < n; ++i)
+                            exact = exact && std::abs(l[(size_t)i] - expected) < 1.0e-6f
+                                          && std::abs(r[(size_t)i] + expected * 0.5f) < 1.0e-6f;
+                        expect(exact, "Output changed at " + juce::String(n) + " samples");
+                        l.fill(0.25f * 0.75f);
+                        monitor.processMonitorPath(l.data(), l.data(), n, state, speakers);
+                        expectWithinAbsoluteError(l[0], expected, 1.0e-6f);
+                    }
+        }
+
         beginTest ("professional rate set is exact and ascending");
         {
             const auto rates = DAW::DeviceCapability::professionalSampleRates();

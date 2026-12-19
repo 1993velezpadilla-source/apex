@@ -505,7 +505,7 @@ private:
    #if JUCE_ANDROID && defined(APEX_OBOE_LIVE_AUTO)
     // applyAudioDevicePreparation reserves at least 512 for Oboe. The
     // regular preparation gate and bounded block adapter still run.
-    int apexPreparedGroupLimit() const noexcept override { return 96; }
+    int apexPreparedGroupLimit() const noexcept override { return 512; }
    #endif
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
     void audioDeviceStopped() override;

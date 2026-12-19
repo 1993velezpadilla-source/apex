@@ -6,6 +6,7 @@
 #include "../../My DAW/DAW_Core/Source/RecordingCore/TakeSignalProbe.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -17,7 +18,7 @@ struct AudioIODeviceCallbackContext {};
 struct AudioIODevice
 {
     int limit, inputs;
-    int liveGroup=16;
+    int liveGroup=0;
     int getApexLiveGroup() const noexcept { return liveGroup; }
     struct Mask { int count; int countNumberOfSetBits() const { return count; } };
     int getCurrentBufferSizeSamples() const { return limit; }
@@ -309,8 +310,65 @@ static void testRecordToMix()
     std::printf("APEX_RECORD_TO_MIX_PASS deliveries=%d variable tails, reopen and sample order\n",cases);
 }
 
+struct RunningSession
+{
+    int bufferSize=128, inputClock=48000, captureClock=0, captureBurst=96;
+    int sampleRate=48000, freshForFrames=0;
+    bool clockCapable=true, fastMic=true, captureReady=false;
+    std::atomic<int> requestedBlock{128}, autoGroup{128}, micBurst{96}, micCapacity{11520};
+    std::atomic<int> sourceMargin{0}, reserveTarget{0}, reservedInput{0};
+    std::atomic<bool> duplexSync{true};
+    apex_oboe::CaptureReserve captureReserve;
+    apex_oboe::MicSlew micSlew;
+    apex_oboe::IdleMicRecovery idleRecovery;
+    apex_oboe::LiveLoadGuard loadGuard;
+    #include "ApexAcceptBlockChange.inc"
+};
+
+static void testRunningChange()
+{
+    int count=0;
+    for (int initial : apex_oboe::processingSizes)
+        for (int rate : {44100,48000,96000})
+        {
+            RunningSession session;
+            session.sampleRate=rate;
+            Recorder sink;
+            sink.allowAuto=true;
+            AudioIODevice d{initial,2,initial};
+            CallbackMaxSizeEnforcer dispatch(sink);
+            dispatch.audioDeviceAboutToStart(&d);
+            int sent=0;
+            for (int limit : {initial,32,64,2048,2048,128,1024,256,512,32})
+            {
+                session.requestedBlock.store(limit);
+                session.acceptBlockChange();
+                assert(session.duplexSync.load()==(limit<=256));
+                assert((session.reserveTarget.load()>0)==(limit<=64));
+                assert(session.autoGroup.load()==limit);
+                d.liveGroup=session.autoGroup.load();
+                sink.limit=std::min(limit,std::max(initial,512));
+                for (int n : {1,96,128,97,192,512,1024,1824,2048,2049})
+                {
+                    float a[2049], b[2049], l[2049]{}, r[2049]{};
+                    for (int i=0;i<n;++i) { a[i]=float(sent+i+1)/1048576.f; b[i]=-a[i]; }
+                    const float* ins[]{a,b};
+                    float* outs[]{l,r};
+                    dispatch.audioDeviceIOCallbackWithContext(ins,2,outs,2,n,{});
+                    for (int i=0;i<n;++i) assert(l[i]==a[i] && r[i]==b[i]);
+                    sent+=n;
+                    assert(sink.processed==sent);
+                    ++count;
+                }
+            }
+            dispatch.audioDeviceStopped();
+        }
+    std::printf("APEX_RUNNING_BUFFER_PASS deliveries=%d, exact stereo samples without restart\n",count);
+}
+
 int main()
 {
+    testRunningChange();
     testRecordToMix();
     testAuto32();
     testLoadGuard();

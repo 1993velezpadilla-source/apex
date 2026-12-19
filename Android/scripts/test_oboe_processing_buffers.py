@@ -50,7 +50,7 @@ def main():
     if any(token in startup for token in ("owner.autoMic", "getName()", "endsWith", "USB", "pairedWithUsb")):
         raise RuntimeError("Capture protection must be independent of product and connector names")
     if ("apex_oboe::canTrackDuplex" not in startup or "if (outputAAudio &&" not in startup
-            or "loadGuard.observe (bufferSize" not in source or "sessionRef.bufferSize);" not in source):
+            or "loadGuard.observe (bufferSize" not in source or "sessionRef.requestedBlock.load()" not in source):
         raise RuntimeError("Missing duplex capabilities or independent output protection")
     if (callback.count("apex_oboe::autoLiveBlock (bufferSize)") != 2
             or "idleFrames == numFrames" not in callback
@@ -92,8 +92,12 @@ def main():
     if ("AndroidHighPerformanceAudioHelpers::getAvailableBufferSizes" in source
             or "actualBufferSize = apex_oboe::processingPreference (bufferSize);" not in source
             or "return jmax (32, bufferSize);" not in manager
-            or "maximumSize == 32 || maximumSize == 64" not in manager):
+            or "apexLiveDevice = device;" not in manager):
         raise RuntimeError("Oboe must use the seven processing sizes for the menu and legacy settings")
+    setup = manager.split("String AudioDeviceManager::setAudioDeviceSetup (", 1)[1].split("stopDevice();", 1)[0]
+    if ("timingOnly == newSetup && currentAudioDevice->tryApexBufferChange" not in setup
+            or "acceptBlockChange();" not in callback or "queueChangeLock" in callback):
+        raise RuntimeError("Only a timing edit may resize the output in place, outside the audio thread")
     start = manager.split("void AudioDeviceManager::audioDeviceAboutToStartInt", 1)[1].split("sendChangeMessage();", 1)[0]
     if "tempBuffer.setSize" not in start:
         raise RuntimeError("Android mix scratch must be reserved before first callback")
@@ -119,6 +123,9 @@ def main():
         first = manager.index("class CallbackMaxSizeEnforcer ")
         last = manager.index("\n};", first) + 3
         (Path(directory) / "ApexPinnedSizeEnforcer.inc").write_text(manager[first:last])
+        first = source.index("        void acceptBlockChange() noexcept")
+        last = source.index("\n        }", first) + len("\n        }")
+        (Path(directory) / "ApexAcceptBlockChange.inc").write_text(source[first:last])
         for probe in ("Live16CaptureTests", "WriterWakeTests", "PlaybackReadAheadTests", "IdleMicRecoveryTests"):
             binary = Path(directory) / probe
             subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",

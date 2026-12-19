@@ -17,6 +17,17 @@ struct DeviceRequest
     bool useDefaultOutputChannels = true;
     double sampleRate = 48000.0;
     int bufferSize = 512;
+
+    // JUCE fills in the actual mask even for "default pair". A hidden or
+    // empty mask in the UI must not turn that into a different route.
+    bool sameRoute(const DeviceRequest& other) const
+    {
+        return typeName.trim() == other.typeName.trim()
+            && outputDeviceName.trim() == other.outputDeviceName.trim()
+            && inputDeviceName.trim() == other.inputDeviceName.trim()
+            && useDefaultOutputChannels == other.useDefaultOutputChannels
+            && (useDefaultOutputChannels || outputChannels == other.outputChannels);
+    }
 };
 
 // Practical multichannel input ceiling: lets JUCE expose every hardware
@@ -154,6 +165,8 @@ public:
         return request;
     }
 
+    bool recordingActive() const { return recordingActiveQuery_ && recordingActiveQuery_(); }
+
     juce::String commit(const DeviceRequest& r)
     {
         jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
@@ -164,7 +177,7 @@ public:
             + " sr=" + juce::String(juce::roundToInt(r.sampleRate))
             + " buf=" + juce::String(r.bufferSize));
 
-        if (recordingActiveQuery_ && recordingActiveQuery_())
+        if (recordingActive())
             return "Recording in progress - stop recording before changing audio devices.";
 
         const auto validation = validate(r);
@@ -174,12 +187,19 @@ public:
             return validation.reason;
         }
 
-        if (beforeDeviceMutation_)
-            beforeDeviceMutation_();
-
         const auto oldType = dm_.getCurrentAudioDeviceType();
         juce::AudioDeviceManager::AudioDeviceSetup oldSetup;
         dm_.getAudioDeviceSetup(oldSetup);
+        auto* running = dm_.getCurrentAudioDevice();
+        const bool keepRoute = running && running->isOpen() && r.sameRoute(snapshotCurrent())
+            && !oldSetup.outputChannels.isZero()
+            && (oldSetup.inputDeviceName.isEmpty() || !oldSetup.inputChannels.isZero());
+        if (keepRoute && running->getCurrentBufferSizeSamples() == r.bufferSize
+            && std::abs(running->getCurrentSampleRate() - r.sampleRate) < 0.01)
+            return {};
+
+        if (beforeDeviceMutation_)
+            beforeDeviceMutation_();
 
         DBG("[DeviceSession] previous active type=" + oldType
             + " out=" + oldSetup.outputDeviceName
@@ -197,7 +217,7 @@ public:
             if (t != nullptr && t->getTypeName() == r.typeName)
             {
                 typeHasSeparateInputs = t->hasSeparateInputsAndOutputs();
-                if (resolvedInput.isEmpty() && typeHasSeparateInputs)
+                if (!keepRoute && resolvedInput.isEmpty() && typeHasSeparateInputs)
                 {
                     const auto inputs = t->getDeviceNames(true);
                     if (! inputs.isEmpty())
@@ -242,6 +262,14 @@ public:
             setup.inputChannels.setRange(0, requestedInputs, true);
         }
 
+        // A timing edit is independent of routing. In particular, retain
+        // a negotiated mono microphone and explicit ASIO channel masks.
+        if (keepRoute)
+        {
+            setup = oldSetup;
+            setup.sampleRate = r.sampleRate;
+            setup.bufferSize = r.bufferSize;
+        }
         const auto error = dm_.setAudioDeviceSetup(setup, true);
         if (error.isNotEmpty())
         {
@@ -249,7 +277,7 @@ public:
             // user's chosen device alive output-only instead of failing the
             // whole commit - the input watchdog and record preflight surface
             // the input problem without killing playback.
-            if (setup.inputDeviceName.isNotEmpty()
+            if (!keepRoute && setup.inputDeviceName.isNotEmpty()
                 && !r.typeName.containsIgnoreCase("Oboe"))
             {
                 DBG("[DeviceSession] combined open failed: " + error
@@ -270,8 +298,9 @@ public:
 
             DBG("[DeviceSession] setAudioDeviceSetup failed: " + error);
             dm_.setCurrentAudioDeviceType(oldType, true);
-            dm_.setAudioDeviceSetup(oldSetup, true);
-            return error + "  (rolled back to previous device)";
+            const auto restored = dm_.setAudioDeviceSetup(oldSetup, true);
+            return error + (restored.isEmpty() ? juce::String("  (rolled back to previous device)")
+                                              : "  Restore failed: " + restored);
         }
 
         auto* activeDevice = dm_.getCurrentAudioDevice();

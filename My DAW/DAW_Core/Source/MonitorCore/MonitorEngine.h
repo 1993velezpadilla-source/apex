@@ -25,12 +25,15 @@ namespace DAW {
 class MonitorEngine
 {
 public:
-    void prepare(double sampleRate, int blockSize) noexcept
+    void prepare(double sampleRate, int blockSize, const MonitorStateModel* state = nullptr,
+                 const SpeakerSetManager* speakers = nullptr) noexcept
     {
-        dimMuteMono_.prepare(sampleRate, blockSize);
+        dimMuteMono_.prepare(sampleRate, blockSize, state);
         fxChain_.prepare(sampleRate, blockSize);
         speakerTrimSmoother_.reset(sampleRate, 0.010);
-        speakerTrimSmoother_.setCurrentAndTargetValue(1.0f);
+        const float initialTrim = state && speakers
+            ? speakers->getTrimGainLinear(state->activeSpeakerSet.load(std::memory_order_relaxed)) : 1.0f;
+        speakerTrimSmoother_.setCurrentAndTargetValue(initialTrim);
     }
 
     void releaseResources() noexcept
@@ -58,7 +61,7 @@ public:
             {
                 const float g = speakerTrimSmoother_.getNextValue();
                 L[i] *= g;
-                R[i] *= g;
+                if (R != L) R[i] *= g;
             }
         }
 

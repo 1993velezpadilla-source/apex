@@ -1105,6 +1105,167 @@ revise(MANAGER_EDITS, 'Enumeration is advisory',
        '''// APEX: pass legacy preferences through to Oboe open() for migration.
     // updateCurrentSetup() then stores the resolved processing maximum.''')
 
+# Resize a live AAudio output queue without stopping the stream, re-opening
+# the microphone, or resetting the render graph. Device and rate changes
+# continue through JUCE's normal stop/open path.
+revise(DEVICE_EDITS, 'getApexLiveGroup()', '    virtual int getApexLiveGroup()',
+       '''    virtual bool tryApexBufferChange (int) { return false; }
+    virtual int getApexLiveGroup()''')
+revise(OBOE_EDITS, 'int getCurrentBufferSizeSamples() override',
+       '    int getApexLiveGroup() const noexcept override',
+       '''    bool tryApexBufferChange (int frames) override
+    {
+        if (frames != apex_oboe::processingPreference (frames) || session == nullptr
+            || ! isPlaying() || ! session->changeQueue (frames))
+            return false;
+        actualBufferSize = frames;
+        return true;
+    }
+    int getApexLiveGroup() const noexcept override''')
+revise(OBOE_EDITS, 'int getOpenedInputChannels()',
+       '        int getOpenedInputChannels()',
+       '''        virtual bool changeQueue (int) = 0;
+        int getOpenedInputChannels()''')
+
+# The driver calls are confined to the message and telemetry threads. The
+# render thread consumes the new maximum once at the next delivery boundary.
+revise(OBOE_EDITS, 'startupInput.reset();', '        void start() override',
+       '''        bool changeQueue (int frames) override
+        {
+            const ScopedLock lock (queueChangeLock);
+            if (takeStream.load() == 0 || outputStream == nullptr)
+                return false;
+            const auto out = outputStream->getNativeStream();
+            if (out == nullptr || out->getAudioApi() != oboe::AudioApi::AAudio)
+                return false;
+            const int hw = out->getHardwareSampleRate();
+            const int margin = out->getPerformanceMode() == oboe::PerformanceMode::LowLatency
+                ? apex_oboe::CaptureReserve::outputTarget (frames, frames, out->getFramesPerBurst(),
+                    out->getBufferCapacityInFrames(), hw > 0 ? hw : sampleRate) : 0;
+            const auto grant = out->setBufferSizeInFrames (jmax (frames, margin));
+            if (! grant || grant.value() <= 0)
+                return false;
+            sampledQueue.store (grant.value());
+            requestedBlock.store (frames, std::memory_order_release);
+            return true;
+        }
+
+        void start() override''')
+revise(OBOE_EDITS, 'startupInput.reset();', '            autoGroup.store (bufferSize);',
+       '''            requestedBlock.store (bufferSize);
+            autoGroup.store (bufferSize);''')
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            captureClock = in != nullptr && apex_oboe::autoLiveBlock (bufferSize) ? in->getHardwareSampleRate() : 0;',
+       '''            inputClock = in != nullptr ? in->getHardwareSampleRate() : 0;
+            captureClock = apex_oboe::autoLiveBlock (bufferSize) ? inputClock : 0;''')
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '''            duplexSync = apex_oboe::canTrackDuplex (bufferSize, numInputChannels, inputAAudio,
+                outputAAudio, micBurst.load(), outputBurst, micCapacity.load());''',
+       '''            clockCapable = apex_oboe::canTrackDuplex (32, numInputChannels, inputAAudio,
+                outputAAudio, micBurst.load(), outputBurst, micCapacity.load());
+            duplexSync = clockCapable && apex_oboe::liveCaptureBlock (bufferSize);
+            captureBurst = jmax (micBurst.load(), outputBurst);
+            fastMic = in != nullptr && in->getPerformanceMode() == oboe::PerformanceMode::LowLatency;''')
+revise(OBOE_EDITS, 'startupInput.reset();',
+       'sourceMargin = reserve > 0 && in->getPerformanceMode() == oboe::PerformanceMode::LowLatency',
+       'sourceMargin = reserve > 0 && fastMic')
+revise(OBOE_EDITS, 'apex_oboe::StartupInput startupInput;', '        int sourceMargin = 0;',
+       '''        CriticalSection queueChangeLock;
+        std::atomic<int> requestedBlock { 0 }, sourceMargin { 0 };
+        int inputClock = 0, captureBurst = 0;
+        bool clockCapable = false, fastMic = false;''')
+revise(OBOE_EDITS, 'apex_oboe::StartupInput startupInput;', '        bool duplexSync = false;',
+       '''        std::atomic<bool> duplexSync { false };
+
+        void acceptBlockChange() noexcept
+        {
+            const int next = requestedBlock.load (std::memory_order_acquire);
+            if (next == bufferSize || next <= 0) return;
+            const bool resetReserve = apex_oboe::autoLiveBlock (next) != apex_oboe::autoLiveBlock (bufferSize);
+            bufferSize = next;
+            loadGuard = {};
+            autoGroup.store (next, std::memory_order_relaxed);
+            const bool sync = clockCapable && apex_oboe::liveCaptureBlock (next);
+            duplexSync.store (sync, std::memory_order_relaxed);
+            // 32 <-> 64 has an identical reserve. Keep that PCM intact.
+            if (! resetReserve) return;
+            captureClock = apex_oboe::autoLiveBlock (next) ? inputClock : 0;
+            const int target = apex_oboe::CaptureReserve::targetFor (next, sampleRate, captureBurst, sync);
+            const int margin = fastMic && target > 0 ? apex_oboe::CaptureReserve::sourceMargin (
+                target, micBurst.load(), micCapacity.load(), sampleRate, captureClock) : 0;
+            sourceMargin.store (margin);
+            captureReserve.reset (target, margin);
+            reserveTarget.store (target + margin);
+            reservedInput.store (0);
+            idleRecovery = {};
+            micSlew.reset();
+            freshForFrames = 0;
+            captureReady = false;
+        }''')
+revise(OBOE_EDITS, 'maxNativeCallbackFrames = jmax',
+       '                const auto nativeStart = Time::getHighResolutionTicks();',
+       '''                acceptBlockChange();
+                const auto nativeStart = Time::getHighResolutionTicks();''')
+revise(OBOE_EDITS, 'struct LatencyProbe final', '                apex_oboe::OutputGuard guard;',
+       '''                apex_oboe::OutputGuard guard;
+                int guardedBlock = 0;''')
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                            const auto hw = sink->getHardwareSampleRate();',
+       '''                            const ScopedLock lock (sessionRef.queueChangeLock);
+                            const int requested = sessionRef.requestedBlock.load();
+                            if (requested != guardedBlock)
+                            {
+                                guardedBlock = requested;
+                                guard = {};
+                            }
+                            const auto hw = sink->getHardwareSampleRate();''')
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       'sink->getSampleRate(), sessionRef.bufferSize);',
+       'sink->getSampleRate(), requested);')
+revise(OBOE_EDITS, 'void destroyStreams()', '            latencyProbe.shutdown();',
+       '''            latencyProbe.shutdown();
+            const ScopedLock lock (queueChangeLock);
+            if (const int last = requestedBlock.load(); last > 0) bufferSize = last;''')
+
+# Reuse JUCE's prepared-client check when a new maximum exceeds the initial
+# one. Fixed clients retain their original bound. All slices are immediate.
+revise(MANAGER_EDITS, 'apexLiveDevice = (',
+       'apexLiveDevice = (maximumSize == 32 || maximumSize == 64) ? device : nullptr;',
+       'apexLiveDevice = device;')
+revise(MANAGER_EDITS, 'bool tryLarger =',
+       '        bool tryLarger = group > maximumSize && (group == 32 || group == 96);',
+       '''        const int sliceLimit = group > 0 ? jmin (group, maximumSize) : maximumSize;
+        bool tryLarger = group > maximumSize && maximumSize < 512;
+       #else
+        const int sliceLimit = maximumSize;''')
+revise(MANAGER_EDITS, 'bool tryLarger =', 'jmin (maximumSize, numSamples - position)',
+       'jmin (sliceLimit, numSamples - position)')
+revise(MANAGER_EDITS, 'if (tryLarger &&', 'jmin (group, numSamples - position)',
+       'jmin (jmin (group, 512), numSamples - position)')
+MANAGER_EDITS.append((
+    '''    stopDevice();
+
+    if (getCurrentDeviceTypeObject() == nullptr''',
+    '''   #if JUCE_ANDROID
+    if (currentAudioDevice != nullptr && currentAudioDevice->isOpen())
+    {
+        auto timingOnly = currentSetup;
+        timingOnly.bufferSize = newSetup.bufferSize;
+        if (timingOnly == newSetup && currentAudioDevice->tryApexBufferChange (newSetup.bufferSize))
+        {
+            updateCurrentSetup();
+            for (int i = 0; i < availableDeviceTypes.size(); ++i)
+                if (availableDeviceTypes.getUnchecked (i)->getTypeName() == currentDeviceType)
+                    *(lastDeviceTypeConfigs.getUnchecked (i)) = currentSetup;
+            if (treatAsChosenDevice) updateXml();
+            return {};
+        }
+    }
+   #endif
+    stopDevice();
+
+    if (getCurrentDeviceTypeObject() == nullptr'''))
+
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
     """    int getXRunCount() const noexcept;

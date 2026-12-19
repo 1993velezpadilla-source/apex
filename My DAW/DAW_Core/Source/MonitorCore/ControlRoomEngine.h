@@ -36,7 +36,7 @@ public:
     void prepare(double sampleRate, int blockSize) noexcept
     {
         preparedBlockSize_ = blockSize;
-        engine_.prepare(sampleRate, blockSize);
+        engine_.prepare(sampleRate, blockSize, &state_, &speakers_);
         phaseWidth_.prepare(sampleRate, blockSize);
     }
 

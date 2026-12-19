@@ -17,16 +17,15 @@ namespace DAW {
 class DimMuteMonoProcessor
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/) noexcept
+    void prepare(double sampleRate, int /*blockSize*/, const MonitorStateModel* state = nullptr) noexcept
     {
         smoothedGain_.reset(sampleRate, 0.015); // 15 ms ramp
-        smoothedGain_.setCurrentAndTargetValue(1.0f);
+        // An already-muted or dimmed monitor must be correct from sample 0.
+        smoothedGain_.setCurrentAndTargetValue(state ? monitorTarget(*state) : 1.0f);
     }
 
-    void process(float* outL, float* outR, int numSamples,
-                 const MonitorStateModel& state) noexcept
+    static float monitorTarget(const MonitorStateModel& state) noexcept
     {
-        const bool  mono   = state.monoActive.load(std::memory_order_relaxed);
         const bool  muted  = state.muteActive.load(std::memory_order_relaxed);
         const bool  dimmed = state.dimActive.load(std::memory_order_relaxed);
         const float gain   = state.monitorGain.load(std::memory_order_relaxed);
@@ -40,7 +39,14 @@ public:
                 targetGain *= std::pow(10.0f, dimDb / 20.0f);
         }
 
-        smoothedGain_.setTargetValue(targetGain);
+        return targetGain;
+    }
+
+    void process(float* outL, float* outR, int numSamples,
+                 const MonitorStateModel& state) noexcept
+    {
+        const bool mono = state.monoActive.load(std::memory_order_relaxed);
+        smoothedGain_.setTargetValue(monitorTarget(state));
 
         for (int i = 0; i < numSamples; ++i)
         {

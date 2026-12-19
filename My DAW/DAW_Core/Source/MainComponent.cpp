@@ -9124,22 +9124,9 @@ void MainComponent::showAudioDevicePanel()
     }
     else
     {
-        const bool willShowPanel = stagedAudioDevicePanel_ == nullptr
-                                || ! stagedAudioDevicePanel_->isVisible();
-       #if JUCE_ANDROID
-        // Inspect the running stream without closing it, losing the user's
-        // timing, resetting XRuns, or interrupting a take. Suspend on Apply
-        // only, after DeviceSessionCore has checked the recording guard.
-        juce::ignoreUnused(willShowPanel);
-       #else
-        if (willShowPanel)
-        {
-            suspendAudioForDevicePanel();
-            if (! repairInvalidCurrentAudioDevice())
-                selectSafeStartupAudioDeviceType();
-        }
-       #endif
-
+        // Inspect the live setup on all platforms. Keep our one callback
+        // registered through Apply and rollback. JUCE owns stop/start when
+        // the driver actually requires it.
         if (!stagedDeviceSession_)
         {
             juce::Component::SafePointer<MainComponent> safeThis(this);
@@ -9148,17 +9135,14 @@ void MainComponent::showAudioDevicePanel()
                 [safeThis]()
                 {
                     if (auto* self = safeThis.getComponent())
-                        return self->appCore_.getTransport().isRecording();
+                        return self->appCore_.getTransport().isRecording()
+                            || self->appCore_.getRecordingEngine().isRecording();
                     return false;
                 },
                 [safeThis]
                 {
                     if (auto* self = safeThis.getComponent())
-                       #if JUCE_ANDROID
-                        self->suspendAudioForDevicePanel();
-                       #else
                         self->prepareForAudioDeviceMutation();
-                       #endif
                 });
         }
 
@@ -9195,7 +9179,12 @@ void MainComponent::showAudioDevicePanel()
                    #endif
                     self->cachedEnabledAudioInputChannels_.store(self->getEnabledAudioInputChannelCount(), std::memory_order_release);
                     self->appCore_.setHardwareInputChannelCount(self->cachedEnabledAudioInputChannels_.load(std::memory_order_acquire));
-                    self->resumeAudioAfterDevicePanel();
+                   #if JUCE_WINDOWS
+                    self->inputWatchdogRepairAttempts_ = 0;
+                    self->inputWatchdogWasHealthy_ = false;
+                    self->asioZombieRestartAttempts_ = 0;
+                    self->armAsioCallbackVerification("apply");
+                   #endif
                 }
             };
             addChildComponent(stagedAudioDevicePanel_.get());

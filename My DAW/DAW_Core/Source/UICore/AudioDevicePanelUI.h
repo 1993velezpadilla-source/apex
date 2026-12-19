@@ -39,6 +39,11 @@ public:
        #endif
         titleLabel_.setFont(juce::Font(13.0f, juce::Font::bold));
         addAndMakeVisible(titleLabel_);
+        configureLabel(outputReading_, {});
+        outputReading_.setJustificationType(juce::Justification::centredRight);
+        outputReading_.setMinimumHorizontalScale(0.75f);
+        outputReading_.setTooltip("Digital output after monitoring, before system volume");
+        addAndMakeVisible(outputReading_);
 
         configureLabel(statusLabel_, {});
         statusLabel_.setJustificationType(juce::Justification::centredLeft);
@@ -116,8 +121,8 @@ public:
         outputBox_.onChange = [this] { controlsChanged(); };
         outputChannelsBox_.onChange = [this] { outputChannelsChanged(); };
         inputBox_.onChange = [this] { controlsChanged(); };
-        sampleRateBox_.onChange = [this] { controlsChanged(); };
-        bufferBox_.onChange = [this] { controlsChanged(); };
+        sampleRateBox_.onChange = [this] { timingChanged(); };
+        bufferBox_.onChange = [this] { timingChanged(); };
 
         // No refreshFromSnapshot() here: visibilityChanged() performs the
         // one-scan-per-open refresh, avoiding a double device scan on first show.
@@ -286,6 +291,8 @@ public:
 
     void visibilityChanged() override
     {
+        outputReading_.attach(isShowing() ? deviceManager_.getOutputLevelGetter()
+                                          : juce::AudioDeviceManager::LevelMeter::Ptr{});
        #if JUCE_ANDROID
         stopTimer();
        #endif
@@ -399,10 +406,12 @@ public:
         closeButton_.setBounds(getWidth() - 38, 8, 26, 26);
        #if JUCE_ANDROID && defined(APEX_OBOE_MIC_SYNC)
         micSync_.setBounds(closeButton_.getX() - 110, 7, 102, 28);
-        titleLabel_.setBounds(header.withRight((micSync_.isVisible() ? micSync_.getX() : closeButton_.getX()) - 8));
+        header.setRight((micSync_.isVisible() ? micSync_.getX() : closeButton_.getX()) - 8);
        #else
-        titleLabel_.setBounds(header.withRight(closeButton_.getX() - 8));
+        header.setRight(closeButton_.getX() - 8);
        #endif
+        outputReading_.setBounds(header.removeFromRight(100));
+        titleLabel_.setBounds(header);
 
         area.removeFromTop(8);
 
@@ -594,11 +603,7 @@ private:
     {
         auto current = panelSnapshot();
 
-        return pendingRequest_.typeName.trim() != current.typeName.trim()
-            || pendingRequest_.outputDeviceName.trim() != current.outputDeviceName.trim()
-            || pendingRequest_.inputDeviceName.trim() != current.inputDeviceName.trim()
-            || pendingRequest_.useDefaultOutputChannels != current.useDefaultOutputChannels
-            || pendingRequest_.outputChannels != current.outputChannels
+        return !pendingRequest_.sameRoute(current)
             || juce::roundToInt(pendingRequest_.sampleRate) != juce::roundToInt(current.sampleRate)
             || pendingRequest_.bufferSize != current.bufferSize;
     }
@@ -704,8 +709,6 @@ private:
 
         if (!pendingRequest_.typeName.containsIgnoreCase("asio"))
         {
-            pendingRequest_.useDefaultOutputChannels = true;
-            pendingRequest_.outputChannels.clear();
             outputChannelsLabel_.setVisible(false);
             outputChannelsBox_.setVisible(false);
             return;
@@ -746,6 +749,14 @@ private:
 
         repopulateDeviceLists();
         repopulateRateAndBufferLists();
+        updateStatusFromValidation();
+    }
+
+    void timingChanged()
+    {
+        if (ignoreControlChanges_ || applyInFlight_) return;
+        pendingRequest_.sampleRate = sampleRateBox_.getText().getDoubleValue();
+        pendingRequest_.bufferSize = bufferBox_.getText().getIntValue();
         updateStatusFromValidation();
     }
 
@@ -843,6 +854,11 @@ private:
 
     void showAsioControlPanel()
     {
+        if (session_.recordingActive())
+        {
+            statusLabel_.setText("Stop recording before configuring the driver.", juce::dontSendNotification);
+            return;
+        }
         const auto typeName = backendBox_.getText().trim();
         const auto outputName = outputBox_.getText().trim();
         auto inputName = inputBox_.getText().trim();
@@ -963,6 +979,7 @@ private:
                 if (setup.bufferSize >= DeviceCapability::minimumBufferSize
                     && d->getCurrentBufferSizeSamples() >= DeviceCapability::minimumBufferSize)
                 {
+                    if (self->session_.recordingActive()) return;
                     if (self->beforeDeviceMutation_)
                         self->beforeDeviceMutation_();
                     self->deviceManager_.setAudioDeviceSetup(setup, true);
@@ -1146,6 +1163,25 @@ private:
     juce::String lastEnumeratedCapsKey_;
     bool ignoreControlChanges_ = false;
 
+    // Observe JUCE's existing hardware-bound meter only while visible. This
+    // stays active while editing pending values and never writes a gain.
+    struct OutputReadout final : juce::Label, private juce::Timer
+    {
+        void attach(juce::AudioDeviceManager::LevelMeter::Ptr next)
+        {
+            stopTimer();
+            meter = std::move(next);
+            if (meter != nullptr) { timerCallback(); startTimerHz(5); }
+        }
+        void timerCallback() override
+        {
+            if (meter == nullptr) return;
+            const auto db = juce::Decibels::gainToDecibels(meter->getCurrentLevel(), -100.0);
+            setText("Out " + (db > -100.0 ? juce::String(db, 1) : juce::String("--"))
+                    + " dBFS", juce::dontSendNotification);
+        }
+        juce::AudioDeviceManager::LevelMeter::Ptr meter;
+    } outputReading_;
     juce::Label titleLabel_;
     juce::Label statusLabel_;
    #if JUCE_ANDROID
