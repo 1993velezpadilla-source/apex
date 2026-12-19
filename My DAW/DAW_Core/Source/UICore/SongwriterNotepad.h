@@ -3,6 +3,7 @@
 #include "../ProjectCore/ProjectManager.h"
 #include "../PluginHostCore/ApexSpaceLookAndFeel.h"
 #include "NotesAppearance.h"
+#include "NotesControls.h"
 
 namespace DAW {
 class SongwriterNotepad final : public FloatingWindowBase
@@ -13,9 +14,12 @@ public:
     SongwriterNotepad(const juce::String& initialText,std::function<void(const juce::String&)> write)
         : FloatingWindowBase("Notes"),write_(std::move(write))
     {
-        setMinimumSize(240,180);setLookAndFeel(&skin_);
+        setMinimumSize(260,240);setLookAndFeel(&skin_);
         editor_.setName("NotesText");editor_.setMultiLine(true,true);
-        editor_.setReturnKeyStartsNewLine(true);editor_.setScrollbarsShown(true);
+        editor_.setReturnKeyStartsNewLine(true);
+       #if JUCE_ANDROID || JUCE_IOS
+        editor_.setScrollbarsShown(false);
+       #endif
         editor_.setIndents(18,12);editor_.setFont(juce::FontOptions(17.f));
         editor_.setColour(juce::TextEditor::backgroundColourId,juce::Colours::transparentBlack);
         editor_.setColour(juce::TextEditor::outlineColourId,juce::Colours::transparentBlack);
@@ -34,16 +38,46 @@ public:
         close_.onClick=[this]{setVisible(false);};
         minimize_.onClick=[this]{setBubble(true);};
         restore_.onClick=[this]{setBubble(false);editor_.grabKeyboardFocus();};
+        undo_.setTooltip("Undo text edit");
+        redo_.setTooltip("Redo text edit");
+        undo_.onClick = [this] { editor_.undo(); };
+        redo_.onClick = [this] { editor_.redo(); };
+        home_.onClick = [this] { if (onHome) onHome(); ruler_.refresh(); };
+        play_.onClick = [this] { if (onPlay) onPlay(); ruler_.refresh(); };
+        stop_.onClick = [this] { if (onStop) onStop(); ruler_.refresh(); };
+        ruler_.onState = [this](bool playing, bool recording)
+        {
+            play_.setToggleState(playing, juce::dontSendNotification);
+            play_.setEnabled(!recording);
+            home_.setEnabled(!recording);
+        };
+        addAndMakeVisible(ruler_);
+        for (auto* button : {&undo_, &redo_, &home_, &play_, &stop_})
+            addAndMakeVisible(*button);
         addAndMakeVisible(close_);addAndMakeVisible(minimize_);addChildComponent(restore_);addAndMakeVisible(editor_);
     }
     ~SongwriterNotepad() override {setLookAndFeel(nullptr);}
     void setPhonePresentation(bool phone)
     {
+       #if !JUCE_ANDROID && !JUCE_IOS
+        editor_.setScrollbarsShown(!phone);
+       #endif
         phone_=phone;setAlwaysOnTop(phone);setBubble(false);
     }
     bool isPhoneBubble() const noexcept {return phone_&&bubble_;}
     bool isNotesBubble() const noexcept {return bubble_;}
-    std::function<void()> onLyricsEdited;
+    std::function<void()> onLyricsEdited, onHome, onPlay, onStop;
+    void bindTimeline(std::function<NotesRuler::Timeline()> read, std::function<void(double)> seek)
+    {
+        ruler_.read = std::move(read);
+        ruler_.seek = std::move(seek);
+        ruler_.refresh();
+    }
+    void visibilityChanged() override
+    {
+        FloatingWindowBase::visibilityChanged();
+        ruler_.visibilityChanged();
+    }
     void load(const ProjectManager& project){editor_.setText(project.getLyrics(),false);}
     void paint(juce::Graphics& g) override
     {
@@ -54,7 +88,9 @@ public:
         NotesAppearance::icon(g,{float(header.getX()+4),float(header.getY()+11),22,27},juce::Colour(0xffff82bd));
         g.setColour(juce::Colour(0xfff1eaf8));g.setFont(juce::FontOptions(phone_?16.f:13.f));
         g.drawText(phone_?"Notes":"LYRICS & IDEAS",header.withTrimmedLeft(34).withTrimmedRight(102),juce::Justification::centredLeft);
-        area.removeFromTop(4);NotesAppearance::page(g,area);
+        area.removeFromTop(48);
+        area.removeFromBottom(52);
+        NotesAppearance::page(g,area);
     }
     void resized() override
     {
@@ -106,6 +142,9 @@ private:
     {
         if(bubble&&!bubble_&&!phone_&&!isMinimized())expandedBounds_=getBounds();
         bubble_=bubble;minimized_=false;setEmbedded(phone_||bubble_);
+        ruler_.setVisible(!bubble);
+        for (auto* button : {&undo_, &redo_, &home_, &play_, &stop_})
+            button->setVisible(!bubble);
         close_.setVisible(!bubble);minimize_.setVisible(!bubble);restore_.setVisible(bubble);editor_.setVisible(!bubble);
         if(auto* parent=getParentComponent())
         {
@@ -125,8 +164,19 @@ private:
         auto area=getContentArea().reduced(8);auto header=area.removeFromTop(48);
         close_.setBounds(header.removeFromRight(44).reduced(0,2));header.removeFromRight(6);
         minimize_.setBounds(header.removeFromRight(44).reduced(0,2));
-        area.removeFromTop(4);editor_.setBounds(area.reduced(3));
+        ruler_.setBounds(area.removeFromTop(44));
+        area.removeFromTop(4);
+        auto row = area.removeFromBottom(52).withTrimmedTop(4);
+        row = row.withSizeKeepingCentre(juce::jmin(440,row.getWidth()),row.getHeight());
+        int remaining = 5;
+        for (auto* button : {&undo_, &redo_, &home_, &play_, &stop_})
+            button->setBounds(row.removeFromLeft(row.getWidth()/remaining--));
+        editor_.setBounds(area.reduced(3));
     }
-    juce::TextEditor editor_;
+    NotesEditor editor_;
+    NotesButton undo_{NotesButton::undo,"Undo"}, redo_{NotesButton::redo,"Redo"},
+                home_{NotesButton::home,"Return to start"}, play_{NotesButton::play,"Play"},
+                stop_{NotesButton::stop,"Stop"};
+    NotesRuler ruler_;
 };
 }

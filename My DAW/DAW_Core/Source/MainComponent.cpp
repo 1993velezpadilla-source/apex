@@ -1402,6 +1402,40 @@ MainComponent::MainComponent()
         {
             songwriter_ = std::make_unique<DAW::SongwriterNotepad>(appCore_.getProjectManager());
             songwriter_->onLyricsEdited = [this] { appCore_.markProjectDirty("songwriter_lyrics"); };
+            const auto recording = [this]
+            {
+                return appCore_.getTransport().isRecording() || appCore_.getRecordingEngine().isRecording();
+            };
+            songwriter_->onHome = [recording]
+            {
+                if (!recording())
+                    DAW::ActionManager::getInstance().dispatch(DAW::ActionID::TransportJumpStart);
+            };
+            songwriter_->onPlay = [recording]
+            {
+                if (!recording())
+                    DAW::ActionManager::getInstance().dispatch(DAW::ActionID::TransportPlayStop);
+            };
+            songwriter_->onStop = []
+            {
+                DAW::ActionManager::getInstance().dispatch(DAW::ActionID::TransportStop);
+            };
+            songwriter_->bindTimeline([this, recording]
+            {
+                auto& transport = appCore_.getTransport();
+                const double rate = appCore_.getCurrentSampleRate();
+                return DAW::NotesRuler::Timeline {
+                    rate > 0 ? double(transport.getPosition()) / rate : 0.0,
+                    lastTimelineContentLengthSeconds_, transport.getTempo(),
+                    transport.isPlaying(), recording()
+                };
+            }, [this, recording](double seconds)
+            {
+                const double rate = appCore_.getCurrentSampleRate();
+                if (!recording() && rate > 0)
+                    appCore_.getTransport().seekFromEditor(
+                        static_cast<DAW::SamplePosition>(std::llround(seconds * rate)));
+            });
             addChildComponent(*songwriter_);
         }
         auto area = getLocalBounds().reduced(8).withTrimmedTop(52).withTrimmedBottom(64);

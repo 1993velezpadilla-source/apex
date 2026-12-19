@@ -97,6 +97,66 @@ static void notes(const juce::File& folder)
         auto* close=dynamic_cast<juce::Button*>(childNamed(pad,"NotesClose"));
         require(editor&&minimize&&restore&&close,"Notes controls missing");
         require(saved.isEmpty()&&edits==0&&editor->getText()=="Initial lyric","opening Notes rewrote project lyrics");
+        auto* lyrics=dynamic_cast<DAW::NotesEditor*>(editor);
+        auto* ruler=dynamic_cast<DAW::NotesRuler*>(childNamed(pad,"NotesRuler"));
+        auto button=[&](const juce::String& name)
+        {
+            auto* b=dynamic_cast<juce::Button*>(childNamed(pad,"Notes"+name));
+            require(b && b->getHeight()>=44 && b->getWidth()>=44 && b->getY()>=editor->getBottom(),
+                    "Missing or overlapping Notes transport target");
+            return b;
+        };
+        require(lyrics && ruler && ruler->getBottom()<=editor->getY(),"Notes ruler overlaps lyrics");
+        require(editor->areScrollbarsShown()!=phone,"Desktop/mobile scrollbar policy");
+        DAW::NotesRuler::Timeline timeline{0,180,92,false,false};
+        int seeks=0;
+        pad.bindTimeline([&]{return timeline;},[&](double t){timeline.seconds=t;++seeks;});
+        pad.onPlay=[&]{timeline.playing=true;};
+        pad.onStop=[&]{timeline.playing=false;};
+        pad.onHome=[&]{timeline.seconds=0;};
+        button("Play")->onClick();
+        require(timeline.playing && button("Play")->getToggleState(),"Notes play");
+        ruler->mouseDown(eventFor(*ruler,{float(ruler->getWidth()-10),18}));
+        require(timeline.seconds==180,"Notes seek end");
+        ruler->mouseDrag(eventFor(*ruler,{float(ruler->getWidth()/2),18},true));
+        ruler->mouseUp(eventFor(*ruler,{float(ruler->getWidth()/2),18},true));
+        require(std::abs(timeline.seconds-90)<1 && seeks==2,"Notes scrub backwards");
+        button("Stop")->onClick();
+        button("Return to start")->onClick();
+        require(!timeline.playing && timeline.seconds==0,"Notes stop/return");
+        timeline.recording=true;
+        ruler->mouseDown(eventFor(*ruler,{88,20}));
+        require(seeks==2 && !button("Return to start")->isEnabled(),"Recording allowed Notes seek");
+        timeline.recording=false;
+        ruler->refresh();
+        juce::Viewport* viewport=nullptr;
+        for(auto* child:editor->getChildren())
+            if(auto* v=dynamic_cast<juce::Viewport*>(child)) viewport=v;
+        require(viewport!=nullptr,"Missing editor viewport");
+        const auto longText=juce::String::repeatedString("Intro and Hook lyrics\n",100);
+        editor->setText(longText,false);
+        editor->setCaretPosition(0);
+        viewport->setViewPosition(0,0);
+        lyrics->beginTouch(60,120);
+        lyrics->dragTouch(62,30,90);
+        lyrics->endTouch(62,30,110);
+        require(viewport->getViewPositionY()==90 && editor->getHighlightedRegion().isEmpty()
+                && editor->getCaretPosition()==0 && editor->getText()==longText,"Scroll edited or selected lyrics");
+        lyrics->beginTouch(40,25);
+        lyrics->dragTouch(110,65,520);
+        lyrics->endTouch(110,65,540);
+        require(!editor->getHighlightedRegion().isEmpty(),"Deliberate touch selection lost");
+        lyrics->beginTouch(60,30);
+        lyrics->endTouch(60,30,45);
+        require(editor->getHighlightedRegion().isEmpty(),"Single tap left selection");
+        editor->insertTextAtCaret("added");
+        const auto edited=editor->getText();
+        button("Undo")->onClick();
+        require(editor->getText()==longText,"Undo did not restore lyrics");
+        button("Redo")->onClick();
+        require(editor->getText()==edited,"Redo did not restore lyrics");
+        timeline.seconds=54;
+        ruler->refresh();
         editor->setText({},false);
         frame(pad,folder,phone?"notes-empty-portrait":"notes-empty-desktop");
         require(saved.isEmpty()&&edits==0,"empty Notes presentation rewrote lyrics");
@@ -106,7 +166,7 @@ static void notes(const juce::File& folder)
         frame(pad,folder,phone?"notes-portrait":"notes-desktop");
         minimize->onClick();
         require(pad.isNotesBubble()&&pad.getWidth()==64&&pad.getHeight()==64,"Notes did not minimize to a bubble on this platform");
-        require(!editor->isVisible()&&restore->isVisible(),"Notes bubble retained editor hit target");
+        require(!editor->isVisible()&&!ruler->isVisible()&&restore->isVisible(),"Notes bubble retained editor hit target");
         frame(pad,folder,phone?"notes-bubble-mobile":"notes-bubble-desktop");
         auto* bubbleComponent=static_cast<juce::Component*>(restore);
         bubbleComponent->mouseDown(eventFor(*restore,{32,24}));
