@@ -1509,6 +1509,11 @@ void trackRemoved(const TrackID& trackID) override
         visibleAutomationTargets_.erase(trackID);
         lastSyncedTrackColours_.erase(trackID);
 
+        // TrackManager has compacted its rows already. The next edit can
+        // write a visual row back to the engine, so reconcile synchronously
+        // before exposing the new layout (including each multi-delete step).
+        reconcileClipRowsAfterRemoval();
+
         if (onLaneLayoutChanged)
             onLaneLayoutChanged();
 
@@ -1797,12 +1802,67 @@ void trackPropertyChanged(Track* track) override
         if (index >= 0)
             return index + masterOffset;
 
-        const auto it = engineClipIdsToArrangementIds_.find(clip.getID());
-        if (it != engineClipIdsToArrangementIds_.end() && core_ != nullptr)
-            if (const auto* existing = core_->m_clipState.findClip(it->second))
-                return existing->trackIndex;
+        const auto* master = trackManager_.getMasterTrack();
+        return master && master->getID() == clip.getTrackID() ? 0 : -1;
+    }
 
-        return masterOffset;
+    void reconcileClipRowsAfterRemoval()
+    {
+        if (!core_ || core_->m_uuidToEngineId.empty())
+            return;
+
+        // Snapshot only identities and rows. Do not decode sources, reset
+        // the selection, or send any of these changes through syncClipToEngine.
+        std::unordered_map<ClipID, int> rows;
+        {
+            juce::ScopedLock lock(clipManager_.getLock());
+            for (auto* clip : clipManager_.getAllClips())
+                if (clip) rows.emplace(clip->getID(), getTrackIndexForClip(*clip));
+        }
+
+        std::vector<ClipID> detached;
+        bool changed = false;
+        for (const auto& binding : core_->m_uuidToEngineId)
+        {
+            const auto row = rows.find(binding.second);
+            if (row == rows.end() || row->second < 0)
+            {
+                detached.push_back(binding.second);
+                continue;
+            }
+            if (auto* model = core_->m_clipState.findClip(binding.first))
+                if (model->trackIndex != row->second)
+                {
+                    model->trackIndex = row->second;
+                    changed = true;
+                }
+        }
+        if (!changed && detached.empty()) return;
+
+        // Batch suppresses reverse callbacks and rebuilds hit targets and
+        // crossfades once, after every surviving row is in its final place.
+        core_->beginEngineClipBatch(false);
+        for (const auto& id : detached)
+        {
+            hideClipVisuals(id);
+            multiSelectedClipIDs_.erase(id);
+        }
+        core_->endEngineClipBatch();
+    }
+
+    void hideClipVisuals(const ClipID& clipId)
+    {
+        const auto aliases = visualIdsForEngine(clipId);
+        if (!aliases.empty()) deletedClipVisualIds_[clipId] = aliases.front();
+        for (const auto& id : aliases)
+        {
+            if (const auto* model = core_->getClipState().findClip(id))
+                if (model->locked) core_->playlistHiddenLockedClips.insert(clipId);
+            core_->m_uuidToEngineId.erase(id);
+            core_->m_selection.deselectClip(id);
+            core_->m_clipState.removeClip(id);
+        }
+        engineClipIdsToArrangementIds_.erase(clipId);
     }
 
     void mirrorEngineClipIntoArrangement(Clip* clip)
@@ -1821,26 +1881,15 @@ void trackPropertyChanged(Track* track) override
         // The main arranger waveform must remain the selected Main playlist,
         // never disappear or switch to the soloed alternate take.
         const auto* owningTrack = trackManager_.getTrack(clip->getTrackID());
-        const bool belongsToDisplayedMain = owningTrack == nullptr
-            || clip->getPlaylistId() == owningTrack->getMainPlaylistId();
+        // A removed owner's clips may be retained for Undo. Never let
+        // a subsequent mirror attach them to the next row or first track.
+        const bool belongsToDisplayedMain = owningTrack != nullptr
+            && clip->getPlaylistId() == owningTrack->getMainPlaylistId();
         if (inlinePlaylistPanel_ && inlinePlaylistTrackId_==clip->getTrackID())
             inlinePlaylistPanel_->repaint();
         if (!belongsToDisplayedMain)
         {
-            const auto aliases = visualIdsForEngine(clip->getID());
-            // A hidden playlist is not deletion. Preserve visual identity
-            // so switching back or undoing a membership move is stable.
-            if (!aliases.empty()) deletedClipVisualIds_[clip->getID()] = aliases.front();
-            for (const auto& id:aliases)
-                if (const auto* model=core_->getClipState().findClip(id))
-                    if (model->locked) core_->playlistHiddenLockedClips.insert(clip->getID());
-            engineClipIdsToArrangementIds_.erase(clip->getID());
-            for (const auto& id : aliases)
-            {
-                core_->m_uuidToEngineId.erase(id);
-                core_->m_selection.deselectClip(id);
-                core_->m_clipState.removeClip(id);
-            }
+            hideClipVisuals(clip->getID());
             return;
         }
 

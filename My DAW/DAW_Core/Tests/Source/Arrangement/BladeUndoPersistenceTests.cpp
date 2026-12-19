@@ -552,3 +552,99 @@ public:
     }
 };
 static PlaylistBatchSelectionTests playlistBatchSelectionTests;
+
+#include "../../../Source/UICore/ArrangementView.h"
+
+namespace {
+class TrackRemovalRowTests final : public juce::UnitTest
+{
+public:
+    TrackRemovalRowTests() : juce::UnitTest("arrangement.track.removal.rows", "APEX.Arrangement") {}
+
+    void runTest() override
+    {
+        for (bool master : {false, true})
+        {
+            beginTest(master ? "Two Intro takes with Master" : "Two Intro takes without Master");
+            DAW::TrackManager tracks;
+            DAW::ClipManager clips;
+            DAW::ApplicationState state;
+            DAW::MarkerManager markers;
+            DAW::TransportController transport(state);
+            if (master) tracks.createMasterTrack();
+            const int offset = master ? 1 : 0;
+            const auto beat = tracks.createTrack("Instrumental")->getID();
+            const auto duplicate = tracks.createTrack("Instrumental")->getID();
+            const auto first = tracks.createTrack("Intro")->getID();
+            const auto second = tracks.createTrack("Intro 2")->getID();
+            const auto hook = tracks.createTrack("Hook")->getID();
+            tracks.createTrack("Hook 2");
+
+            auto take = [&](const DAW::TrackID& owner, int start)
+            {
+                auto* clip = clips.createAudioClip("Take", juce::File());
+                clip->setTrackID(owner);
+                clip->setStartPosition(start);
+                clip->setLength(44100);
+                return clip->getID();
+            };
+            const auto backing = take(beat, 0);
+            const auto a = take(first, 88200);
+            const auto b = take(second, 44100);
+            const auto c = take(hook, 22050);
+            const auto before = tracks.getState();
+            const auto audio = clips.getState();
+            DAW::ArrangementView view(tracks, clips, state, markers, transport);
+            auto& core = *view.getCore();
+            auto visual = [&](const DAW::ClipID& id) -> ArrangementEditor::ArrangementClipModel*
+            {
+                for (const auto& entry : core.m_uuidToEngineId)
+                    if (entry.second == id) return core.getClipState().findClip(entry.first);
+                return nullptr;
+            };
+            auto check = [&](const DAW::ClipID& id, const DAW::TrackID& owner, int row, int start)
+            {
+                auto* model = visual(id);
+                auto* clip = clips.getClip(id);
+                expect(model && model->trackIndex == offset + row);
+                expect(clip && clip->getTrackID() == owner && clip->getStartPosition() == start);
+            };
+            check(a, first, 2, 88200);
+            check(b, second, 3, 44100);
+            if (!visual(a)) return;
+            const auto identity = visual(a)->id;
+            expect(tracks.deleteTrack(duplicate));
+            check(backing, beat, 0, 0);
+            check(a, first, 1, 88200);
+            check(b, second, 2, 44100);
+            check(c, hook, 3, 22050);
+            expect(visual(a) && visual(a)->id == identity);
+            if (auto* model = visual(a))
+            {
+                auto edited = *model;
+                edited.gain = 0.7f;
+                core.getClipState().updateClip(edited);
+                check(a, first, 1, 88200);
+            }
+            const auto after = tracks.getState();
+            tracks.restoreState(before);
+            clips.restoreState(audio);
+            check(a, first, 2, 88200);
+            check(b, second, 3, 44100);
+            tracks.restoreState(after);
+            clips.restoreState(audio);
+            check(a, first, 1, 88200);
+            check(b, second, 2, 44100);
+
+            expect(tracks.deleteTracks({beat, hook}).size() == 2);
+            expect(!visual(backing) && !visual(c));
+            check(a, first, 0, 88200);
+            check(b, second, 1, 44100);
+            view.requestClipRemirror();
+            expect(!visual(backing) && !visual(c));
+            check(b, second, 1, 44100);
+        }
+    }
+};
+static TrackRemovalRowTests trackRemovalRowTests;
+}
