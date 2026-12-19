@@ -280,7 +280,8 @@ def main() -> int:
     # This comparison build uses an ephemeral signing key. Isolate its
     # storage so testing Apply never requires removing FullTest or Portrait.
     if (os.environ.get("GITHUB_REF_NAME") == "feature/android-port-buffer-output-level"
-            and package == "com.xziel.apex.fulltest" and not args.benchmark):
+            and package == "com.xziel.apex.fulltest" and not args.benchmark
+            and (generated / "app/build.gradle").is_file()):
         gradle = generated / "app/build.gradle"
         config = gradle.read_text(encoding="utf-8")
         suffix = 'android { defaultConfig { applicationIdSuffix ".leveltest" } }'
