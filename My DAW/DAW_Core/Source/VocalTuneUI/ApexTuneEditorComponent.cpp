@@ -310,7 +310,7 @@ void ApexTuneEditorComponent::setProjectKey(const juce::String& key)
 void ApexTuneEditorComponent::applyScaleReference(bool project, const juce::String& root, const juce::String& type)
 {
     if (!state_ || (state_->scaleRoot==root && state_->scaleType==type && state_->followProjectScale==project)) return;
-    beginUndoableChange();
+    beginUndoableChange(true);
     state_->followProjectScale=project;
     state_->scaleRoot=root;
     state_->scaleType=type;
@@ -495,46 +495,59 @@ void ApexTuneEditorComponent::applyToTargetNotes (std::function<void (ApexTuneNo
     applyToAllNotes (std::move (fn));
 }
 
-void ApexTuneEditorComponent::beginUndoableChange()
+ApexTuneEditorComponent::HistoryItem ApexTuneEditorComponent::checkpoint(bool scaleOnly) const
+{
+    if (!scaleOnly) return {*state_,false};
+    // A scale change only needs the previous reference, even for a long take.
+    HistoryItem item;
+    item.scaleOnly = true;
+    item.state.scaleRoot = state_->scaleRoot;
+    item.state.scaleType = state_->scaleType;
+    item.state.followProjectScale = state_->followProjectScale;
+    return item;
+}
+
+void ApexTuneEditorComponent::beginUndoableChange(bool scaleOnly)
 {
     if (state_ == nullptr || applyingHistory_) return;
-    if (! undoStack_.empty() && undoStack_.back().renderVersion == state_->renderVersion)
-        return;
-    undoStack_.push_back (*state_);
-    if (undoStack_.size() > 64)
-        undoStack_.erase (undoStack_.begin());
+    if (!scaleOnly && !undoStack_.empty() && !undoStack_.back().scaleOnly
+        && undoStack_.back().state.renderVersion == state_->renderVersion) return;
+    undoStack_.push_back(checkpoint(scaleOnly));
+    if (undoStack_.size() > 64) undoStack_.erase(undoStack_.begin());
     redoStack_.clear();
 }
 
-bool ApexTuneEditorComponent::undo()
+bool ApexTuneEditorComponent::restoreHistory(History& source, History& destination)
 {
-    if (state_ == nullptr || undoStack_.empty()) return false;
+    if (!state_ || source.empty()) return false;
     applyingHistory_ = true;
-    redoStack_.push_back (*state_);
-    const int version = state_->renderVersion + 1;
-    *state_ = undoStack_.back();
-    undoStack_.pop_back();
-    state_->renderVersion = version;
-    syncChildStateViews();
+    auto item = std::move(source.back());
+    source.pop_back();
+    destination.push_back(checkpoint(item.scaleOnly));
+    if (item.scaleOnly)
+    {
+        state_->scaleRoot = item.state.scaleRoot;
+        state_->scaleType = item.state.scaleType;
+        state_->followProjectScale = item.state.followProjectScale;
+        syncLinkedScale();
+        pitchTrace_->setScaleInfo(state_->scaleRoot,state_->scaleType);
+        syncToolbarFromState();
+        repaint();
+    }
+    else
+    {
+        item.state.renderVersion = state_->renderVersion + 1;
+        *state_ = std::move(item.state);
+        syncChildStateViews();
+    }
     applyingHistory_ = false;
-    if (onStateModified) onStateModified();
+    if (item.scaleOnly && onScaleMetadataChanged) onScaleMetadataChanged(true);
+    else if (onStateModified) onStateModified();
     return true;
 }
 
-bool ApexTuneEditorComponent::redo()
-{
-    if (state_ == nullptr || redoStack_.empty()) return false;
-    applyingHistory_ = true;
-    undoStack_.push_back (*state_);
-    const int version = state_->renderVersion + 1;
-    *state_ = redoStack_.back();
-    redoStack_.pop_back();
-    state_->renderVersion = version;
-    syncChildStateViews();
-    applyingHistory_ = false;
-    if (onStateModified) onStateModified();
-    return true;
-}
+bool ApexTuneEditorComponent::undo() { return restoreHistory(undoStack_,redoStack_); }
+bool ApexTuneEditorComponent::redo() { return restoreHistory(redoStack_,undoStack_); }
 
 void ApexTuneEditorComponent::syncToolbarFromState()
 {

@@ -115,15 +115,22 @@ private:
     std::unique_ptr<ApexTunePianoGridComponent>  pianoGrid_;
     std::unique_ptr<ApexTunePitchTraceComponent> pitchTrace_;
     std::function<int64_t()> transportPositionProvider_;
-    std::vector<ApexTuneClipState> undoStack_;
-    std::vector<ApexTuneClipState> redoStack_;
+    struct HistoryItem
+    {
+        ApexTuneClipState state;
+        bool scaleOnly = false;
+    };
+    using History = std::vector<HistoryItem>;
+    History undoStack_, redoStack_;
+    HistoryItem checkpoint(bool scaleOnly) const;
+    bool restoreHistory(History& source, History& destination);
     bool applyingHistory_ = false;
     bool toolbarGestureActive_ = false;
 
     void wireToolbar();
     void applyToAllNotes (std::function<void (ApexTuneNote&)> fn);
     void applyToTargetNotes (std::function<void (ApexTuneNote&)> fn);
-    void beginUndoableChange();
+    void beginUndoableChange(bool scaleOnly = false);
     bool undo();
     bool redo();
     void syncToolbarFromState();

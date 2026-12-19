@@ -575,6 +575,15 @@ public:
                 bar->onFollowProject();
                 expect(take.followProjectScale && take.scaleRoot=="F" && take.scaleType=="Major");
                 expect(take.notes[0].targetMidi==note.targetMidi && take.renderVersion==12 && take.useOriginalAudio);
+                const auto command=juce::ModifierKeys::ctrlModifier;
+                expect(edit.keyPressed(juce::KeyPress('Z',command,'z')));
+                expect(!take.followProjectScale && take.scaleType=="Dorian" && take.renderVersion==12);
+                expect(edit.keyPressed(juce::KeyPress('Z',command,'z')));
+                expect(take.followProjectScale && take.scaleRoot=="F" && take.scaleType=="Major");
+                expect(edit.keyPressed(juce::KeyPress('Y',command,'y')));
+                expect(!take.followProjectScale && take.scaleType=="Dorian");
+                expect(edit.keyPressed(juce::KeyPress('Y',command,'y')));
+                expect(take.followProjectScale && take.scaleRoot=="F" && take.renderVersion==12);
                 auto old=ApexTuneProjectStateCore::toValueTree(take);
                 old.removeProperty("followProjectScale",nullptr);
                 expect(ApexTuneProjectStateCore::fromValueTree(old,restored) && !restored.followProjectScale);
