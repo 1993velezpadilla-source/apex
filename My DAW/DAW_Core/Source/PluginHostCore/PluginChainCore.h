@@ -38,6 +38,9 @@ struct PluginInsertOptions final
     PluginExecutionMode executionMode = PluginExecutionMode::InProcess;
     bool publishAndNotify = true;
     juce::ValueTree restoredLayoutTree;
+    // For an unpublished paste, bind native parameters only after restoring
+    // the entire batch. Failed candidates must not leave registry pointers.
+    bool stageForPaste = false;
 };
 
 struct PluginChainDiagSnapshot
@@ -610,7 +613,8 @@ public:
 
         auto wrapped = makeSharedPlugin(std::move(instance));
         attachPlayhead(wrapped.get());
-        configureSlotAutomation(wrapped.get(), (int)slots_.size());
+        if (!options.stageForPaste || options.publishAndNotify)
+            configureSlotAutomation(wrapped.get(), (int)slots_.size());
 
         // C7: replay the persisted negotiated layout as a PREFERRED candidate
         // before the first prepare. The saved layout is a hint — prepare()
@@ -658,7 +662,8 @@ public:
         // A new slot may introduce a wider bus topology (e.g. a sidechain-
         // capable processor). Grow the scratch set on this message thread
         // before the chain becomes visible to realtime processing.
-        prepareSidechainScratchCapacity(blockSize_);
+        if (!options.stageForPaste || options.publishAndNotify)
+            prepareSidechainScratchCapacity(blockSize_);
 
         if (options.publishAndNotify)
         {
@@ -1155,6 +1160,7 @@ public:
         {
             auto options = item.options;
             options.publishAndNotify = false;
+            options.stageForPaste = true;
             const int index = appendPlugin(item.description, options, formats, error);
             auto* slot = index >= 0 ? getSlot(index) : nullptr;
             if (!slot || !slot->restorePluginState(item.state, error))
@@ -1167,14 +1173,22 @@ public:
             slot->setSlotMixBypass(item.mixBypassed);
         }
         if (!captureStateForPersistence(after, error)) return discard();
-        if (original == 0)
         {
-            setChainOutputMix(clipboard.mix);
-            after.setProperty("chainOutputMixNormalized", getChainOutputMix(), nullptr);
+            ControlEditScope commit(*this);
+            if (!commit)
+            {
+                error = "Audio engine busy. Please retry Paste.";
+                return discard();
+            }
+            if (original == 0)
+            {
+                setChainOutputMix(clipboard.mix);
+                after.setProperty("chainOutputMixNormalized", getChainOutputMix(), nullptr);
+            }
+            prepareSidechainScratchCapacity(blockSize_);
+            refreshAutomationContexts();
+            publishSnapshot();
         }
-        prepareSidechainScratchCapacity(blockSize_);
-        refreshAutomationContexts();
-        publishSnapshot();
         notifyChanged();
         return true;
     }

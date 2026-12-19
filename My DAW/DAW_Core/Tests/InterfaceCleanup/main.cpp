@@ -169,7 +169,12 @@ static void notes(const juce::File& folder)
         require(saved==text&&edits==1,"Notes text bridge changed Unicode or missed dirty notification");
         const auto expanded=pad.getBounds();
         frame(pad,folder,phone?"notes-portrait":"notes-desktop");
+        auto* recordButton=button("Record");
+        timeline.recording=true;
+        ruler->refresh();
+        frame(pad,folder,phone?"notes-record-portrait":"notes-record-desktop");
         minimize->onClick();
+        require(!recordButton->isVisible() && timeline.recording,"Minimizing changed the take");
         require(pad.isNotesBubble()&&pad.getWidth()==64&&pad.getHeight()==64,"Notes did not minimize to a bubble on this platform");
         require(!editor->isVisible()&&!ruler->isVisible()&&restore->isVisible(),"Notes bubble retained editor hit target");
         frame(pad,folder,phone?"notes-bubble-mobile":"notes-bubble-desktop");
@@ -181,6 +186,9 @@ static void notes(const juce::File& folder)
         restore->onClick();
         require(!pad.isNotesBubble()&&editor->isVisible()&&pad.getBounds()==expanded,"Notes restore lost layout");
         require(editor->getText()==text&&saved==text&&edits==1,"Notes minimize/restore changed text");
+        require(recordButton->isVisible() && recordButton->getToggleState(),"Restore lost Record");
+        timeline.recording=false;
+        ruler->refresh();
         if(!phone)
         {
             const float x=float(DAW::FloatingWindowBase::kBtnPadL+DAW::FloatingWindowBase::kBtnSize+DAW::FloatingWindowBase::kBtnGap+DAW::FloatingWindowBase::kBtnSize/2);
