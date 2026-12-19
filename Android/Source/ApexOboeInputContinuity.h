@@ -3,10 +3,9 @@
 #include <numeric>
 
 namespace apex_oboe {
-// Small live blocks cap DSP work. Let the device schedule its own callbacks
-// and split them in MainComponent without a lookahead/reblocking FIFO.
-// Keep the fixed-block contract for explicitly selected large mix buffers.
-constexpr bool nativeCadence(int frames) noexcept
+// All buffers follow the endpoint cadence. Keep microphone probing and
+// clock correction scoped to the same live requests as before.
+constexpr bool liveCaptureBlock(int frames) noexcept
 {
     return frames > 0 && frames <= 256;
 }
@@ -393,7 +392,7 @@ private:
 inline bool canTrackDuplex(int block, int channels, bool inputAAudio, bool outputAAudio,
                            int inputBurst, int outputBurst, int inputCapacity) noexcept
 {
-    return nativeCadence(block) && channels >= 1 && channels <= 2 &&
+    return liveCaptureBlock(block) && channels >= 1 && channels <= 2 &&
            inputAAudio && outputAAudio && inputBurst > 0 && outputBurst > 0 &&
            inputCapacity >= inputBurst;
 }

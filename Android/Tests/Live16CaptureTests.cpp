@@ -54,7 +54,7 @@ struct Recorder final : AudioIODeviceCallback
                                          int nout, int n, const AudioIODeviceCallbackContext&) override
     {
         assert(nin==channels && nout==2 && n>0 && n<=limit);
-        DAW::AudioDeviceBlockAdapterCore::forEachPreparedChunk(n,512,[&](int offset,int frames) {
+        DAW::AudioDeviceBlockAdapterCore::forEachPreparedChunk(n,std::max(512,limit),[&](int offset,int frames) {
             assert(offset==0 && frames==n);
             maxBlock=std::max(maxBlock,frames);
             ++calls;
@@ -267,8 +267,51 @@ static void testLoadGuard()
     std::puts("APEX_LIVE_GROUPS_PASS 32/64/96, 96-frame dispatches 3/2/1, mono/stereo variable tails, fixed clients, stale polls, overload and reset");
 }
 
+// Use the same enforcer across reopen, exactly as AudioDeviceManager does.
+// Each input frame must reach its output in this delivery, including tails.
+static void testRecordToMix()
+{
+    int cases=0;
+    for (int rate : {44100,48000,96000})
+        for (int channels : {1,2})
+        {
+            Recorder sink;
+            AudioIODevice d{32,channels,32};
+            CallbackMaxSizeEnforcer dispatch(sink);
+            std::vector<float> a(8192), b(8192), l(8192), r(8192);
+            const float* ins[]{a.data(),b.data()};
+            float* outs[]{l.data(),r.data()};
+            int sent=0;
+            for (int limit : {32,2048,64,4096,128,384,512,768,1024,1536,2048,4096,256,192,160,96,48,32})
+            {
+                d.limit=d.liveGroup=limit;
+                dispatch.audioDeviceAboutToStart(&d);
+                for (int n : {96,96,rate/500,1,95,97,192,240,384,576,1024,2047,2048,4097,8192,31})
+                {
+                    for (int i=0;i<n;++i)
+                    {
+                        a[i]=float(sent+i+1)/1048576.f;
+                        b[i]=-a[i];
+                        l[i]=r[i]=0;
+                    }
+                    const int before=sink.calls;
+                    dispatch.audioDeviceIOCallbackWithContext(ins,channels,outs,2,n,{});
+                    assert(sink.calls-before==(n+limit-1)/limit);
+                    for (int i=0;i<n;++i)
+                        assert(l[i]==a[i] && r[i]==(channels==1?a[i]:b[i]));
+                    sent+=n;
+                    assert(sink.processed==sent);
+                    ++cases;
+                }
+                dispatch.audioDeviceStopped();
+            }
+        }
+    std::printf("APEX_RECORD_TO_MIX_PASS deliveries=%d variable tails, reopen and sample order\n",cases);
+}
+
 int main()
 {
+    testRecordToMix();
     testAuto32();
     testLoadGuard();
     using namespace apex_oboe;

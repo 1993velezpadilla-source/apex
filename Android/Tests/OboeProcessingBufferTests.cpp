@@ -123,11 +123,11 @@ int main()
     // Native callbacks may be shorter, larger or a non-multiple of the
     // engine limit. A pull must never consume future input to pad its tail.
     static_assert(apex_oboe::defaultLiveBlock == 128);
-    static_assert(!apex_oboe::nativeCadence(0) && !apex_oboe::nativeCadence(512));
+    static_assert(!apex_oboe::liveCaptureBlock(0) && !apex_oboe::liveCaptureBlock(512));
     int liveCases = 0;
-    for(int limit : {16,32,48,64,92,96,128,160,192,256})
+    for(int limit : {16,32,48,64,92,96,128,160,192,256,384,512,768,1024,1536,2048,4096})
     {
-        require(apex_oboe::nativeCadence(limit));
+        require(apex_oboe::liveCaptureBlock(limit) == (limit <= 256));
         for(int native : {1,47,96,128,191,192,240,256,288,480,576,1024,1920,8192})
         {
             int consumed=0;

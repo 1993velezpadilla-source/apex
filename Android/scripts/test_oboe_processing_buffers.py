@@ -42,8 +42,8 @@ def main():
         raise RuntimeError("Live 32/64 request, capture priming or device-deadline counter missing")
     if "startupInput.delivered (received)" not in callback:
         raise RuntimeError("Startup trim must stop after first delivered sample")
-    if "&& ! (apex_oboe::nativeCadence (newBufferSize) && builder.willUseAAudio())" not in source:
-        raise RuntimeError("Live AAudio microphone capacity must be negotiated by the endpoint")
+    if "&& ! builder.willUseAAudio())" not in source:
+        raise RuntimeError("AAudio microphone capacity must be negotiated by the endpoint")
     if "const bool probe = ! captureConfigured && owner.autoMic" not in source:
         raise RuntimeError("Capture fallback must not change channels after allocation or on USB")
     startup = source.split("void start() override", 1)[1].split("void stop() override", 1)[0]
@@ -76,15 +76,14 @@ def main():
     if patch.patch(previous, patch.OBOE_EDITS) != source:
         raise RuntimeError("94301 capture override survived reapplying SDK patch")
 
-    # Never regress to reporting queue size as the processing buffer; fixed
-    # callback configuration must take effect before the stream is opened.
+    # A selected maximum is neither the queue grant nor a fixed packet.
     getter = source.split("int getOutputCallbackSize() const", 1)[1].split("int getOutputQueueSizeSamples()", 1)[0]
-    if "getFramesPerCallback()" not in getter or "getBufferSizeInFrames()" in getter:
-        raise RuntimeError("Processing-size readback is using the hardware queue")
-    if source.index("builder.setFramesPerDataCallback (newBufferSize)") > source.index("openResult = builder.openStream (stream)"):
-        raise RuntimeError("Fixed callback size was set after open")
-    if "&& ! apex_oboe::nativeCadence (newBufferSize)" not in source or "apex_oboe::nativeCadence (bufferSize)" not in getter:
-        raise RuntimeError("Live requests must not pin Android to fixed packets")
+    if "return bufferSize;" not in getter or "getFramesPerCallback()" in getter or "getBufferSizeInFrames()" in getter:
+        raise RuntimeError("Processing maximum must survive a smaller Android grant")
+    if "setFramesPerDataCallback" in source or "setFramesPerCallback" in source or "getFramesPerCallback() != bufferSize" in source:
+        raise RuntimeError("Live and mix requests must both accept native Android deliveries")
+    if "apex_oboe::liveCaptureBlock (bufferSize) && outputStream->openedOk()" not in source:
+        raise RuntimeError("Native mix callbacks must not change the input channel policy")
     if "return apex_oboe::defaultLiveBlock;" not in source or "lastCallbackFrames.store (numFrames" not in callback:
         raise RuntimeError("Missing live default or observed callback telemetry")
     if "AndroidHighPerformanceAudioHelpers::getDefaultBufferSize" in source:

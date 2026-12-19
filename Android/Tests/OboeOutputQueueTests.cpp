@@ -88,7 +88,7 @@ int main()
 {
     int cases = 0;
     for (int burst : {48, 96, 192, 240})
-        for (int requested : {16, 32, 48, 64, 96, 128, 192, 256, 512, 1024, 4096})
+        for (int requested : {16, 32, 48, 64, 96, 128, 160, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096})
         {
             Endpoint endpoint {burst, 4096};
             configure(&endpoint, requested);
@@ -111,6 +111,14 @@ int main()
             if (block % burst != 0)
                 require(lostFrames(block, block, burst) > 0);
         }
+    // Reproduce the observed 2048 request and 1024 output grant.
+    Endpoint limited {96, 1024};
+    for (int size : {32, 2048, 64, 4096, 128, 1024, 2048, 32})
+    {
+        configure(&limited, size);
+        require(limited.requested == size);
+        require(limited.actual == (size >= 1024 ? 1024 : size <= 96 ? 96 : 192));
+    }
     Endpoint pixelBurst {96, 4096};
     for (int limit : {16, 32, 64})
     {

@@ -8,7 +8,7 @@ OBOE_EDITS = json.loads("[[\"        // either invalid device was requested or i
 MANAGER_EDITS = json.loads("[[\"    if (bufferSize > 0 && currentAudioDevice->getAvailableBufferSizes().contains (bufferSize))\",\"    // APEX: Oboe negotiates the queue size itself. Enumeration is advisory;\\n    // a previously negotiated non-ladder size must not revert to the default.\\n    if (currentAudioDevice->getTypeName().containsIgnoreCase (\\\"Oboe\\\")\\n        && bufferSize > 0 && bufferSize <= 32768)\\n        return bufferSize;\\n\\n    if (bufferSize > 0 && currentAudioDevice->getAvailableBufferSizes().contains (bufferSize))\"]]")
 
 
-# Full duplex capture is pulled in fixed-size blocks by the output callback.
+# Full duplex capture is pulled by the output callback.
 # Give input room for a whole callback plus producer burst jitter; limiting
 # its queue to the output selection can discard samples before the next read.
 OBOE_EDITS.extend([
@@ -1057,6 +1057,36 @@ revise(OBOE_EDITS, 'const bool smallDuplex', 'duplexSync && (bufferSize == 16 ||
        'duplexSync && apex_oboe::autoLiveBlock (bufferSize)')
 revise(OBOE_EDITS, 'nativeLate.fetch_add', 'if (bufferSize == 16 || bufferSize == 32)',
        'if (apex_oboe::autoLiveBlock (bufferSize))')
+
+# Migrate both fresh JUCE and previously patched SDKs. A 2048-frame
+# processing maximum can exceed the entire granted queue (e.g. 1024).
+# Do not accumulate a fixed packet before servicing a duplex endpoint.
+revise(OBOE_EDITS, 'builder.setFramesPerDataCallback',
+       """            // The engine limit is independent of hardware cadence.
+            if (newCallback != nullptr && newBufferSize > 0 && ! apex_oboe::nativeCadence (newBufferSize))
+                builder.setFramesPerDataCallback (newBufferSize);""",
+       """            // Let Oboe choose callback frames even for mix buffers.
+            // CallbackMaxSizeEnforcer splits only oversized deliveries.""")
+revise(OBOE_EDITS, 'output->getFramesPerCallback() != bufferSize',
+       """output->getSampleRate() != sampleRate
+                || (! apex_oboe::nativeCadence (bufferSize) && output->getFramesPerCallback() != bufferSize)""",
+       'output->getSampleRate() != sampleRate')
+revise(OBOE_EDITS, 'int getOutputCallbackSize() const',
+       """            if (apex_oboe::nativeCadence (bufferSize))
+                return bufferSize;
+            if (outputStream != nullptr && outputStream->openedOk())
+                if (auto stream = outputStream->getNativeStream())
+                    return stream->getFramesPerCallback();
+            return 0;""",
+       """            return bufferSize;""")
+revise(OBOE_EDITS, 'builder.setBufferCapacityInFrames',
+       '! (apex_oboe::nativeCadence (newBufferSize) && builder.willUseAAudio())',
+       '! builder.willUseAAudio()')
+revise(OBOE_EDITS, 'const bool probe = ! captureConfigured',
+       'apex_oboe::nativeCadence (bufferSize)', 'apex_oboe::liveCaptureBlock (bufferSize)')
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       'sessionRef.outputStream != nullptr && apex_oboe::nativeCadence (sessionRef.bufferSize)',
+       'sessionRef.outputStream != nullptr')
 
 MANAGER_HEADER_EDITS = [(
     '    int getXRunCount() const noexcept;',
