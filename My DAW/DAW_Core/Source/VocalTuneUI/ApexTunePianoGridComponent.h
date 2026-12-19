@@ -33,6 +33,10 @@ public:
 
     // Highlight one key (e.g., the currently playing pitch). -1 = no highlight.
     void setHighlightedMidi (int midi);
+    void setTonic(int pc)
+    {
+        if (tonic_!=pc) { tonic_=pc; repaint(); }
+    }
 
     // Y coordinate (in this component's local space) for a given MIDI value.
     // Used by the pitch trace component to align note blocks with key rows.
@@ -45,6 +49,7 @@ public:
     void resized() override;
 
 private:
+    int tonic_ = -1;
     int lowMidi_         = 36;   // C2
     int highMidi_        = 84;   // C6
     int highlightedMidi_ = -1;

@@ -105,34 +105,41 @@ void ApexTunePianoGridComponent::paint (juce::Graphics& g)
         const bool black   = isBlackKey (pc);
         const bool octaveC = (pc == 0);
 
-        // Key body
-        g.setColour (black ? Col::VocalTune::pianoKeyBlack()
-                            : Col::VocalTune::pianoKeyWhite());
-        g.fillRect (juce::Rectangle<float> (0.0f, ytop, w, rowH));
-
-        // Faint horizontal separator below each row (skip on smallest rowH)
-        if (rowH >= 4.0f)
+        const bool tonic=pc==tonic_;
+        const bool selected=midi==highlightedMidi_;
+        const auto accent=juce::Colour(selected ? 0xffff83b9 : 0xff7fe4dd);
+        g.setColour(black ? Col::VocalTune::pianoKeyBlack() : Col::VocalTune::pianoKeyWhite());
+        g.fillRect(0.f,ytop,w,rowH);
+        if (rowH>=4.f)
         {
-            g.setColour (Col::VocalTune::pianoKeyEdge().withAlpha (0.4f));
-            g.drawHorizontalLine ((int) ybot, 0.0f, w);
+            g.setColour(Col::VocalTune::pianoKeyEdge());
+            g.drawHorizontalLine((int)ybot,0.f,w);
         }
-
-        // Highlighted key tint
-        if (midi == highlightedMidi_)
+        if (selected || tonic)
         {
-            g.setColour (Col::VocalTune::pianoKeyHighlight().withAlpha (0.30f));
-            g.fillRect (juce::Rectangle<float> (0.0f, ytop, w, rowH));
+            g.setColour(accent.withAlpha(selected?.28f:.12f));
+            g.fillRect(0.f,ytop,w,rowH);
+            g.setColour(accent);
+            g.fillRect(w-3.f,ytop,3.f,rowH);
         }
-
-        // Octave label on each C
-        if ((octaveC && rowH >= 9.0f) || rowH >= 15.f)
+        const bool sparse=rowH<12.f;
+        const bool landmark=tonic || (tonic_<0 && octaveC);
+        const float cy=(ytop+ybot)*.5f;
+        const float size=juce::jlimit(9.5f,13.f,rowH-1.f);
+        const auto centre=juce::jlimit(size*.5f,juce::jmax(size*.5f,getHeight()-size*.5f),cy);
+        const bool clear=highlightedMidi_<lowMidi_ || highlightedMidi_>highMidi_
+            || std::abs(midiToY((float)highlightedMidi_)-centre)>size+2.f;
+        if (selected || !sparse || (landmark && clear && rowH>=1.5f))
         {
-            g.setColour (Col::VocalTune::pianoKeyLabel());
-            const float fontH = juce::jlimit (8.0f, 11.0f, rowH - 2.0f);
-            g.setFont (juce::Font (fontH, juce::Font::plain));
-            const juce::Rectangle<float> labelArea (4.0f, ytop, w - 6.0f, rowH);
-            g.drawText (noteName (midi), labelArea,
-                        juce::Justification::centredLeft, false);
+            if (sparse)
+            {
+                g.setColour(juce::Colour(selected?0xff6e3659:0xff173442));
+                g.fillRoundedRectangle(2.f,centre-size*.5f-1,w-6.f,size+2,3.f);
+            }
+            g.setColour(selected ? juce::Colours::white : tonic ? accent : Col::VocalTune::pianoKeyLabel());
+            g.setFont(juce::FontOptions(size,selected||landmark?juce::Font::bold:juce::Font::plain));
+            g.drawText(noteName(midi),juce::Rectangle<float>(3.f,centre-size*.5f,w-7.f,size),
+                       juce::Justification::centred,false);
         }
     }
 

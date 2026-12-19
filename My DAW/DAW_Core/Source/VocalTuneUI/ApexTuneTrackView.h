@@ -35,6 +35,15 @@ public:
         power.setMouseClickGrabsKeyboardFocus(false);
         power.onClick=[this] { togglePower(active); };
         addAndMakeVisible(power);
+        fold.setMouseClickGrabsKeyboardFocus(false);
+        fold.onClick=[this]
+        {
+            if (!current() || !current()->touches_.empty()) return;
+            collapsed=!collapsed;
+            resized();
+            repaint();
+        };
+        addAndMakeVisible(fold);
         refreshPower();
         close.setButtonText("Done");
         close.onClick = [this] { if (dismiss) dismiss(); };
@@ -162,21 +171,42 @@ public:
     void resized() override
     {
         auto area = getLocalBounds();
-        auto bar = area.removeFromTop(std::min(98,28 + laneHeight*lanes));
-        power.setBounds(bar.removeFromLeft(58).reduced(4,5));
-        if (close.isVisible()) close.setBounds(bar.removeFromRight(56).reduced(2,4));
-        if (finished<(int)slots.size()) status.setBounds(bar.removeFromRight(118));
-        viewport.setBounds(bar);
-        pixelsPerSecond = std::min(36., 8000000. / std::max(1.,endSeconds));
-        strip.setSize(std::max(bar.getWidth()-8,(int)std::ceil(endSeconds*pixelsPerSecond)+14),
-                      17+laneHeight*lanes);
-        if (active < slots.size() && slots[active].session)
-            slots[active].session->getEditor().setBounds(area);
+        const bool ready=current()!=nullptr;
+        const bool folded=ready && collapsed;
+        const int stripHeight=std::min(98,28 + laneHeight*lanes);
+        viewport.setVisible(!folded);
+        power.setVisible(!folded);
+        status.setVisible(!folded && finished<(int)slots.size());
+        fold.setEnabled(ready);
+        fold.setToggleState(folded,juce::dontSendNotification);
+        fold.setTitle(folded ? "Show clips" : "Hide clips");
+        fold.setTooltip(folded ? "Show clip overview and track power" : "Hide clip overview for more note space");
+        fold.setBounds(4,folded?2:(stripHeight-48)/2,44,folded?42:48);
+        if (!folded)
+        {
+            auto bar=area.removeFromTop(stripHeight);
+            bar.removeFromLeft(50);
+            power.setBounds(bar.removeFromLeft(52).withSizeKeepingCentre(48,48));
+            bar.removeFromLeft(4);
+            if (close.isVisible()) close.setBounds(bar.removeFromRight(56).reduced(2,4));
+            if (status.isVisible()) status.setBounds(bar.removeFromRight(juce::jmin(118,bar.getWidth()/3)));
+            viewport.setBounds(bar);
+            pixelsPerSecond = std::min(36., 8000000. / std::max(1.,endSeconds));
+            strip.setSize(std::max(bar.getWidth()-8,(int)std::ceil(endSeconds*pixelsPerSecond)+14),
+                          17+laneHeight*lanes);
+        }
+        if (ready)
+        {
+            auto& editor=slots[active].session->getEditor();
+            editor.overviewInset_=folded ? 50 : 0;
+            editor.setBounds(area);
+            fold.toFront(false);
+        }
     }
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(juce::Colour(0xff15101e));
+        g.fillAll(juce::Colour(0xff10111c));
         if (slots.empty() || slots[active].session) return;
         auto& slot=slots[active];
         auto info = slot.finished ? "Clip unavailable: " : "Scanning vocal clip: ";
@@ -218,6 +248,35 @@ private:
         icon.lineTo(centre.x,centre.y);
         g.strokePath(icon,juce::PathStrokeType(2.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
+    // Keep the same target at the left edge, including while the overview
+    // is hidden. It occupies the editor's reserved title space when folded.
+    class FoldButton final : public juce::Button
+    {
+    public:
+        FoldButton() : juce::Button("Clips") {}
+        void paintButton(juce::Graphics& g,bool over,bool down) override
+        {
+            const bool closed=getToggleState();
+            const auto ink=juce::Colour(closed ? 0xffff91bf : 0xffded7f8);
+            const auto face=getLocalBounds().toFloat().reduced(1.f);
+            g.setOpacity(isEnabled()?1.f:.45f);
+            g.setColour(ink.withAlpha(down?.24f:over?.16f:.08f));
+            g.fillRoundedRectangle(face,8);
+            g.setColour(ink.withAlpha(hasKeyboardFocus(false)?.90f:.35f));
+            g.drawRoundedRectangle(face,8,1);
+            const float x=face.getCentreX(), y=face.getCentreY()-7;
+            const float dir=closed?1.f:-1.f;
+            juce::Path arrow;
+            arrow.startNewSubPath(x-6,y-2*dir);
+            arrow.lineTo(x,y+3*dir); arrow.lineTo(x+6,y-2*dir);
+            g.setColour(ink);
+            g.strokePath(arrow,juce::PathStrokeType(2.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            g.setFont(juce::FontOptions(10.5f,juce::Font::bold));
+            g.drawText("CLIPS",face.withTrimmedTop(face.getHeight()*.49f),juce::Justification::centred);
+        }
+    } fold;
+    bool collapsed=false;
+
     class Power final : public juce::Button
     {
     public:
@@ -266,7 +325,7 @@ private:
         void paint(juce::Graphics& g) override
         {
             const auto clip=g.getClipBounds();
-            g.fillAll(juce::Colour(0xff21182b));
+            g.fillAll(juce::Colour(0xff12121f));
             const int tick = std::max(1,(int)std::ceil(70./owner.pixelsPerSecond));
             const double interval = tick*owner.pixelsPerSecond;
             g.setColour(juce::Colour(0xffbfb1c9));
@@ -278,9 +337,12 @@ private:
                 const auto& s=owner.slots[i];
                 auto b=owner.boundsFor(s);
                 if (!b.intersects(clip)) continue;
-                g.setColour(juce::Colour(i==owner.active ? 0xff854e78 : 0xff453650));
-                g.fillRoundedRectangle(b.toFloat(),4);
-                g.setColour(juce::Colour(i==owner.active ? 0xffffb5dc : 0xffc7b9d1));
+                const auto face=b.toFloat().reduced(.65f);
+                const bool selected=i==owner.active;
+                g.setColour(juce::Colour(selected ? 0xff38223c : 0xff222235));
+                g.fillRoundedRectangle(face,6);
+                g.setColour(juce::Colour(selected ? 0xffff77ae : 0xff49455e));
+                g.drawRoundedRectangle(face,6,selected?1.3f:1.f);
                 const auto label = s.finished ? (s.session ? s.take.name : "Unavailable") : "Scanning: "+s.take.name;
                 auto content=b;
                 const auto button=owner.powerArea(s);
@@ -288,7 +350,7 @@ private:
                 if (!button.isEmpty())
                 {
                     content.removeFromLeft(button.getWidth());
-                    g.setColour(juce::Colour(0xff161321).withAlpha(.8f));
+                    g.setColour(sourceColour(mode).withAlpha(.13f));
                     g.fillRoundedRectangle(button.toFloat().reduced(2.f),5.f);
                     drawPower(g,button.toFloat(),mode);
                 }
@@ -302,6 +364,7 @@ private:
                     g.drawText(label,content.reduced(3,0).withTrimmedBottom(6),juce::Justification::centredLeft,true);
                 juce::Graphics::ScopedSaveState save(g);
                 g.reduceClipRegion(content);
+                g.setColour(juce::Colour(selected ? 0xffffb2d5 : 0xffb6aed3));
                 if (s.session && s.sourceMap.length > 0)
                 {
                     const auto& map=s.sourceMap;

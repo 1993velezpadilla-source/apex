@@ -817,6 +817,69 @@ public:
                           {867200,76000,rate*2,rate*11+rate/2,1.,true});
             view.received(0,makeTake(intro,60,rate,rate*6),{0,64000,0,64000,1.,false});
             auto* a=view.current(); auto* b=view.traceAt(1);
+            beginTest("Clips disclosure gives all overview height to the roll without changing the editor or power");
+            auto& editorA=view.slots[0].session->getEditor();
+            juce::TextButton* panelButton=nullptr;
+            for (auto* child:editorA.getChildren())
+                if (auto* btt=dynamic_cast<juce::TextButton*>(child))
+                    if (btt->getButtonText()=="Controls") panelButton=btt;
+            expect(panelButton!=nullptr);
+            if (panelButton) panelButton->onClick();
+            a->selectSingleNote(0);
+            a->zoomTime(.8f);
+            const auto leftBefore=a->viewStartFrac_,rightBefore=a->viewEndFrac_;
+            const int lowBefore=a->lowMidi_,highBefore=a->highMidi_;
+            for (const auto size : {juce::Point<int>{360,740},{580,300},{800,414},{1366,768}})
+            {
+                view.setSize(size.x,size.y);
+                const auto full=a->getBounds();
+                const int headerHeight=editorA.getY();
+                expect(view.fold.isEnabled() && view.fold.isVisible() && view.power.isVisible());
+                expect(!view.fold.getBounds().intersects(view.power.getBounds()));
+                expect(view.fold.getWidth()>=42 && view.fold.getHeight()>=42);
+                view.viewport.setViewPosition(95,0);
+                const auto scroll=view.viewport.getViewPosition();
+                view.fold.onClick();
+                expect(view.collapsed && view.fold.getToggleState() && !view.viewport.isVisible() && !view.power.isVisible());
+                expect(view.getComponentAt(view.fold.getBounds().getCentre())==&view.fold);
+                expect(editorA.getY()==0 && a->getHeight()==full.getHeight()+headerHeight && a->getWidth()==full.getWidth());
+                expect(a->getSelectedNoteIndex()==0 && a->lowMidi_==lowBefore && a->highMidi_==highBefore);
+                expect(a->viewStartFrac_==leftBefore && a->viewEndFrac_==rightBefore && view.active==0);
+                for (auto* c:editorA.getChildren())
+                {
+                    if (!c->isVisible()) continue;
+                    if (auto* bar=dynamic_cast<ApexTuneToolBarComponent*>(c))
+                    {
+                        expect(bar->getHeight()==(size.x<540?136:size.x<880?88:94));
+                        int sliders=0;
+                        for (auto* part:bar->getChildren())
+                            if (auto* f=dynamic_cast<juce::Slider*>(part))
+                            {
+                                ++sliders;
+                                expect(f->getHeight()>=44 && f->getSliderStyle()==juce::Slider::LinearHorizontal);
+                                expect(bar->getLocalBounds().contains(f->getBounds()));
+                            }
+                        expectEquals(sliders,5);
+                    }
+                    if (dynamic_cast<juce::Button*>(c))
+                        expect(!view.fold.getBounds().intersects(c->getBounds()) && editorA.getLocalBounds().contains(c->getBounds()));
+                }
+                expect(!editorA.isBypassed() && panelButton && panelButton->getToggleState());
+                view.fold.onClick();
+                expect(!view.collapsed && view.viewport.isVisible() && view.power.isVisible());
+                expect(view.viewport.getViewPosition()==scroll && a->getBounds()==full);
+            }
+            view.fold.onClick();
+            view.focusClip("outro");
+            expect(view.active==1 && view.collapsed && !view.viewport.isVisible());
+            view.focusClip("intro");
+            view.fold.onClick();
+            if (panelButton) panelButton->onClick();
+            a->clearSelectedNotes();
+            a->viewStartFrac_=0; a->viewEndFrac_=1;
+            view.setSize(1000,480);
+            view.fitTrackPitch();
+            beginTest("Combined roll supports take gestures after restoring the overview");
             const auto bitmap=a->createComponentSnapshot(a->getLocalBounds());
             const auto introPoint=juce::Point<float>{a->sampleToX(rate*3),a->midiToY(60)};
             const auto outroPoint=juce::Point<float>{b->sampleToX(rate*6),b->midiToY(65)};

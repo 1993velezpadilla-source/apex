@@ -69,8 +69,8 @@ namespace
         item.image = std::move(icon);
         menu.addItem(std::move(item));
     }
-    constexpr int kToolbarHeight = 112;
-    constexpr int kPianoWidth    = 80;
+    constexpr int kToolbarHeight = 94;
+    constexpr int kPianoWidth    = 64;
 }
 
 // -----------------------------------------------------------------------------
@@ -150,7 +150,11 @@ ApexTuneEditorComponent::~ApexTuneEditorComponent() { setLookAndFeel(nullptr); }
 void ApexTuneEditorComponent::TransportButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
     const auto centre = getLocalBounds().toFloat().getCentre();
-    g.setColour(down ? APEX::SpaceUI::accent() : juce::Colours::white.withAlpha(over || hasKeyboardFocus(false) ? 1.f : .84f));
+    if (over || down || hasKeyboardFocus(false)) {
+        g.setColour(juce::Colour(0x24ff85bf));
+        g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(2,3),8.f);
+    }
+    g.setColour(down ? APEX::SpaceUI::accent() : getButtonText()=="Play" ? juce::Colour(0xffff7cb4) : juce::Colour(0xffe5e1f3));
     const float x = centre.x, y = centre.y;
     if (getButtonText() == "Stop") { g.fillRoundedRectangle(x-6,y-6,12,12,2); return; }
     juce::Path path;
@@ -173,16 +177,22 @@ void ApexTuneEditorComponent::ToolButton::paintButton(juce::Graphics& g,bool ove
 
 void ApexTuneEditorComponent::ModeButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
-    if (!getToggleState()) { juce::TextButton::paintButton(g, over, down); return; }
-    auto face = getLocalBounds().toFloat().reduced(1, 2);
-    const auto accent = juce::Colour(0xffffacd6);
-    g.setColour(juce::Colour(down ? 0xff754967 : 0xff57344f));
-    g.fillRoundedRectangle(face, 9.f);
-    g.setColour(accent);
-    g.drawRoundedRectangle(face, 9.f, hasKeyboardFocus(false) ? 2.f : 1.3f);
-    g.fillRoundedRectangle(face.getCentreX() - 7, face.getBottom() - 5, 14.f, 2.f, 1.f);
-    APEX::SpaceUI::text(g, getButtonText(), getLocalBounds().reduced(3, 0), 12.f,
-                        juce::Colours::white, juce::Justification::centred);
+    const bool lit=getToggleState(), done=getButtonText()=="Done";
+    const auto accent=juce::Colour(done?0xff72ead8:0xffff87bd);
+    const auto face=getLocalBounds().toFloat().reduced(1.f,2.f);
+    const bool zoom=getButtonText().length()==2;
+    const bool hot=over || down || hasKeyboardFocus(false);
+    g.setColour(lit || done ? accent.withAlpha(hot?.28f:.15f) :
+                juce::Colour(hot?0xff333148:zoom?0xff191a2b:0xff212032));
+    g.fillRoundedRectangle(face,8.f);
+    g.setColour(lit || done ? accent.withAlpha(.70f) : juce::Colour(hot?0xffa296c0:0xff39384e));
+    g.drawRoundedRectangle(face,8.f,hasKeyboardFocus(false)?1.6f:1.f);
+    g.setColour(lit || done ? accent : juce::Colour(isEnabled()?0xffedeaf8:0xff9893ac));
+    if (lit) g.fillRoundedRectangle(face.getCentreX()-6,face.getBottom()-4,12.f,1.8f,.9f);
+    g.setFont(juce::FontOptions(getWidth()<49?11.25f:12.5f,juce::Font::bold));
+    auto label=getButtonText();
+    if (zoom && getWidth()>=45) label=(label.startsWith("T")?"Time ":"Pitch ")+label.getLastCharacters(1);
+    g.drawFittedText(label,getLocalBounds().reduced(2,0),juce::Justification::centred,1);
 }
 
 void ApexTuneEditorComponent::toggleBox()
@@ -567,6 +577,8 @@ void ApexTuneEditorComponent::syncToolbarFromState()
     if (state_ == nullptr || toolbar_ == nullptr) return;
 
     const auto selected = pitchTrace_->getSelectedNoteIndex();
+    pianoGrid_->setTonic(state_->scaleType.equalsIgnoreCase("Chromatic") ? -1 :
+                         ApexScaleSnapCore::pitchClassFromRoot(state_->scaleRoot));
     pianoGrid_->setHighlightedMidi(selected >= 0 && selected < (int)state_->notes.size()
         ? juce::roundToInt(state_->notes[(size_t)selected].targetMidi) : -1);
     toolbar_->setScale (state_->scaleRoot, state_->scaleType);
@@ -713,15 +725,25 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
 {
     g.fillAll(Col::VocalTune::background());
     auto header = getLocalBounds().removeFromTop(46);
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff291a36), header.getTopLeft().toFloat(),
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff24182e), header.getTopLeft().toFloat(),
                                            Col::VocalTune::toolbarBg(), header.getTopRight().toFloat(), false));
     g.fillRect(header);
-    auto brand = header.reduced(9, 2).withRight(start_.getX()-3);
-    if (brand.getWidth() >= 180)
+    auto brand = header.reduced(7, 2).withTrimmedLeft(overviewInset_).withRight(start_.getX()-3);
+    if (pianoGrid_->getY()>0)
+    {
+        auto gutter=juce::Rectangle<int>(0,pianoGrid_->getY()-ApexTunePitchTraceComponent::rulerHeight,
+                                         pianoGrid_->getWidth(),ApexTunePitchTraceComponent::rulerHeight);
+        g.setColour(juce::Colour(0xff1b192b));
+        g.fillRect(gutter);
+        g.setColour(juce::Colour(0xffbcb6d7));
+        g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+        g.drawText("NOTE",gutter,juce::Justification::centred);
+    }
+    if (brand.getWidth() >= 183)
         APEX::SpaceUI::text(g,"APEX",brand.removeFromLeft(53),17,APEX::SpaceUI::accent());
     if (brand.getWidth() >= 215)
         APEX::SpaceUI::text(g,"Vocal Tune",brand.removeFromLeft(85),14);
-    if (state_ && brand.getWidth() >= 80)
+    if (state_ && brand.getWidth() >= 48)
     {
         auto top = brand.removeFromTop(23);
         const bool chromatic = state_->scaleType.equalsIgnoreCase("Chromatic");
@@ -753,6 +775,21 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
             g.drawText(label,cell.withTrimmedLeft(3),juce::Justification::centredLeft);
         };
         const int w=brand.getWidth();
+        if (w<100)
+        {
+            auto dot=[&](bool in,bool offset,const juce::String& mark)
+            {
+                auto r=brand.removeFromLeft(w/(chromatic?2:3)).reduced(1,2);
+                g.setColour(Col::VocalTune::noteFill(in,offset));
+                g.fillRoundedRectangle(r.toFloat(),4.f);
+                g.setColour(juce::Colours::white);
+                g.setFont(juce::FontOptions(10.5f,juce::Font::bold));
+                g.drawFittedText(mark,r,juce::Justification::centred,1);
+            };
+            dot(true,false,"In"); dot(true,true,"ct");
+            if (!chromatic) dot(false,false,"Out");
+            return;
+        }
         const bool wide=chromatic || w>=143;
         legend(true,false,wide?"In tune":"In",wide?55:28);
         legend(true,true,w<105?"ct":"Offset",chromatic?w-55:w<105?26:49);
@@ -777,17 +814,24 @@ void ApexTuneEditorComponent::resized()
     auto area = getLocalBounds();
 
     auto actions = area.removeFromTop(46).reduced(4, 1);
-    const bool compact = getWidth() < 880 || getHeight() < 460;
-    const int unit = juce::jlimit(38, 56, (getWidth() - 175) / 10);
+    const bool compact = getWidth() < 880;
+    const bool wrap=getWidth()<540;
+    const int unit = wrap ? juce::jlimit(36,64,(getWidth()-42)/6)
+                          : juce::jlimit(38,56,(getWidth()-176-overviewInset_)/10);
+    const auto transport=actions;
+    if (wrap) actions=area.removeFromTop(42).reduced(4,0);
     auto place = [&](juce::Button& button, int width) { button.setBounds(actions.removeFromRight(width).reduced(1, 2)); };
     place(done_, unit); place(controls_, unit + 14); place(undo_, unit);
     place(all_, unit); place(select_, unit); place(tools_, unit + 20);
-    actions.removeFromRight(5);
-    place(loop_, unit); place(stop_, unit); place(play_, unit); place(start_, unit);
+    if (wrap) actions=transport;
+    else actions.removeFromRight(5);
+    const int transportWidth=wrap?juce::jmin(48,unit):unit;
+    place(loop_, transportWidth); place(stop_, transportWidth);
+    place(play_, transportWidth); place(start_, transportWidth);
     controls_.setToggleState(controlsExpanded_, juce::dontSendNotification);
     toolbar_->setVisible(controlsExpanded_);
     if (controlsExpanded_)
-        toolbar_->setBounds(area.removeFromTop(juce::jlimit(92,kToolbarHeight,getHeight()/3)));
+        toolbar_->setBounds(area.removeFromTop(wrap ? 136 : compact ? 88 : kToolbarHeight));
     for (auto* b : {&zoomOut_, &zoomIn_, &pitchOut_, &pitchIn_}) b->setVisible(controlsExpanded_);
     if (controlsExpanded_)
     {

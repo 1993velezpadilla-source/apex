@@ -107,7 +107,7 @@ private:
         void paintButton(juce::Graphics&, bool, bool) override;
     };
     ModeButton select_{"Box"}, all_{"All"}, loop_{"Loop"}, controls_{"Controls"};
-    juce::TextButton undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
+    ModeButton undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
                      pitchIn_{"P+"}, pitchOut_{"P-"}, done_{"Done"};
     void showTools();
     void showNoteOptions(juce::Point<int>);
@@ -117,6 +117,7 @@ private:
     void setTool(ApexTunePitchTraceComponent::Tool);
     std::vector<ApexTuneNote> originalNotes_;
     bool controlsExpanded_ = false;
+    int overviewInset_=0;
     juce::String projectRoot_{"C"}, projectMode_{"Chromatic"};
     void applyScaleReference(bool project, const juce::String& root, const juce::String& type);
     void syncLinkedScale();

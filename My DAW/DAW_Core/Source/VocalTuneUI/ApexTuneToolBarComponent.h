@@ -61,7 +61,7 @@ public:
     void resized() override;
     juce::Rectangle<int> zoomArea() const
     {
-        return getLocalBounds().reduced(6, 2).removeFromBottom(getHeight()>=104 ? 40 : 36)
+        return getLocalBounds().reduced(6, 2).removeFromBottom(getWidth()>=540 && getHeight()>=94 ? 38 : 36)
             .removeFromRight(juce::jlimit(152, 216, getWidth()/4));
     }
 
@@ -75,6 +75,8 @@ private:
     class ParameterSkin : public juce::LookAndFeel_V4
     {
     public:
+        void drawComboBox(juce::Graphics&,int,int,bool,int,int,int,int,juce::ComboBox&) override;
+        void positionComboBoxText(juce::ComboBox&,juce::Label&) override;
         juce::Slider::SliderLayout getSliderLayout(juce::Slider&) override;
         juce::Label* createSliderTextBox(juce::Slider&) override;
         void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,

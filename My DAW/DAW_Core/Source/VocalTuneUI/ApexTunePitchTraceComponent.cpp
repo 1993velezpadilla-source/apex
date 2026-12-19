@@ -602,6 +602,10 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
     const float h = (float) getHeight();
     if (w <= 0.0f || h <= 0.0f) return;
 
+    // Read the project tonic even when the keyboard is too dense for every label.
+    const int tonic=scaleType_.equalsIgnoreCase("Chromatic") ? -1 :
+        ApexScaleSnapCore::pitchClassFromRoot(scaleRoot_);
+    const float rowHeight=(h-rulerHeight)/juce::jmax(1,highMidi_-lowMidi_+1);
     // 1. Scale grid lines.
     // -------------------------------------------------------------------------
     for (int midi = lowMidi_; midi <= highMidi_; ++midi)
@@ -612,7 +616,13 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
         const bool  inScale = isInScale(midi);
 
         juce::Colour col;
-        if (octave)        col = Col::VocalTune::scaleLineOctave();
+        if (pc==tonic && rowHeight>=1.5f)
+        {
+            g.setColour(juce::Colour(0x1026cfc7));
+            g.fillRect(0.f,y-rowHeight*.5f,w,rowHeight);
+            col=juce::Colour(0xff345054);
+        }
+        else if (octave)   col = Col::VocalTune::scaleLineOctave();
         else if (inScale)  col = Col::VocalTune::scaleLine();
         else               col = Col::VocalTune::scaleLine().withAlpha (0.25f);
 
@@ -651,8 +661,8 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
     const auto thumb = getScrollbarThumbBounds();
     g.setColour (Col::VocalTune::panelDivider().withAlpha (0.45f));
     g.fillRoundedRectangle (juce::Rectangle<float> (0.0f, thumb.getY(), w, thumb.getHeight()), 3.0f);
-    g.setColour (Col::VocalTune::noteSelectedRing().withAlpha (0.55f));
-    g.fillRoundedRectangle (thumb, 3.0f);
+    g.setColour(juce::Colour(0xff998ead));
+    g.fillRoundedRectangle(thumb.reduced(0.f,1.5f),3.0f);
 
     if (renderInProgress_)
     {
@@ -939,7 +949,7 @@ void ApexTunePitchTraceComponent::paintWave(juce::Graphics& g)
 
 void ApexTunePitchTraceComponent::paintRuler(juce::Graphics& g)
 {
-    g.setColour(juce::Colour(0xff201b2a));
+    g.setColour(juce::Colour(0xff1b192b));
     g.fillRect(0,0,getWidth(),rulerHeight);
     if (!sourceLen_ || sourceSr_ <= 0 || getWidth() <= 0) return;
     if (paintOtherTakes_) paintOtherTakes_(g,true);
@@ -959,7 +969,14 @@ void ApexTunePitchTraceComponent::paintRuler(juce::Graphics& g)
     const double decade = std::pow(10.0,std::floor(std::log10(nominal)));
     const double unit = nominal / decade;
     const double step = decade * (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10);
-    g.setFont(juce::Font(juce::FontOptions(11.f)));
+    g.setColour(juce::Colour(0xff4b495f));
+    for (double t=std::floor(start/step)*step; t<end; t+=step)
+        for (int i=1;i<4;++i)
+        {
+            const int x=juce::roundToInt(rulerSampleX(std::llround((t+step*i*.25)*rate)));
+            if (x>=0 && x<getWidth()) g.drawVerticalLine(x,rulerHeight-(i==2?5:3),rulerHeight);
+        }
+    g.setFont(juce::FontOptions(11.5f));
     for (double t = std::ceil(start/step)*step; t <= end; t += step)
     {
         const int x = juce::roundToInt(rulerSampleX(std::llround(t*rate)));

@@ -154,10 +154,11 @@ juce::Label* ApexTuneToolBarComponent::ParameterSkin::createSliderTextBox(juce::
 juce::Slider::SliderLayout ApexTuneToolBarComponent::ParameterSkin::getSliderLayout(juce::Slider& s)
 {
     auto r = s.getLocalBounds().reduced(5, 2);
-    auto top = r.removeFromTop(22);
+    if (s.getWidth()<92) r.removeFromTop(15);
+    auto top = r.removeFromTop(s.getWidth()<92?16:19);
     juce::Slider::SliderLayout layout;
-    layout.textBoxBounds = top.removeFromRight(juce::jmin(top.getWidth()/2, 66));
-    layout.sliderBounds = r.reduced(7, 0);
+    layout.textBoxBounds = s.getWidth()<92? top : top.removeFromRight(juce::jmin(top.getWidth()/2, 66));
+    layout.sliderBounds = r.reduced(s.getWidth()<92 ? 4 : 7, 0);
     return layout;
 }
 
@@ -173,7 +174,7 @@ void ApexTuneToolBarComponent::ParameterSkin::drawLinearSlider(juce::Graphics& g
     g.setColour(accent); g.fillRoundedRectangle(std::min(ref,thumb),mid-2,std::abs(thumb-ref),4,2);
     const float mark = x + width * (float)s.valueToProportionOfLength(neutral);
     g.setColour(juce::Colour(0xffc7bcd2)); g.drawVerticalLine(juce::roundToInt(mark),mid-5,mid+5);
-    const float radius = s.isMouseButtonDown() ? 8.f : 6.5f;
+    const float radius = s.isMouseButtonDown() ? 7.f : 5.75f;
     g.setColour(accent.withAlpha(.16f));
     g.fillEllipse(thumb-radius-3,mid-radius-3,2*radius+6,2*radius+6);
     g.setColour(accent);
@@ -205,7 +206,10 @@ void ApexTuneToolBarComponent::styleParameter (juce::Slider& s,
     s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 22);
     s.setLookAndFeel(&parameterSkin_);
     s.setSliderSnapsToMousePosition(false);
+    // Relative drag across the entire slider, including the title. Only
+    // the editable number intercepts input; touching the rail never jumps.
     s.setMouseDragSensitivity(160);
+    s.setVelocityBasedMode(false);
     s.setRange(min, max, .01);
     const bool percent = suffix.isEmpty();
     s.textFromValueFunction = [&s, percent, suffix](double value) {
@@ -224,7 +228,7 @@ void ApexTuneToolBarComponent::styleParameter (juce::Slider& s,
     s.setColour (juce::Slider::trackColourId,    (&s == &gainSlider_ || &s == &formantSlider_) ? juce::Colour(0xff73dfd4) : juce::Colour(0xffff70ad));
     s.setColour (juce::Slider::backgroundColourId, Col::VocalTune::panelDivider());
     s.setColour (juce::Slider::thumbColourId,               Col::VocalTune::text());
-    s.setColour (juce::Slider::textBoxTextColourId,         Col::VocalTune::text());
+    s.setColour (juce::Slider::textBoxTextColourId, s.findColour(juce::Slider::trackColourId).brighter(.22f));
     s.setColour (juce::Slider::textBoxOutlineColourId,      juce::Colours::transparentBlack);
     s.setColour (juce::Slider::textBoxBackgroundColourId,   juce::Colours::transparentBlack);
 
@@ -245,9 +249,29 @@ void ApexTuneToolBarComponent::styleLabel (juce::Label& l,
     l.setInterceptsMouseClicks (false, false);
 }
 
+void ApexTuneToolBarComponent::ParameterSkin::drawComboBox(juce::Graphics& g,int w,int h,bool down,
+    int,int,int,int,juce::ComboBox& box)
+{
+    const auto face=box.getLocalBounds().toFloat().reduced(.75f);
+    g.setColour(juce::Colour(down?0xff313249:0xff1d1e31));
+    g.fillRoundedRectangle(face,7.f);
+    g.setColour(juce::Colour(box.isMouseOver(true)||box.hasKeyboardFocus(true)?0xffac9fca:0xff484860));
+    g.drawRoundedRectangle(face,7.f,1.f);
+    const float x=(float)w-11.f,y=.5f*h;
+    g.setColour(juce::Colour(0xffc4bcd9));
+    g.drawLine(x-4,y-1.5f,x,y+2,1.65f);
+    g.drawLine(x,y+2,x+4,y-1.5f,1.65f);
+}
+void ApexTuneToolBarComponent::ParameterSkin::positionComboBoxText(juce::ComboBox& box,juce::Label& label)
+{
+    label.setBorderSize(juce::BorderSize<int>(0));
+    label.setBounds(6,0,juce::jmax(0,box.getWidth()-26),box.getHeight());
+    label.setFont(juce::FontOptions(box.getWidth()>=88 ? 13.f:11.5f,juce::Font::bold));
+}
 void ApexTuneToolBarComponent::styleCombo (juce::ComboBox& box)
 {
     addAndMakeVisible (box);
+    box.setLookAndFeel(&parameterSkin_);
     box.setColour (juce::ComboBox::backgroundColourId, Col::VocalTune::panelDivider());
     box.setColour (juce::ComboBox::textColourId, Col::VocalTune::text());
     box.setColour (juce::ComboBox::outlineColourId, Col::VocalTune::panelDivider());
@@ -262,15 +286,21 @@ void ApexTuneToolBarComponent::paint (juce::Graphics& g)
     for (auto* s : {&correctionSlider_, &driftSlider_, &modulationSlider_, &formantSlider_, &gainSlider_})
     {
         auto face = s->getBounds().toFloat();
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff282237),face.getTopLeft(),
-                            juce::Colour(0xff1c192a),face.getBottomLeft(),false));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff232238),face.getTopLeft(),
+                            juce::Colour(0xff171828),face.getBottomLeft(),false));
         g.fillRoundedRectangle(face, 7.f);
-        g.setColour(juce::Colour(0xff413953));
+        g.setColour(juce::Colour(0xff37364c));
         g.drawRoundedRectangle(face.reduced(.5f),7.f,1.f);
-        auto top=face.reduced(5.f,2.f).removeFromTop(22.f);
-        auto pill=top.removeFromRight(juce::jmin(66.f,top.getWidth()*.5f)).reduced(0.f,1.f);
-        g.setColour(s->findColour(juce::Slider::trackColourId).withAlpha(.12f));
-        g.fillRoundedRectangle(pill,6.f);
+        auto pill=parameterSkin_.getSliderLayout(*s).textBoxBounds.toFloat()
+            .translated(face.getX(),face.getY()).reduced(0.f,1.f);
+        const auto accent=s->findColour(juce::Slider::trackColourId);
+        g.setColour(accent.withAlpha(.09f));
+        g.fillRoundedRectangle(pill,5.f);
+        if (s->isMouseButtonDown())
+        {
+            g.setColour(accent.withAlpha(.75f));
+            g.drawRoundedRectangle(face.reduced(.75f),7.f,1.25f);
+        }
     }
     // Bottom hairline divider.
     g.setColour (Col::VocalTune::panelDivider());
@@ -284,29 +314,45 @@ void ApexTuneToolBarComponent::resized()
 
     auto area = getLocalBounds().reduced(6,2);
     auto lower = area.removeFromBottom(zoomArea().getHeight());
+    const bool narrow=getWidth()<540;
+    auto choices=narrow?area.removeFromBottom(36):juce::Rectangle<int>{};
     auto parameters = area.reduced(1,0);
     const int width = parameters.getWidth()/5;
     auto place = [&](juce::Slider& slider, juce::Label& label)
     {
-        auto bounds = parameters.removeFromLeft(width).reduced(2,0);
+        auto bounds = parameters.removeFromLeft(&slider==&gainSlider_ ? parameters.getWidth() : width).reduced(2,0);
         slider.setBounds(bounds.reduced(0, 2));
-        auto title = slider.getBounds().reduced(5, 2).removeFromTop(22);
+        auto title = slider.getBounds().reduced(5, 2).removeFromTop(19);
         const bool compact=title.getWidth()<121;
         label.setFont(juce::FontOptions(compact ? 11.f : 13.f,juce::Font::bold));
         if (&slider==&correctionSlider_) label.setText(compact ? "Correct" : "Correction",juce::dontSendNotification);
-        title.removeFromRight(juce::jmin(title.getWidth()/2, 66));
+        if (slider.getWidth()<92)
+        {
+            title.setHeight(15);
+            label.setJustificationType(juce::Justification::centred);
+        }
+        else
+        {
+            title.removeFromRight(juce::jmin(title.getWidth()/2,66));
+            label.setJustificationType(juce::Justification::centredLeft);
+        }
         label.setBounds(title);
     };
     place(correctionSlider_, correctionLabel_); place(driftSlider_, driftLabel_);
     place(modulationSlider_, modulationLabel_); place(formantSlider_, formantLabel_); place(gainSlider_, gainLabel_);
 
     lower.removeFromRight(zoomArea().getWidth());
-    const int actionWidth = juce::jlimit(44,83,lower.getWidth()/8);
-    projectButton_.setBounds(lower.removeFromLeft(actionWidth).reduced(2,1));
+    const int actionWidth = narrow ? lower.getWidth()/4 : juce::jlimit(44,83,lower.getWidth()/8);
+    if (!narrow) projectButton_.setBounds(lower.removeFromLeft(actionWidth).reduced(2,1));
     bypassButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
     renderButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
     snapButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
     presetButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
+    if (narrow)
+    {
+        lower=choices;
+        projectButton_.setBounds(lower.removeFromLeft(juce::jmin(90,getWidth()/4)).reduced(2,1));
+    }
     rootLabel_.setVisible(false);
     scaleLabel_.setVisible(false);
     rootBox_.setTitle("Scale root");
