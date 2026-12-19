@@ -1081,6 +1081,104 @@ public:
         return true;
     }
 
+    // Message-thread clipboard. Only owned state crosses tracks, never
+    // live processors, automation bindings, editors or source slot IDs.
+    struct ChainClipboard
+    {
+        struct Insert
+        {
+            juce::PluginDescription description;
+            PluginInsertOptions options;
+            juce::MemoryBlock state;
+            float wet = 1.f;
+            bool bypassed = false, mixBypassed = false;
+        };
+        std::vector<Insert> inserts;
+        float mix = 1.f;
+    };
+
+    bool copyChain(ChainClipboard& clipboard, juce::String& error) const
+    {
+        error.clear();
+        ChainClipboard copy;
+        copy.mix = getChainOutputMix();
+        copy.inserts.reserve(slots_.size());
+        for (int i = 0; i < getNumSlots(); ++i)
+        {
+            auto* slot = getSlot(i);
+            if (!slot)
+            {
+                if (deferredRecoverySlots_.count(i) == 0) continue;
+                error = "Resolve the missing plugin in slot " + juce::String(i+1) + " before copying.";
+                return false;
+            }
+            auto& item = copy.inserts.emplace_back();
+            item.description = slot->getDescription();
+            item.options.executionMode = slot->getExecutionMode();
+            item.options.publishAndNotify = false;
+            item.options.restoredLayoutTree = slot->getSavedLayoutTree().createCopy();
+            item.bypassed = slot->isBypassed();
+            item.mixBypassed = slot->getSlotMixBypass();
+            item.wet = slot->getSlotMixNormalized();
+            if (!slot->capturePluginState(item.state, error))
+            {
+                error = "Cannot copy " + slot->getName() + ". " + error;
+                return false;
+            }
+        }
+        if (copy.inserts.empty()) { error = "There are no insert effects to copy."; return false; }
+        clipboard = std::move(copy);
+        return true;
+    }
+
+    bool pasteChain(const ChainClipboard& clipboard, juce::AudioPluginFormatManager& formats,
+                    juce::ValueTree& before, juce::ValueTree& after, juce::String& error)
+    {
+        if (clipboard.inserts.empty()) { error = "Copy a chain first."; return false; }
+        if (!deferredRecoverySlots_.empty())
+        {
+            error = "Resolve missing plugins on this track before pasting.";
+            return false;
+        }
+        if (!captureStateForPersistence(before, error)) return false;
+        const auto original = slots_.size();
+        // Only the control-side vectors see the new tail until the entire
+        // batch (including the undo checkpoint) is ready for publication.
+        auto discard = [&]
+        {
+            slots_.resize(original);
+            bypassCores_.resize(original);
+            after = juce::ValueTree();
+            return false;
+        };
+        for (const auto& item : clipboard.inserts)
+        {
+            auto options = item.options;
+            options.publishAndNotify = false;
+            const int index = appendPlugin(item.description, options, formats, error);
+            auto* slot = index >= 0 ? getSlot(index) : nullptr;
+            if (!slot || !slot->restorePluginState(item.state, error))
+            {
+                error = "Cannot paste " + item.description.name + ". " + error;
+                return discard();
+            }
+            setSlotBypassed(index, item.bypassed);
+            slot->setSlotMixNormalized(item.wet);
+            slot->setSlotMixBypass(item.mixBypassed);
+        }
+        if (!captureStateForPersistence(after, error)) return discard();
+        if (original == 0)
+        {
+            setChainOutputMix(clipboard.mix);
+            after.setProperty("chainOutputMixNormalized", getChainOutputMix(), nullptr);
+        }
+        prepareSidechainScratchCapacity(blockSize_);
+        refreshAutomationContexts();
+        publishSnapshot();
+        notifyChanged();
+        return true;
+    }
+
     /** Copy a plugin into this chain, preserving its resolved execution mode.
         The source checkpoint is captured before constructing the destination;
         the candidate is not published until its owner-specific restore works. */

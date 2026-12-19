@@ -25,8 +25,10 @@ inline void bubble(juce::Graphics& g,juce::Rectangle<int> bounds,bool over,bool 
 inline void page(juce::Graphics& g,juce::Rectangle<int> bounds)
 {
     const auto r=bounds.toFloat();
-    g.setColour(juce::Colour(0xff12121e));g.fillRoundedRectangle(r,10);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1b182a),r.getTopLeft(),
+                                           juce::Colour(0xff10111d),r.getBottomRight(),false));
+    g.fillRoundedRectangle(r,10);
     g.setColour(juce::Colour(0xff3e304b));g.drawRoundedRectangle(r.reduced(.5f),10,1);
-    g.setColour(juce::Colour(0x22ff68ad));g.drawLine(r.getX()+14,r.getY()+12,r.getX()+14,r.getBottom()-12,1);
+    g.setColour(juce::Colour(0x55ff68ad));g.drawLine(r.getX()+14,r.getY()+12,r.getX()+14,r.getBottom()-12,1);
 }
 }

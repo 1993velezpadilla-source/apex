@@ -279,15 +279,19 @@ def main() -> int:
     activity.set(f"{{{ANDROID_NS}}}exported", "true")
     # This comparison build uses an ephemeral signing key. Isolate its
     # storage so testing Apply never requires removing FullTest or Portrait.
-    if (os.environ.get("GITHUB_REF_NAME") == "feature/android-port-buffer-output-level"
+    preview = {
+        "feature/android-port-buffer-output-level": (".leveltest", "APEX Level Test"),
+        "feature/android-port-notes-fx-copy": (".notesfx", "APEX Notes FX"),
+    }.get(os.environ.get("GITHUB_REF_NAME"))
+    if (preview
             and package == "com.xziel.apex.fulltest" and not args.benchmark
             and (generated / "app/build.gradle").is_file()):
         gradle = generated / "app/build.gradle"
         config = gradle.read_text(encoding="utf-8")
-        suffix = 'android { defaultConfig { applicationIdSuffix ".leveltest" } }'
+        suffix = 'android { defaultConfig { applicationIdSuffix "%s" } }' % preview[0]
         if suffix not in config:
             gradle.write_text(config + "\n" + suffix + "\n", encoding="utf-8")
-        activity.set(f"{{{ANDROID_NS}}}label", "APEX Level Test")
+        activity.set(f"{{{ANDROID_NS}}}label", preview[1])
     java = (generated / "app/src/main/java" / package.replace(".", "/")
             / (ACTIVITY_SIMPLE_NAME + ".java"))
     java.parent.mkdir(parents=True, exist_ok=True)

@@ -138,20 +138,33 @@ public:
 
     void visibilityChanged() override
     {
-        if (isShowing()) { refresh(); startTimerHz(30); }
+        if (isShowing()) refresh();
         else { stopTimer(); dragging_ = false; }
     }
     void parentHierarchyChanged() override { visibilityChanged(); }
 
     void refresh()
     {
-        if (!read) return;
+        if (!read) { stopTimer(); return; }
         const auto next = read();
         if (next.recording) dragging_ = false;
         if (next.playing != state_.playing || next.recording != state_.recording)
             if (onState) onState(next.playing, next.recording);
-        if (next.seconds != state_.seconds || next.length != state_.length || next.bpm != state_.bpm
-            || next.recording != state_.recording) repaint();
+        // The transport is read on the message thread only. A parked ruler
+        // just checks for external changes and never invalidates the lyrics.
+        const int ms = next.playing || next.recording ? 50 : 250;
+        if (!isShowing()) stopTimer();
+        else if (getTimerInterval() != ms) startTimer(ms);
+        if (next.extent() != state_.extent() || next.bpm != state_.bpm
+            || next.recording != state_.recording)
+            repaint();
+        else
+        {
+            const int oldX = state_.pixel(state_.seconds,getWidth());
+            const int newX = next.pixel(next.seconds,getWidth());
+            if (oldX != newX)
+                repaint(std::min(oldX,newX)-8,0,std::abs(newX-oldX)+17,getHeight());
+        }
         state_ = next;
     }
 
@@ -220,7 +233,7 @@ private:
 class NotesButton final : public juce::Button
 {
 public:
-    enum Kind { undo, redo, home, play, stop };
+    enum Kind { undo, redo, home, play, stop, record };
     NotesButton(Kind k, const juce::String& label) : juce::Button(label), kind_(k)
     {
         setName("Notes" + label);
@@ -252,6 +265,15 @@ public:
                 g.fillRect(-10,-9,3,18); p.addTriangle(-7,0,8,-9,8,9); g.fillPath(p); break;
             case play: p.addTriangle(-6,-10,10,0,-6,10); g.fillPath(p); break;
             case stop: g.fillRect(-8,-8,16,16); break;
+            case record:
+                g.setColour(juce::Colour(0xffff514b));
+                if (getToggleState())
+                {
+                    g.drawEllipse(-14.f,-14.f,28.f,28.f,2.f);
+                    g.fillRoundedRectangle(-7.f,-7.f,14.f,14.f,3.f);
+                }
+                else g.fillEllipse(-9.f,-9.f,18.f,18.f);
+                break;
         }
     }
 private:

@@ -122,7 +122,9 @@ public:
     std::function<void()> onDetachToggleRequested;
     std::function<bool()> isSlimeAttached;
     std::function<bool()> isSlimePinned;
-    void setPhonePresentation(bool phone) { phonePresentation_ = phone; repaint(); }
+    void setPhonePresentation(bool phone) { phonePresentation_ = phone; layoutHeader(); repaint(); }
+    std::function<bool()> isRecording;
+    std::function<void(PluginChainCore&, const juce::ValueTree&, const juce::ValueTree&)> onChainPasted;
 
     std::function<void(int slotIndex, const juce::ModifierKeys&)> onSlotClickedWithModifiers;
 
@@ -309,15 +311,22 @@ public:
         auto w = getWidth();
 
         // ── HEADER ──────────────────────────────────────────────────────
-        auto headerArea = getLocalBounds().removeFromTop(kHeaderH);
-
-        // Compact action group: [detach][close] — right side
-        headerArea.removeFromRight(juce::jlimit(12, 90, getWidth() - 235)); // push left so buttons sit inside the curved panel
-        auto actionArea = headerArea.removeFromRight(phonePresentation_ ? 76 : 34);
-
-        // Close button — 16 px hit area, compact X icon
-        const int actionSize = phonePresentation_ ? 36 : 16;
-        closeBtnBounds_ = actionArea.removeFromRight(actionSize).withSizeKeepingCentre(actionSize, actionSize);
+        auto headerArea = titleBounds_;
+        auto paintAction = [&](juce::Rectangle<int> target, HeaderAction action,
+                               const juce::String& label, bool enabled)
+        {
+            const bool active = enabled && (hoverAction_ == action || pressedAction_ == action);
+            auto pill = target.toFloat().reduced(1.f, 5.f);
+            g.setColour(juce::Colour(active ? 0xff51263f : 0xff201b2d));
+            g.fillRoundedRectangle(pill, 7.f);
+            g.setColour(juce::Colour(active ? 0xffff5aa2 : 0xff493655));
+            g.drawRoundedRectangle(pill.reduced(0.5f), 7.f, 1.f);
+            g.setColour(juce::Colour(enabled ? 0xffffc0de : 0xff90899e));
+            g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+            g.drawText(label, target, juce::Justification::centred);
+        };
+        paintAction(copyBounds_, HeaderAction::copy, copied_ ? "Done" : "Copy", canCopy());
+        paintAction(pasteBounds_, HeaderAction::paste, "Paste", canPaste());
         {
             auto cb = closeBtnBounds_.toFloat();
             if (closeHovered_)
@@ -334,8 +343,7 @@ public:
             g.strokePath(xp, juce::PathStrokeType(1.3f));
         }
 
-        // Detach button — matching 16 px
-        detachBtnBounds_ = actionArea.removeFromRight(actionSize).withSizeKeepingCentre(actionSize, actionSize);
+        // Pin on a phone, attach/detach on desktop.
         {
             bool attached = isSlimeAttached ? isSlimeAttached() : true;
             auto db = detachBtnBounds_.toFloat();
@@ -509,6 +517,7 @@ public:
 
     void resized() override
     {
+        layoutHeader();
         auto b = getLocalBounds();
         b.removeFromTop(kHeaderH);
         auto strip = b.removeFromTop(kControlsH);
@@ -539,22 +548,12 @@ public:
         auto headerArea = getLocalBounds().removeFromTop(kHeaderH);
         if (headerArea.contains(pt))
         {
-            if (closeBtnBounds_.contains(pt))
-            {
-                if (onCloseRequested) onCloseRequested();
-                return;
-            }
-            if (detachBtnBounds_.contains(pt))
-            {
-                if (onDetachToggleRequested) onDetachToggleRequested();
-                return;
-            }
-            if (isSlimeAttached && !isSlimeAttached())
-            {
-                draggingHeader_ = true;
+            pressedAction_ = headerActionAt(pt);
+            draggingHeader_ = pressedAction_ == HeaderAction::none;
+            if (draggingHeader_)
                 if (auto* slime = findParentComponentOfClass<SlimeSidePanel>())
                     slime->getDragger().startDraggingComponent(slime, e);
-            }
+            repaint(headerArea);
             return;
         }
 
@@ -583,12 +582,23 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (e.getDistanceFromDragStart()>=8) bypassPressed_ = false;
-        if (draggingHeader_ && isSlimeAttached && !isSlimeAttached())
+        if (pressedAction_ != HeaderAction::none && e.getDistanceFromDragStart() >= 8)
+        {
+            pressedAction_ = HeaderAction::none;
+            repaint(getLocalBounds().removeFromTop(kHeaderH));
+        }
+        if (draggingHeader_)
         {
             if (auto* slime = findParentComponentOfClass<SlimeSidePanel>())
             {
                 if (e.getDistanceFromDragStart() >= 8)
                 {
+                    if (slime->isAttached())
+                    {
+                        slime->setAttachmentMode(SlimeSidePanel::AttachmentMode::Detached);
+                        slime->toFront(false);
+                        repaint(getLocalBounds().removeFromTop(kHeaderH));
+                    }
                     slime->getDragger().dragComponent(slime, e, nullptr);
                     slime->constrainToPlacementArea();
                 }
@@ -603,6 +613,19 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        const auto pressed = pressedAction_;
+        pressedAction_ = HeaderAction::none;
+        if (pressed != HeaderAction::none)
+        {
+            repaint(getLocalBounds().removeFromTop(kHeaderH));
+            if (e.getDistanceFromDragStart() < 8 && headerActionAt(e.position.toInt()) == pressed)
+            {
+                if (pressed == HeaderAction::close) { if (onCloseRequested) onCloseRequested(); }
+                else if (pressed == HeaderAction::pin) { if (onDetachToggleRequested) onDetachToggleRequested(); }
+                else handleClipboard(pressed);
+            }
+            return;
+        }
         const bool toggle = bypassPressed_ && e.getDistanceFromDragStart()<8
                             && bypassBtnBounds_.contains(e.position.toInt());
         bypassPressed_ = false;
@@ -624,8 +647,10 @@ public:
     {
         bool newCloseHover = closeBtnBounds_.contains(e.position.toInt());
         bool newDetachHover = detachBtnBounds_.contains(e.position.toInt());
-        if (newCloseHover != closeHovered_ || newDetachHover != detachHovered_)
+        const auto action = headerActionAt(e.position.toInt());
+        if (action != hoverAction_ || newCloseHover != closeHovered_ || newDetachHover != detachHovered_)
         {
+            hoverAction_ = action;
             closeHovered_ = newCloseHover;
             detachHovered_ = newDetachHover;
             repaint(getLocalBounds().removeFromTop(kHeaderH));
@@ -634,8 +659,9 @@ public:
 
     void mouseExit(const juce::MouseEvent&) override
     {
-        if (closeHovered_ || detachHovered_)
+        if (closeHovered_ || detachHovered_ || hoverAction_ != HeaderAction::none)
         {
+            hoverAction_ = HeaderAction::none;
             closeHovered_ = false;
             detachHovered_ = false;
             repaint(getLocalBounds().removeFromTop(kHeaderH));
@@ -730,6 +756,79 @@ private:
     bool closeHovered_ = false;
     bool detachHovered_ = false;
     bool phonePresentation_ = false;
+
+    enum class HeaderAction { none, copy, paste, pin, close };
+    HeaderAction pressedAction_ = HeaderAction::none, hoverAction_ = HeaderAction::none;
+    juce::Rectangle<int> titleBounds_, copyBounds_, pasteBounds_;
+    PluginChainCore::ChainClipboard clipboard_;
+    TrackID copiedFrom_;
+    bool copied_ = false;
+
+    void layoutHeader()
+    {
+        // Keep the action strip under the curved edge. Leave the entire
+        // title and all unused header space available as a drag handle.
+        auto row = getLocalBounds().removeFromTop(kHeaderH);
+        row.removeFromRight(juce::jlimit(12,90,getWidth()-235));
+        const int icon = juce::jmin(phonePresentation_ ? 36 : 28, row.getWidth()/6);
+        const int label = juce::jmin(43, row.getWidth()/5);
+        auto take = [&](int width) { return row.removeFromRight(width).withTrimmedTop(6).withTrimmedBottom(2); };
+        closeBtnBounds_ = take(icon);
+        detachBtnBounds_ = take(icon);
+        pasteBounds_ = take(label);
+        copyBounds_ = take(label);
+        titleBounds_ = row;
+    }
+
+    HeaderAction headerActionAt(juce::Point<int> pt) const
+    {
+        if (copyBounds_.contains(pt)) return HeaderAction::copy;
+        if (pasteBounds_.contains(pt)) return HeaderAction::paste;
+        if (detachBtnBounds_.contains(pt)) return HeaderAction::pin;
+        if (closeBtnBounds_.contains(pt)) return HeaderAction::close;
+        return HeaderAction::none;
+    }
+
+    bool canCopy() const { return track_ && chain_ && chain_->getNumSlots() > 0; }
+    bool canPaste() const
+    {
+        return track_ && chain_ && !clipboard_.inserts.empty() && copiedFrom_ != track_->getID();
+    }
+
+    void handleClipboard(HeaderAction action)
+    {
+        if (action == HeaderAction::copy ? !canCopy() : !canPaste()) return;
+        auto* const target = chain_;
+        juce::String error;
+        if (isRecording && isRecording())
+            error = "Stop recording before copying or pasting effects.";
+        else if (action == HeaderAction::copy)
+        {
+            copied_ = false;
+            if (chain_->copyChain(clipboard_, error))
+            {
+                copiedFrom_ = track_->getID();
+                copied_ = true;
+                juce::Component::SafePointer<MixerPluginSidePanel> panel(this);
+                juce::Timer::callAfterDelay(1000, [panel]
+                {
+                    if (panel) { panel->copied_ = false; panel->repaint(panel->copyBounds_); }
+                });
+                return;
+            }
+        }
+        else
+        {
+            juce::ValueTree before, after;
+            if (target->pasteChain(clipboard_, scanner_.getFormatManager(), before, after, error))
+            {
+                if (onChainPasted) onChainPasted(*target, before, after);
+                rebuildSlots();
+                return;
+            }
+        }
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "FX Chain", error);
+    }
 
     juce::Rectangle<int> closeBtnBounds_;
     juce::Rectangle<int> detachBtnBounds_;
@@ -1016,6 +1115,8 @@ private:
 
     void rebuildSlots()
     {
+        copied_ = false;
+        pressedAction_ = HeaderAction::none;
         tuneRows_.clear();
         slotWidgets_.clear();
         bypassPressed_ = false;

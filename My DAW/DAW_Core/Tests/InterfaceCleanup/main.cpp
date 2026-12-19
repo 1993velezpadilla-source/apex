@@ -124,11 +124,16 @@ static void notes(const juce::File& folder)
         button("Stop")->onClick();
         button("Return to start")->onClick();
         require(!timeline.playing && timeline.seconds==0,"Notes stop/return");
-        timeline.recording=true;
+        int recordPresses=0;
+        pad.onRecord=[&]{++recordPresses; timeline.recording=!timeline.recording;};
+        button("Record")->onClick();
+        require(recordPresses==1 && button("Record")->getToggleState()
+                && !button("Play")->isEnabled() && button("Stop")->isEnabled(),"Notes Record state");
         ruler->mouseDown(eventFor(*ruler,{88,20}));
         require(seeks==2 && !button("Return to start")->isEnabled(),"Recording allowed Notes seek");
-        timeline.recording=false;
-        ruler->refresh();
+        button("Record")->onClick();
+        require(recordPresses==2 && !button("Record")->getToggleState()
+                && button("Play")->isEnabled() && edits==0,"Notes recording stop altered lyrics");
         juce::Viewport* viewport=nullptr;
         for(auto* child:editor->getChildren())
             if(auto* v=dynamic_cast<juce::Viewport*>(child)) viewport=v;

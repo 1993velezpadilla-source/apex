@@ -1416,6 +1416,10 @@ MainComponent::MainComponent()
                 if (!recording())
                     DAW::ActionManager::getInstance().dispatch(DAW::ActionID::TransportPlayStop);
             };
+            songwriter_->onRecord = []
+            {
+                DAW::ActionManager::getInstance().dispatch(DAW::ActionID::TransportRecord);
+            };
             songwriter_->onStop = []
             {
                 DAW::ActionManager::getInstance().dispatch(DAW::ActionID::TransportStop);
@@ -4150,6 +4154,17 @@ MainComponent::MainComponent()
                                                   const DAW::TrackID& destTrack)
     {
         copyPluginBetweenTracks(srcTrack, srcSlot, destTrack);
+    };
+    pluginSidePanel_->isRecording = [this]
+    {
+        return appCore_.getTransport().isRecording() || appCore_.getRecordingEngine().isRecording();
+    };
+    pluginSidePanel_->onChainPasted = [this](DAW::PluginChainCore& chain, const juce::ValueTree& before,
+                                              const juce::ValueTree& after)
+    {
+        CommandManager::getInstance().execute(std::make_unique<PluginChainStateCommand>(
+            chain, appCore_.getPluginScanner().getFormatManager(), before, after, "Paste FX Chain", true));
+        appCore_.markProjectDirty("plugin_chain_paste");
     };
     pluginSidePanel_->onPluginChainEditRequested = [this](DAW::PluginChainCore& chain, std::function<void()> edit, const juce::String& description)
     {
