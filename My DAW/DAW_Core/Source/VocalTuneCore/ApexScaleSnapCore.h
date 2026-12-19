@@ -33,6 +33,14 @@ namespace apex { namespace vocaltune {
 class ApexScaleSnapCore
 {
 public:
+    // Twelve pitch classes, shared by the grid, note fills and inspector.
+    static unsigned scaleMask(const juce::String& root, const juce::String& type);
+    static bool contains(unsigned mask, int midi) noexcept
+    {
+        return (mask & (1u << ((midi % 12 + 12) % 12))) != 0;
+    }
+    static bool parseProjectKey(const juce::String& key, juce::String& root, juce::String& type);
+
     // Snap a (possibly fractional) MIDI value to the nearest in-scale pitch.
     // Returns an integer MIDI note as float (e.g., 60.0f).
     static float snapToScale (float midiIn,

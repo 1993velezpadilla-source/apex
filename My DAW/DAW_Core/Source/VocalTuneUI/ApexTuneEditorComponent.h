@@ -33,6 +33,8 @@ public:
 
     // ---- State / data injection (editor does NOT own these) ----------------
     void closeEditor();
+    void setProjectKey(const juce::String& key);
+    std::function<void(bool)> onScaleMetadataChanged;
     void setProjectTime(const TuneTimeline& map,double start,double length)
     {
         pitchTrace_->setProjectTime(map,start,length);
@@ -104,6 +106,9 @@ private:
     void setTool(ApexTunePitchTraceComponent::Tool);
     std::vector<ApexTuneNote> originalNotes_;
     bool controlsExpanded_ = false;
+    juce::String projectRoot_{"C"}, projectMode_{"Chromatic"};
+    void applyScaleReference(bool project, const juce::String& root, const juce::String& type);
+    void syncLinkedScale();
     ApexTuneClipState* state_ = nullptr;
 
     std::unique_ptr<ApexTuneToolBarComponent>    toolbar_;

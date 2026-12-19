@@ -48,6 +48,22 @@ void ApexTuneToolBarComponent::ScaleChoice::showPopup()
     juce::CallOutBox::launchAsynchronously(std::move(grid), editor->getLocalArea(this, getLocalBounds()), editor);
 }
 
+void ApexTuneToolBarComponent::Action::paintButton(juce::Graphics& g,bool over,bool down)
+{
+    auto r=getLocalBounds().toFloat().reduced(.5f);
+    const bool snap = getButtonText()=="Snap";
+    const bool on = getToggleState() || snap;
+    const bool bypass = getButtonText()=="Bypass" && getToggleState();
+    const auto accent=juce::Colour(bypass ? 0xffffc082 : snap ? 0xffff71ae : 0xff7fe6dc);
+    g.setColour(on ? accent.withAlpha(down ? .32f : .15f) : juce::Colour(over || down ? 0xff392c48 : 0xff221c30));
+    g.fillRoundedRectangle(r,8.f);
+    g.setColour(on ? accent.withAlpha(.65f) : juce::Colour(0xff473853));
+    g.drawRoundedRectangle(r.reduced(.5f),8.f,1.f);
+    g.setColour(on ? accent : juce::Colour(0xffede5f3));
+    g.setFont(juce::FontOptions(getWidth()>=60 ? 13.f : 11.5f,juce::Font::bold));
+    g.drawFittedText(getButtonText(),getLocalBounds().reduced(2,0),juce::Justification::centred,1);
+}
+
 ApexTuneToolBarComponent::ApexTuneToolBarComponent()
 {
     styleParameter (correctionSlider_, 0.0,   1.0,  1.0,   {});
@@ -82,6 +98,11 @@ ApexTuneToolBarComponent::ApexTuneToolBarComponent()
     rootBox_.addListener (this);
     scaleBox_.addListener (this);
 
+    addAndMakeVisible(projectButton_);
+    projectButton_.setTooltip("Follow the project key. Choose a root or scale to override this clip.");
+    projectButton_.onClick=[this]{ if (onFollowProject) onFollowProject(); };
+    bypassButton_.setClickingTogglesState(true);
+    snapButton_.setTooltip("Snap selected notes to the scale. With no selection, snap the clip.");
     addAndMakeVisible (presetButton_);
     presetButton_.setColour(juce::TextButton::buttonColourId, Col::VocalTune::panelDivider());
     presetButton_.setColour(juce::TextButton::textColourOffId, Col::VocalTune::text());
@@ -114,29 +135,29 @@ ApexTuneToolBarComponent::ApexTuneToolBarComponent()
     renderButton_.addListener (this);
     bypassButton_.addListener (this);
 
-    snapButton_  .setColour (juce::TextButton::buttonColourId,   Col::VocalTune::panelDivider());
-    renderButton_.setColour (juce::TextButton::buttonColourId,   Col::VocalTune::panelDivider());
-    snapButton_  .setColour (juce::TextButton::textColourOnId,   Col::VocalTune::text());
-    renderButton_.setColour (juce::TextButton::textColourOnId,   Col::VocalTune::text());
-    snapButton_  .setColour (juce::TextButton::textColourOffId,  Col::VocalTune::text());
-    renderButton_.setColour (juce::TextButton::textColourOffId,  Col::VocalTune::text());
 
-    bypassButton_.setColour (juce::ToggleButton::textColourId,         Col::VocalTune::text());
-    bypassButton_.setColour (juce::ToggleButton::tickColourId,         Col::VocalTune::noteSlight());
-    bypassButton_.setColour (juce::ToggleButton::tickDisabledColourId, Col::VocalTune::textDim());
 }
 
 // -----------------------------------------------------------------------------
 ApexTuneToolBarComponent::~ApexTuneToolBarComponent() = default;
 
 // -----------------------------------------------------------------------------
+juce::Label* ApexTuneToolBarComponent::ParameterSkin::createSliderTextBox(juce::Slider& s)
+{
+    auto* box=juce::LookAndFeel_V4::createSliderTextBox(s);
+    box->setFont(juce::FontOptions(s.getWidth()<132 ? 11.5f : 13.f,juce::Font::bold));
+    box->setBorderSize(juce::BorderSize<int>(0));
+    box->setJustificationType(juce::Justification::centred);
+    return box;
+}
+
 juce::Slider::SliderLayout ApexTuneToolBarComponent::ParameterSkin::getSliderLayout(juce::Slider& s)
 {
-    auto r = s.getLocalBounds().reduced(6, 2);
-    auto top = r.removeFromTop(20);
+    auto r = s.getLocalBounds().reduced(5, 2);
+    auto top = r.removeFromTop(22);
     juce::Slider::SliderLayout layout;
     layout.textBoxBounds = top.removeFromRight(juce::jmin(top.getWidth()/2, 66));
-    layout.sliderBounds = r.reduced(5, 0);
+    layout.sliderBounds = r.reduced(7, 0);
     return layout;
 }
 
@@ -145,14 +166,20 @@ void ApexTuneToolBarComponent::ParameterSkin::drawLinearSlider(juce::Graphics& g
 {
     const float mid = y + height * .5f;
     const auto accent = s.findColour(juce::Slider::trackColourId);
-    g.setColour(juce::Colour(0xff40364d)); g.fillRoundedRectangle((float)x, mid-2, (float)width, 4, 2);
+    g.setColour(juce::Colour(0xff4a415e));
+    g.fillRoundedRectangle((float)x, mid-2, (float)width, 4, 2);
     const double neutral = s.getDoubleClickReturnValue();
     const float ref = x + width * (float)s.valueToProportionOfLength(s.getMinimum() < 0 ? 0. : s.getMinimum());
     g.setColour(accent); g.fillRoundedRectangle(std::min(ref,thumb),mid-2,std::abs(thumb-ref),4,2);
     const float mark = x + width * (float)s.valueToProportionOfLength(neutral);
     g.setColour(juce::Colour(0xffc7bcd2)); g.drawVerticalLine(juce::roundToInt(mark),mid-5,mid+5);
-    g.setColour(accent); g.fillEllipse(thumb-5.5f,mid-5.5f,11,11);
-    g.setColour(juce::Colour(0xff231a2b)); g.drawEllipse(thumb-5.5f,mid-5.5f,11,11,1);
+    const float radius = s.isMouseButtonDown() ? 8.f : 6.5f;
+    g.setColour(accent.withAlpha(.16f));
+    g.fillEllipse(thumb-radius-3,mid-radius-3,2*radius+6,2*radius+6);
+    g.setColour(accent);
+    g.fillEllipse(thumb-radius,mid-radius,2*radius,2*radius);
+    g.setColour(juce::Colour(0xff191222));
+    g.fillEllipse(thumb-2.5f,mid-2.5f,5.f,5.f);
 }
 
 void ApexTuneToolBarComponent::setMixedValues(const std::array<bool, 5>& mixed)
@@ -194,7 +221,7 @@ void ApexTuneToolBarComponent::styleParameter (juce::Slider& s,
     s.setValue (def, juce::dontSendNotification);
 
 
-    s.setColour (juce::Slider::trackColourId,    (&s == &gainSlider_ || &s == &formantSlider_) ? juce::Colour(0xff73d7d0) : juce::Colour(0xffc398ec));
+    s.setColour (juce::Slider::trackColourId,    (&s == &gainSlider_ || &s == &formantSlider_) ? juce::Colour(0xff73dfd4) : juce::Colour(0xffff70ad));
     s.setColour (juce::Slider::backgroundColourId, Col::VocalTune::panelDivider());
     s.setColour (juce::Slider::thumbColourId,               Col::VocalTune::text());
     s.setColour (juce::Slider::textBoxTextColourId,         Col::VocalTune::text());
@@ -211,6 +238,7 @@ void ApexTuneToolBarComponent::styleLabel (juce::Label& l,
 {
     addAndMakeVisible (l);
     l.setText (text, juce::dontSendNotification);
+    l.setBorderSize(juce::BorderSize<int>(0));
     l.setJustificationType (juce::Justification::centredLeft);
     l.setFont (juce::Font (juce::FontOptions(11.5f, juce::Font::bold)));
     l.setColour (juce::Label::textColourId, juce::Colour(0xffece3f4));
@@ -229,15 +257,20 @@ void ApexTuneToolBarComponent::styleCombo (juce::ComboBox& box)
 // -----------------------------------------------------------------------------
 void ApexTuneToolBarComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (Col::VocalTune::toolbarBg());
+    g.fillAll (juce::Colour(0xff100e1b));
 
     for (auto* s : {&correctionSlider_, &driftSlider_, &modulationSlider_, &formantSlider_, &gainSlider_})
     {
         auto face = s->getBounds().toFloat();
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff32283e),face.getTopLeft(),
-                            juce::Colour(0xff221c2c),face.getBottomLeft(),false));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff282237),face.getTopLeft(),
+                            juce::Colour(0xff1c192a),face.getBottomLeft(),false));
         g.fillRoundedRectangle(face, 7.f);
-        g.setColour(juce::Colour(0xff504157)); g.drawRoundedRectangle(face.reduced(.5f),7.f,1.f);
+        g.setColour(juce::Colour(0xff413953));
+        g.drawRoundedRectangle(face.reduced(.5f),7.f,1.f);
+        auto top=face.reduced(5.f,2.f).removeFromTop(22.f);
+        auto pill=top.removeFromRight(juce::jmin(66.f,top.getWidth()*.5f)).reduced(0.f,1.f);
+        g.setColour(s->findColour(juce::Slider::trackColourId).withAlpha(.12f));
+        g.fillRoundedRectangle(pill,6.f);
     }
     // Bottom hairline divider.
     g.setColour (Col::VocalTune::panelDivider());
@@ -250,14 +283,17 @@ void ApexTuneToolBarComponent::resized()
     if (getWidth() <= 0 || getHeight() <= 0) return;
 
     auto area = getLocalBounds().reduced(6,2);
-    auto lower = area.removeFromBottom(36);
+    auto lower = area.removeFromBottom(zoomArea().getHeight());
     auto parameters = area.reduced(1,0);
     const int width = parameters.getWidth()/5;
     auto place = [&](juce::Slider& slider, juce::Label& label)
     {
         auto bounds = parameters.removeFromLeft(width).reduced(2,0);
         slider.setBounds(bounds.reduced(0, 2));
-        auto title = slider.getBounds().reduced(6, 2).removeFromTop(20);
+        auto title = slider.getBounds().reduced(5, 2).removeFromTop(22);
+        const bool compact=title.getWidth()<121;
+        label.setFont(juce::FontOptions(compact ? 11.f : 13.f,juce::Font::bold));
+        if (&slider==&correctionSlider_) label.setText(compact ? "Correct" : "Correction",juce::dontSendNotification);
         title.removeFromRight(juce::jmin(title.getWidth()/2, 66));
         label.setBounds(title);
     };
@@ -265,17 +301,18 @@ void ApexTuneToolBarComponent::resized()
     place(modulationSlider_, modulationLabel_); place(formantSlider_, formantLabel_); place(gainSlider_, gainLabel_);
 
     lower.removeFromRight(zoomArea().getWidth());
-    const int actionWidth = juce::jmin(76, lower.getWidth()/7);
-    presetButton_.setBounds(lower.removeFromLeft(actionWidth).reduced(2,1));
-    bypassButton_.setBounds(lower.removeFromRight(actionWidth + 5));
+    const int actionWidth = juce::jlimit(44,83,lower.getWidth()/8);
+    projectButton_.setBounds(lower.removeFromLeft(actionWidth).reduced(2,1));
+    bypassButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
     renderButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
     snapButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
+    presetButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
     rootLabel_.setVisible(false);
     scaleLabel_.setVisible(false);
     rootBox_.setTitle("Scale root");
     scaleBox_.setTitle("Pitch scale");
-    rootBox_.setBounds(lower.removeFromLeft(juce::jmin(104,lower.getWidth()/3)).reduced(2,1));
-    scaleBox_.setBounds(lower.removeFromLeft(juce::jmin(138, lower.getWidth())).reduced(2,1));
+    rootBox_.setBounds(lower.removeFromLeft(juce::jmin(110,lower.getWidth()*2/5)).reduced(2,1));
+    scaleBox_.setBounds(lower.reduced(2,1));
 }
 
 // -----------------------------------------------------------------------------
@@ -291,7 +328,7 @@ void ApexTuneToolBarComponent::sliderValueChanged (juce::Slider* s)
 void ApexTuneToolBarComponent::comboBoxChanged (juce::ComboBox*)
 {
     if (onScaleChanged)
-        onScaleChanged (rootBox_.getText(), scaleBox_.getText());
+        onScaleChanged (rootBox_.getText().upToFirstOccurrenceOf(" ",false,false), scaleBox_.getText());
 }
 
 void ApexTuneToolBarComponent::sliderDragStarted (juce::Slider*)

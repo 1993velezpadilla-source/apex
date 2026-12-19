@@ -1,5 +1,7 @@
 #pragma once
 #include "../../../Source/VocalTuneCore/ApexTuneAudition.h"
+#include "../../../Source/StateCore/ProjectKeyName.h"
+#include "../../../Source/VocalTuneUI/ApexTuneColors.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../../../Source/VocalTuneUI/ApexTuneTrackView.h"
 #include "../../../Source/UICore/SongwriterNotepad.h"
@@ -525,6 +527,62 @@ public:
             expect(notes.getBounds() == moved);
         }
 
+        beginTest("Project scale and current note colours agree with Snap in all 24 project keys");
+        {
+            juce::String root,mode;
+            for (int k=0;k<24;++k)
+            {
+                expect(ApexScaleSnapCore::parseProjectKey(DAW::projectKeyName(k),root,mode));
+                expectEquals(ApexScaleSnapCore::pitchClassFromRoot(root),k%12);
+                expectEquals(mode,juce::String(k<12?"Major":"Minor"));
+                const auto mask=ApexScaleSnapCore::scaleMask(root,mode);
+                for (int midi=0;midi<128;++midi)
+                    expect(ApexScaleSnapCore::contains(mask,midi)==
+                           (ApexScaleSnapCore::snapToScale((float)midi,root,mode)==(float)midi));
+            }
+            expect(ApexScaleSnapCore::parseProjectKey("Ab Minor",root,mode));
+            expect(ApexScaleSnapCore::scaleMask(root,mode)==ApexScaleSnapCore::scaleMask("G#","Minor"));
+            expect(!ApexScaleSnapCore::parseProjectKey("Scale",root,mode));
+            expectEquals(mode,juce::String("Chromatic"));
+            expect(ApexScaleSnapCore::scaleMask(root,mode)==0xfffu);
+            expect(Col::VocalTune::noteFill(true)!=Col::VocalTune::noteFill(false));
+        }
+        beginTest("Scale override, relink and save preserve targets, audio and version");
+        {
+            ApexTuneClipState take;
+            take.notes={note}; take.useOriginalAudio=true; take.renderVersion=12;
+            ApexTuneEditorComponent edit;
+            edit.setClipState(&take);
+            edit.setProjectKey("G# Min");
+            ApexTuneToolBarComponent* bar=nullptr;
+            ApexTunePitchTraceComponent* grid=nullptr;
+            for (auto* child:edit.getChildren())
+            {
+                if (auto* b=dynamic_cast<ApexTuneToolBarComponent*>(child)) bar=b;
+                if (auto* g=dynamic_cast<ApexTunePitchTraceComponent*>(child)) grid=g;
+            }
+            expect(bar && grid);
+            if (bar && grid)
+            {
+                expect(take.followProjectScale && take.scaleRoot=="G#" && take.scaleType=="Minor");
+                expect(grid->isInScale(68) && !grid->isInScale(69));
+                bar->onScaleChanged("D","Dorian");
+                edit.setProjectKey("F Maj");
+                expect(!take.followProjectScale && take.scaleRoot=="D" && take.scaleType=="Dorian");
+                ApexTuneClipState restored;
+                expect(ApexTuneProjectStateCore::fromXmlString(ApexTuneProjectStateCore::toXmlString(take),restored));
+                expect(!restored.followProjectScale && restored.scaleType=="Dorian");
+                bar->onFollowProject();
+                expect(take.followProjectScale && take.scaleRoot=="F" && take.scaleType=="Major");
+                expect(take.notes[0].targetMidi==note.targetMidi && take.renderVersion==12 && take.useOriginalAudio);
+                auto old=ApexTuneProjectStateCore::toValueTree(take);
+                old.removeProperty("followProjectScale",nullptr);
+                expect(ApexTuneProjectStateCore::fromValueTree(old,restored) && !restored.followProjectScale);
+                old.setProperty("scaleRoot","C",nullptr); old.setProperty("scaleType","Chromatic",nullptr);
+                expect(ApexTuneProjectStateCore::fromValueTree(old,restored) && restored.followProjectScale);
+            }
+        }
+
         beginTest("Transposed scales keep MIDI edge notes inside the valid range");
         for (auto root : {"C", "F#", "Bb"})
             for (auto scale : {"Minor", "MajorPentatonic", "Blues", "Locrian"})
@@ -600,6 +658,7 @@ public:
             const TuneTrackClip intro{"intro","Intro",0,.5}, outro{"outro","Outro",30,.5};
             ApexTuneClipState prior;
             prior.analyzed=true; prior.notes={note}; prior.notes[0].targetMidi=74;
+            engine.setProjectKey("G# Min");
             engine.restoreClipState("intro",prior);
             engine.openEditorForTrack("track",{intro},"intro"); adapter.drain();
             auto* firstView=dynamic_cast<ApexTuneTrackView*>(adapter.host.get());
@@ -611,6 +670,10 @@ public:
                 originalConsonants=firstView->slots[0].session->getSibilantsPtr();
             }
             expect(originalAnalysis && originalConsonants);
+            expect(engine.getClipState("intro") && engine.getClipState("intro")->scaleRoot=="G#");
+            engine.setProjectKey("Eb Maj");
+            expect(engine.getClipState("intro") && engine.getClipState("intro")->scaleType=="Major"
+                   && engine.getClipState("intro")->scaleRoot=="Eb" && adapter.workers.empty());
             adapter.host.reset();
             engine.openEditorForTrack("track",{outro,intro},"intro");
             // Close during scanning, immediately reopen, then deliver both batches.
@@ -899,6 +962,21 @@ public:
                     if (label == "T+" || label == "T-" || label == "P+" || label == "P-") ++controls;
                 }
             expectEquals(controls, 4);
+            for (auto* child:editor.getChildren())
+                if (auto* bar=dynamic_cast<ApexTuneToolBarComponent*>(child))
+                {
+                    std::vector<juce::Rectangle<int>> hits;
+                    for (auto* item:bar->getChildren())
+                    {
+                        if (!item->isVisible() || dynamic_cast<juce::Label*>(item)) continue;
+                        auto r=item->getBounds();
+                        expect(bar->getLocalBounds().contains(r) && r.getWidth()>=36 && r.getHeight()>=32);
+                        expect(!bar->zoomArea().intersects(r));
+                        for (auto other:hits) expect(!other.intersects(r));
+                        hits.push_back(r);
+                    }
+                    expectEquals((int)hits.size(),12);
+                }
         }
         expect(play == 3 && stop == 3 && rewind == 3 && done == 3);
     }

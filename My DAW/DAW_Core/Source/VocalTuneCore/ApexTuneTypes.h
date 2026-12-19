@@ -102,6 +102,7 @@ struct ApexTuneClipState
     int  analysisVersion  = 0;  // bumped only on re-analyze (invalidates analysis cache)
     int  renderVersion    = 0;  // bumped on any note edit (invalidates render cache)
     bool bypassed         = false; // when true, dry source is used for playback/export
+    bool followProjectScale = true; // metadata only, never quantizes existing audio
 };
 
 // -----------------------------------------------------------------------------

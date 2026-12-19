@@ -160,6 +160,7 @@ juce::ValueTree ApexTuneProjectStateCore::toValueTree (const ApexTuneClipState& 
     tree.setProperty (propSourceFile,    state.sourceFile.getFullPathName(),    nullptr);
     tree.setProperty (propScaleRoot,     state.scaleRoot,                       nullptr);
     tree.setProperty (propScaleType,     state.scaleType,                       nullptr);
+    tree.setProperty ("followProjectScale", state.followProjectScale, nullptr);
     tree.setProperty ("useOriginalAudio", state.useOriginalAudio, nullptr);
     tree.setProperty (propAnalyzed,      state.analyzed,                        nullptr);
     tree.setProperty (propAnalysisVer,   state.analysisVersion,                 nullptr);
@@ -202,6 +203,10 @@ bool ApexTuneProjectStateCore::fromValueTree (const juce::ValueTree& tree,
 
     out.scaleRoot       = readString (tree, propScaleRoot,   defaults.scaleRoot);
     out.scaleType       = readString (tree, propScaleType,   defaults.scaleType);
+    // Older sessions had no link flag. Keep explicit scales, adopt the
+    // project only for the previous untouched C / Chromatic default.
+    out.followProjectScale = readBool(tree, "followProjectScale",
+        out.scaleRoot == "C" && out.scaleType.equalsIgnoreCase("Chromatic"));
     out.useOriginalAudio = readBool(tree, "useOriginalAudio", false);
     out.analyzed        = readBool   (tree, propAnalyzed,    defaults.analyzed);
     out.analysisVersion = readInt    (tree, propAnalysisVer, defaults.analysisVersion);

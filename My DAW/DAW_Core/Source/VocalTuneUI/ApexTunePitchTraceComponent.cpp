@@ -1,6 +1,6 @@
 // =============================================================================
 //  ApexTunePitchTraceComponent.cpp
-//  Full implementation: scale grid, waveform, pitch trace, color-coded note
+//  Full implementation: scale grid, waveform, pitch trace, scale-coded note
 //  blocks, drag-to-retune, double-click scale snap.
 //
 //  Drop-in: Source/VocalTuneUI/ApexTunePitchTraceComponent.cpp
@@ -12,7 +12,7 @@
 //      in-scale degrees)
 //   3. Waveform (faint)
 //   4. Pitch trace (detected F0 line over time)
-//   5. Note blocks (color-coded by detected deviation; sibilant tint;
+//   5. Note blocks (current target in/out of scale;
 //      selected ring)
 //
 //  Y math MUST match ApexTunePianoGridComponent::midiToY().
@@ -85,6 +85,7 @@ void ApexTunePitchTraceComponent::setMidiRange (int lowMidi, int highMidi)
 
 void ApexTunePitchTraceComponent::setScaleInfo (const juce::String& scaleRoot, const juce::String& scaleType)
 {
+    scaleMask_ = ApexScaleSnapCore::scaleMask(scaleRoot, scaleType);
     scaleRoot_ = scaleRoot;
     scaleType_ = scaleType;
     repaint();
@@ -588,27 +589,11 @@ void ApexTunePitchTraceComponent::zoomTime(float factor)
     repaint();
 }
 
-//  Scale-grid helper. Returns true if the given pitch class is in the active
-//  scale (relative to scaleRoot_).
-// -----------------------------------------------------------------------------
-namespace
+bool ApexTunePitchTraceComponent::isInScale(int midi) const noexcept
 {
-    bool pitchClassInScale (int midi,
-                            const juce::String& scaleRoot,
-                            const juce::String& scaleType)
-    {
-        const auto degrees = ApexScaleSnapCore::degreesForScale (scaleType);
-        if (degrees.empty()) return true;   // chromatic = every note in scale
-
-        const int rootPc = ApexScaleSnapCore::pitchClassFromRoot (scaleRoot);
-        if (rootPc < 0) return true;
-
-        const int relPc = (((midi - rootPc) % 12) + 12) % 12;
-        return std::find (degrees.begin(), degrees.end(), relPc) != degrees.end();
-    }
+    return ApexScaleSnapCore::contains(scaleMask_, midi);
 }
 
-// -----------------------------------------------------------------------------
 void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
 {
     g.fillAll (Col::VocalTune::background());
@@ -624,7 +609,7 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
         const float y      = midiToY ((float) midi);
         const int   pc     = ((midi % 12) + 12) % 12;
         const bool  octave = (pc == 0);
-        const bool  inScale = pitchClassInScale (midi, scaleRoot_, scaleType_);
+        const bool  inScale = isInScale(midi);
 
         juce::Colour col;
         if (octave)        col = Col::VocalTune::scaleLineOctave();
@@ -733,25 +718,15 @@ void ApexTunePitchTraceComponent::paintNotes(juce::Graphics& g)
                                                juce::jmax (1.0f, x2 - x1),
                                                juce::jmax (1.0f, ybot - ytop));
 
-            // Color reflects the ORIGINAL detected deviation from in-tune,
-            // so the user can see at a glance how off-pitch each note was.
-            const float absCents
-                = std::abs ((n.detectedMidi - std::round (n.detectedMidi)) * 100.0f);
-            juce::Colour col = Col::VocalTune::noteForCentsOff (absCents);
-
-            // Sibilant-protected notes get a purple tint.
-            if (n.sibilantProtected)
-                col = col.interpolatedWith (Col::VocalTune::noteSibilantTint(), 0.45f);
-
             const bool selected = noteIndexSelected ((int) i);
-            g.setColour (selected ? col.brighter (0.18f).withAlpha (0.92f)
-                                  : col.withAlpha (0.78f));
+            const bool belongs = isInScale((int)std::lround(n.targetMidi));
+            g.setColour(Col::VocalTune::noteFill(belongs));
             const float corner = juce::jmin(7.f, rect.getHeight() * .45f);
             g.fillRoundedRectangle(rect, corner);
             if (sourceLen_ > 0 && rect.getBottom() >= 0 && rect.getY() < h)
             {
                 const float centre = rect.getCentreY(), radius = .45f * rect.getHeight();
-                g.setColour(juce::Colours::white.withAlpha(.27f));
+                g.setColour(juce::Colours::white.withAlpha(.14f));
                 for (int x = std::max(0, (int)x1); x < std::min(getWidth(), (int)std::ceil(x2)); x += 2)
                 {
                     const auto a=xToSample((float)x), b=xToSample((float)x+2);
@@ -761,17 +736,12 @@ void ApexTunePitchTraceComponent::paintNotes(juce::Graphics& g)
                 }
             }
 
-            // ---- Drift tint: stronger left-to-right fade when driftAmount < 1 ----
-            if (n.driftAmount < 0.98f && rect.getWidth() > 4.0f)
+            // A short underline also identifies exceptions without relying on hue.
+            if (!belongs && rect.getWidth() > 6.f && rect.getHeight() > 7.f)
             {
-                const float fadeAlpha = (1.0f - n.driftAmount) * 0.28f;
-                juce::ColourGradient driftGrad (
-                    juce::Colours::transparentBlack,            rect.getX(), 0.0f,
-                    juce::Colours::white.withAlpha (fadeAlpha), rect.getRight(), 0.0f,
-                    false);
-                g.setGradientFill (driftGrad);
-                g.fillRoundedRectangle (rect, 2.0f);
-                g.setColour (juce::Colours::transparentBlack);  // reset
+                g.setColour(juce::Colour(0xffffe3e8));
+                g.fillRoundedRectangle(rect.getX()+2.f,rect.getBottom()-3.f,
+                                       juce::jmin(12.f,rect.getWidth()-4.f),1.5f,.75f);
             }
 
             if (rect.getWidth() >= 58 && rect.getHeight() >= 27)

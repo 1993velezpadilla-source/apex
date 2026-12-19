@@ -64,6 +64,36 @@ std::vector<int> ApexScaleSnapCore::degreesForScale (const juce::String& scaleTy
 }
 
 // -----------------------------------------------------------------------------
+unsigned ApexScaleSnapCore::scaleMask(const juce::String& root, const juce::String& type)
+{
+    const auto pc = pitchClassFromRoot(root);
+    const auto degrees = degreesForScale(type);
+    if (pc < 0 || degrees.empty()) return 0xfffu;
+    unsigned mask = 0;
+    for (int degree : degrees) mask |= 1u << ((pc + degree) % 12);
+    return mask;
+}
+
+bool ApexScaleSnapCore::parseProjectKey(const juce::String& key, juce::String& root, juce::String& type)
+{
+    const auto text = key.trim().replace(juce::String::charToString(0x266f), "#")
+                                .replace(juce::String::charToString(0x266d), "b");
+    const auto note = text.upToFirstOccurrenceOf(" ",false,false);
+    const auto mode = text.fromFirstOccurrenceOf(" ",false,false).trim();
+    const bool major = mode.equalsIgnoreCase("Maj") || mode.equalsIgnoreCase("Major");
+    const bool minor = mode.equalsIgnoreCase("Min") || mode.equalsIgnoreCase("Minor");
+    if ((!major && !minor) || note.isEmpty() || note.length()>2
+        || (note.length()==2 && note[1]!='#' && note[1]!='b') || pitchClassFromRoot(note)<0)
+    {
+        root = "C";
+        type = "Chromatic";
+        return false;
+    }
+    root = note.substring(0,1).toUpperCase() + note.substring(1);
+    type = major ? "Major" : "Minor";
+    return true;
+}
+
 float ApexScaleSnapCore::snapToScale (float midiIn,
                                       const juce::String& scaleRoot,
                                       const juce::String& scaleType)

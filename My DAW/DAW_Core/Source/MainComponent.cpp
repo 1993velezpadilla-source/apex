@@ -1604,7 +1604,9 @@ MainComponent::MainComponent()
 
     // Project Key: persist through ApplicationState (serialized with the project).
     appCore_.getState().onProjectKeyChanged = [safe = juce::Component::SafePointer<MainComponent>(this)](juce::String text) {
-        if (safe && safe->transportBar_) safe->transportBar_->setProjectKeyText(text);
+        if (!safe) return;
+        if (safe->transportBar_) safe->transportBar_->setProjectKeyText(text);
+        if (auto* tune = safe->appCore_.getVocalTuneIntegrationPtr()) tune->setProjectKey(text);
     };
     transportBar_->onProjectKeyChanged = [this](const juce::String& newKey)
     {
@@ -1612,6 +1614,8 @@ MainComponent::MainComponent()
         appCore_.markProjectDirty("Project key changed");
     };
     transportBar_->setProjectKeyText(appCore_.getState().projectKey.getValue().toString());
+    if (auto* tune = appCore_.getVocalTuneIntegrationPtr())
+        tune->setProjectKey(appCore_.getState().projectKey.getValue().toString());
 
     // Tempo changes must update MIDI clip timing so clips follow the musical grid.
     appCore_.getState().onTempoChanged = [this](double bpm)
@@ -6594,6 +6598,8 @@ void MainComponent::projectLoaded()
     // Restore the master project key readout in the transport bar.
     if (transportBar_)
         transportBar_->setProjectKeyText(appCore_.getState().projectKey.getValue().toString());
+    if (auto* tune = appCore_.getVocalTuneIntegrationPtr())
+        tune->setProjectKey(appCore_.getState().projectKey.getValue().toString());
 
     // Full UI layout + repaint so tracks, clips, and automation lanes show correctly.
     resized();

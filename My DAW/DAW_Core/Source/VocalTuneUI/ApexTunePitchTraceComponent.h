@@ -1,7 +1,7 @@
 // =============================================================================
 //  ApexTunePitchTraceComponent.h
 //  Main canvas: waveform background, detected pitch trace, note blocks
-//  (color-coded by deviation), scale grid, drag-to-retune.
+//  (color-coded by scale membership), scale grid, drag-to-retune.
 //
 //  Drop-in: Source/VocalTuneUI/ApexTunePitchTraceComponent.h
 //  Depends on: JUCE, ApexTuneTypes.h (for ApexTuneClipState / ApexTuneAnalysis).
@@ -51,6 +51,7 @@ public:
     void zoomPitch(float factor);
     std::function<void(const ApexTuneNote&, bool restart)> onAudition;
     void setMidiRange   (int lowMidi, int highMidi);
+    bool isInScale(int midi) const noexcept;
     void setScaleInfo   (const juce::String& scaleRoot, const juce::String& scaleType);
     void setPlayheadSample (int64_t sample);
     void setRenderInProgress (bool inProgress);
@@ -113,6 +114,7 @@ private:
 
     juce::String scaleRoot_ = "C";
     juce::String scaleType_ = "Chromatic";
+    unsigned scaleMask_ = 0xfffu;
 
     int   selectedNoteIndex_     = -1;
     std::vector<int> selectedNoteIndices_;

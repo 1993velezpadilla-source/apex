@@ -79,6 +79,7 @@ public:
     //  Idempotent -- safe to call multiple times for the same clip; only
     //  one editor opens.
     // -------------------------------------------------------------------------
+    void setProjectKey(const juce::String& key);
     void openEditorForClip (const juce::String& clipId);
     void openEditorForTrack(const juce::String& trackId, std::vector<TuneTrackClip>, const juce::String& selected);
 
@@ -185,6 +186,7 @@ private:
     mutable std::mutex                            recordsMutex_;
     std::uint64_t nextGeneration_ = 1; // guarded by recordsMutex_
     std::unordered_map<juce::String, ClipRecord>  records_;
+    juce::String projectKey_; // message thread
     mutable std::unordered_map<juce::String, juce::String> missingAvailabilityReasons_;
 
     // ── RT-safe snapshot for audio thread (avoids recordsMutex_ on audio thread) ──

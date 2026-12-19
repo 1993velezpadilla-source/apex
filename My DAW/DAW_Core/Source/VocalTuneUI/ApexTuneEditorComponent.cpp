@@ -69,7 +69,7 @@ namespace
         item.image = std::move(icon);
         menu.addItem(std::move(item));
     }
-    constexpr int kToolbarHeight = 100;
+    constexpr int kToolbarHeight = 112;
     constexpr int kPianoWidth    = 80;
 }
 
@@ -118,7 +118,8 @@ ApexTuneEditorComponent::ApexTuneEditorComponent()
     pitchTrace_->onAudition = [this](const ApexTuneNote& note, bool restart) { if (onAudition) onAudition(note, restart); };
     zoomIn_.onClick = [this] { pitchTrace_->zoomTime(0.65f); };
     zoomOut_.onClick = [this] { pitchTrace_->zoomTime(1.0f / 0.65f); };
-    controls_.onClick = [this] { controlsExpanded_ = !controlsExpanded_; resized(); };
+    controls_.setTooltip("Show or hide note controls. Stays open when switching takes.");
+    controls_.onClick = [this] { controlsExpanded_ = !controlsExpanded_; resized(); repaint(); };
     done_.onClick = [this] { closeEditor(); };
     pitchTrace_->onMidiRangeChanged = [this](int lo, int hi) { pianoGrid_->setMidiRange(lo, hi); };
     wireToolbar();
@@ -288,6 +289,38 @@ void ApexTuneEditorComponent::setRenderInProgress (bool inProgress)
 }
 
 // -----------------------------------------------------------------------------
+void ApexTuneEditorComponent::syncLinkedScale()
+{
+    if (!state_ || !state_->followProjectScale) return;
+    state_->scaleRoot = projectRoot_;
+    state_->scaleType = projectMode_;
+}
+
+void ApexTuneEditorComponent::setProjectKey(const juce::String& key)
+{
+    ApexScaleSnapCore::parseProjectKey(key,projectRoot_,projectMode_);
+    if (!state_ || !state_->followProjectScale) return;
+    syncLinkedScale();
+    pitchTrace_->setScaleInfo(state_->scaleRoot,state_->scaleType);
+    syncToolbarFromState();
+    repaint();
+    if (onScaleMetadataChanged) onScaleMetadataChanged(false);
+}
+
+void ApexTuneEditorComponent::applyScaleReference(bool project, const juce::String& root, const juce::String& type)
+{
+    if (!state_ || (state_->scaleRoot==root && state_->scaleType==type && state_->followProjectScale==project)) return;
+    beginUndoableChange();
+    state_->followProjectScale=project;
+    state_->scaleRoot=root;
+    state_->scaleType=type;
+    pitchTrace_->setScaleInfo(root,type);
+    syncToolbarFromState();
+    repaint();
+    if (onScaleMetadataChanged) onScaleMetadataChanged(true);
+    else if (onStateModified) onStateModified();
+}
+
 void ApexTuneEditorComponent::setClipState (ApexTuneClipState* state)
 {
     state_ = state;
@@ -375,14 +408,11 @@ void ApexTuneEditorComponent::wireToolbar()
 
     toolbar_->onScaleChanged = [this] (juce::String root, juce::String type)
     {
-        if (state_ == nullptr) return;
-        if (state_->scaleRoot == root && state_->scaleType == type) return;
-        beginUndoableChange();
-        state_->scaleRoot = root;
-        state_->scaleType = type;
-        if (pitchTrace_ != nullptr)
-            pitchTrace_->setScaleInfo (state_->scaleRoot, state_->scaleType);
-        notifyModified(state_->useOriginalAudio);
+        applyScaleReference(false,root,type);
+    };
+    toolbar_->onFollowProject = [this]
+    {
+        applyScaleReference(true,projectRoot_,projectMode_);
     };
 
     toolbar_->onDriftChanged = [this] (float v)
@@ -517,6 +547,8 @@ void ApexTuneEditorComponent::syncToolbarFromState()
     pianoGrid_->setHighlightedMidi(selected >= 0 && selected < (int)state_->notes.size()
         ? juce::roundToInt(state_->notes[(size_t)selected].targetMidi) : -1);
     toolbar_->setScale (state_->scaleRoot, state_->scaleType);
+    toolbar_->setFollowProject(state_->followProjectScale);
+    repaint(0,0,juce::jmax(0,start_.getX()),46);
 
     std::vector<const ApexTuneNote*> notesToInspect;
     if (pitchTrace_ != nullptr && pitchTrace_->hasSelectedNotes())
@@ -561,6 +593,7 @@ void ApexTuneEditorComponent::syncToolbarFromState()
 
 void ApexTuneEditorComponent::syncChildStateViews()
 {
+    syncLinkedScale();
     if (pitchTrace_ != nullptr)
     {
         pitchTrace_->setClipState (state_);
@@ -660,10 +693,46 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
     g.setGradientFill(juce::ColourGradient(juce::Colour(0xff291a36), header.getTopLeft().toFloat(),
                                            Col::VocalTune::toolbarBg(), header.getTopRight().toFloat(), false));
     g.fillRect(header);
-    auto brand = header.reduced(10, 0).withRight(start_.getX() - 2);
-    if (brand.getWidth() > 130)
-        APEX::SpaceUI::text(g, "APEX", brand.removeFromLeft(54), 17, APEX::SpaceUI::accent());
-    if (brand.getWidth() >= 64) APEX::SpaceUI::text(g, "Vocal Tune", brand, 15);
+    auto brand = header.reduced(9, 2).withRight(start_.getX()-3);
+    if (brand.getWidth() >= 166)
+        APEX::SpaceUI::text(g,"APEX",brand.removeFromLeft(53),17,APEX::SpaceUI::accent());
+    if (brand.getWidth() >= 211)
+        APEX::SpaceUI::text(g,"Vocal Tune",brand.removeFromLeft(85),14);
+    if (state_ && brand.getWidth() >= 80)
+    {
+        auto top = brand.removeFromTop(23);
+        const bool chromatic = state_->scaleType.equalsIgnoreCase("Chromatic");
+        auto key = chromatic ? juce::String("Chromatic")
+            : state_->scaleRoot.upToFirstOccurrenceOf(" ",false,false)+" "+state_->scaleType;
+        const int selected = pitchTrace_->getSelectedNoteIndex();
+        if (juce::isPositiveAndBelow(selected,(int)state_->notes.size()) && top.getWidth()>112)
+        {
+            const auto midi = (int)std::lround(state_->notes[(size_t)selected].targetMidi);
+            auto badge=top.removeFromRight(35).reduced(1,2);
+            g.setColour(Col::VocalTune::noteFill(pitchTrace_->isInScale(midi)));
+            g.fillRoundedRectangle(badge.toFloat(),5.f);
+            APEX::SpaceUI::text(g,juce::MidiMessage::getMidiNoteName(juce::jlimit(0,127,midi),true,true,4),
+                                badge,11.f,juce::Colours::white,juce::Justification::centred);
+        }
+        g.setColour(juce::Colour(0xfff5edf9));
+        g.setFont(juce::FontOptions(13.5f,juce::Font::bold));
+        g.drawText(key,top,juce::Justification::centredLeft,true);
+        auto legend = [&](bool inScale, const juce::String& label,int width)
+        {
+            auto cell=brand.removeFromLeft(width);
+            g.setColour(Col::VocalTune::noteFill(inScale));
+            g.fillRoundedRectangle(cell.removeFromLeft(9).withSizeKeepingCentre(9,8).toFloat(),2.f);
+            g.setColour(juce::Colour(0xffdad3e9));
+            g.setFont(juce::FontOptions(11.f));
+            g.drawText(label,cell.withTrimmedLeft(3),juce::Justification::centredLeft);
+        };
+        if (chromatic) legend(true,"All notes",90);
+        else
+        {
+            legend(true,brand.getWidth()>=96 ? "In scale" : "In",brand.getWidth()>=96 ? 55 : 32);
+            legend(false,"Out",42);
+        }
+    }
 
     if (state_ == nullptr)
     {
@@ -684,7 +753,7 @@ void ApexTuneEditorComponent::resized()
 
     auto actions = area.removeFromTop(46).reduced(4, 1);
     const bool compact = getWidth() < 880 || getHeight() < 460;
-    const int unit = juce::jlimit(38, 56, (getWidth() - 64) / 11);
+    const int unit = juce::jlimit(38, 56, (getWidth() - 175) / 10);
     auto place = [&](juce::Button& button, int width) { button.setBounds(actions.removeFromRight(width).reduced(1, 2)); };
     place(done_, unit); place(controls_, unit + 14); place(undo_, unit);
     place(all_, unit); place(select_, unit); place(tools_, unit + 20);
@@ -692,7 +761,8 @@ void ApexTuneEditorComponent::resized()
     place(loop_, unit); place(stop_, unit); place(play_, unit); place(start_, unit);
     controls_.setToggleState(controlsExpanded_, juce::dontSendNotification);
     toolbar_->setVisible(controlsExpanded_);
-    if (controlsExpanded_) toolbar_->setBounds(area.removeFromTop(kToolbarHeight));
+    if (controlsExpanded_)
+        toolbar_->setBounds(area.removeFromTop(juce::jlimit(92,kToolbarHeight,getHeight()/3)));
     for (auto* b : {&zoomOut_, &zoomIn_, &pitchOut_, &pitchIn_}) b->setVisible(controlsExpanded_);
     if (controlsExpanded_)
     {

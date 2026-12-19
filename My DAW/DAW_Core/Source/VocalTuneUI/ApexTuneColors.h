@@ -27,27 +27,19 @@ inline juce::Colour waveform()          { return juce::Colour::fromRGB ( 60,  65
 inline juce::Colour pitchTrace()        { return juce::Colour::fromRGB (157, 236, 230); }
 inline juce::Colour targetLine()        { return juce::Colour::fromRGB (200, 200, 220).withAlpha (0.55f); }
 
-// ---- Note blocks (color-coded by deviation, Vovious-style) ------------------
-inline juce::Colour noteInTune()        { return juce::Colour::fromRGB ( 157, 130, 250); }
-inline juce::Colour noteSlight()        { return juce::Colour::fromRGB (209, 126, 223); }
-inline juce::Colour noteOff()           { return juce::Colour::fromRGB (249, 105, 171); }
-inline juce::Colour noteFarOff()        { return juce::Colour::fromRGB (255, 117, 101); }
+// Stable, opaque fills. Selection, contour and consonant protection
+// never change a note's scale classification.
+inline juce::Colour noteFill(bool inScale)
+{
+    return juce::Colour(inScale ? 0xff416fce : 0xffcf465e);
+}
+inline juce::Colour noteSlight()        { return juce::Colour(0xffff73ad); }
 
 // ---- Note states ------------------------------------------------------------
 inline juce::Colour noteSelectedRing()  { return juce::Colour::fromRGB (255, 255, 255); }
 inline juce::Colour noteOutline()       { return juce::Colour::fromRGB ( 20,  20,  25).withAlpha (0.5f); }
-inline juce::Colour noteSibilantTint()  { return juce::Colour::fromRGB (160, 130, 230); }
 
 // ---- Misc -------------------------------------------------------------------
 inline juce::Colour playhead()          { return juce::Colour::fromRGB (255, 255, 255).withAlpha (0.7f); }
-
-// ---- Helper: pick a note color from |cents off| ------------------------------
-inline juce::Colour noteForCentsOff (float absCents)
-{
-    if (absCents < 15.0f) return noteInTune();
-    if (absCents < 35.0f) return noteSlight();
-    if (absCents < 60.0f) return noteOff();
-    return noteFarOff();
-}
 
 }} // namespace Col::VocalTune

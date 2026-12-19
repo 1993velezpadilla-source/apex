@@ -113,6 +113,23 @@ ApexTuneIntegrationCore::findRecord (const juce::String& clipId) const
 }
 
 // -----------------------------------------------------------------------------
+void ApexTuneIntegrationCore::setProjectKey(const juce::String& key)
+{
+    if (key == projectKey_) return;
+    projectKey_ = key;
+    // Never hold the records lock across UI updates. The scale is an
+    // editing reference, so there is no render ticket or audio invalidation.
+    std::vector<juce::Component::SafePointer<ApexTuneEditorComponent>> editors;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        for (auto& entry : records_)
+            if (auto* session = entry.second.activeSession)
+                editors.emplace_back(&session->getEditor());
+    }
+    for (auto& editor : editors)
+        if (editor) editor->setProjectKey(key);
+}
+
 void ApexTuneIntegrationCore::openEditorForClip (const juce::String& clipId)
 {
     juce::Component::SafePointer<ApexTuneEditorComponent> active;
@@ -303,6 +320,20 @@ std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const
         std::move (initialState));
 
     auto& editor = session->getEditor();
+    editor.setProjectKey(projectKey_);
+    editor.onScaleMetadataChanged = [this, clipId, owner=session.get()](bool manualEdit)
+    {
+        {
+            std::lock_guard<std::mutex> lock(recordsMutex_);
+            auto* rec = findRecord(clipId);
+            if (!rec || rec->activeSession != owner) return;
+            const auto& state = owner->getState();
+            rec->state.scaleRoot = state.scaleRoot;
+            rec->state.scaleType = state.scaleType;
+            rec->state.followProjectScale = state.followProjectScale;
+        }
+        if (manualEdit) adapter_.markProjectDirty();
+    };
     editor.setOriginalNotes(scan->originalNotes);
     const auto sr = session->getSampleRate();
     const auto samples = (int64_t) session->getMono().size();

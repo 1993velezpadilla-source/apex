@@ -6,10 +6,7 @@
 //  Depends on: JUCE.
 //  Touches:    nothing else in the APEX codebase.
 //
-//  Layout (left to right):
-//   [Correction]  [Drift]  [Modulation]  [Formant]   ...   [Snap] [Render] [Bypass]
-//   rotary x 4 with labels                                  text buttons + toggle
-//
+//  Five direct slider controls above the scale, action and zoom row.
 //  The toolbar emits std::function callbacks; the ApexTuneEditorComponent
 //  binds them to clipState mutations + repaint requests.
 // =============================================================================
@@ -37,7 +34,9 @@ public:
     std::function<void (float)> onModulationChanged;     // 0..1
     std::function<void (float)> onFormantChanged;        // -12..+12 semitones
     std::function<void (float)> onGainChanged;           // -24..+12 dB
+    std::function<void ()>      onFollowProject;
     std::function<void ()>      onSnapToScaleClicked;
+    void setFollowProject(bool linked) { projectButton_.setToggleState(linked,juce::dontSendNotification); }
     std::function<void ()>      onRenderClicked;
     std::function<void (bool)>  onBypassToggled;
     std::function<void ()>      onGestureStarted;
@@ -62,8 +61,8 @@ public:
     void resized() override;
     juce::Rectangle<int> zoomArea() const
     {
-        return getLocalBounds().reduced(6, 2).removeFromBottom(36)
-            .removeFromRight(juce::jlimit(152, 224, getWidth()/3));
+        return getLocalBounds().reduced(6, 2).removeFromBottom(getHeight()>=104 ? 40 : 36)
+            .removeFromRight(juce::jlimit(152, 216, getWidth()/4));
     }
 
 private:
@@ -77,6 +76,7 @@ private:
     {
     public:
         juce::Slider::SliderLayout getSliderLayout(juce::Slider&) override;
+        juce::Label* createSliderTextBox(juce::Slider&) override;
         void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
                               juce::Slider::SliderStyle, juce::Slider&) override;
     } parameterSkin_;
@@ -101,10 +101,17 @@ private:
     };
     ScaleChoice rootBox_, scaleBox_;
 
-    juce::TextButton   presetButton_ { "Presets" };
-    juce::TextButton   snapButton_   { "Snap" };
-    juce::TextButton   renderButton_ { "Render" };
-    juce::ToggleButton bypassButton_ { "Bypass" };
+    class Action final : public juce::TextButton
+    {
+    public:
+        using juce::TextButton::TextButton;
+        void paintButton(juce::Graphics&,bool,bool) override;
+    };
+    Action projectButton_ { "Project" };
+    Action presetButton_ { "Presets" };
+    Action snapButton_   { "Snap" };
+    Action renderButton_ { "Render" };
+    Action bypassButton_ { "Bypass" };
 
     void styleParameter (juce::Slider& s, double min, double max, double def, juce::String suffix);
     void styleLabel  (juce::Label& l, const juce::String& text, juce::Component& attachTo);
