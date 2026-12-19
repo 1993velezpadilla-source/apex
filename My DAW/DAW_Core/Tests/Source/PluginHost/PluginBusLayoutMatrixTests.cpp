@@ -2842,6 +2842,134 @@ public:
 
 static ClipRegionPluginProjectPersistenceTests clipRegionPluginProjectPersistenceTests;
 
+class ExternalChainClipboardTests final : public juce::UnitTest
+{
+public:
+    ExternalChainClipboardTests()
+        : UnitTest("external-vst3.track-chain-clipboard.v1", "ExternalVST3") {}
+
+    void runTest() override
+    {
+        beginTest("Find five pinned third-party VST3 effects");
+        const bool required = juce::SystemStats::getEnvironmentVariable("APEX_EXTERNAL_VST3_REQUIRED", "") == "1";
+        juce::ScopedJuceInitialiser_GUI gui;
+        juce::AudioPluginFormatManager formats;
+        formats.addFormat(std::make_unique<juce::VST3PluginFormat>());
+        juce::VST3PluginFormat scanner;
+        std::vector<juce::PluginDescription> descriptions;
+        for (auto key : {"WETREVERB", "WETDELAY", "WETEQ", "WETCOMPRESSOR", "WETCHORUS"})
+        {
+            auto path = juce::SystemStats::getEnvironmentVariable(juce::String("APEX_EXTERNAL_VST3_") + key, "");
+            if (path.isEmpty())
+            {
+                if (required) expect(false, juce::String("Missing external VST3: ") + key);
+                else logMessage("SKIP clipboard: external VST3 fixtures unavailable");
+                return;
+            }
+            juce::OwnedArray<juce::PluginDescription> found;
+            scanner.findAllTypesForFile(found, path);
+            expect(!found.isEmpty(), path);
+            if (found.isEmpty()) return;
+            descriptions.push_back(*found.getFirst());
+        }
+        for (int count : {1,3,15})
+        {
+            beginTest("Copy, paste, edit independently, undo and redo " + juce::String(count) + " real VST3 inserts");
+            DAW::PluginChainCore source, target;
+            source.prepare(48000.,128);
+            target.prepare(48000.,128);
+            source.setAutomationContext("clipboard-source", nullptr, nullptr);
+            target.setAutomationContext("clipboard-target", nullptr, nullptr);
+            source.setChainOutputMix(.67f);
+            juce::String error;
+            std::vector<int> indices;
+            std::vector<float> initial, copied;
+            for (int i=0; i<count; ++i)
+            {
+                const int index = source.appendPlugin(descriptions[(size_t)i%5], formats, error);
+                expectEquals(index,i,error);
+                if (index!=i) return;
+                auto* processor = source.getSlot(i)->getProcessor();
+                if (!processor) { expect(false,"Missing native VST3"); return; }
+                const auto& params=processor->getParameters();
+                int j=0;
+                while (j<params.size() && (!params[j] || !params[j]->isAutomatable() || params[j]->isMetaParameter())) ++j;
+                expect(j<params.size(),processor->getName());
+                if (j==params.size()) return;
+                indices.push_back(j);
+                initial.push_back(params[j]->getValue());
+                params[j]->setValueNotifyingHost(initial.back()>.5f ? 0.f : 1.f);
+                copied.push_back(params[j]->getValue());
+                expect(std::abs(copied.back()-initial.back())>.05f,processor->getName());
+                source.setSlotMix(i, .25f + float(i)*.03f);
+            }
+            juce::AudioBuffer<float> audio(2,128);
+            audio.clear();
+            source.processBlock(audio,128);
+            source.setSlotBypassed(count-1,true);
+            source.setSlotMixBypass(0,true);
+
+            DAW::PluginChainCore::ChainClipboard clipboard;
+            const bool ok = source.copyChain(clipboard,error);
+            expect(ok,error);
+            if (!ok) return;
+            // An edit after Copy must not change what Paste restores.
+            auto* origin = source.getSlot(0)->getProcessor()->getParameters()[indices[0]];
+            origin->setValueNotifyingHost(initial[0]);
+            const int offset = count==3 ? 1 : 0;
+            if (offset && target.appendPlugin(descriptions[4],formats,error)!=0)
+            { expect(false,error); return; }
+            juce::ValueTree before,after;
+            int publications=0;
+            target.onChainChanged=[&](int){++publications;};
+            const bool pasted=target.pasteChain(clipboard,formats,before,after,error);
+            expect(pasted,error);
+            if (!pasted) return;
+            expectEquals(publications,1);
+            target.onChainChanged=nullptr;
+            expectEquals(target.getNumSlots(),count+offset);
+            expectWithinAbsoluteError(target.getChainOutputMix(),offset ? 1.f : .67f,.0001f);
+            auto verify=[&]
+            {
+                for (int i=0;i<count;++i)
+                {
+                    auto* a=source.getSlot(i);
+                    auto* b=target.getSlot(i+offset);
+                    expect(b && b->getProcessor() && b->getProcessor()!=a->getProcessor());
+                    if (!b || !b->getProcessor()) return;
+                    expectEquals(b->getName(),a->getName());
+                    expect(b->getPluginInstanceId()!=a->getPluginInstanceId());
+                    expect(b->isBypassed()==a->isBypassed());
+                    expect(b->getSlotMixBypass()==a->getSlotMixBypass());
+                    expectWithinAbsoluteError(b->getSlotMixNormalized(),a->getSlotMixNormalized(),.0001f);
+                    const auto& params=b->getProcessor()->getParameters();
+                    const auto j=indices[(size_t)i];
+                    expect(j<params.size());
+                    if (j>=params.size()) return;
+                    expectWithinAbsoluteError(params[j]->getValue(),copied[(size_t)i],.015f,b->getName());
+                }
+            };
+            verify();
+            auto* first=target.getSlot(offset);
+            if (!first || !first->getProcessor()) return;
+            auto* clone=first->getProcessor()->getParameters()[indices[0]];
+            origin->setValueNotifyingHost(copied[0]);
+            clone->setValueNotifyingHost(initial[0]);
+            expectWithinAbsoluteError(origin->getValue(),copied[0],.015f);
+            expectWithinAbsoluteError(clone->getValue(),initial[0],.015f);
+            DAW::PluginChainStateCommand command(target,formats,before,after,"Paste FX Chain",true);
+            command.execute();
+            command.undo();
+            expectEquals(target.getNumSlots(),offset);
+            command.execute();
+            expectEquals(target.getNumSlots(),offset+count);
+            verify();
+            logMessage("Checked independent FX chain clipboard with "+juce::String(count)+" real VST3 inserts");
+        }
+    }
+};
+static ExternalChainClipboardTests externalChainClipboardTests;
+
 
 /**
  * Independent real-world integration canary. CI downloads two open-source
