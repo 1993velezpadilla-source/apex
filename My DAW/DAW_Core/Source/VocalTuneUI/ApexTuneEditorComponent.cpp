@@ -364,6 +364,8 @@ void ApexTuneEditorComponent::setSourceAudio (const float* mono, int numSamples,
 void ApexTuneEditorComponent::setBypassed (bool b)
 {
     if (toolbar_ != nullptr) toolbar_->setBypassed (b);
+    if (onSourceStatus) onSourceStatus();
+    repaint();
 }
 
 bool ApexTuneEditorComponent::isBypassed() const
@@ -497,7 +499,12 @@ void ApexTuneEditorComponent::applyToTargetNotes (std::function<void (ApexTuneNo
 
 ApexTuneEditorComponent::HistoryItem ApexTuneEditorComponent::checkpoint(bool scaleOnly) const
 {
-    if (!scaleOnly) return {*state_,false};
+    if (!scaleOnly)
+    {
+        HistoryItem item{*state_,false};
+        item.state.alternate.reset();
+        return item;
+    }
     // A scale change only needs the previous reference, even for a long take.
     HistoryItem item;
     item.scaleOnly = true;
@@ -537,6 +544,9 @@ bool ApexTuneEditorComponent::restoreHistory(History& source, History& destinati
     else
     {
         item.state.renderVersion = state_->renderVersion + 1;
+        item.state.alternate=state_->alternate;
+        item.state.bypassed=state_->bypassed;
+        item.state.clipLocal=state_->clipLocal;
         *state_ = std::move(item.state);
         syncChildStateViews();
     }
@@ -707,9 +717,9 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
                                            Col::VocalTune::toolbarBg(), header.getTopRight().toFloat(), false));
     g.fillRect(header);
     auto brand = header.reduced(9, 2).withRight(start_.getX()-3);
-    if (brand.getWidth() >= 166)
+    if (brand.getWidth() >= 180)
         APEX::SpaceUI::text(g,"APEX",brand.removeFromLeft(53),17,APEX::SpaceUI::accent());
-    if (brand.getWidth() >= 211)
+    if (brand.getWidth() >= 215)
         APEX::SpaceUI::text(g,"Vocal Tune",brand.removeFromLeft(85),14);
     if (state_ && brand.getWidth() >= 80)
     {
@@ -720,31 +730,33 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
         const int selected = pitchTrace_->getSelectedNoteIndex();
         if (juce::isPositiveAndBelow(selected,(int)state_->notes.size()) && top.getWidth()>112)
         {
-            const auto midi = (int)std::lround(state_->notes[(size_t)selected].targetMidi);
-            auto badge=top.removeFromRight(35).reduced(1,2);
-            g.setColour(Col::VocalTune::noteFill(pitchTrace_->isInScale(midi)));
+            const auto reading=pitchTrace_->readingFor(state_->notes[(size_t)selected]);
+            const bool detail=top.getWidth()>=130;
+            auto badge=top.removeFromRight(detail?68:35).reduced(1,2);
+            g.setColour(Col::VocalTune::noteFill(reading.inScale,reading.offset()));
             g.fillRoundedRectangle(badge.toFloat(),5.f);
-            APEX::SpaceUI::text(g,juce::MidiMessage::getMidiNoteName(juce::jlimit(0,127,midi),true,true,4),
+            auto label=juce::MidiMessage::getMidiNoteName(juce::jlimit(0,127,reading.midi),true,true,4);
+            if (detail) label << (reading.cents>0?" +":" ") << reading.cents << " ct";
+            APEX::SpaceUI::text(g,label,
                                 badge,11.f,juce::Colours::white,juce::Justification::centred);
         }
         g.setColour(juce::Colour(0xfff5edf9));
         g.setFont(juce::FontOptions(13.5f,juce::Font::bold));
         g.drawText(key,top,juce::Justification::centredLeft,true);
-        auto legend = [&](bool inScale, const juce::String& label,int width)
+        auto legend = [&](bool inScale, bool offset, const juce::String& label,int width)
         {
             auto cell=brand.removeFromLeft(width);
-            g.setColour(Col::VocalTune::noteFill(inScale));
+            g.setColour(Col::VocalTune::noteFill(inScale,offset));
             g.fillRoundedRectangle(cell.removeFromLeft(9).withSizeKeepingCentre(9,8).toFloat(),2.f);
             g.setColour(juce::Colour(0xffdad3e9));
             g.setFont(juce::FontOptions(11.f));
             g.drawText(label,cell.withTrimmedLeft(3),juce::Justification::centredLeft);
         };
-        if (chromatic) legend(true,"All notes",90);
-        else
-        {
-            legend(true,brand.getWidth()>=96 ? "In scale" : "In",brand.getWidth()>=96 ? 55 : 32);
-            legend(false,"Out",42);
-        }
+        const int w=brand.getWidth();
+        const bool wide=chromatic || w>=143;
+        legend(true,false,wide?"In tune":"In",wide?55:28);
+        legend(true,true,w<105?"ct":"Offset",chromatic?w-55:w<105?26:49);
+        if (!chromatic) legend(false,false,"Out",brand.getWidth());
     }
 
     if (state_ == nullptr)

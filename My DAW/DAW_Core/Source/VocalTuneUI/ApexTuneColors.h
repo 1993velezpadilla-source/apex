@@ -29,9 +29,9 @@ inline juce::Colour targetLine()        { return juce::Colour::fromRGB (200, 200
 
 // Stable, opaque fills. Selection, contour and consonant protection
 // never change a note's scale classification.
-inline juce::Colour noteFill(bool inScale)
+inline juce::Colour noteFill(bool inScale, bool offset=false)
 {
-    return juce::Colour(inScale ? 0xff416fce : 0xffcf465e);
+    return juce::Colour(!inScale ? 0xffcf465e : offset ? 0xffbf7410 : 0xff416fce);
 }
 inline juce::Colour noteSlight()        { return juce::Colour(0xffff73ad); }
 

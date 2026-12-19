@@ -172,6 +172,16 @@ juce::ValueTree ApexTuneProjectStateCore::toValueTree (const ApexTuneClipState& 
         notes.appendChild (noteToTree (n), nullptr);
 
     tree.appendChild (notes, nullptr);
+    tree.setProperty("clipLocal",state.clipLocal,nullptr);
+    if (state.alternate && !state.alternate->alternate)
+    {
+        auto other=toValueTree(*state.alternate);
+        other.setProperty(propClipId,state.clipId,nullptr);
+        other.setProperty(propSourceFile,state.sourceFile.getFullPathName(),nullptr);
+        juce::ValueTree saved("OtherTuning");
+        saved.appendChild(other,nullptr);
+        tree.appendChild(saved,nullptr);
+    }
     return tree;
 }
 
@@ -207,6 +217,18 @@ bool ApexTuneProjectStateCore::fromValueTree (const juce::ValueTree& tree,
     // project only for the previous untouched C / Chromatic default.
     out.followProjectScale = readBool(tree, "followProjectScale",
         out.scaleRoot == "C" && out.scaleType.equalsIgnoreCase("Chromatic"));
+    out.clipLocal = readBool(tree,"clipLocal",false);
+    const auto other = tree.getChildWithName("OtherTuning").getChildWithName(idRoot);
+    if (other.isValid() && !other.getChildWithName("OtherTuning").isValid())
+    {
+        auto saved=std::make_shared<ApexTuneClipState>();
+        if (fromValueTree(other,*saved) && saved->analyzed && saved->clipLocal!=out.clipLocal)
+        {
+            saved->clipId=out.clipId;
+            saved->sourceFile=out.sourceFile;
+            out.alternate=std::move(saved);
+        }
+    }
     out.useOriginalAudio = readBool(tree, "useOriginalAudio", false);
     out.analyzed        = readBool   (tree, propAnalyzed,    defaults.analyzed);
     out.analysisVersion = readInt    (tree, propAnalysisVer, defaults.analysisVersion);

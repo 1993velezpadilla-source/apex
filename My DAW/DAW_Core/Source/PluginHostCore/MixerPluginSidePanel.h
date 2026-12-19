@@ -1145,18 +1145,18 @@ private:
         repaint();
     }
 
-    juce::StringArray tuneClipsOnTrack() const
+    juce::StringArray tuneClipsOnTrack(bool includeLocal = false) const
     {
         juce::StringArray clips;
         if (track_ && tuneIntegration && tuneClipLabel)
-            for (const auto& id : tuneIntegration->installedClips())
+            for (const auto& id : tuneIntegration->trackTuneClips(includeLocal))
                 if (tuneClipLabel(track_->getID(), id).isNotEmpty()) clips.add(id);
         return clips;
     }
 
     void refreshTuneRows()
     {
-        const auto clips = tuneClipsOnTrack();
+        const auto clips = tuneClipsOnTrack(true);
         if (clips.isEmpty())
         {
             tuneRows_.clear();
@@ -1184,8 +1184,8 @@ private:
             };
             row->onRemove = [this]
             {
-                const auto current = tuneClipsOnTrack();
-                for (const auto& id : current) tuneIntegration->removeEffect(id);
+                const auto current = tuneClipsOnTrack(true);
+                for (const auto& id : current) tuneIntegration->removeTuneSource(id,false);
                 refreshTuneRows();
                 syncBypassHeader();
             };
@@ -1195,7 +1195,7 @@ private:
         row.manufacturer = juce::String(clips.size()) + (clips.size()==1 ? " clip" : " clips");
         row.bypassed = true;
         for (const auto& id : clips)
-            row.bypassed = row.bypassed && tuneIntegration->isBypassedForClip(id);
+            row.bypassed = row.bypassed && (tuneIntegration->localTuneStatus(id)==1 || tuneIntegration->isBypassedForClip(id));
         row.repaint();
         layoutContent();
     }

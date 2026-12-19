@@ -719,8 +719,8 @@ void ApexTunePitchTraceComponent::paintNotes(juce::Graphics& g)
                                                juce::jmax (1.0f, ybot - ytop));
 
             const bool selected = noteIndexSelected ((int) i);
-            const bool belongs = isInScale((int)std::lround(n.targetMidi));
-            g.setColour(Col::VocalTune::noteFill(belongs));
+            const auto reading = readingFor(n);
+            g.setColour(Col::VocalTune::noteFill(reading.inScale,reading.offset()));
             const float corner = juce::jmin(7.f, rect.getHeight() * .45f);
             g.fillRoundedRectangle(rect, corner);
             if (sourceLen_ > 0 && rect.getBottom() >= 0 && rect.getY() < h)
@@ -737,19 +737,27 @@ void ApexTunePitchTraceComponent::paintNotes(juce::Graphics& g)
             }
 
             // A short underline also identifies exceptions without relying on hue.
-            if (!belongs && rect.getWidth() > 6.f && rect.getHeight() > 7.f)
+            if (!reading.inScale && rect.getWidth() > 6.f && rect.getHeight() > 7.f)
             {
                 g.setColour(juce::Colour(0xffffe3e8));
                 g.fillRoundedRectangle(rect.getX()+2.f,rect.getBottom()-3.f,
                                        juce::jmin(12.f,rect.getWidth()-4.f),1.5f,.75f);
             }
 
+            if (reading.offset() && rect.getWidth()>=15.f && rect.getHeight()>=10.f)
+            {
+                const float x=rect.getRight()-8.f, y=rect.getCentreY();
+                const float d=reading.cents>0 ? 2.f : -2.f;
+                g.setColour(juce::Colour(0xfffff2d6));
+                g.drawLine(x-3.5f,y+d,x,y-d,1.7f);
+                g.drawLine(x,y-d,x+3.5f,y+d,1.7f);
+            }
             if (rect.getWidth() >= 58 && rect.getHeight() >= 27)
             {
                 g.setColour(juce::Colours::white.withAlpha(.90f));
                 g.setFont(juce::FontOptions(10.f, juce::Font::bold));
                 const auto label = juce::MidiMessage::getMidiNoteName(
-                    juce::jlimit(0, 127, juce::roundToInt(n.targetMidi)), true, true, 4);
+                    juce::jlimit(0, 127, reading.midi), true, true, 4);
                 g.drawText(label, rect.reduced(6.f, 1.f).removeFromTop(12.f), juce::Justification::centredLeft, false);
             }
 

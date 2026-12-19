@@ -566,6 +566,22 @@ public:
             {
                 expect(take.followProjectScale && take.scaleRoot=="G#" && take.scaleType=="Minor");
                 expect(grid->isInScale(68) && !grid->isInScale(69));
+                auto pitch=note;
+                pitch.detectedMidi=68.3f; pitch.targetMidi=68.f;
+                pitch.correctionAmount=0.f;
+                expect(grid->readingFor(pitch).offset() && grid->readingFor(pitch).cents==30);
+                pitch.correctionAmount=.5f;
+                expect(grid->readingFor(pitch).offset() && grid->readingFor(pitch).cents==15);
+                pitch.correctionAmount=1.f;
+                expect(!grid->readingFor(pitch).offset() && grid->readingFor(pitch).inScale);
+                pitch.targetMidi=67.86f;
+                expect(!grid->readingFor(pitch).offset());
+                pitch.targetMidi=67.85f;
+                expect(grid->readingFor(pitch).offset() && grid->readingFor(pitch).cents==-15);
+                pitch.targetMidi=69.25f;
+                expect(!grid->readingFor(pitch).offset() && !grid->readingFor(pitch).inScale);
+                expect(Col::VocalTune::noteFill(true,true)!=Col::VocalTune::noteFill(true));
+                expect(Col::VocalTune::noteFill(true,true)!=Col::VocalTune::noteFill(false));
                 bar->onScaleChanged("D","Dorian");
                 edit.setProjectKey("F Maj");
                 expect(!take.followProjectScale && take.scaleRoot=="D" && take.scaleType=="Dorian");
@@ -703,6 +719,55 @@ public:
                 view->focusClip("intro");
                 expectEquals(view->viewport.getViewPositionX(),0);
             }
+            beginTest("Per-take power isolates Track, Clip Properties, original audio and cached edits");
+            if (view && view->slots.size()==2 && view->slots[1].session)
+            {
+                auto& s=*view->slots[1].session;
+                view->togglePower(1);
+                expect(view->active==0 && s.getState().bypassed && !engine.isBypassedForClip("intro"));
+                view->focusClip("outro");
+                view->power.onClick();
+                expect(s.getState().trackPower());
+                ApexTuneToolBarComponent* controls=nullptr;
+                for (auto* c:s.getEditor().getChildren())
+                    if (auto* b=dynamic_cast<ApexTuneToolBarComponent*>(c)) controls=b;
+                expect(controls!=nullptr);
+                if (controls && !s.getState().notes.empty())
+                {
+                    controls->onScaleChanged("C","Minor");
+                    const float original=s.getState().notes.front().targetMidi;
+                    engine.openClipPropertiesTune("outro");
+                    expect(engine.localTuneStatus("outro")==1 && !s.getState().trackPower());
+                    expect(engine.trackTuneClips(true).contains("outro") && !engine.trackTuneClips(false).contains("outro"));
+                    expect(s.getState().followProjectScale && s.getState().scaleRoot=="Eb");
+                    controls->onScaleChanged("D","Major");
+                    auto& local=s.getMutableState();
+                    local.notes.front().targetMidi=original+1;
+                    local.useOriginalAudio=false;
+                    ++local.renderVersion;
+                    s.onStateModified(s);
+                    s.cancelDeferredRender();
+                    s.onRenderRequested(s);
+                    adapter.drain();
+                    auto pcm=engine.getTunedAudioForClip("outro");
+                    expect(pcm && !pcm->empty());
+                    ApexTuneClipState restored;
+                    expect(ApexTuneProjectStateCore::fromXmlString(ApexTuneProjectStateCore::toXmlString(s.getState()),restored));
+                    expect(restored.clipLocal && restored.scaleRoot=="D" && restored.alternate
+                           && restored.alternate->scaleRoot=="C" && !restored.alternate->alternate);
+                    view->power.onClick();
+                    expect(s.getState().trackPower() && s.getState().scaleRoot=="C" && engine.localTuneStatus("outro")==0);
+                    expect(!engine.getTunedAudioForClip("outro") && s.getState().notes.front().targetMidi==original);
+                    view->power.onClick();
+                    expect(s.getState().clipLocal && s.getState().scaleRoot=="D" && s.getState().notes.front().targetMidi==original+1);
+                    expect(engine.getTunedAudioForClip("outro")==pcm && adapter.workers.empty());
+                    engine.removeTuneSource("outro",true);
+                    expect(engine.localTuneStatus("outro")==-1 && s.getState().trackPower() && s.getState().scaleRoot=="C");
+                    expect(!s.getState().alternate && !engine.getTunedAudioForClip("outro"));
+                }
+                view->focusClip("intro");
+            }
+            else expect(false);
             const TuneTrackClip overdub{"overdub","Overdub",60,.5};
             engine.openEditorForTrack("track",{overdub,intro,outro},"overdub"); adapter.drain();
             view=dynamic_cast<ApexTuneTrackView*>(adapter.host.get());
@@ -768,6 +833,12 @@ public:
                     juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&view,&view,
                     juce::Time(),down,juce::Time(),1,at!=down);
             };
+            int toggles=0;
+            view.onTrackPower=[&](const juce::String& id){ if(id=="outro") ++toggles; };
+            const auto icon=view.powerArea(view.slots[1]).getCentre().toFloat();
+            view.strip.mouseUp(eventAt(icon,icon));
+            view.strip.mouseUp(eventAt(icon.translated(12,0),icon));
+            expect(toggles==1 && view.active==0);
             view.mouseDown(eventAt(start,start)); view.mouseDrag(eventAt(start.translated(0,-24),start));
             view.mouseUp(eventAt(start.translated(0,-24),start));
             expect(view.active==1 && b->viewStartFrac_==0 && b->viewEndFrac_==1);

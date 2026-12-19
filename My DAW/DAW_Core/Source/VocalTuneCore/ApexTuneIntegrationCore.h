@@ -81,6 +81,12 @@ public:
     // -------------------------------------------------------------------------
     void setProjectKey(const juce::String& key);
     void openEditorForClip (const juce::String& clipId);
+    void openClipPropertiesTune(const juce::String& clipId);
+    int localTuneStatus(const juce::String& clipId) const;
+    void toggleLocalTune(const juce::String& clipId);
+    void toggleTrackPower(const juce::String& clipId);
+    void removeTuneSource(const juce::String& clipId, bool local);
+    juce::StringArray trackTuneClips(bool includeLocal = false) const;
     void openEditorForTrack(const juce::String& trackId, std::vector<TuneTrackClip>, const juce::String& selected);
 
     // -------------------------------------------------------------------------
@@ -169,6 +175,10 @@ private:
         std::uint64_t renderTicket = 0;
         std::uint64_t analysisTicket = 0;
         bool analysisPending = false;
+        bool requestLocal = false;
+        std::shared_ptr<const std::vector<float>> otherAudio;
+        double otherRate = 0.;
+        int otherVersion = -1;
         std::function<bool()> pendingEditorWanted; // read and written on message thread
         std::shared_ptr<const ApexTuneSourceScan> detected;
         std::shared_ptr<const std::vector<float>> tunedAudio;   // last render output (shared ownership)
@@ -222,6 +232,7 @@ private:
                            ApexTuneAudioPayload payload,
                            std::shared_ptr<const ApexTuneSourceScan> scan);
     void attachSessionCallbacks (ApexTuneSessionCore& session);
+    void changeSource(const juce::String& id, bool local, bool keepPrevious=true);
     void renderForSession (ApexTuneSessionCore& session);
     void handleSessionStateModified (ApexTuneSessionCore& session);
     void handleSessionRenderRequested (ApexTuneSessionCore& session);

@@ -8,6 +8,7 @@
 #include "ApexTuneIntegrationCore.h"
 #include "ApexTuneSessionCore.h"
 #include "ApexTuneSourceScan.h"
+#include "ApexScaleSnapCore.h"
 #include "../VocalTuneUI/ApexTuneTrackView.h"
 
 #include "ApexPitchDetectionCore.h"
@@ -38,10 +39,15 @@ namespace
         void resized() override
         {
             if (getWidth() <= 0 || getHeight() <= 0) return;
-            session_->getEditor().setBounds (getLocalBounds());
+            if (session_) session_->getEditor().setBounds (getLocalBounds());
         }
 
         ApexTuneSessionCore& session() { return *session_; }
+        std::unique_ptr<ApexTuneSessionCore> release()
+        {
+            if (session_) removeChildComponent(&session_->getEditor());
+            return std::move(session_);
+        }
 
     private:
         std::unique_ptr<ApexTuneSessionCore> session_;
@@ -174,13 +180,14 @@ void ApexTuneIntegrationCore::openEditorForTrack(const juce::String& trackId, st
     int newCount=0;
     for (const auto& take : takes) if (!hasEditingState(take.id)) ++newCount;
     view->setNewCount(newCount);
+    view->onTrackPower = [this](const juce::String& id) { toggleTrackPower(id); };
     existing = view.get();
     view->dismiss = [this,safe] { if (safe) adapter_.dismissEditor(*safe); };
     adapter_.showEditorWindow(std::move(view), "Vocal Tune");
     for (size_t i=0; safe && i<takes.size(); ++i)
     {
         const auto take = takes[i];
-        runAnalysisJob(take.id, [this,safe,i,take](std::unique_ptr<ApexTuneSessionCore> session) {
+        auto deliver = [this,safe,i,take](std::unique_ptr<ApexTuneSessionCore> session) {
             if (!safe || !safe->acceptsSessions()) return;
             TuneTimeline map;
             if (session)
@@ -194,7 +201,23 @@ void ApexTuneIntegrationCore::openEditorForTrack(const juce::String& trackId, st
                 editor.readLoop=[this] { return adapter_.projectLoop(); };
             }
             safe->received(i,std::move(session),map);
-        }, [safe] { return safe && safe->acceptsSessions(); });
+        };
+        // On desktop a clip inspector may still own this very session.
+        // Transfer it, including undo history, rather than opening a duplicate.
+        juce::Component::SafePointer<SessionHost> host;
+        {
+            std::lock_guard<std::mutex> lock(recordsMutex_);
+            if (auto* rec=findRecord(take.id))
+                if (rec->activeSession)
+                    host=rec->activeSession->getEditor().findParentComponentOfClass<SessionHost>();
+        }
+        if (host)
+        {
+            auto held=host->release();
+            adapter_.dismissEditor(*host);
+            deliver(std::move(held));
+        }
+        else runAnalysisJob(take.id, std::move(deliver), [safe] { return safe && safe->acceptsSessions(); });
     }
 }
 
@@ -283,7 +306,7 @@ std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const
     // for this clip from a previous session or a project load, keep them;
     // otherwise seed from the fresh analysis-derived notes.
     ApexTuneClipState initialState;
-    bool newEffect = false;
+    bool newEffect = false, localRequested = false;
     {
         std::lock_guard<std::mutex> lock (recordsMutex_);
         auto& rec = getOrCreateRecord (clipId);
@@ -365,7 +388,11 @@ std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const
         auto& rec = getOrCreateRecord (clipId);
         rec.activeSession = session.get();
         rec.state         = session->getState();   // initial sync
+        localRequested=rec.requestLocal;
+        rec.requestLocal=false;
     }
+    if (localRequested && !session->getState().clipLocal)
+        changeSource(clipId,true,!newEffect);
 
     if (newEffect) adapter_.markProjectDirty();
     return session;
@@ -509,6 +536,7 @@ bool ApexTuneIntegrationCore::restoreEditSnapshot(const juce::String& clipId,con
         auto& rec=getOrCreateRecord(clipId);
         rec.generation=nextGeneration_++;
         rec.renderTicket=0;
+        rec.otherAudio.reset(); rec.otherVersion=-1; rec.otherRate=0.; rec.requestLocal=false;
         rec.state=snapshot.state;
         rec.state.clipId=clipId;
         rec.bypassed=rec.state.bypassed;
@@ -626,6 +654,7 @@ void ApexTuneIntegrationCore::restoreClipState (const juce::String& clipId,
         rec.analysisPending     = false;
         rec.activeSession       = nullptr;
         rec.detected.reset();
+        rec.otherAudio.reset(); rec.otherVersion=-1; rec.otherRate=0.; rec.requestLocal=false;
         rec.state               = std::move (state);
         rec.state.clipId        = clipId;
         rec.bypassed            = rec.state.bypassed;  // restore persisted bypass
@@ -728,6 +757,145 @@ juce::StringArray ApexTuneIntegrationCore::installedClips() const
         if (record.state.analyzed || record.analysisPending) ids.add(id);
     ids.sort(false);
     return ids;
+}
+
+int ApexTuneIntegrationCore::localTuneStatus(const juce::String& id) const
+{
+    std::lock_guard<std::mutex> lock(recordsMutex_);
+    auto* rec=findRecord(id);
+    if (!rec || !rec->state.hasLocalTune()) return -1;
+    return rec->state.clipLocal && !rec->bypassed ? 1 : 0;
+}
+
+juce::StringArray ApexTuneIntegrationCore::trackTuneClips(bool includeLocal) const
+{
+    juce::StringArray ids;
+    std::lock_guard<std::mutex> lock(recordsMutex_);
+    for (const auto& [id,rec] : records_)
+        if (rec.state.analyzed && rec.state.hasTrackTune() && (includeLocal || !rec.state.clipLocal))
+            ids.add(id);
+    return ids;
+}
+
+void ApexTuneIntegrationCore::openClipPropertiesTune(const juce::String& id)
+{
+    if (id.isEmpty()) return;
+    bool switchNow=false;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        auto& rec=getOrCreateRecord(id);
+        if (!rec.activeSession) rec.requestLocal=true;
+        else switchNow=!rec.state.clipLocal;
+    }
+    if (switchNow) changeSource(id,true);
+    openEditorForClip(id);
+}
+
+void ApexTuneIntegrationCore::toggleLocalTune(const juce::String& id)
+{
+    bool local=false;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        auto* rec=findRecord(id);
+        if (!rec || !rec->state.hasLocalTune()) return;
+        local=rec->state.clipLocal;
+    }
+    if (local) toggleEffectBypass(id);
+    else changeSource(id,true);
+}
+
+void ApexTuneIntegrationCore::toggleTrackPower(const juce::String& id)
+{
+    bool local=false, hasOther=false;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        auto* rec=findRecord(id);
+        if (!rec || !rec->state.analyzed) return;
+        local=rec->state.clipLocal;
+        hasOther=rec->state.alternate!=nullptr;
+    }
+    if (local) changeSource(id,false);
+    else if (hasOther && !isBypassedForClip(id)) changeSource(id,true);
+    else toggleEffectBypass(id);
+}
+
+void ApexTuneIntegrationCore::changeSource(const juce::String& id,bool local,bool keepPrevious)
+{
+    ApexTuneSessionCore* session=nullptr;
+    bool needsRender=false;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        auto* rec=findRecord(id);
+        if (!rec || !rec->state.analyzed || rec->state.clipLocal==local) return;
+        session=rec->activeSession;
+        ApexTuneClipState next;
+        if (rec->state.alternate) next=*rec->state.alternate;
+        else
+        {
+            // First use starts with this take's original detection, never
+            // another source's corrected audio or edited note targets.
+            if (!rec->detected) return;
+            next.notes=rec->detected->originalNotes;
+            next.analyzed=true;
+            next.analysisVersion=rec->state.analysisVersion;
+            next.useOriginalAudio=true;
+        }
+        if (next.followProjectScale)
+            ApexScaleSnapCore::parseProjectKey(projectKey_,next.scaleRoot,next.scaleType);
+        if (keepPrevious) next.bypassed=false;
+        ++rec->renderTicket;
+        if (session) session->cancelDeferredRender();
+        rec->state.switchSource(std::move(next),keepPrevious);
+        rec->bypassed=rec->state.bypassed;
+        std::swap(rec->tunedAudio,rec->otherAudio);
+        std::swap(rec->tunedSampleRate,rec->otherRate);
+        std::swap(rec->cachedRenderVersion,rec->otherVersion);
+        if (!keepPrevious)
+        {
+            rec->otherAudio.reset(); rec->otherVersion=-1; rec->otherRate=0.;
+        }
+        if (rec->cachedRenderVersion!=rec->state.renderVersion || rec->state.useOriginalAudio)
+        {
+            rec->tunedAudio.reset(); rec->cachedRenderVersion=-1; rec->tunedSampleRate=0.;
+        }
+        needsRender=!rec->tunedAudio && !rec->state.useOriginalAudio && !rec->state.notes.empty();
+        if (session) session->getMutableState()=rec->state;
+    }
+    publishAudioSnapshot();
+    if (session)
+    {
+        session->getEditor().sourceChanged(keepPrevious);
+        session->getEditor().setProjectKey(projectKey_);
+        if (needsRender) renderForSession(*session);
+    }
+    else if (needsRender) scheduleRerenderAfterLoad(id);
+    adapter_.markProjectDirty();
+}
+
+void ApexTuneIntegrationCore::removeTuneSource(const juce::String& id,bool local)
+{
+    bool both=false,active=false;
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        auto* rec=findRecord(id);
+        if (!rec) return;
+        both=rec->state.alternate!=nullptr;
+        active=rec->state.clipLocal==local;
+        if (!active && !both) return;
+        if (!active)
+        {
+            rec->state.alternate.reset();
+            rec->otherAudio.reset(); rec->otherVersion=-1; rec->otherRate=0.;
+            if (auto* s=rec->activeSession)
+            {
+                s->getMutableState().alternate.reset();
+                s->getEditor().discardInactiveHistory();
+            }
+        }
+    }
+    if (!active) adapter_.markProjectDirty();
+    else if (both) changeSource(id,!local,false);
+    else removeEffect(id);
 }
 
 void ApexTuneIntegrationCore::removeEffect(const juce::String& clipId)
@@ -853,7 +1021,8 @@ void ApexTuneIntegrationCore::handleSessionRenderRequested (ApexTuneSessionCore&
 
 void ApexTuneIntegrationCore::handleSessionBypassChanged (ApexTuneSessionCore& session, bool bypassed)
 {
-    session.getMutableState().bypassed = bypassed;   // keep session copy in sync for handleSessionClosed
+    session.getMutableState().bypassed = bypassed;
+    session.getEditor().setBypassed(bypassed);
     {
         std::lock_guard<std::mutex> lock (recordsMutex_);
         auto* current=findRecord(session.getClipId());

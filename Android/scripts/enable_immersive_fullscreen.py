@@ -281,6 +281,7 @@ def main() -> int:
     # storage so testing Apply never requires removing FullTest or Portrait.
     preview = {
         "feature/android-port-buffer-output-level": (".leveltest", "APEX Level Test"),
+        "feature/android-port-vocal-clip-power": (".vocalpower", "APEX Vocal Power"),
         "feature/android-port-vocal-scale-controls": (".vocalscale", "APEX Vocal Scale"),
         "feature/android-port-notes-fx-copy": (".notesfx", "APEX Notes FX"),
     }.get(os.environ.get("GITHUB_REF_NAME"))

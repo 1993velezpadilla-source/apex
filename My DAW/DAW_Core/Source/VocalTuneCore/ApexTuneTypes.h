@@ -11,6 +11,7 @@
 
 #include <JuceHeader.h>
 #include <vector>
+#include <memory>
 #include <map>
 #include <cmath>
 #include <cstdint>
@@ -103,6 +104,25 @@ struct ApexTuneClipState
     int  renderVersion    = 0;  // bumped on any note edit (invalidates render cache)
     bool bypassed         = false; // when true, dry source is used for playback/export
     bool followProjectScale = true; // metadata only, never quantizes existing audio
+
+    // Only the foreground edit is rendered. The other source is an immutable
+    // leaf, never a second pass through the pitch processor.
+    bool clipLocal = false;
+    std::shared_ptr<const ApexTuneClipState> alternate;
+    bool trackPower() const noexcept { return !clipLocal && !bypassed; }
+    bool hasLocalTune() const noexcept { return clipLocal || alternate != nullptr; }
+    bool hasTrackTune() const noexcept { return !clipLocal || alternate != nullptr; }
+
+    void switchSource(ApexTuneClipState next, bool keepPrevious)
+    {
+        next.clipId=clipId;
+        next.sourceFile=sourceFile;
+        next.clipLocal=!clipLocal;
+        next.alternate.reset();
+        alternate.reset();
+        if (keepPrevious) next.alternate=std::make_shared<const ApexTuneClipState>(std::move(*this));
+        *this=std::move(next);
+    }
 };
 
 // -----------------------------------------------------------------------------

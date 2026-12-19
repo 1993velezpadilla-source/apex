@@ -29,6 +29,13 @@ public:
         viewport.setScrollBarThickness(8);
         viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
         addAndMakeVisible(viewport);
+        power.setName("Vocal Tune track power");
+        power.setTooltip("Toggle track tuning on the selected take. CLIP uses Clip Properties. OFF plays the original.");
+        power.setWantsKeyboardFocus(false);
+        power.setMouseClickGrabsKeyboardFocus(false);
+        power.onClick=[this] { togglePower(active); };
+        addAndMakeVisible(power);
+        refreshPower();
         close.setButtonText("Done");
         close.onClick = [this] { if (dismiss) dismiss(); };
         addAndMakeVisible(close);
@@ -59,6 +66,7 @@ public:
             if (slots[i].take.id == id) { activate(i,true); return; }
     }
     std::function<void()> dismiss;
+    std::function<void(const juce::String&)> onTrackPower;
     void setNewCount(int count)
     {
         status.setText(count>0 ? "Scanning "+juce::String(count)+(count==1 ? " new clip" : " new clips")
@@ -76,6 +84,10 @@ public:
         if (slot.session)
         {
             auto& editor=slot.session->getEditor();
+            editor.onSourceStatus=[safe=juce::Component::SafePointer<ApexTuneTrackView>(this)]
+            {
+                if (safe) safe->refreshPower();
+            };
             auto& trace=*editor.pitchTrace_;
             if (slot.sourceMap.length <= 0 && slot.take.durationSeconds > 0)
             {
@@ -150,13 +162,14 @@ public:
     void resized() override
     {
         auto area = getLocalBounds();
-        auto bar = area.removeFromTop(std::min(94,28 + 28*lanes));
+        auto bar = area.removeFromTop(std::min(98,28 + laneHeight*lanes));
+        power.setBounds(bar.removeFromLeft(58).reduced(4,5));
         if (close.isVisible()) close.setBounds(bar.removeFromRight(56).reduced(2,4));
         if (finished<(int)slots.size()) status.setBounds(bar.removeFromRight(118));
         viewport.setBounds(bar);
         pixelsPerSecond = std::min(36., 8000000. / std::max(1.,endSeconds));
         strip.setSize(std::max(bar.getWidth()-8,(int)std::ceil(endSeconds*pixelsPerSecond)+14),
-                      17+28*lanes);
+                      17+laneHeight*lanes);
         if (active < slots.size() && slots[active].session)
             slots[active].session->getEditor().setBounds(area);
     }
@@ -181,6 +194,71 @@ private:
         std::unique_ptr<ApexTuneSessionCore> session;
         TuneTimeline sourceMap;
     };
+    static constexpr int laneHeight=36;
+    enum class Source { loading, track, local, dry };
+    static Source sourceOf(const Slot& slot)
+    {
+        if (!slot.session) return Source::loading;
+        const auto& state=slot.session->getState();
+        return state.bypassed ? Source::dry : state.clipLocal ? Source::local : Source::track;
+    }
+    static juce::Colour sourceColour(Source mode)
+    {
+        return juce::Colour(mode==Source::track ? 0xff55e6c0 :
+                            mode==Source::local ? 0xffff9fce : 0xffada9bf);
+    }
+    static void drawPower(juce::Graphics& g,juce::Rectangle<float> bounds,Source mode)
+    {
+        g.setColour(sourceColour(mode));
+        const auto centre=bounds.getCentre();
+        const float r=juce::jmin(8.f,bounds.getHeight()*.31f);
+        juce::Path icon;
+        icon.addCentredArc(centre.x,centre.y,r,r,0.f,.65f,juce::MathConstants<float>::twoPi-.65f,true);
+        icon.startNewSubPath(centre.x,centre.y-r-1.f);
+        icon.lineTo(centre.x,centre.y);
+        g.strokePath(icon,juce::PathStrokeType(2.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+    }
+    class Power final : public juce::Button
+    {
+    public:
+        Power():juce::Button("Track tuning") {}
+        Source mode=Source::loading;
+        void paintButton(juce::Graphics& g,bool over,bool down) override
+        {
+            auto face=getLocalBounds().toFloat().reduced(.75f);
+            g.setColour(sourceColour(mode).withAlpha(down?.26f:over?.19f:.10f));
+            g.fillRoundedRectangle(face,9.f);
+            g.setColour(sourceColour(mode).withAlpha(.5f));
+            g.drawRoundedRectangle(face,9.f,1.f);
+            const auto label=face.removeFromBottom(19.f);
+            drawPower(g,face,mode);
+            g.setFont(juce::FontOptions(11.f,juce::Font::bold));
+            g.drawText(mode==Source::local?"CLIP":mode==Source::track?"TRACK":mode==Source::dry?"OFF":"...",
+                       label,juce::Justification::centred);
+        }
+    } power;
+
+    void refreshPower()
+    {
+        power.mode=active<slots.size()?sourceOf(slots[active]):Source::loading;
+        power.setEnabled(power.mode!=Source::loading);
+        power.repaint();
+        strip.repaint();
+        if (auto* trace=current()) trace->repaint();
+    }
+    void togglePower(size_t i)
+    {
+        if (i>=slots.size() || !slots[i].session || !onTrackPower) return;
+        const auto id=slots[i].take.id;
+        onTrackPower(id);
+        refreshPower();
+    }
+    juce::Rectangle<int> powerArea(const Slot& s) const
+    {
+        auto cell=boundsFor(s);
+        if (!s.session || cell.getWidth()<72) return {};
+        return cell.removeFromLeft(36);
+    }
     class Strip final : public juce::Component
     {
     public:
@@ -204,7 +282,26 @@ private:
                 g.fillRoundedRectangle(b.toFloat(),4);
                 g.setColour(juce::Colour(i==owner.active ? 0xffffb5dc : 0xffc7b9d1));
                 const auto label = s.finished ? (s.session ? s.take.name : "Unavailable") : "Scanning: "+s.take.name;
-                g.drawText(label,b.reduced(4,0).withTrimmedBottom(4),juce::Justification::centredLeft,true);
+                auto content=b;
+                const auto button=owner.powerArea(s);
+                const auto mode=sourceOf(s);
+                if (!button.isEmpty())
+                {
+                    content.removeFromLeft(button.getWidth());
+                    g.setColour(juce::Colour(0xff161321).withAlpha(.8f));
+                    g.fillRoundedRectangle(button.toFloat().reduced(2.f),5.f);
+                    drawPower(g,button.toFloat(),mode);
+                }
+                else
+                {
+                    g.setColour(sourceColour(mode));
+                    g.fillRect(content.removeFromLeft(juce::jmin(3,content.getWidth())));
+                }
+                g.setColour(juce::Colour(0xfff3eaf9));
+                if (content.getWidth()>10)
+                    g.drawText(label,content.reduced(3,0).withTrimmedBottom(6),juce::Justification::centredLeft,true);
+                juce::Graphics::ScopedSaveState save(g);
+                g.reduceClipRegion(content);
                 if (s.session && s.sourceMap.length > 0)
                 {
                     const auto& map=s.sourceMap;
@@ -232,7 +329,12 @@ private:
                 const int d=std::max({0,b.getX()-e.x,e.x-b.getRight()});
                 if (d<distance) { nearest=(int)i; distance=d; }
             }
-            if (nearest>=0) owner.activate((size_t)nearest,true);
+            if (nearest<0) return;
+            const auto idx=(size_t)nearest;
+            const auto button=owner.powerArea(owner.slots[idx]);
+            if (button.contains(e.getPosition()) && button.contains(e.getMouseDownPosition()))
+                owner.togglePower(idx);
+            else owner.activate(idx,true);
         }
     private:
         ApexTuneTrackView& owner;
@@ -353,13 +455,13 @@ private:
     }
     juce::Rectangle<int> boundsFor(const Slot& s) const
     {
-        return {juce::roundToInt(s.take.startSeconds*pixelsPerSecond),17+28*s.lane,
-                std::max(2,juce::roundToInt(s.take.durationSeconds*pixelsPerSecond)),26};
+        return {juce::roundToInt(s.take.startSeconds*pixelsPerSecond),17+laneHeight*s.lane,
+                std::max(2,juce::roundToInt(s.take.durationSeconds*pixelsPerSecond)),laneHeight-2};
     }
     void revealActive()
     {
         if (active < slots.size())
-            viewport.setViewPosition(std::max(0,boundsFor(slots[active]).getX()-32),28*slots[active].lane);
+            viewport.setViewPosition(std::max(0,boundsFor(slots[active]).getX()-32),laneHeight*slots[active].lane);
     }
     void updateEditor()
     {
@@ -368,7 +470,7 @@ private:
         status.setVisible(finished<(int)slots.size());
         close.setVisible(active>=slots.size() || !slots[active].session);
         resized();
-        strip.repaint();
+        refreshPower();
         repaint();
     }
     std::vector<Slot> slots;

@@ -52,6 +52,19 @@ public:
     std::function<void(const ApexTuneNote&, bool restart)> onAudition;
     void setMidiRange   (int lowMidi, int highMidi);
     bool isInScale(int midi) const noexcept;
+    struct Reading
+    {
+        int midi, cents;
+        bool inScale;
+        bool offset() const noexcept { return inScale && std::abs(cents)>=15; }
+    };
+    Reading readingFor(const ApexTuneNote& n) const noexcept
+    {
+        // Classify the edited centre, not each frame of expressive vibrato.
+        const float centre=n.detectedMidi + juce::jlimit(0.f,1.f,n.correctionAmount)*(n.targetMidi-n.detectedMidi);
+        const auto midi=(int)std::lround(centre);
+        return {midi,(int)std::lround((centre-(float)midi)*100.f),isInScale(midi)};
+    }
     void setScaleInfo   (const juce::String& scaleRoot, const juce::String& scaleType);
     void setPlayheadSample (int64_t sample);
     void setRenderInProgress (bool inProgress);

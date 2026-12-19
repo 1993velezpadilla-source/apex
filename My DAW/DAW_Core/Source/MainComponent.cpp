@@ -2985,7 +2985,7 @@ MainComponent::MainComponent()
         clipPropertiesWindow_->getPanel().onOpenVocalTune = [this](const DAW::ClipID& id)
         {
             if (auto* integration = appCore_.getVocalTuneIntegrationPtr())
-                integration->openEditorForClip(id);
+                integration->openClipPropertiesTune(id);
         };
         clipPropertiesWindow_->getPanel().onOpenPianoRoll = [this](DAW::MidiClip& midiClip)
         {

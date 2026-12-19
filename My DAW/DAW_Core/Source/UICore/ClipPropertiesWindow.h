@@ -1087,7 +1087,7 @@ public:
         };
         fxFloatingPanel_->onToggleBypass = [this](const juce::String& instanceId)
         {
-            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->toggleEffectBypass(clip_->getID()); return; }
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->toggleLocalTune(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (auto* entry = clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId))
             {
@@ -1098,7 +1098,7 @@ public:
         };
         fxFloatingPanel_->onRemovePlugin = [this](const juce::String& instanceId)
         {
-            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->removeEffect(clip_->getID()); return; }
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->removeTuneSource(clip_->getID(),true); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId) == nullptr)
                 return;
@@ -1428,7 +1428,7 @@ private:
         };
         activeListModel_.onToggleBypass = [this](const juce::String& instanceId)
         {
-            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->toggleEffectBypass(clip_->getID()); return; }
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->toggleLocalTune(clip_->getID()); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (auto* entry = clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId))
             {
@@ -1439,7 +1439,7 @@ private:
         };
         activeListModel_.onRemove = [this](const juce::String& instanceId)
         {
-            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->removeEffect(clip_->getID()); return; }
+            if (clip_ && tuneIntegration && instanceId == tuneRowId_) { tuneIntegration->removeTuneSource(clip_->getID(),true); return; }
             if (!clip_ || !clipRegionPluginCore_) return;
             if (clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId) == nullptr)
                 return;
@@ -1595,8 +1595,7 @@ private:
     int tuneRowState_ = -1;
     int currentTuneState() const
     {
-        if (!clip_ || !tuneIntegration || !tuneIntegration->hasEditingState(clip_->getID())) return -1;
-        return tuneIntegration->isBypassedForClip(clip_->getID()) ? 0 : 1;
+        return clip_ && tuneIntegration ? tuneIntegration->localTuneStatus(clip_->getID()) : -1;
     }
     void refreshActivePlugins()
     {
@@ -1785,7 +1784,7 @@ private:
         hideFxFloatingPanel();
         if (fxFloatingPanel_) fxFloatingPanel_->setVisible(false);
         if (onOpenVocalTune) onOpenVocalTune(clip_->getID());
-        else if (tuneIntegration) tuneIntegration->openEditorForClip(clip_->getID());
+        else if (tuneIntegration) tuneIntegration->openClipPropertiesTune(clip_->getID());
     }
 
     void hideFxFloatingPanel()

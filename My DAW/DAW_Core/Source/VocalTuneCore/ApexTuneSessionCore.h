@@ -73,6 +73,7 @@ public:
     // ---- The editor component (owned) --------------------------------------
     ApexTuneEditorComponent& getEditor() noexcept { return *editor_; }
     void requestDeferredRender();
+    void cancelDeferredRender() { stopTimer(); }
 
     // ---- Callbacks (set by IntegrationCore) -------------------------------
     std::function<void (ApexTuneSessionCore&)>  onStateModified;

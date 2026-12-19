@@ -34,6 +34,17 @@ public:
     // ---- State / data injection (editor does NOT own these) ----------------
     void closeEditor();
     void setProjectKey(const juce::String& key);
+    std::function<void()> onSourceStatus;
+    void sourceChanged(bool keepPrevious)
+    {
+        if (!keepPrevious) { undoStack_.clear(); redoStack_.clear(); }
+        undoStack_.swap(otherUndo_);
+        redoStack_.swap(otherRedo_);
+        syncChildStateViews();
+        setBypassed(state_->bypassed);
+        setRenderInProgress(false);
+    }
+    void discardInactiveHistory() { otherUndo_.clear(); otherRedo_.clear(); }
     std::function<void(bool)> onScaleMetadataChanged;
     void setProjectTime(const TuneTimeline& map,double start,double length)
     {
@@ -121,7 +132,7 @@ private:
         bool scaleOnly = false;
     };
     using History = std::vector<HistoryItem>;
-    History undoStack_, redoStack_;
+    History undoStack_, redoStack_, otherUndo_, otherRedo_;
     HistoryItem checkpoint(bool scaleOnly) const;
     bool restoreHistory(History& source, History& destination);
     bool applyingHistory_ = false;
