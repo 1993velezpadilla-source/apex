@@ -594,7 +594,7 @@ public:
         const auto nonloop=h.engine.inspectPlaylistPreflight(range,8);
         expect(nonloop.planKnown && !nonloop.planSupported);
         h.transport.setLooping(true);
-        juce::AudioSourceChannelInfo invalid;
+        const juce::AudioSourceChannelInfo invalid(nullptr, 0, 512);
         const auto bad=h.engine.inspectPlaylistPreflight(invalid,8);
         expect(bad.planKnown && !bad.planSupported && !bad.scratchKnown);
         juce::AudioBuffer<float> mono(1,512);
