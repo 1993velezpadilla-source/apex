@@ -22,7 +22,7 @@ void ApexTuneToolBarComponent::ScaleChoice::showPopup()
     const int columns = roots ? 4 : 3;
     const int rows = (getNumItems() + columns - 1) / columns;
     const int w = juce::jmin(roots ? 332 : 342, editor->getWidth() - 30) / columns;
-    const int h = juce::jlimit(22, 36, (editor->getHeight() - 52) / rows);
+    const int h = juce::jlimit(26, 44, (editor->getHeight() - 52) / rows);
     class Grid final : public juce::Component
     {
     public:
@@ -83,6 +83,17 @@ ApexTuneToolBarComponent::ApexTuneToolBarComponent()
     styleCombo (rootBox_);
     styleCombo (scaleBox_);
 
+    correctionSlider_.setTooltip("Blend the detected pitch toward the target. 100% reaches the target. Double-tap to reset.");
+    driftSlider_.setTooltip("Adjust slow pitch movement. 100% keeps the original drift. Lower values steady sustained notes.");
+    modulationSlider_.setTooltip("Control vibrato depth. 100% keeps the original movement. Increase it to add emphasis.");
+    formantSlider_.setTooltip("Shift the vocal tone in semitones without moving the note. Double-tap to reset to zero.");
+    gainSlider_.setTooltip("Adjust note level in dB. Double-tap for unity gain. With no selection, edits affect the clip.");
+    rootBox_.setTooltip("Choose this clip's root note. Project restores the link to the song key.");
+    scaleBox_.setTooltip("Choose which notes are in key. Use Snap to move notes into the scale.");
+    presetButton_.setTooltip("Apply correction, drift and vibrato together to selected notes or the whole clip.");
+    renderButton_.setTooltip("Render the current pitch edits for this take.");
+    bypassButton_.setTooltip("Compare the original and tuned audio without losing your edits.");
+
     static const char* roots[] = { "C / B#", "C# / Db", "D", "D# / Eb", "E / Fb", "F / E#", "F# / Gb", "G", "G# / Ab", "A", "A# / Bb", "B / Cb" };
     for (int i = 0; i < 12; ++i)
         rootBox_.addItem (roots[i], i + 1);
@@ -118,7 +129,8 @@ ApexTuneToolBarComponent::ApexTuneToolBarComponent()
         std::vector<DAW::UI::ApexSelectionSheet::Choice> rows;
         for (int i=0; i<(int)std::size(recipes); ++i)
             rows.push_back({i+1, recipes[i].name, juce::String(juce::roundToInt(recipes[i].correction*100))
-                +"% correction  /  Drift and vibrato", true});
+                +"% tune   "+juce::String(juce::roundToInt(recipes[i].drift*100))
+                +"% drift   "+juce::String(juce::roundToInt(recipes[i].vibrato*100))+"% vibrato", true});
         juce::Component::SafePointer<ApexTuneToolBarComponent> safe(this);
         DAW::UI::ApexSelectionSheet::show(presetButton_, "Vocal Tune presets",std::move(rows),
             [safe](int id) {
@@ -167,8 +179,16 @@ void ApexTuneToolBarComponent::ParameterSkin::drawLinearSlider(juce::Graphics& g
 {
     const float mid = y + height * .5f;
     const auto accent = s.findColour(juce::Slider::trackColourId);
-    g.setColour(juce::Colour(0xff4a415e));
+    g.setColour(juce::Colour(0xff454458));
     g.fillRoundedRectangle((float)x, mid-2, (float)width, 4, 2);
+    // A dash in the value box and a dotted rail indicate a mixed selection.
+    // Never show a stale thumb from the last note as a common value.
+    if ((bool)s.getProperties().getWithDefault("mixed",false) && !s.isMouseButtonDown())
+    {
+        g.setColour(accent.withAlpha(.75f));
+        for (int px=x+3;px<x+width-2;px+=7) g.fillEllipse((float)px-1,mid-1,2.f,2.f);
+        return;
+    }
     const double neutral = s.getDoubleClickReturnValue();
     const float ref = x + width * (float)s.valueToProportionOfLength(s.getMinimum() < 0 ? 0. : s.getMinimum());
     g.setColour(accent); g.fillRoundedRectangle(std::min(ref,thumb),mid-2,std::abs(thumb-ref),4,2);
@@ -192,6 +212,7 @@ void ApexTuneToolBarComponent::setMixedValues(const std::array<bool, 5>& mixed)
         {
             s->getProperties().set("mixed", mixed[i]);
             s->updateText();
+            s->repaint();
         }
         ++i;
     }
@@ -238,8 +259,9 @@ void ApexTuneToolBarComponent::styleParameter (juce::Slider& s,
 // -----------------------------------------------------------------------------
 void ApexTuneToolBarComponent::styleLabel (juce::Label& l,
                                            const juce::String& text,
-                                           juce::Component& /*attachTo*/)
+                                           juce::Component& attachTo)
 {
+    attachTo.setTitle(text);
     addAndMakeVisible (l);
     l.setText (text, juce::dontSendNotification);
     l.setBorderSize(juce::BorderSize<int>(0));
@@ -264,8 +286,9 @@ void ApexTuneToolBarComponent::ParameterSkin::drawComboBox(juce::Graphics& g,int
 }
 void ApexTuneToolBarComponent::ParameterSkin::positionComboBoxText(juce::ComboBox& box,juce::Label& label)
 {
+    label.setInterceptsMouseClicks(false,false);
     label.setBorderSize(juce::BorderSize<int>(0));
-    label.setBounds(6,0,juce::jmax(0,box.getWidth()-26),box.getHeight());
+    label.setBounds(5,0,juce::jmax(0,box.getWidth()-23),box.getHeight());
     label.setFont(juce::FontOptions(box.getWidth()>=88 ? 13.f:11.5f,juce::Font::bold));
 }
 void ApexTuneToolBarComponent::styleCombo (juce::ComboBox& box)
@@ -281,20 +304,20 @@ void ApexTuneToolBarComponent::styleCombo (juce::ComboBox& box)
 // -----------------------------------------------------------------------------
 void ApexTuneToolBarComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour(0xff100e1b));
+    g.fillAll (juce::Colour(0xff100f1c));
 
     for (auto* s : {&correctionSlider_, &driftSlider_, &modulationSlider_, &formantSlider_, &gainSlider_})
     {
         auto face = s->getBounds().toFloat();
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff232238),face.getTopLeft(),
-                            juce::Colour(0xff171828),face.getBottomLeft(),false));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff222336),face.getTopLeft(),
+                            juce::Colour(0xff171725),face.getBottomLeft(),false));
         g.fillRoundedRectangle(face, 7.f);
-        g.setColour(juce::Colour(0xff37364c));
+        g.setColour(juce::Colour(0xff383950));
         g.drawRoundedRectangle(face.reduced(.5f),7.f,1.f);
         auto pill=parameterSkin_.getSliderLayout(*s).textBoxBounds.toFloat()
             .translated(face.getX(),face.getY()).reduced(0.f,1.f);
         const auto accent=s->findColour(juce::Slider::trackColourId);
-        g.setColour(accent.withAlpha(.09f));
+        g.setColour(accent.withAlpha(.125f));
         g.fillRoundedRectangle(pill,5.f);
         if (s->isMouseButtonDown())
         {
@@ -379,11 +402,13 @@ void ApexTuneToolBarComponent::comboBoxChanged (juce::ComboBox*)
 
 void ApexTuneToolBarComponent::sliderDragStarted (juce::Slider*)
 {
+    repaint();
     if (onGestureStarted) onGestureStarted();
 }
 
 void ApexTuneToolBarComponent::sliderDragEnded (juce::Slider*)
 {
+    repaint();
     if (onGestureEnded) onGestureEnded();
 }
 

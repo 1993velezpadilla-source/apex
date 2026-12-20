@@ -1,4 +1,5 @@
 #pragma once
+#include "../ApexHoldRipple.h"
 #include "ApexMessageDialog.h"
 #include <JuceHeader.h>
 #include "ApexBrand.h"
@@ -1048,6 +1049,14 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (touchRowCandidate_ && e.source.getIndex()!=menuPointer_)
+        {
+            rowHold_.cancel();
+            touchRowCandidate_=false;
+            dragMode_=DragMode::None;
+            dragStartY_=-1;
+            return;
+        }
         if (foldedNumber_ >= 0)
         {
             if (!phoneRowTracking_) phoneRowLastScreen_ = e.getScreenPosition();
@@ -1326,6 +1335,8 @@ public:
                 touchRowScrolling_ = false;
                 if (touchRowCandidate_)
                 {
+                    menuPointer_=e.source.getIndex();
+                    rowHold_.begin(e,320,10);
                     touchRowDownScreen_ = e.getScreenPosition();
                     touchRowDownMs_ = juce::Time::getMillisecondCounterHiRes();
                     if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
@@ -1419,6 +1430,7 @@ public:
         {
             const auto screen = e.getScreenPosition();
             const float travel = screen.toFloat().getDistanceFrom(touchRowDownScreen_.toFloat());
+            if (travel>10.f) rowHold_.cancel();
             const double heldMs = juce::Time::getMillisecondCounterHiRes() - touchRowDownMs_;
             // A quick vertical swipe scrolls; it can NEVER retroactively
             // become a track reorder when the 500ms hold expires.
@@ -1483,7 +1495,8 @@ public:
             if (activate) activatePhoneControl(control, e.mods);
             return;
         }
-        const bool showTouchMenu = touchRowCandidate_
+        rowHold_.cancel();
+        const bool showTouchMenu = touchRowCandidate_ && menuPointer_==e.source.getIndex()
             && ApexPointerPolicy::isDirect(e)
             && juce::Time::getMillisecondCounterHiRes() - touchRowDownMs_ >= 320.0
             && e.getScreenPosition().toFloat().getDistanceFrom(
@@ -2179,6 +2192,8 @@ public:
     bool headerImageBufferRequested_ = true;
     int  dragStartY_  = -1;
     juce::Point<int> contextScreenPoint_; // exact mouse/touch position for wheel
+    ::apex::HoldRipple rowHold_;
+    int menuPointer_ = -1;
     bool touchRowCandidate_ = false;
     bool touchRowScrolling_ = false;
     juce::Point<int> touchRowDownScreen_;

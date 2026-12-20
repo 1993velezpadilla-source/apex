@@ -29,6 +29,7 @@
 #include "ApexPresentationClock.h"
 #include "MixerUiFeaturePolicy.h"
 #include "MobilePanelGeometry.h"
+#include "VerticalMixerLayout.h"
 #include "../TrackCore/TrackReorderCore.h"
 #include "../AnalogVuMeterCore/CompactVuNeedle.h"
 #include "../Bubblegum/BubblegumV2System.h"
@@ -298,7 +299,9 @@ if (&p == volumeParameter_)
     { return suppressForPinch && suppressForPinch(e); }
     int getPreferredWidth() const noexcept
     {
-        return juce::roundToInt((track_.isMaster() ? 170.f : 80.f) * channelWidthScale);
+        const bool master = track_.isMaster();
+        const int width = master ? VerticalMixerLayout::masterWidth : VerticalMixerLayout::channelWidth;
+        return juce::jmax(master ? 112 : 80, juce::roundToInt(width * channelWidthScale));
     }
 
     void setBubblegumRole(bool active, BgRole role)
@@ -354,7 +357,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     bool stepLava(float dt)
     {
-        if (useLegacyMixerSkin())
+        if (!quickMix_ || useLegacyMixerSkin())
             return false;
 
         if (track_.isMaster() && selectionVisual_.getLavaCore().isAlwaysVisible())
@@ -517,7 +520,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     bool needsLavaPresentationTick() const noexcept
     {
-        if (useLegacyMixerSkin())
+        if (!quickMix_ || useLegacyMixerSkin())
             return false;
 
         if (track_.isMaster() && selectionVisual_.getLavaCore().isAlwaysVisible())
@@ -614,9 +617,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             repaint();
             return;
         }
-        // The dB readout is painted at ft.getBottom()+2 .. +14, so the dirty
-        // region must extend ~16 px below the track to stay live during drag.
-        repaint(ft.expanded(2.0f, 16.0f).toNearestInt());
+        repaint(ft.expanded(4.f, 2.f).toNearestInt());
+        repaint(readoutBounds_);
     }
 
     void paint(juce::Graphics& g) override
@@ -627,7 +629,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             return;
         }
         // Master mode takes a completely different paint path:
-        // drip background + header overlay + persistent fader.
+        // pinned output header and persistent fader.
         if (track_.isMaster())
         {
             paintMasterMode(g);
@@ -635,10 +637,9 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         }
 
         auto& t = Theme::getInstance();
-        auto b  = getLocalBounds();
         const bool selected = selectionVisual_.isSelected();
 
-        auto stripBounds = getLocalBounds().toFloat().reduced(1.0f);
+        auto stripBounds = getLocalBounds().withWidth(verticalWidth()).toFloat().reduced(1.0f);
 
         if (useLegacyMixerSkin())
         {
@@ -649,13 +650,6 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         {
             // Premium black-glass base — paints its own background, no fillAll wipe
             paintPremiumStripBase(g, stripBounds, selected);
-
-            // Obsidian spheres + lava (selected strip)
-            selectionVisual_.paintInto(g, stripBounds);
-
-            // Purple selection language — additive accent, stays purple per project rules
-            if (selected)
-                paintSelectedPurpleAccent(g, stripBounds);
         }
 
         // Folder bus identity system — SPINE + CAP BAR
@@ -669,27 +663,10 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         {
             paintChildHierarchyAccent(g, stripBounds);
         }
-// Regular track color bar
-        else if (!isFolderBus_)
+        else
         {
-            // Track color bar at top — 4px for premium visual weight
-            // Master gets a 2-tone gold gradient bar
-            if (track_.isMaster())
-            {
-                juce::ColourGradient goldBar(
-                    juce::Colour(0xFFFFD966), (float)b.getX(), (float)b.getY(),
-                    juce::Colour(0xFFB8860B), (float)b.getRight(), (float)b.getY(), false);
-                g.setGradientFill(goldBar);
-                g.fillRect(b.removeFromTop(4));
-            }
-            else
-            {
-                g.setColour(track_.getColor());
-                g.fillRect(b.removeFromTop(4));
-            }
-            // Gloss sheen over color bar
-            g.setColour(juce::Colours::white.withAlpha(0.28f));
-            g.fillRect(juce::Rectangle<int>(b.getX(), b.getY() - 4, b.getWidth(), 2));
+            g.setColour(track_.getColor());
+            g.fillRoundedRectangle(7.f, 3.f, (float)verticalWidth() - 14.f, 3.f, 1.5f);
         }
 
         // Quick Send mode — gold aura on the source strip (same language as
@@ -715,15 +692,6 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             g.setColour(goldCol.withAlpha(0.90f));
             g.fillRect(0.f, 0.f, 4.f, (float)getHeight());
 
-            // "QUICK SEND" seal at the top-right of the strip
-            juce::Rectangle<float> seal(rowBounds.getRight() - 92, 22, 88, 14);
-            g.setColour(juce::Colour(0xFF2A1F00).withAlpha(0.92f));
-            g.fillRoundedRectangle(seal, 7.0f);
-            g.setColour(goldCol.withAlpha(0.95f));
-            g.drawRoundedRectangle(seal, 7.0f, 1.0f);
-            g.setFont(juce::Font(8.5f, juce::Font::bold));
-            g.setColour(juce::Colours::white.withAlpha(0.95f));
-            g.drawText("QUICK SEND", seal, juce::Justification::centred);
         }
 
         // Quick Send receiving-target highlight — cyan outline
@@ -753,108 +721,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             g.drawRect(getLocalBounds());
         }
 
-        // Fader track + thumb
-        {
-        if (faderTrackBounds_.getHeight() > 8.f)
-        {
-            auto ft = faderTrackBounds_;
-            float cx = ft.getCentreX();
-            float tw = 5.f; // machined slot width
-            const auto thumbR = getFaderThumbBounds();
-
-            if (useLegacyMixerSkin())
-            {
-                g.setColour(t.colors.graphite);
-                g.fillRoundedRectangle(cx - tw * 0.5f, ft.getY(), tw, ft.getHeight(), tw * 0.5f);
-            }
-            else
-            {
-                // ── Clean fader slot: thin dark inset pill ─────────────────
-                // Deep near-black well
-                g.setColour(juce::Colour(0xFF050608));
-                g.fillRoundedRectangle(cx - tw * 0.5f, ft.getY(), tw, ft.getHeight(), tw * 0.5f);
-                // Subtle white border
-                g.setColour(juce::Colours::white.withAlpha(0.07f));
-                g.drawRoundedRectangle(cx - tw * 0.5f, ft.getY(), tw, ft.getHeight(), tw * 0.5f, 0.7f);
-                // Left inner catch-light
-                g.setColour(juce::Colours::white.withAlpha(0.10f));
-                g.drawLine(cx - tw * 0.5f + 0.8f, ft.getY() + 2.f,
-                           cx - tw * 0.5f + 0.8f, ft.getBottom() - 2.f, 0.8f);
-            }
-
-            // Filled portion — crisp white (pro monochrome standard)
-            const float currentDb = FaderRangeCore::gainToDb(track_.getVolume());
-            float norm = faderRange_.dbToNorm(currentDb);
-            if (useLegacyMixerSkin())
-                FaderGradientRenderer::drawFaderFill(g, ft, norm, tw);
-            else
-            {
-                // APEX: energised rail in the track's own colour — signal level
-                // reads per-channel without flooding the strip.
-                float fillH = norm * ft.getHeight();
-                g.setColour(track_.getColor().withAlpha(0.68f));
-                g.fillRoundedRectangle(cx - tw * 0.5f + 1.f,
-                                       ft.getBottom() - fillH,
-                                       tw - 2.f, fillH, (tw - 2.f) * 0.4f);
-            }
-
-            const float db = currentDb;
-
-            // ── Thumb: slim console fader cap ────────────────────────────
-            constexpr float thCR = 2.5f;                         // small radius — rectangular feel
-            const float thumbY = thumbR.getCentreY();
-
-            if (useLegacyMixerSkin())
-            {
-                g.setColour(juce::Colours::white.withAlpha(0.92f));
-                g.fillRoundedRectangle(thumbR, thCR);
-                g.setColour(t.colors.border.withAlpha(0.4f));
-                g.drawRoundedRectangle(thumbR, thCR, 0.7f);
-            }
-            else
-            {
-                // Soft drop shadow
-                g.setColour(juce::Colours::black.withAlpha(0.55f));
-                g.fillRoundedRectangle(thumbR.expanded(1.f, 2.f).translated(0.f, 1.5f), thCR + 1.f);
-
-                // ── APEX illuminated cap — track-colour energy ─────────
-                // Bright lit top falling to the saturated track colour.
-                const auto trackCol = track_.getColor();
-                if (!thumbCapGradientBuilt_) { cachedThumbCapGradient_ = juce::ColourGradient(juce::Colours::white, 0.f, 0.f, juce::Colours::black, 0.f, 1.f, false); thumbCapGradientBuilt_ = true; } auto cap = cachedThumbCapGradient_; cap = juce::ColourGradient(trackCol.brighter(0.85f), thumbR.getCentreX(), thumbR.getY(), trackCol.darker(0.15f), thumbR.getCentreX(), thumbR.getBottom(), false); cap.addColour(0.5, trackCol.brighter(0.30f)); g.setGradientFill(cap); g.fillRoundedRectangle(thumbR, thCR);
-
-                // Top-edge catch light (single bright line)
-                g.setColour(juce::Colours::white.withAlpha(0.55f));
-                g.drawLine(thumbR.getX() + thCR, thumbR.getY() + 0.6f,
-                           thumbR.getRight() - thCR, thumbR.getY() + 0.6f, 0.9f);
-
-                // Bottom-edge deep shadow line
-                g.setColour(juce::Colours::black.withAlpha(0.50f));
-                g.drawLine(thumbR.getX() + thCR, thumbR.getBottom() - 0.6f,
-                           thumbR.getRight() - thCR, thumbR.getBottom() - 0.6f, 0.8f);
-
-                // Outer rim
-                g.setColour(juce::Colours::white.withAlpha(0.28f));
-                g.drawRoundedRectangle(thumbR, thCR, 0.8f);
-            }
-
-            const juce::String dbText = currentDb <= faderRange_.getMinDb() + 0.1f
-                ? juce::String("-inf")
-                : juce::String(currentDb, 1);
-            auto valuePill = juce::Rectangle<float>(0.0f, 0.0f, 30.f * faderScale(), 11.f * faderScale())
-                .withCentre({ thumbR.getCentreX(), thumbR.getCentreY() });
-            valuePill = valuePill.getIntersection(getLocalBounds().toFloat().reduced(2.0f));
-
-            g.setColour(juce::Colours::black.withAlpha(0.68f));
-            g.fillRoundedRectangle(valuePill, 4.0f);
-            g.setColour(juce::Colours::white.withAlpha(0.22f));
-            g.drawRoundedRectangle(valuePill, 4.0f, 0.6f);
-            g.setColour(juce::Colours::white.withAlpha(0.92f));
-            g.setFont(juce::Font(7.f * faderScale(), juce::Font::bold));
-            g.drawFittedText(dbText, valuePill.toNearestInt(), juce::Justification::centred, 1, 0.85f);
-
-            juce::ignoreUnused(db, thumbY);
-        }
-        }
+        paintFader(g);
     }
 
     void paintOverChildren(juce::Graphics& g) override
@@ -862,10 +729,9 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         if (selectionVisual_.isSelected() && !quickSendModeActive_)
         {
             g.setColour(Theme::getInstance().apex.color.magentaBright);
-            g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f), quickMix_ ? 8.f : 4.f, 2.5f);
+            g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f), 8.f, quickMix_ ? 2.5f : 2.f);
         }
-        // Master strip uses different fader visuals; suppress the regular
-        // fader scale overlay (numeric ticks beside the rail) for master.
+        // Master draws the scale in paintMasterMode.
         if (quickMix_ || track_.isMaster()) return;
 
         paintFaderScaleOverlay(g);
@@ -875,7 +741,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     {
         {
             auto _b = getLocalBounds();
-            if (_b.getWidth() < 50 || _b.getHeight() < 50)
+            if (_b.getWidth() < (quickMix_ ? 50 : 1) || _b.getHeight() < 50)
             {
                 DBG("[MixerStrip] resized() skipped - bounds too small w="
                     + juce::String(_b.getWidth()) + " h=" + juce::String(_b.getHeight()));
@@ -897,7 +763,6 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             return;
         }
         invalidateFaderScaleCache();  // bounds changed — re-bake ticks at new size
-        cachedDripBg_ = {};           // master drip bg: re-bake at new size
         // Master mode uses its own dedicated layout path.
         if (track_.isMaster())
         {
@@ -905,122 +770,39 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             return;
         }
 
-        auto b = getLocalBounds();
-        b.removeFromTop(4); // color bar
+        const auto layout = verticalLayout();
+        auto b = getLocalBounds().withWidth(verticalWidth()).reduced(4, 0);
+        auto title = b.removeFromTop(layout.title).withTrimmedTop(5);
+        label_.setFont(label_.getFont().withHeight(juce::jlimit(11.f, 15.f, (float)title.getHeight() - 2.f)));
+        label_.setMinimumHorizontalScale(0.8f);
+        folderToggleBtn_.setBounds(isFolderBus_ ? title.removeFromLeft(16) : juce::Rectangle<int>());
+        label_.setBounds(isFolderBus_ ? juce::Rectangle<int>() : title);
 
-        // Track name label area at top (painted by label_)
-        auto titleRow = b.removeFromTop(channelRowHeight(18));
-        label_.setFont(label_.getFont().withHeight((depth_ > 0 ? 11.5f : 13.f) * titleRow.getHeight() / 18.f));
-        const int indentPx = juce::jmin(12, depth_ * 4);
-        titleRow.removeFromLeft(indentPx);
-        if (isFolderBus_)
-        {
-            folderToggleBtn_.setBounds(titleRow.removeFromLeft(14).reduced(1));
-            titleRow.removeFromLeft(2);
-        }
-        else
-        {
-            folderToggleBtn_.setBounds({});
-        }
-        // Folder titles are painted once by paintFolderCapBar(). Keeping the
-        // ordinary Label alive here paints the same name over the arrow/cap.
-        label_.setBounds(isFolderBus_ ? juce::Rectangle<int>() : titleRow);
-
-// Mute / Solo / Arm row
-        auto btnRow = b.removeFromTop(channelRowHeight(18)).reduced(4, 1);
-        const bool isMaster = track_.isMaster();
-        // Keep the Piano Roll slot for the later beat-making update.
+        auto row = b.removeFromTop(layout.switches);
         const bool showPiano = BeatMakingFeaturePolicy::kPianoRollEnabled;
-        const int buttonCount = isMaster ? 2 : 4;
-        const int buttonGap = 2;
-        const int buttonWidth = juce::jmax(10, (btnRow.getWidth() - buttonGap * (buttonCount - 1)) / buttonCount);
-
-        auto nextButtonBounds = [&btnRow, buttonWidth, buttonGap]() mutable
-        {
-            auto bounds = btnRow.removeFromLeft(buttonWidth);
-            btnRow.removeFromLeft(buttonGap);
-            return bounds;
-        };
-
         pianoBtn_.setEnabled(showPiano);
         pianoBtn_.setInterceptsMouseClicks(showPiano, false);
         pianoBtn_.setVisible(showPiano);
-        if (showPiano)
-            pianoBtn_.setBounds(nextButtonBounds());
-        else
-            pianoBtn_.setBounds({});
+        pianoBtn_.setBounds(showPiano ? row.removeFromLeft(row.getWidth() / 4) : juce::Rectangle<int>());
+        muteBtn_.setBounds(row.removeFromLeft(row.getWidth() / 3));
+        soloBtn_.setBounds(row.removeFromLeft(row.getWidth() / 2));
+        armBtn_.setBounds(row);
 
-muteBtn_.setBounds(nextButtonBounds());
-        soloBtn_.setBounds(nextButtonBounds());
-        armBtn_.setVisible(!isMaster);
-        if (!isMaster)
-            armBtn_.setBounds(nextButtonBounds());
-        inputBtn_.setVisible(!isMaster);
-        if (!isMaster)
-            inputBtn_.setBounds(nextButtonBounds());
+        auto pan = b.removeFromTop(layout.pan);
+        panKnob_.setBounds(pan.removeFromLeft(juce::jmin(layout.pan, pan.getWidth() / 2)));
+        autoModeBtn_.setBounds(pan.removeFromTop(pan.getHeight() / 2));
+        verticalMenu_.setBounds(pan);
 
-        // Automation mode button — one row below M/S/R, full strip width
-        {
-            auto autoRow = b.removeFromTop(channelRowHeight(24)).reduced(4, 1);
-            auto polarityCell = autoRow.removeFromRight(
-                juce::jmin(30, juce::jmax(22, autoRow.getWidth() / 3)));
-            autoRow.removeFromRight(2);
-            autoModeBtn_.setBounds(autoRow);
-            polarityBtn_.setBounds(polarityCell);
-            polarityBtn_.setVisible(true);
-        }
-
-// Input button + pan knob
-        if (!isMaster)
-        {
-            auto inputRow = b.removeFromTop(18).reduced(6, 1);
-            preFaderBtn_.setVisible(true);
-            // Compact PRE/POST send button — leaves the rest of the row
-            // empty so Quick Send double-clicks have more room to land.
-            preFaderBtn_.setBounds(inputRow.removeFromLeft(14).withSizeKeepingCentre(14, 14));
-        }
-        else
-        {
-            preFaderBtn_.setVisible(false);
-            preFaderBtn_.setBounds({});
-        }
-
-        auto panRow = b.removeFromTop(channelRowHeight(30));
-        auto panArea = panRow.reduced(6, 1);
-        auto tlBtnArea = panArea.removeFromRight(12);
-        trackLensBtn_.setBounds(tlBtnArea.withSizeKeepingCentre(12, 12));
-
-        // Clip indicator: the empty right side of the input row, directly
-        // above the TL button. The in-meter box is always disabled — the
-        // meter lane is 6 px wide, so its text was ellipsized to "..." and
-        // the hit target was unusable. Every strip (master included) uses
-        // this box; clicking it clears the latch until the next clip.
-        meter_.setClipIndicatorVisible(false);
-        clipIndicator_.setMeter(&meter_);
-        clipIndicator_.setEnabledForStrip(true);
-        clipIndicator_.setBounds(juce::jmax(2, getWidth() - 54),
-                                 panRow.getY() - 17,
-                                 48,
-                                 14);
-        if (clipIndicator_.getParentComponent() == nullptr)
-            addAndMakeVisible(clipIndicator_);
-
-        panKnob_.setBounds(panArea);
-
-        // Meter lives in a more central lane inside the strip instead of hugging the far-right edge
-        auto faderArea = b.reduced(0, 4);
-        faderTrackBounds_ = faderArea.toFloat();
-
-        const int meterW = juce::jlimit(6, juce::roundToInt(12.f * faderScale()), faderArea.getWidth() / 8);
-        if (faderArea.getWidth() < meterW + 4)
-            return;
-        const int meterX = juce::jlimit(faderArea.getX() + 2,
-                                        faderArea.getRight() - meterW - 2,
-                                        faderArea.getRight() - meterW - 2);
-        meter_.setBounds(meterX,
-                         faderArea.getY(),
-                         meterW,
-                         faderArea.getHeight());
+        // Short strips use the same track menu as portrait. At desktop height
+        // also keep the secondary actions one click away.
+        auto extra = b.removeFromTop(layout.extra);
+        const bool showTools = layout.extra > 0 && extra.getWidth() >= 72;
+        if (!showTools) extra = {};
+        inputBtn_.setBounds(extra.removeFromLeft(extra.getWidth() / 5));
+        polarityBtn_.setBounds(extra.removeFromLeft(extra.getWidth() / 4));
+        trackLensBtn_.setBounds(extra.removeFromRight(extra.getWidth() / 3));
+        preFaderBtn_.setBounds(extra);
+        layoutVerticalFader(layout);
 
         // The strip no longer hosts a personal trim VU needle — the needle
         // now lives only inside the Input Trim panel (opened via the Trim
@@ -1380,24 +1162,15 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
                     quickVerticalDrag_ = true;
                 const bool horizontal = quickMix_ && !quickVerticalDrag_;
                 const int along = std::abs(horizontal ? offset.x : offset.y);
-                const int across = std::abs(horizontal ? offset.y : offset.x);
-                if (!quickMix_ && across >= 6 && across > along)
-                {
-                    setFaderDragging(false);
-                    activeFaderPointerIndex_ = -1;
-                    touchBodyScrollActive_ = true;
-                    touchBodyPointerIndex_ = e.source.getIndex();
-                    touchBodyDownScreen_ = dragStartPosition_;
-                    if (auto* vp = findParentComponentOfClass<juce::Viewport>())
-                        touchBodyScrollStartX_ = vp->getViewPositionX();
-                    return;
-                }
+                // Ownership is determined at touch-down. A diagonal move from
+                // a cap must never hand off to the channel swipe handler.
+                if (!quickMix_ && std::abs(offset.x) >= 5) faderTapCancelled_ = true;
                 if (along < 5) return;
                 faderTaps_.clear();
                 faderAxisLocked_ = true;
                 if (volumeParameter_) volumeParameter_->beginGesture();
             }
-            const float travel = quickMix_ ? faderTrackBounds_.getWidth() : faderTrackBounds_.getHeight();
+            const float travel = quickMix_ ? faderTrackBounds_.getWidth() : (float)verticalLayout().travel();
             const float movement = quickMix_ && !quickVerticalDrag_ ? (float)offset.x : (float)-offset.y;
             const float delta = movement / juce::jmax(1.0f, travel);
             float newNorm = juce::jlimit(0.0f, 1.0f,
@@ -1602,7 +1375,7 @@ private:
             return;
 
         draggingFader_ = dragging;
-        setViewportIgnoreDragFlag(quickMix_ && dragging);
+        setViewportIgnoreDragFlag(dragging);
         if (!dragging)
             activeFaderPointerIndex_ = -1;
         if (onFaderDragStateChanged)
@@ -1678,6 +1451,19 @@ private:
             auto b  = getLocalBounds().reduced(1).toFloat();
 
             const float fontHeight = juce::jlimit(7.5f, 12.f, b.getHeight() * 0.58f);
+            if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && !strip->quickMix_)
+            {
+                const auto ink = activeCol.brighter(0.65f);
+                g.setColour(active ? activeCol.interpolatedWith(juce::Colour(0xff10111c), 0.77f)
+                                   : juce::Colour(isMouseOver() ? 0xff2c2c3d : 0xff1b1c29));
+                g.fillRoundedRectangle(b, 4.f);
+                g.setColour(active ? ink.withAlpha(0.68f) : juce::Colour(0xff373747));
+                g.drawRoundedRectangle(b.reduced(0.5f), 4.f, 0.9f);
+                g.setColour(active ? ink.interpolatedWith(juce::Colours::white, 0.26f) : juce::Colour(0xffdedee9));
+                g.setFont(juce::Font(fontHeight, juce::Font::bold));
+                g.drawFittedText(label, b.toNearestInt(), juce::Justification::centred, 1, 0.62f);
+                return;
+            }
             if (useLegacyMixerSkin())
             {
                 g.setColour(active ? activeCol : t.colors.backgroundDark);
@@ -1886,9 +1672,13 @@ private:
 
             // "PAN" label
             if (externalLabel) return;
-            g.setColour(juce::Colours::white.withAlpha(0.42f));
-            g.setFont(juce::Font(5.8f));
-            g.drawText("PAN", getLocalBounds(), juce::Justification::centredBottom, false);
+            const bool adjusted = std::abs(value) > 0.005f;
+            const auto legend = adjusted
+                ? juce::String(value < 0.f ? "L " : "R ") + juce::String(juce::roundToInt(100.f * std::abs(value)))
+                : juce::String("PAN");
+            g.setColour(juce::Colours::white.withAlpha(0.82f));
+            g.setFont(juce::Font(juce::jlimit(7.f, 10.f, r * 0.46f)));
+            g.drawFittedText(legend, getLocalBounds().reduced(1, 2), juce::Justification::centredBottom, 1);
         }
 
         void mouseDown(const juce::MouseEvent& e) override
@@ -2214,6 +2004,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
                     ? juce::String("Sample peak is ") + juce::String(overDb, 1)
                         + " dB above 0 dBFS. Click to reset."
                     : juce::String("No sample clip. Click after a clip to reset."));
+                if (!compact)
+                    if (auto* parent = getParentComponent()) parent->repaint(getBounds().expanded(28, 8));
                 repaint();
             }
         }
@@ -2224,6 +2016,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
         float lastClipOverDb_ = 0.0f;
     };
 
+    SmallButton  verticalMenu_ { juce::String::fromUTF8("•••"), juce::Colour(0xffff168d) };
     SmallButton  trackLensBtn_ { "TL", juce::Colour(0xFFE84393) };
     bool quickMix_ = false;
     bool quickVerticalDrag_ = false;
@@ -2260,21 +2053,15 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     float dragStartVolumeDb_ = 0.f;
     float dragStartVolumeGain_ = 1.f;
 
-    // Cached fader thumb cap gradient � colours are hardcoded constants, built once.
-    mutable juce::ColourGradient cachedThumbCapGradient_;
-    mutable bool                 thumbCapGradientBuilt_ = false;
-
     // Cached folder cap bar gradient -- keyed on familyColour + selected + cap bounds.
     mutable juce::ColourGradient   cachedCapBarGradient_;
     mutable juce::Colour           cachedCapBarColour_;
     mutable bool                   cachedCapBarSelected_  = false;
     mutable juce::Rectangle<float> cachedCapBarBounds_;
 
-    // ── Master mode (only used when track_.isMaster()) ─────────────────
-    // Backgrounds and bindings are value members (lightweight, always present).
+    // Master bindings are lightweight value members.
     // Sections are unique_ptrs so they exist only on the master strip; regular
     // strips pay zero memory cost beyond the pointer slots.
-    MasterStripDripBackgroundRenderer             dripRenderer_;
     MasterStripCeilingBinding                     ceilingBinding_;
     MasterStripDitherBinding                      ditherBinding_;
     std::unique_ptr<MasterStripCeilingSection>    ceilingSection_;
@@ -2413,14 +2200,41 @@ public:
       }
 
 private:
-    int channelRowHeight(int nominal) const noexcept
+    // Scrolling clips the last strip at the pinned Master. Keep its original
+    // control geometry and let the component clip the drawing and hit tests.
+    int verticalWidth() const noexcept
     {
-        // Reserve vertical travel for the fader in short floating windows.
-        const float scale = juce::jmin(faderScale(), juce::jlimit(1.f, 1.45f, getHeight() / 220.f));
-        return juce::roundToInt(nominal * scale);
+        if (track_.isMaster()) return juce::jmax(80, getWidth());
+        const int inset = depth_ > 0 ? juce::jmin(14, 8 + depth_ * 2) + 4 : 0;
+        return juce::jmax(getWidth(), getPreferredWidth() - inset);
     }
 
-    float faderScale() const noexcept { return juce::jlimit(1.f, 1.65f, channelWidthScale); }
+    VerticalMixerLayout verticalLayout() const noexcept
+    {
+        return {verticalWidth(), getHeight(), track_.isMaster()};
+    }
+
+    juce::Rectangle<int> readoutBounds_;
+
+    void layoutVerticalFader(const VerticalMixerLayout& l)
+    {
+        faderTrackBounds_ = juce::Rectangle<float>((float)l.railX - 0.5f * l.capWidth,
+            (float)l.laneTop, (float)l.capWidth, (float)(l.laneBottom - l.laneTop));
+        meter_.setClipIndicatorVisible(false);
+        meter_.setVisible(true);
+        meter_.setBounds(l.meterX, l.laneTop, l.meterWidth, l.laneBottom - l.laneTop);
+        const int w = verticalWidth();
+        readoutBounds_ = juce::Rectangle<int>(0, l.laneTop - l.footer - 2, w, l.footer)
+            .withSizeKeepingCentre(juce::jmin(w - 10, track_.isMaster() ? 96 : 78), l.footer - 3);
+
+        // A latched peak replaces the readout until reset, away from the
+        // fader travel and the M/S/R controls.
+        clipIndicator_.setMeter(&meter_);
+        clipIndicator_.setEnabledForStrip(true);
+        clipIndicator_.setBounds(readoutBounds_.withSizeKeepingCentre(48, 14));
+        if (clipIndicator_.getParentComponent() == nullptr)
+            addAndMakeVisible(clipIndicator_);
+    }
 
     juce::Rectangle<float> getFaderThumbBounds() const
     {
@@ -2428,21 +2242,15 @@ private:
             return {};
 
         const auto ft = faderTrackBounds_;
-        const float cx = ft.getCentreX();
         const float norm = faderRange_.dbToNorm(FaderRangeCore::gainToDb(track_.getVolume()));
         if (quickMix_)
         {
             // The visible cap is smaller; mouseDown retains its 48x48 touch target.
             return { ft.getX() + ft.getWidth() * norm - 8.f, ft.getCentreY() - 10.f, 16.f, 20.f };
         }
-        const float thW = juce::jmin(ft.getWidth() - 4.0f, 34.0f * faderScale());
-        const float thH = juce::jmin(ft.getHeight(), 17.f * faderScale());
-        const float thumbHalfH = thH * 0.5f;
-        const float unclampedY = ft.getBottom() - norm * ft.getHeight();
-        const float thumbY = juce::jlimit(ft.getY() + thumbHalfH,
-                                          ft.getBottom() - thumbHalfH,
-                                          unclampedY);
-        return juce::Rectangle<float>(cx - thW * 0.5f, thumbY - thumbHalfH, thW, thH);
+        const auto l = verticalLayout();
+        return {ft.getX(), l.yForLevel(norm) - l.capHeight * 0.5f,
+                ft.getWidth(), (float)l.capHeight};
     }
 
     juce::Rectangle<float> getFolderCapBounds() const
@@ -2769,8 +2577,7 @@ private:
 
     void ensureFaderScaleCacheBuilt() const
     {
-        const auto ft = faderTrackBounds_;
-        const int w = getWidth();
+        const int w = verticalWidth();
         const int h = getHeight();
         if (faderScaleCacheValid_ && cachedFaderScale_.isValid()
             && cachedFaderScale_.getWidth() == w && cachedFaderScale_.getHeight() == h)
@@ -2780,54 +2587,27 @@ private:
         faderScaleCacheValid_ = true;
 
         juce::Graphics ig(cachedFaderScale_);
-        const float tw = 5.0f;
-        const float cx = ft.getCentreX();
-        const float tickX0  = track_.isMaster() ? cx + tw * 0.5f + 7.f : cx + tw * 0.5f + 2.f;
-        const float tickX1M = tickX0 + (track_.isMaster() ? 14.f : 8.f) * faderScale();
-        const float tickX1m = tickX0 + (track_.isMaster() ? 7.f : 4.f) * faderScale();
-        const float labelX  = tickX1M + 3.f;
-        const float labelRight = (float)w - (track_.isMaster() ? 8.f : 4.f);
-        const float labelW  = juce::jmax(0.0f, labelRight - labelX);
-        const float fontH = juce::jlimit(7.0f, 9.5f, ft.getHeight() * 0.028f) * faderScale();
-        const float labelH = juce::jmax(10.0f, fontH + 3.0f);
-
-        const auto displayTicks = faderRange_.getDisplayTicks(ft.getHeight() / faderScale());
+        const auto l = verticalLayout();
+        const float x = (float)l.scaleX;
+        const float available = (float)(l.meterX - l.scaleX - 2);
+        const float mark = juce::jlimit(2.f, 8.f, available * 0.21f);
+        const float fontHeight = juce::jlimit(8.5f, 12.f, available * 0.43f);
+        const auto displayTicks = faderRange_.getDisplayTicks((float)l.travel());
+        float lastLabel = -100.f;
+        const float unity = l.yForLevel(faderRange_.dbToNorm(0.f));
         for (const auto& tick : displayTicks)
         {
-            const float yN  = 1.0f - faderRange_.dbToNorm(tick.db);
-            const float yPx = ft.getY() + yN * ft.getHeight();
-            const bool  isUnity = (std::abs(tick.db) < 0.1f);
-
-            if (tick.isMajor)
-            {
-                juce::Colour col = isUnity ? Theme::getInstance().apex.color.magentaBright
-                                           : juce::Colours::white;
-                ig.setColour(col);
-                ig.drawLine(tickX0, yPx,
-                            isUnity ? tickX1M + 3.f : tickX1M, yPx,
-                            isUnity ? 1.8f : 1.3f);
-
-                if (labelW > 4.f)
-                {
-                    juce::String lbl(tick.label);
-                    if (lbl.isNotEmpty())
-                    {
-                        ig.setColour(col);
-                        ig.setFont(juce::Font(fontH, isUnity ? juce::Font::bold : juce::Font::plain));
-                        ig.drawText(lbl,
-                                    juce::Rectangle<int>((int)labelX,
-                                                         juce::roundToInt(yPx - labelH * 0.5f),
-                                                         juce::roundToInt(labelW),
-                                                         juce::roundToInt(labelH)),
-                                    juce::Justification::centredLeft, false);
-                    }
-                }
-            }
-            else
-            {
-                ig.setColour(juce::Colours::white.withAlpha(0.42f));
-                ig.drawLine(tickX0, yPx, tickX1m, yPx, 0.9f);
-            }
+            const float y = l.yForLevel(faderRange_.dbToNorm(tick.db));
+            const bool zero = std::abs(tick.db) < 0.1f;
+            ig.setColour(juce::Colour(zero ? 0xffff7bba : tick.isMajor ? 0xffc4c4cf : 0xff62626c));
+            ig.drawLine(x, y, x + (tick.isMajor ? mark : mark * 0.5f), y, zero ? 1.5f : 1.f);
+            if (!tick.isMajor || (!zero && (y - lastLabel < fontHeight + 1.f
+                || std::abs(y - unity) < fontHeight + 1.f))) continue;
+            ig.setFont(juce::Font(fontHeight, zero ? juce::Font::bold : juce::Font::plain));
+            ig.drawFittedText(tick.label, juce::roundToInt(x + mark + 1.f), juce::roundToInt(y - fontHeight * 0.5f),
+                              juce::roundToInt(available - mark - 1.f), juce::roundToInt(fontHeight),
+                              juce::Justification::centredLeft, 1, 0.65f);
+            lastLabel = y;
         }
     }
 
@@ -2840,14 +2620,6 @@ private:
         if (cachedFaderScale_.isValid())
             g.drawImageAt(cachedFaderScale_, 0, 0, false);
 
-        // Live dB readout (changes with volume — painted directly, not cached)
-        const auto ft = faderTrackBounds_;
-        const float currentDb = FaderRangeCore::gainToDb(track_.getVolume());
-        juce::String dbStr = (currentDb <= -96.f) ? "-inf" : juce::String(currentDb, 1) + " dB";
-        g.setColour(juce::Colours::white.withAlpha(0.88f));
-        g.setFont(juce::Font(8.0f, juce::Font::bold));
-        g.drawText(dbStr, (int)ft.getX(), (int)ft.getBottom() + 2, (int)ft.getWidth(), 12,
-                   juce::Justification::centred, false);
     }
 
     void ensurePremiumBaseCacheBuilt(juce::Rectangle<float> bounds, const PremiumBaseKey& key) const
@@ -2871,90 +2643,15 @@ private:
         juce::Graphics ig(cachedPremiumBase_);
         const juce::Rectangle<float> b(0.0f, 0.0f, (float)w, (float)h);
         const bool selected = key.selected;
-        constexpr float cr = 14.0f;
-
-        // Outer drop shadow
-        ig.setColour(juce::Colours::black.withAlpha(0.55f));
-        ig.fillRoundedRectangle(b.expanded(0.f, 1.5f).translated(0.f, 3.f), cr + 1.f);
-        ig.setColour(juce::Colours::black.withAlpha(0.28f));
-        ig.fillRoundedRectangle(b.expanded(0.f, 3.f).translated(0.f, 6.f), cr + 2.f);
-
-        juce::Path clip;
-        clip.addRoundedRectangle(b, cr);
-        juce::Graphics::ScopedSaveState save(ig);
-        ig.reduceClipRegion(clip);
-
-        // Strip glass body
+        const auto body = b.reduced(0.6f);
         juce::ColourGradient base(
-            juce::Colour(0x7A2A3140), b.getCentreX(), b.getY(),
-            juce::Colour(0x96101218), b.getCentreX(), b.getBottom(), false);
-        base.addColour(0.22, juce::Colour(0x6E323A4A));
-        base.addColour(0.58, juce::Colour(0x7A181B24));
+            juce::Colour(selected ? 0xff45142d : 0xff232329), 0.f, 0.f,
+            juce::Colour(selected ? 0xff200e19 : 0xff0d0d12), 0.f, b.getHeight(), false);
+        base.addColour(0.54, juce::Colour(selected ? 0xff301121 : 0xff151519));
         ig.setGradientFill(base);
-        ig.fillRoundedRectangle(b, cr);
-
-        {
-            juce::ColourGradient coolTint(
-                juce::Colour(0x165FA8D3), b.getX() + b.getWidth() * 0.20f, b.getY() + b.getHeight() * 0.12f,
-                juce::Colours::transparentBlack, b.getCentreX(), b.getCentreY(), true);
-            ig.setGradientFill(coolTint);
-            ig.fillRoundedRectangle(b, cr);
-        }
-        {
-            juce::ColourGradient warmTint(
-                juce::Colour(0x12D39B6A), b.getRight() - b.getWidth() * 0.18f, b.getY() + b.getHeight() * 0.28f,
-                juce::Colours::transparentBlack, b.getCentreX(), b.getBottom(), true);
-            ig.setGradientFill(warmTint);
-            ig.fillRoundedRectangle(b, cr);
-        }
-
-        // Top gloss sheen
-        {
-            auto topZone = b.withHeight(b.getHeight() * 0.40f);
-            juce::ColourGradient gloss(
-                juce::Colours::white.withAlpha(selected ? 0.10f : 0.05f),
-                topZone.getCentreX(), topZone.getY(),
-                juce::Colours::transparentWhite,
-                topZone.getCentreX(), topZone.getBottom(), false);
-            ig.setGradientFill(gloss);
-            ig.fillRoundedRectangle(topZone, cr);
-        }
-        {
-            auto glassBand = b.reduced(2.0f).withHeight(b.getHeight() * 0.24f);
-            juce::ColourGradient reflection(
-                juce::Colours::white.withAlpha(selected ? 0.09f : 0.06f), glassBand.getCentreX(), glassBand.getY(),
-                juce::Colours::transparentWhite, glassBand.getCentreX(), glassBand.getBottom(), false);
-            ig.setGradientFill(reflection);
-            ig.fillRoundedRectangle(glassBand, cr - 3.0f);
-        }
-
-        // Left catch-light streak
-        {
-            juce::ColourGradient streak(
-                juce::Colours::white.withAlpha(0.28f), b.getX() + 5.5f, b.getY(),
-                juce::Colours::transparentWhite,       b.getX() + 5.5f, b.getBottom(), false);
-            streak.addColour(0.35f, juce::Colours::white.withAlpha(0.04f));
-            ig.setGradientFill(streak);
-            ig.fillRect(b.getX() + 5.f, b.getY() + cr, 1.f, b.getHeight() - cr * 2.f);
-        }
-
-        // Outer border
-        ig.setColour(juce::Colours::white.withAlpha(selected ? 0.28f : 0.13f));
-        ig.drawRoundedRectangle(b, cr, 1.0f);
-
-        // Inset top catch-light
-        ig.setColour(juce::Colours::white.withAlpha(0.35f));
-        ig.drawLine(b.getX() + cr * 0.6f, b.getY() + 0.7f,
-                    b.getRight() - cr * 0.6f, b.getY() + 0.7f, 0.8f);
-
-        // Inset right depth shadow
-        {
-            juce::ColourGradient rc(
-                juce::Colours::black.withAlpha(0.22f), b.getRight() - 1.f, b.getCentreY(),
-                juce::Colours::transparentBlack,       b.getRight() - 3.f, b.getCentreY(), false);
-            ig.setGradientFill(rc);
-            ig.fillRect(b.getRight() - 2.5f, b.getY() + cr, 2.5f, b.getHeight() - cr * 2.f);
-        }
+        ig.fillRoundedRectangle(body, 8.f);
+        ig.setColour(juce::Colour(selected ? 0xffff168d : 0xff36363e));
+        ig.drawRoundedRectangle(body, 8.f, 0.9f);
     }
 
     void paintPremiumStripBase(juce::Graphics& g, juce::Rectangle<float> bounds, bool selected)
@@ -3222,6 +2919,16 @@ inputBtn_.onClick = [this]
             showQuickMixMenu();
         };
         addChildComponent(quickMenu_);
+        verticalMenu_.tooltipText = "Track menu • Input Trim, Sends, Automation and Track Lens";
+        verticalMenu_.onClick = [this]
+        {
+            verticalMenu_.active = false;
+            stripContextScreenPoint_ = verticalMenu_.getScreenBounds().getCentre();
+            notifySelectionForInteraction({});
+            if (!onOpenTrackMenu || !onOpenTrackMenu(track_.getID(), verticalMenu_))
+                showStripContextMenu();
+        };
+        addAndMakeVisible(verticalMenu_);
 
         // Pan knob
         panKnob_.value = track_.getPan();
@@ -3382,115 +3089,56 @@ inputBtn_.onClick = [this]
         // set in layoutMasterMode() — SUB-PATCH 4)
     }
 
-    /** Paints just the vertical fader track + thumb at faderTrackBounds_.
-     *
-     *  Extracted from the existing paint() body (lines 208-297) so that the
-     *  master-mode paint path can reuse the same fader visual without
-     *  duplicating code or breaking the normal-strip paint flow.
-     *
-     *  Both regular strips and master strip use this helper. Regular strip's
-     *  paint() will call it at the end; master strip's paintMasterMode()
-     *  will call it after painting its own background+header. */
+    // Regular channels and the pinned master share the same travel and
+    // hit-test geometry. The handle never covers a tick, meter or value.
     void paintFader(juce::Graphics& g)
     {
         if (faderTrackBounds_.getHeight() <= 8.f) return;
 
-        auto& t = Theme::getInstance();
-        auto ft = faderTrackBounds_;
-        float cx = ft.getCentreX();
-        float tw = 5.f;
-        const auto thumbR = getFaderThumbBounds();
+        const auto l = verticalLayout();
+        const auto cap = getFaderThumbBounds();
+        const auto rail = juce::Rectangle<float>((float)l.railX - 3.f, l.yForLevel(1.f) - 3.f,
+                                                  6.f, (float)l.travel() + 6.f);
+        const auto pink = juce::Colour(0xffff168d);
+        g.setColour(juce::Colour(0xff383840));
+        g.fillRoundedRectangle(rail.expanded(1.f).translated(0.f, 1.f), 4.f);
+        g.setColour(juce::Colour(0xff060609));
+        g.fillRoundedRectangle(rail.expanded(0.5f), 3.5f);
+        g.setColour(pink);
+        g.fillRoundedRectangle(rail.withTop(cap.getCentreY()), 3.f);
 
-        if (useLegacyMixerSkin())
+        // Brushed aluminium cap with a dark waist and a fine centre line.
+        g.setColour(juce::Colours::black.withAlpha(0.56f));
+        g.fillRoundedRectangle(cap.translated(0.f, 1.7f).expanded(1.f), 4.f);
+        juce::ColourGradient metal(juce::Colour(0xfff7f7fa), 0.f, cap.getY(),
+                                   juce::Colour(0xff878892), 0.f, cap.getBottom(), false);
+        metal.addColour(0.18, juce::Colour(0xffbfc0c5));
+        metal.addColour(0.42, juce::Colour(0xff65656c));
+        metal.addColour(0.56, juce::Colour(0xff45454d));
+        metal.addColour(0.82, juce::Colour(0xffededf0));
+        g.setGradientFill(metal);
+        g.fillRoundedRectangle(cap, 3.f);
+        g.setColour(draggingFader_ ? pink : juce::Colour(0xffdadae0));
+        g.drawRoundedRectangle(cap, 3.f, draggingFader_ ? 1.5f : 0.65f);
+        g.setColour(juce::Colours::white);
+        g.drawLine(cap.getX() + 2.f, cap.getCentreY(), cap.getRight() - 2.f, cap.getCentreY(), 1.f);
+
+        auto chip = readoutBounds_.toFloat().reduced(0.5f);
+        g.setColour(juce::Colour(0xff09090d));
+        g.fillRoundedRectangle(chip, 4.f);
+        g.setColour(draggingFader_ ? pink : juce::Colour(0xff494951));
+        g.drawRoundedRectangle(chip, 4.f, 0.9f);
+        if (!meter_.isClipLatched())
         {
-            g.setColour(t.colors.graphite);
-            g.fillRoundedRectangle(cx - tw * 0.5f, ft.getY(), tw, ft.getHeight(), tw * 0.5f);
+            const float db = FaderRangeCore::gainToDb(track_.getVolume());
+            g.setColour(juce::Colour(0xfff6f6fb));
+            g.setFont(juce::Font(juce::jlimit(10.f, 14.f, chip.getHeight() * 0.72f), juce::Font::bold));
+            g.drawFittedText(db <= faderRange_.getMinDb() + 0.1f ? juce::String("-inf dB")
+                             : juce::String(db, 1) + " dB", readoutBounds_.reduced(2, 0),
+                             juce::Justification::centred, 1);
         }
-        else
-        {
-            g.setColour(juce::Colour(0xFF050608));
-            g.fillRoundedRectangle(cx - tw * 0.5f, ft.getY(), tw, ft.getHeight(), tw * 0.5f);
-            g.setColour(juce::Colours::white.withAlpha(0.07f));
-            g.drawRoundedRectangle(cx - tw * 0.5f, ft.getY(), tw, ft.getHeight(), tw * 0.5f, 0.7f);
-            g.setColour(juce::Colours::white.withAlpha(0.10f));
-            g.drawLine(cx - tw * 0.5f + 0.8f, ft.getY() + 2.f,
-                       cx - tw * 0.5f + 0.8f, ft.getBottom() - 2.f, 0.8f);
-        }
-
-        const float currentDb = FaderRangeCore::gainToDb(track_.getVolume());
-        float norm = faderRange_.dbToNorm(currentDb);
-        if (useLegacyMixerSkin())
-            FaderGradientRenderer::drawFaderFill(g, ft, norm, tw);
-        else
-        {
-            float fillH = norm * ft.getHeight();
-            g.setColour(juce::Colours::white.withAlpha(0.72f));
-            g.fillRoundedRectangle(cx - tw * 0.5f + 1.f,
-                                   ft.getBottom() - fillH,
-                                   tw - 2.f, fillH, (tw - 2.f) * 0.4f);
-        }
-
-        constexpr float thCR = 2.5f;
-
-        if (useLegacyMixerSkin())
-        {
-            g.setColour(juce::Colours::white.withAlpha(0.92f));
-            g.fillRoundedRectangle(thumbR, thCR);
-            g.setColour(t.colors.border.withAlpha(0.4f));
-            g.drawRoundedRectangle(thumbR, thCR, 0.7f);
-        }
-        else
-        {
-            g.setColour(juce::Colours::black.withAlpha(0.55f));
-            g.fillRoundedRectangle(thumbR.expanded(1.f, 2.f).translated(0.f, 1.5f), thCR + 1.f);
-
-            juce::ColourGradient cap(
-                juce::Colour(0xFFCECBC4), thumbR.getCentreX(), thumbR.getY(),
-                juce::Colour(0xFF303030), thumbR.getCentreX(), thumbR.getBottom(), false);
-            cap.addColour(0.45, juce::Colour(0xFF888680));
-            cap.addColour(0.55, juce::Colour(0xFF505050));
-            g.setGradientFill(cap);
-            g.fillRoundedRectangle(thumbR, thCR);
-
-            g.setColour(juce::Colours::white.withAlpha(0.70f));
-            g.drawLine(thumbR.getX() + thCR, thumbR.getY() + 0.6f,
-                       thumbR.getRight() - thCR, thumbR.getY() + 0.6f, 0.9f);
-
-            g.setColour(juce::Colours::black.withAlpha(0.50f));
-            g.drawLine(thumbR.getX() + thCR, thumbR.getBottom() - 0.6f,
-                       thumbR.getRight() - thCR, thumbR.getBottom() - 0.6f, 0.8f);
-
-            g.setColour(juce::Colours::white.withAlpha(0.30f));
-            g.drawRoundedRectangle(thumbR, thCR, 0.8f);
-        }
-
-        const juce::String dbText = currentDb <= faderRange_.getMinDb() + 0.1f
-            ? juce::String("-inf")
-            : juce::String(currentDb, 1);
-        auto valuePill = juce::Rectangle<float>(0.0f, 0.0f,
-                                                (track_.isMaster() ? 34.f : 30.f) * faderScale(),
-                                                11.f * faderScale())
-            .withCentre({ thumbR.getCentreX(), thumbR.getCentreY() });
-        valuePill = valuePill.getIntersection(getLocalBounds().toFloat().reduced(2.0f));
-
-        g.setColour(juce::Colours::black.withAlpha(0.68f));
-        g.fillRoundedRectangle(valuePill, 4.0f);
-        g.setColour(juce::Colours::white.withAlpha(0.22f));
-        g.drawRoundedRectangle(valuePill, 4.0f, 0.6f);
-        g.setColour(juce::Colours::white.withAlpha(0.92f));
-        g.setFont(juce::Font(7.f * faderScale(), juce::Font::bold));
-        g.drawFittedText(dbText, valuePill.toNearestInt(), juce::Justification::centred, 1, 0.85f);
     }
 
-    /** Layout when track_.isMaster(). Composes a vertical stack:
-     *
-         *    [ header: label + utility + fx ]
-     *    [ persistent: mute/solo/fader/mini-meter ]
-     *
-     *  Visibility of front/back sections is driven by MasterStripFlipState.
-     *
-     *  Hides regular-strip-only children: pianoBtn_, armBtn_, inputBtn_,
-     *  panKnob_, folderToggleBtn_. */
     void layoutMasterMode()
     {
         auto b = getLocalBounds();
@@ -3505,15 +3153,10 @@ inputBtn_.onClick = [this]
         trackLensBtn_.setBounds({});
         folderToggleBtn_.setVisible(false);  folderToggleBtn_.setBounds({});
 
-        // Skip top color bar area (4px) — drip header replaces it
-        b.removeFromTop(4);
-
-        // ── Header row (40px): custom text + panel button right-aligned ───
-        auto headerRow = b.removeFromTop(40).reduced(6, 6);
-
+        const auto layout = verticalLayout();
+        auto headerRow = b.removeFromTop(layout.title).reduced(6, 1);
         const int btnW = 32;
-        const int btnH = 20;
-        const int btnGap  = 4;
+        const int btnH = juce::jmin(20, headerRow.getHeight());
 
         // Right side: the Master Utility control is product-hidden for now.
         // Do not reserve its slot when hidden; the backend panel remains alive
@@ -3546,7 +3189,7 @@ inputBtn_.onClick = [this]
 
         // Use the full remaining master strip for the main controls now that
         // master special features live in the adjacent utility panel.
-        const int persistentMuteSoloH = channelRowHeight(22);
+        const int persistentMuteSoloH = layout.switches;
         ceilingSection_   ->setVisible(false);
         ditherSection_    ->setVisible(false);
         meteringSection_  ->setVisible(false);
@@ -3571,204 +3214,33 @@ inputBtn_.onClick = [this]
         polarityBtn_.setBounds({});
         polarityBtn_.setVisible(false);
 
-        // Automation mode button on master
-        {
-            auto autoRow = persistArea.removeFromTop(channelRowHeight(18)).reduced(8, 1);
-            autoModeBtn_.setBounds (autoRow);
-        }
-
-        persistArea.removeFromTop(4);
-
-        // Readable clip box for the master. The meter lane is too narrow to
-        // carry text or a practical reset hit target.
-        auto clipRow = persistArea.removeFromTop(18).reduced(8, 1);
-        meter_.setClipIndicatorVisible(false);
-        clipIndicator_.setMeter(&meter_);
-        clipIndicator_.setEnabledForStrip(true);
-        clipIndicator_.setBounds(clipRow.getRight() - 50, clipRow.getY(), 48, 14);
-        if (clipIndicator_.getParentComponent() == nullptr)
-            addAndMakeVisible(clipIndicator_);
-
-        // Fader area: mini-meter on left, fader rail on right of persist.
-        // Keep this large when sections are minimized so dB ticks are readable.
-        auto faderArea = persistArea.reduced(8, 4);
-
-        // Mini stereo meter on left edge (16 wide for L+R bars)
-        const int miniMeterW = juce::roundToInt(16.f * faderScale());
-        meter_.setVisible(true);
-        meter_.setBounds(faderArea.removeFromLeft(miniMeterW));
-        faderArea.removeFromLeft(6);
-
-        // Fader rail: fixed narrow lane like regular strips, with right-side
-        // space left empty for the standard dB tick overlay.
-        auto railLane = faderArea.removeFromLeft(juce::roundToInt(52.f * faderScale()));
-        faderTrackBounds_ = railLane.toFloat();
+        auto controls = persistArea.removeFromTop(layout.pan).reduced(8, 2);
+        const int half = controls.getHeight() / 2;
+        autoModeBtn_.setBounds(controls.removeFromTop(half));
+        verticalMenu_.setBounds(controls);
+        layoutVerticalFader(layout);
     }
 
-    void paintMasterFaderTicks(juce::Graphics& g)
-    {
-        if (faderTrackBounds_.getHeight() <= 8.0f)
-            return;
-
-        const auto ft = faderTrackBounds_;
-        const float railX = ft.getCentreX();
-        const float tickLeft = railX - 24.0f;
-        const float tickRight = railX - 7.0f;
-        const float labelRight = tickLeft - 3.0f;
-
-        struct Tick { float db; const char* label; bool major; };
-        static constexpr Tick ticks[] = {
-            {  6.0f, "+6", true }, {  3.0f, "+3", false }, {  0.0f, "0", true },
-            { -3.0f, "-3", true }, { -6.0f, "-6", true }, { -9.0f, "-9", true },
-            {-12.0f, "-12", true }, {-18.0f, "-18", true }, {-24.0f, "-24", true },
-            {-36.0f, "-36", true }, {-48.0f, "-48", true }
-        };
-
-        g.setFont(juce::Font(8.0f, juce::Font::plain));
-        for (const auto& tick : ticks)
-        {
-            const float y = ft.getBottom() - faderRange_.dbToNorm(tick.db) * ft.getHeight();
-            if (y < ft.getY() || y > ft.getBottom())
-                continue;
-
-            const float alpha = tick.major ? 0.74f : 0.34f;
-            g.setColour(juce::Colours::white.withAlpha(alpha));
-            g.drawLine(tick.major ? tickLeft : tickLeft + 8.0f, y, tickRight, y, tick.major ? 1.0f : 0.6f);
-
-            if (tick.major)
-            {
-                g.setColour(juce::Colours::white.withAlpha(0.86f));
-                g.drawText(tick.label,
-                           juce::Rectangle<int>((int) ft.getX(), (int) y - 5, (int) (labelRight - ft.getX()), 10),
-                           juce::Justification::centredRight, false);
-            }
-        }
-
-        g.setColour(juce::Colours::white.withAlpha(0.70f));
-        g.drawText("-inf",
-                   juce::Rectangle<int>((int) ft.getX(), (int) ft.getBottom() - 12,
-                                        (int) (labelRight - ft.getX()), 10),
-                   juce::Justification::centredRight, false);
-    }
-
-    /** Paint the master-mode visual layers in correct order.
-     *
-     *  Replaces the normal-strip painting path (color bar, premium base,
-     *  selection visuals, fader) for the master strip ONLY. Sections paint
-     *  themselves as child components, so this method only handles:
-     *    1. Drop shadow (drawn before strip body but visible below)
-     *    2. Drip background (body + drips + border)
-     *    3. Header text overlay (subtitle "mixing view" / "mastering view")
-     *    4. Selected purple accent if selected
-     *    5. The fader rail+thumb via paintFader() helper
-     *
-     *  The flip and FX buttons paint themselves as child TextButtons. */
     void paintMasterMode(juce::Graphics& g)
     {
-        auto& a = Theme::getInstance().apex;
-        const auto bounds = getLocalBounds().toFloat().reduced(1.0f);
-
-        // 1. Deep-wine drip background + APEX decorative geometry — one cached
-        //    image, rebuilt only on resize (body, drips, sigil, eye, splatter).
+        const auto bounds = getLocalBounds().toFloat().reduced(1.f);
+        paintPremiumStripBase(g, bounds, selectionVisual_.isSelected());
+        const auto l = verticalLayout();
+        g.setColour(juce::Colour(0xffff168d));
+        g.fillRoundedRectangle(7.f, 3.f, (float)getWidth() - 14.f, 3.f, 1.5f);
+        g.setFont(juce::Font(juce::jlimit(11.f, 15.f, (float)l.title - 7.f), juce::Font::bold));
+        g.setColour(juce::Colour(0xfffafafc));
+        g.drawFittedText("MASTER", 4, 5, getWidth() - (utilityBtn_.isVisible() ? 44 : 8),
+                         l.title - 5, juce::Justification::centred, 1);
+        if (l.extra > 0)
         {
-            const int w = juce::jmax(1, (int)std::ceil(bounds.getWidth()));
-            const int h = juce::jmax(1, (int)std::ceil(bounds.getHeight()));
-            if (!cachedDripBg_.isValid() || cachedDripBg_.getWidth() != w || cachedDripBg_.getHeight() != h)
-            {
-                cachedDripBg_ = juce::Image(juce::Image::ARGB, w, h, true);
-                juce::Graphics ig(cachedDripBg_);
-                const auto local = juce::Rectangle<float>(0.f, 0.f, (float)w, (float)h);
-                dripRenderer_.paint(ig, local, false);
-
-                // APEX slash / flow — abstract signal-energy streaks in the
-                // deep-wine body. No emblem: the Master strip stays clean,
-                // premium and focused. Baked once per resize behind all controls.
-                {
-                    const auto flowZone = local.withTrimmedTop(48.0f)
-                                               .withTrimmedBottom(6.0f)
-                                               .reduced(4.0f, 0.0f);
-                    const auto streaks = ApexPrimitives::buildSlashFlowPaths(
-                        flowZone, (juce::uint32) (a.decor.splatterSeed ^ 0x51A5), 16);
-                    ApexPrimitives::drawSlashFlow(ig, streaks,
-                                                  a.color.magentaDeep, a.color.violet,
-                                                  0.30f);
-                    const auto streaks2 = ApexPrimitives::buildSlashFlowPaths(
-                        flowZone, (juce::uint32) (a.decor.splatterSeed ^ 0xF10A), 10);
-                    ApexPrimitives::drawSlashFlow(ig, streaks2,
-                                                  a.color.pink, a.color.magenta,
-                                                  0.16f);
-                }
-
-                // Seeded splatter hugging the left/right edges — creative
-                // energy escaping structure, kept away from the header text.
-                {
-                    auto leftZone  = local.withWidth(juce::jmin(16.0f, local.getWidth() * 0.22f))
-                                          .withTrimmedTop(48.0f);
-                    auto rightZone = leftZone.translated(local.getWidth() - leftZone.getWidth(), 0.0f);
-                    const auto splL = ApexPrimitives::buildSplatterPaths(leftZone,  (juce::uint32) a.decor.splatterSeed, 30);
-                    const auto splR = ApexPrimitives::buildSplatterPaths(rightZone, (juce::uint32) (a.decor.splatterSeed ^ 0x5EED), 30);
-                    ApexPrimitives::drawSplatter(ig, splL, a.color.magenta, a.decor.splatterOpacity * 0.85f);
-                    ApexPrimitives::drawSplatter(ig, splR, a.color.violet,  a.decor.splatterOpacity * 0.65f);
-                }
-            }
-            g.drawImageAt(cachedDripBg_, (int)std::round(bounds.getX()), (int)std::round(bounds.getY()), false);
+            g.setColour(juce::Colour(0xffff9ac9));
+            g.setFont(juce::Font(11.f, juce::Font::bold));
+            g.drawText("STEREO OUT", 0, l.title + l.switches + l.pan,
+                       getWidth(), l.extra, juce::Justification::centred);
         }
-
-        // Master-selected identity: static seal using the same near-black/
-        // magenta palette as a regular selected track.
-        if (selectionVisual_.isSelected())
-        {
-            const auto seal = juce::Rectangle<float>(bounds.getRight() - 106, 4, 100, 15);
-            g.setColour(juce::Colour(0xFF1A0012).withAlpha(0.92f));
-            g.fillRoundedRectangle(seal, 7.5f);
-            g.setColour(Theme::getInstance().apex.color.magenta.withAlpha(0.95f));
-            g.drawRoundedRectangle(seal, 7.5f, 1.0f);
-            g.setFont(Theme::getInstance().fonts.bold.withHeight(8.5f));
-            g.setColour(juce::Colours::white.withAlpha(0.92f));
-            g.drawText("MASTER SELECTED", seal, juce::Justification::centred);
-        }
-
-        // 2. (Removed: floating glass spheres — replaced by the cached APEX
-        //    signal geometry above, which carries identity without visual noise.)
-
-        // 3. Header chrome — magenta glow + premium title text
-        {
-            const bool isFront = MasterStripFlipState::getGlobalInstance().isFront();
-            auto header = bounds.withHeight(43.0f).reduced(8.0f, 5.0f);
-            header.removeFromRight(40.0f);
-
-            juce::ColourGradient headerGlow(
-                a.color.magenta.withAlpha(0.16f), header.getCentreX(), header.getY(),
-                juce::Colours::transparentBlack, header.getCentreX(), header.getBottom(), false);
-            g.setGradientFill(headerGlow);
-            g.fillRoundedRectangle(header.expanded(4.0f, 2.0f), 7.0f);
-
-            auto titleArea = header.withHeight(16.0f).translated(0.0f, 2.0f);
-            g.setFont(juce::Font(13.0f, juce::Font::bold));
-            g.setColour(juce::Colours::black.withAlpha(0.55f));
-            g.drawText("MASTER", titleArea.toNearestInt().translated(0, 1), juce::Justification::centred, false);
-            g.setColour(a.color.textPrimary);
-            g.drawText("MASTER", titleArea.toNearestInt(), juce::Justification::centred, false);
-
-            auto subtitleArea = header.withTrimmedTop(16.0f).withHeight(12.0f);
-            g.setFont(juce::Font(8.5f, juce::Font::italic));
-            g.setColour(a.color.pink.withAlpha(0.88f));
-            g.drawText(isFront ? "mixing view" : "mastering view",
-                       subtitleArea.toNearestInt(), juce::Justification::centred, false);
-        }
-
-        // 4. Selected purple accent (only when selected)
-        {
-            const bool selected = selectionVisual_.isSelected();
-            if (selected)
-                paintSelectedPurpleAccent(g, bounds);
-        }
-
-        // 5. Fader rail + thumb + dB tick overlay
-        {
-            paintFader(g);
-            paintFaderScaleOverlay(g);
-        }
+        paintFader(g);
+        paintFaderScaleOverlay(g);
     }
 
     // ── Premium base image cache ────────────────────────────────────────────
@@ -3782,8 +3254,6 @@ inputBtn_.onClick = [this]
     mutable juce::Image      cachedFaderScale_;
     mutable bool             faderScaleCacheValid_ = false;
 
-    // ── Master drip background cache ────────────────────────────────
-    mutable juce::Image      cachedDripBg_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MixerStrip)
 };
@@ -4010,7 +3480,7 @@ class MixerPanel : public juce::Component,
                    private TrackManager::Listener
 {
 public:
-    static constexpr int kStripW   = 80;
+    static constexpr int kStripW   = VerticalMixerLayout::channelWidth;
     static constexpr int kStripGap = 2;
     static constexpr int kDefaultVisibleNormalTracks = 6;
 
@@ -4213,6 +3683,7 @@ public:
     bool stripsInArranger = false;
     float channelWidthScale = 1.f;
     std::function<bool(const juce::MouseEvent&)> suppressForPinch;
+    int widthBeforeMaster_ = 0;
     void sizeChannels(float scale)
     {
         channelWidthScale = scale;
@@ -4221,9 +3692,11 @@ public:
         {
             strip->channelWidthScale = scale;
             strip->suppressForPinch = suppressForPinch;
-            width += strip->getPreferredWidth() + kStripGap;
+            if (strip != masterStrip_)
+                width += strip->getPreferredWidth() + kStripGap;
         }
-        width = juce::jmax(0, width - kStripGap);
+        widthBeforeMaster_ = width;
+        width = masterStrip_ ? width + getMasterStripWidth() : juce::jmax(0, width - kStripGap);
         if (width != getWidth())
         {
             setSize(width, getHeight());
@@ -4240,9 +3713,16 @@ public:
             layoutNormalStripBounds(-1);
             return;
         }
-        int masterW = masterStrip_->getPreferredWidth();
+        const int masterW = getMasterStripWidth();
         int masterH = juce::jmax(108, getHeight());
         int panelW = getWidth();
+        if (widthBeforeMaster_ > 0 && panelW != widthBeforeMaster_ + masterW)
+        {
+            // A viewport resize can change the pinned width without a pinch.
+            // Match the scroll range to the last regular channel.
+            setSize(widthBeforeMaster_ + masterW, getHeight());
+            return;
+        }
 
         if (!viewport_)
         {
@@ -4511,9 +3991,12 @@ void bindRouting(RoutingGraph* graph, void*)
 
     int getMasterStripWidth() const
     {
-        if (masterStrip_ != nullptr)
-            return masterStrip_->getPreferredWidth();
-        return 0;
+        if (!masterStrip_) return 0;
+        const int preferred = masterStrip_->getPreferredWidth();
+        const int view = viewport_ ? viewport_->getViewWidth() : 0;
+        if (view <= 0 || stripPtrs_.size() < 2) return preferred;
+        // A narrow floating window still needs one reachable channel.
+        return juce::jmin(preferred, juce::jmax(80, (view - kStripGap) / 2));
     }
 
     int getMasterStripRightEdge() const

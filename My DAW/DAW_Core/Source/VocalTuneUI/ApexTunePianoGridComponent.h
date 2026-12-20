@@ -45,10 +45,17 @@ public:
     // Inverse mapping for hit testing.
     float yToMidi (float y) const noexcept;
 
+    // The editor owns the shared range. The keyboard only requests a move.
+    std::function<void(int,int)> onPan;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+
     void paint   (juce::Graphics&) override;
     void resized() override;
 
 private:
+    int panSource_=-1, panLow_=0, panRows_=0;
     int tonic_ = -1;
     int lowMidi_         = 36;   // C2
     int highMidi_        = 84;   // C6

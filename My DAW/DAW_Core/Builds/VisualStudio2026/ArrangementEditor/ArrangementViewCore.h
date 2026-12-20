@@ -5,6 +5,7 @@
 // Routes all mouse events through the active tool.
 // ===========================================================================
 #pragma once
+#include "../../../Source/ApexHoldRipple.h"
 #include <JuceHeader.h>
 #include <cstdint>
 #include <deque>
@@ -581,9 +582,12 @@ namespace ArrangementEditor
         bool m_skipSlop = false;   // finger landed on a running glide → respond at once
 
         // ── Long-press gesture (hold = right click, hold+drag = marquee) ──
+        ::apex::HoldRipple m_menuRipple;
+        int m_menuFinger = -1;
+        void cancelBackgroundHold() { m_menuRipple.cancel(); m_menuFinger=-1; }
         juce::Point<float> m_holdLocalPos;      // where the finger is holding
         double m_holdStartMs = 0.0;             // when the still finger started
-        bool   m_holdActive = false;            // glow pulse visible
+        bool   m_holdActive = false;            // stationary hold armed for marquee
         bool   m_holdDragging = false;          // hold turned into a marquee
         juce::Time m_gestureTouchDownTime;      // exact new-gesture detection
         void onEmptySpaceHold();

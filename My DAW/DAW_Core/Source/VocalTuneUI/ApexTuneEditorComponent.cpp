@@ -86,7 +86,7 @@ ApexTuneEditorComponent::ApexTuneEditorComponent()
     addAndMakeVisible (*pitchTrace_);
 
     setLookAndFeel(&skin_);
-    for (juce::Button* button : std::array<juce::Button*, 14>{&tools_, &all_, &loop_, &select_, &undo_, &zoomOut_, &zoomIn_,
+    for (juce::Button* button : std::array<juce::Button*, 15>{&fit_, &tools_, &all_, &loop_, &select_, &undo_, &zoomOut_, &zoomIn_,
             &pitchOut_, &pitchIn_, &start_, &play_, &stop_, &controls_, &done_})
         addAndMakeVisible(*button);
     tools_.onClick = [this] { showTools(); };
@@ -97,6 +97,19 @@ ApexTuneEditorComponent::ApexTuneEditorComponent()
     };
     loop_.onClick = [this] { pitchTrace_->toggleLoop(); };
     all_.setTitle("Select all notes");
+    all_.setTooltip("Select every voiced note in this clip. Tap again to clear the selection.");
+    undo_.setTooltip("Undo the last edit. Open Tools and choose Edit for Redo.");
+    start_.setTooltip("Return the playhead to the project start.");
+    play_.setTooltip("Play the project from the current position.");
+    stop_.setTooltip("Stop project playback.");
+    done_.setTooltip("Close Vocal Tune and return to the arrangement.");
+    zoomIn_.setTooltip("Zoom in horizontally for precise timing. Pinch sideways over the notes for finer control.");
+    zoomOut_.setTooltip("Zoom out horizontally to see more of the phrase.");
+    pitchIn_.setTooltip("Enlarge pitch rows vertically. Drag the piano keys up or down to move through pitches.");
+    pitchOut_.setTooltip("Reduce pitch row height to see more notes at once.");
+    fit_.setTitle("Fit clip or focus selection");
+    fit_.setTooltip("Fit the take to the grid. Select notes to focus on them instead. F fits the clip, Z focuses.");
+    fit_.onClick = [this] { pitchTrace_->fitZoom(pitchTrace_->hasSelectedNotes()); };
     select_.setTitle("Box selection");
     select_.setTooltip("Drag a box to select notes. Switch off to pan the background.");
     loop_.setTooltip("Loop selected notes, or drag a range on the time ruler.");
@@ -122,6 +135,7 @@ ApexTuneEditorComponent::ApexTuneEditorComponent()
     controls_.onClick = [this] { controlsExpanded_ = !controlsExpanded_; resized(); repaint(); };
     done_.onClick = [this] { closeEditor(); };
     pitchTrace_->onMidiRangeChanged = [this](int lo, int hi) { pianoGrid_->setMidiRange(lo, hi); };
+    pianoGrid_->onPan = [this](int lo,int hi) { pitchTrace_->setMidiRange(lo,hi); };
     wireToolbar();
 
     pitchTrace_->onNoteEditStarted = [this]
@@ -178,7 +192,8 @@ void ApexTuneEditorComponent::ToolButton::paintButton(juce::Graphics& g,bool ove
 void ApexTuneEditorComponent::ModeButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
     const bool lit=getToggleState(), done=getButtonText()=="Done";
-    const auto accent=juce::Colour(done?0xff72ead8:0xffff87bd);
+    const bool fit=getButtonText()=="Fit" || getButtonText()=="Focus";
+    const auto accent=juce::Colour(done || fit ? 0xff72ead8 : 0xffff87bd);
     const auto face=getLocalBounds().toFloat().reduced(1.f,2.f);
     const bool zoom=getButtonText().length()==2;
     const bool hot=over || down || hasKeyboardFocus(false);
@@ -188,10 +203,31 @@ void ApexTuneEditorComponent::ModeButton::paintButton(juce::Graphics& g, bool ov
     g.setColour(lit || done ? accent.withAlpha(.70f) : juce::Colour(hot?0xffa296c0:0xff39384e));
     g.drawRoundedRectangle(face,8.f,hasKeyboardFocus(false)?1.6f:1.f);
     g.setColour(lit || done ? accent : juce::Colour(isEnabled()?0xffedeaf8:0xff9893ac));
+    if (fit) g.setColour(accent);
+    if (zoom)
+    {
+        // Both axes are recognisable even when the text labels cannot fit.
+        const bool horizontal=getButtonText().startsWith("T");
+        const auto colour=juce::Colour(horizontal?0xff76e6de:0xffff96c4);
+        const float cx=face.getCentreX()-6.5f, cy=face.getCentreY();
+        g.setColour(colour);
+        juce::Path mark;
+        mark.startNewSubPath(-6,0); mark.lineTo(6,0);
+        for (const float side : {-1.f,1.f})
+        {
+            mark.startNewSubPath(3*side,-3); mark.lineTo(6*side,0); mark.lineTo(3*side,3);
+        }
+        const auto transform=juce::AffineTransform::rotation(horizontal?0.f:juce::MathConstants<float>::halfPi)
+                                 .translated(cx,cy);
+        g.strokePath(mark,juce::PathStrokeType(1.6f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),transform);
+        g.setColour(juce::Colour(0xfff3eefc));
+        g.drawLine(cx+10,cy,cx+18,cy,1.8f);
+        if (getButtonText().endsWith("+")) g.drawLine(cx+14,cy-4,cx+14,cy+4,1.8f);
+        return;
+    }
     if (lit) g.fillRoundedRectangle(face.getCentreX()-6,face.getBottom()-4,12.f,1.8f,.9f);
     g.setFont(juce::FontOptions(getWidth()<49?11.25f:12.5f,juce::Font::bold));
     auto label=getButtonText();
-    if (zoom && getWidth()>=45) label=(label.startsWith("T")?"Time ":"Pitch ")+label.getLastCharacters(1);
     g.drawFittedText(label,getLocalBounds().reduced(2,0),juce::Justification::centred,1);
 }
 
@@ -210,7 +246,13 @@ void ApexTuneEditorComponent::setTool(Tool mode)
             lastEditingTool = tools_.active = mode;
             tools_.setButtonText(info.label);
             tools_.setTitle(juce::String("Tools: ") + info.label);
-            tools_.setTooltip(juce::String("Editing tool: ") + info.label);
+            const char* guide = mode == Tool::contour
+                ? "Drag a hollow point or the line to shape pitch. Hold a solid point, then release to reset or delete it."
+                : mode == Tool::pitch ? "Drag a note vertically to tune it. Hold and release for note actions. Tap here to change tools."
+                : mode == Tool::cut ? "Tap a note where you want to split it. Choose Edit in Tools to glue selected notes."
+                : mode == Tool::drift ? "Drag a note to adjust slow pitch movement. Tap here to change tools."
+                : "Drag a note to adjust vibrato depth. Tap here to change tools.";
+            tools_.setTooltip(guide);
             pitchTrace_->setTool(mode);
             if (pitchTrace_->boxSelection()) toggleBox();
             tools_.repaint();
@@ -237,6 +279,8 @@ void ApexTuneEditorComponent::showTools()
 {
     juce::PopupMenu menu, edit;
     for (const auto& info : vocalTools) addTool(menu,info,tools_.active);
+    edit.addItem(14,"Fit clip",state_ != nullptr);
+    edit.addItem(15,"Focus notes",pitchTrace_->hasSelectedNotes());
     edit.addItem(8,"Flatten selection",pitchTrace_->hasSelectedNotes());
     edit.addItem(9,"Restore selected pitch",pitchTrace_->hasSelectedNotes());
     edit.addItem(6,"Glue selection",pitchTrace_->getSelectedNoteIndices().size() > 1);
@@ -267,6 +311,8 @@ void ApexTuneEditorComponent::applyAction(int action)
         if (action == info.id) { setTool(info.tool); return; }
     switch (action)
     {
+        case 14: pitchTrace_->fitZoom(false); break;
+        case 15: pitchTrace_->fitZoom(true); break;
         case 6: pitchTrace_->mergeSelectedNotes(); break;
         case 13: pitchTrace_->splitSelectedNotes(); break;
         case 8: case 9:
@@ -412,8 +458,7 @@ void ApexTuneEditorComponent::wireToolbar()
 
     toolbar_->onCorrectionChanged = [this] (float v)
     {
-        if (! toolbarGestureActive_)
-            beginUndoableChange();
+        beforeParameterChange();
         applyToTargetNotes ([v] (ApexTuneNote& n) { n.correctionAmount = v; });
         notifyModified();
     };
@@ -429,32 +474,28 @@ void ApexTuneEditorComponent::wireToolbar()
 
     toolbar_->onDriftChanged = [this] (float v)
     {
-        if (! toolbarGestureActive_)
-            beginUndoableChange();
+        beforeParameterChange();
         applyToTargetNotes ([v] (ApexTuneNote& n) { n.driftAmount = v; });
         notifyModified();
     };
 
     toolbar_->onModulationChanged = [this] (float v)
     {
-        if (! toolbarGestureActive_)
-            beginUndoableChange();
+        beforeParameterChange();
         applyToTargetNotes ([v] (ApexTuneNote& n) { n.modulationAmount = v; });
         notifyModified();
     };
 
     toolbar_->onFormantChanged = [this] (float v)
     {
-        if (! toolbarGestureActive_)
-            beginUndoableChange();
+        beforeParameterChange();
         applyToTargetNotes ([v] (ApexTuneNote& n) { n.formantShift = v; });
         notifyModified();
     };
 
     toolbar_->onGainChanged = [this] (float v)
     {
-        if (! toolbarGestureActive_)
-            beginUndoableChange();
+        beforeParameterChange();
         applyToTargetNotes ([v] (ApexTuneNote& n) { n.gainDb = v; });
         notifyModified();
     };
@@ -576,6 +617,7 @@ void ApexTuneEditorComponent::syncToolbarFromState()
     all_.setToggleState(pitchTrace_->allVoicedNotesSelected(), juce::dontSendNotification);
     if (state_ == nullptr || toolbar_ == nullptr) return;
 
+    fit_.setButtonText(pitchTrace_->hasSelectedNotes() ? "Focus" : "Fit");
     const auto selected = pitchTrace_->getSelectedNoteIndex();
     pianoGrid_->setTonic(state_->scaleType.equalsIgnoreCase("Chromatic") ? -1 :
                          ApexScaleSnapCore::pitchClassFromRoot(state_->scaleRoot));
@@ -593,6 +635,7 @@ void ApexTuneEditorComponent::syncToolbarFromState()
                 notesToInspect.push_back (&state_->notes[(size_t) idx]);
     }
 
+    selectionCount_ = (int) notesToInspect.size();
     if (notesToInspect.empty())
     {
         for (const auto& n : state_->notes)
@@ -643,7 +686,15 @@ void ApexTuneEditorComponent::syncChildStateViews()
 void ApexTuneEditorComponent::markGestureUndoStarted()
 {
     toolbarGestureActive_ = true;
+    toolbarGestureChanged_ = false;
+}
+
+// Beginning a slider hold for help must not clear the redo stack.
+void ApexTuneEditorComponent::beforeParameterChange()
+{
+    if (toolbarGestureActive_ && toolbarGestureChanged_) return;
     beginUndoableChange();
+    toolbarGestureChanged_ = true;
 }
 
 void ApexTuneEditorComponent::markGestureUndoEnded()
@@ -680,6 +731,8 @@ bool ApexTuneEditorComponent::keyPressed (const juce::KeyPress& key)
         using Tool = ApexTunePitchTraceComponent::Tool;
         switch (juce::CharacterFunctions::toLowerCase(key.getTextCharacter()))
         {
+            case 'f': pitchTrace_->fitZoom(false); return true;
+            case 'z': pitchTrace_->fitZoom(true); return true;
             case 'h': if (pitchTrace_->boxSelection()) toggleBox(); return true;
             case 'p': setTool(Tool::pitch); return true;
             case 's': toggleBox(); return true;
@@ -735,9 +788,7 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
                                          pianoGrid_->getWidth(),ApexTunePitchTraceComponent::rulerHeight);
         g.setColour(juce::Colour(0xff1b192b));
         g.fillRect(gutter);
-        g.setColour(juce::Colour(0xffbcb6d7));
-        g.setFont(juce::FontOptions(10.f,juce::Font::bold));
-        g.drawText("NOTE",gutter,juce::Justification::centred);
+
     }
     if (brand.getWidth() >= 183)
         APEX::SpaceUI::text(g,"APEX",brand.removeFromLeft(53),17,APEX::SpaceUI::accent());
@@ -750,7 +801,16 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
         auto key = chromatic ? juce::String("Chromatic")
             : state_->scaleRoot.upToFirstOccurrenceOf(" ",false,false)+" "+state_->scaleType;
         const int selected = pitchTrace_->getSelectedNoteIndex();
-        if (juce::isPositiveAndBelow(selected,(int)state_->notes.size()) && top.getWidth()>112)
+        if (top.getWidth()>112 && (selectionCount_>1 || (selectionCount_==0 && controlsExpanded_)))
+        {
+            auto badge=top.removeFromRight(66).reduced(1,2);
+            const auto accent=juce::Colour(0xff7de5d5);
+            g.setColour(accent.withAlpha(.14f));
+            g.fillRoundedRectangle(badge.toFloat(),5.f);
+            const auto scope=selectionCount_>1 ? juce::String(selectionCount_)+" notes" : juce::String("All notes");
+            APEX::SpaceUI::text(g,scope,badge,11.f,accent,juce::Justification::centred);
+        }
+        else if (juce::isPositiveAndBelow(selected,(int)state_->notes.size()) && top.getWidth()>112)
         {
             const auto reading=pitchTrace_->readingFor(state_->notes[(size_t)selected]);
             const bool detail=top.getWidth()>=130;
@@ -820,7 +880,7 @@ void ApexTuneEditorComponent::resized()
                           : juce::jlimit(38,56,(getWidth()-176-overviewInset_)/10);
     const auto transport=actions;
     if (wrap) actions=area.removeFromTop(42).reduced(4,0);
-    auto place = [&](juce::Button& button, int width) { button.setBounds(actions.removeFromRight(width).reduced(1, 2)); };
+    auto place = [&](juce::Button& button, int width) { button.setBounds(actions.removeFromRight(width).reduced(1, 0)); };
     place(done_, unit); place(controls_, unit + 14); place(undo_, unit);
     place(all_, unit); place(select_, unit); place(tools_, unit + 20);
     if (wrap) actions=transport;
@@ -843,6 +903,7 @@ void ApexTuneEditorComponent::resized()
     if (pianoGrid_ != nullptr)
         pianoGrid_->setBounds (area.removeFromLeft (compact ? 50 : kPianoWidth).withTrimmedTop(ApexTunePitchTraceComponent::rulerHeight));
 
+    fit_.setBounds(0, area.getY(), pianoGrid_->getWidth(), ApexTunePitchTraceComponent::rulerHeight);
     if (pitchTrace_ != nullptr)
         pitchTrace_->setBounds (area);
 }

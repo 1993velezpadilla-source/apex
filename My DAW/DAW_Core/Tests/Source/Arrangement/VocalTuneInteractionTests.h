@@ -56,6 +56,36 @@ public:
         expect(trace.nudgeSelectedNotes(-1.f, false));
         expectEquals(state.notes.front().targetMidi, 63.f);
 
+        beginTest("Detail zoom follows the selected syllable, remains reversible and preserves the scrollbar at the end");
+        {
+            ApexTunePitchTraceComponent t;
+            t.setSize(500,250+ruler);
+            t.setClipState(&state);
+            t.setSourceAudio(audio->data(),(int)audio->size(),44100);
+            t.selectSingleNote(0);
+            t.fitZoom(true);
+            expectWithinAbsoluteError(t.sampleToX(13230),250.f,.01f);
+            expect(t.lowMidi_==62 && t.highMidi_==64);
+            for (int i=0;i<25;++i) { t.zoomTime(.65f); t.zoomPitch(.75f); }
+            expectWithinAbsoluteError(t.viewEndFrac_-t.viewStartFrac_,.012,1.e-9);
+            expectWithinAbsoluteError(t.sampleToX(13230),250.f,.01f);
+            expect(t.highMidi_-t.lowMidi_==1);
+            t.zoomPitch(1.f/.75f);
+            expect(t.highMidi_-t.lowMidi_==2);
+            t.fitZoom(false);
+            expect(t.viewStartFrac_==0. && t.viewEndFrac_==1.);
+            t.setProjectTime({44100LL*3599,44100,0,44100,1.,true},3599.,1.);
+            t.trackSeconds_=3600.;
+            t.fitZoom(true);
+            expectWithinAbsoluteError(t.sampleToX(13230),250.f,.01f);
+            t.setTimeWindow(1.,t.minimumSpan());
+            const auto thumb=t.getScrollbarThumbBounds();
+            expect(thumb.getWidth()>=36.f && std::abs(thumb.getRight()-500.f)<.01f);
+            expectWithinAbsoluteError((double)(t.rulerSampleAt(500)-t.rulerSampleAt(0)),529.,1.);
+            expect(std::abs(t.xToSample(t.sampleToX(260))-260)<=1);
+            expect(t.sampleToX(260)>t.sampleToX(261));
+        }
+
         beginTest("Two fingers zoom one axis or both and remaining finger cannot edit a note");
         for (auto spread : {juce::Point<float>{80,0}, juce::Point<float>{0,40}, juce::Point<float>{80,40}})
         {
@@ -1005,6 +1035,44 @@ public:
             expectEquals(menus,1);
             t.beginPointerEdit(eventAt(0,0,false),true); t.endPointerEdit(eventAt(600,12,true),true);
             expectEquals(menus,1);
+        }
+
+        beginTest("Curve guides are virtual until dragged and point actions use one undo each");
+        {
+            ApexTunePitchTraceComponent t; ApexTuneClipState take;
+            ApexTuneNote n; n.endSample=44100; take.notes={n};
+            t.setSize(500,250+ruler); t.setClipState(&take); t.setSourceAudio(audio->data(),44100,44100);
+            t.setMidiRange(48,72); t.setTool(Tool::contour);
+            int history=0, changes=0, noteMenus=0;
+            t.onNoteEditStarted=[&]{++history;};
+            t.onNoteEdited=[&]{++changes;};
+            t.onNoteOptions=[&](juce::Point<int>){++noteMenus;};
+            int64_t point=-1;
+            expectEquals(t.nearestCurvePoint({250.f,t.midiToY(60)},true,point),0);
+            expect(point==22050 && take.notes[0].pitchAnchors.empty());
+            auto& points=take.notes[0].pitchAnchors;
+            points={{10000,0.f},{22050,2.f},{36000,0.f}};
+            const juce::Point<float> start{250.f,t.midiToY(62)};
+            expectEquals(t.nearestCurvePoint(start.translated(0,-21.f),true,point),0);
+            expectEquals(t.nearestCurvePoint(start.translated(0,-21.f),false,point),-1);
+            auto eventAt=[&](juce::Point<float> at,int ms) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),at,
+                    juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&t,&t,juce::Time(1000+ms),start,juce::Time(1000),1,at!=start);
+            };
+            t.beginPointerEdit(eventAt(start,0),true);
+            t.dragPointerEdit(eventAt(start.translated(3,4),380),true);
+            expect(t.holdCandidate_ && t.anchorExists_ && history==0);
+            t.endPointerEdit(eventAt(start,400),true);
+            expect(!t.holdCandidate_ && history==0 && noteMenus==0);
+            t.touchDown(1,start); t.beginPointerEdit(eventAt(start,0),true);
+            expect(t.touchDown(2,start.translated(80,50)));
+            expect(!t.holdCandidate_ && t.touchUp(2) && t.touchUp(1));
+            expect(history==0 && changes==0 && points.at(22050)==2.f);
+            t.editCurvePoint(0,22050,false);
+            expect(history==1 && changes==1 && points.at(22050)==0.f);
+            t.editCurvePoint(0,22050,true);
+            t.editCurvePoint(0,22050,true);
+            expect(history==2 && changes==2 && points.size()==2 && points.count(22050)==0);
         }
 
         beginTest("A local curve handle moves in time and pitch and leaves distant points intact");

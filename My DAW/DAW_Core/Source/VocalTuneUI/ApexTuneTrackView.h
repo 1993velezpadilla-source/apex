@@ -1,4 +1,5 @@
 #pragma once
+#include "ApexTuneHoldHint.h"
 #include "../VocalTuneCore/ApexTuneSessionCore.h"
 #include "../VocalTuneCore/IApexTuneEngineAdapter.h"
 
@@ -46,6 +47,7 @@ public:
         addAndMakeVisible(fold);
         refreshPower();
         close.setButtonText("Done");
+        close.setTooltip("Return to the arrangement.");
         close.onClick = [this] { if (dismiss) dismiss(); };
         addAndMakeVisible(close);
         status.setJustificationType(juce::Justification::centred);
@@ -250,10 +252,10 @@ private:
     }
     // Keep the same target at the left edge, including while the overview
     // is hidden. It occupies the editor's reserved title space when folded.
-    class FoldButton final : public juce::Button
+    class FoldButton final : public TuneHintButton
     {
     public:
-        FoldButton() : juce::Button("Clips") {}
+        FoldButton() : TuneHintButton("Clips") {}
         void paintButton(juce::Graphics& g,bool over,bool down) override
         {
             const bool closed=getToggleState();
@@ -277,10 +279,10 @@ private:
     } fold;
     bool collapsed=false;
 
-    class Power final : public juce::Button
+    class Power final : public TuneHintButton
     {
     public:
-        Power():juce::Button("Track tuning") {}
+        Power():TuneHintButton("Track tuning") {}
         Source mode=Source::loading;
         void paintButton(juce::Graphics& g,bool over,bool down) override
         {
@@ -360,8 +362,21 @@ private:
                     g.fillRect(content.removeFromLeft(juce::jmin(3,content.getWidth())));
                 }
                 g.setColour(juce::Colour(0xfff3eaf9));
-                if (content.getWidth()>10)
-                    g.drawText(label,content.reduced(3,0).withTrimmedBottom(6),juce::Justification::centredLeft,true);
+                auto caption=content.reduced(4,0).withTrimmedBottom(7);
+                if (caption.getWidth()>=158 && s.session)
+                {
+                    auto stats=caption.removeFromRight(caption.getWidth()>=252 ? 114 : 66).reduced(2,5);
+                    const auto colour=sourceColour(mode);
+                    g.setColour(colour.withAlpha(.13f));
+                    g.fillRoundedRectangle(stats.toFloat(),4.f);
+                    g.setColour(colour);
+                    juce::String detail=juce::String(s.take.durationSeconds,2)+" s";
+                    if (stats.getWidth()>88)
+                        detail=juce::String(mode==Source::track ? "TRACK" : mode==Source::local ? "CLIP" : "OFF")+"   "+detail;
+                    g.drawText(detail,stats,juce::Justification::centred,true);
+                    g.setColour(juce::Colour(0xfff3eaf9));
+                }
+                if (caption.getWidth()>10) g.drawText(label,caption,juce::Justification::centredLeft,true);
                 juce::Graphics::ScopedSaveState save(g);
                 g.reduceClipRegion(content);
                 g.setColour(juce::Colour(selected ? 0xffffb2d5 : 0xffb6aed3));
@@ -380,8 +395,26 @@ private:
                 }
             }
         }
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!e.source.isTouch()) return;
+            for (const auto& s : owner.slots)
+                if (owner.boundsFor(s).contains(e.getPosition()))
+                {
+                    juce::String message=s.take.name.substring(0,32)+"   "+juce::String(s.take.startSeconds,2)
+                        +" s  /  "+juce::String(s.take.durationSeconds,2)+" s long";
+                    if (owner.powerArea(s).contains(e.getPosition()))
+                        message+="\nTap power to toggle tuning for this take.";
+                    else if (s.session)
+                        message+="\n"+juce::String((int)s.session->getState().notes.size())+" notes. Tap to focus this take.";
+                    hint.begin(*this,e,message);
+                    return;
+                }
+        }
+        void mouseDrag(const juce::MouseEvent& e) override { hint.drag(e); }
         void mouseUp(const juce::MouseEvent& e) override
         {
+            if (e.source.isTouch() && !hint.finish(e)) return;
             if (e.mouseWasDraggedSinceMouseDown() || e.getDistanceFromDragStart()>5) return;
             int nearest=-1;
             int distance=9;
@@ -400,6 +433,7 @@ private:
             else owner.activate(idx,true);
         }
     private:
+        TuneHoldHint hint;
         ApexTuneTrackView& owner;
     };
     using Trace=ApexTunePitchTraceComponent;
@@ -478,8 +512,7 @@ private:
         const auto& take=slots[active].take;
         const double span=juce::jlimit((double)t->minimumSpan(),1.,take.durationSeconds*1.05/endSeconds);
         const double centre=(take.startSeconds+take.durationSeconds*.5)/endSeconds;
-        t->viewStartFrac_=(float)juce::jlimit(0.,1.-span,centre-span*.5);
-        t->viewEndFrac_=(float)(t->viewStartFrac_+span);
+        t->setTimeWindow(centre-span*.5,span);
         const auto& notes=slots[active].session->getState().notes;
         int low=127, high=0;
         for (const auto& n:notes)
@@ -543,7 +576,7 @@ private:
     double endSeconds=0, pixelsPerSecond=36;
     Strip strip;
     juce::Viewport viewport;
-    juce::TextButton close;
+    TuneHintButton close;
     juce::Label status;
 };
 }

@@ -23,6 +23,7 @@
 
 #include <JuceHeader.h>
 #include <map>
+#include "../ApexHoldRipple.h"
 #include "../VocalTuneCore/ApexTuneTypes.h"
 
 namespace apex { namespace vocaltune {
@@ -43,10 +44,12 @@ public:
     void setProjectTime(const TuneTimeline& map,double start,double length)
     {
         rulerMap_=map; rulerStartSeconds_=start; rulerDuration_=length;
-        viewStartFrac_=juce::jlimit(0.f,1.f,(float)((double)map.sourceBegin/juce::jmax(1,sourceLen_)));
-        viewEndFrac_=juce::jlimit(viewStartFrac_,1.f,(float)((double)map.sourceEnd/juce::jmax(1,sourceLen_)));
+        const auto pcmLength = juce::jmax(1,sourceLen_);
+        const double left = (double)map.sourceBegin / pcmLength;
+        setTimeWindow(left, (double)(map.sourceEnd-map.sourceBegin) / pcmLength);
         repaint();
     }
+    void fitZoom(bool selection);
     void zoomTime(float factor);
     void zoomPitch(float factor);
     std::function<void(const ApexTuneNote&, bool restart)> onAudition;
@@ -70,8 +73,20 @@ public:
     void setRenderInProgress (bool inProgress);
 
     enum class Tool { automatic, pan, pitch, select, cut, modulation, drift, contour };
-    void setTool(Tool tool) { tool_ = tool; }
-    void setBoxSelection(bool enabled) { boxSelection_ = enabled; }
+    void setTool(Tool tool)
+    {
+        if (tool_ == tool) return;
+        cancelEditGesture();
+        tool_ = tool;
+        repaint();
+    }
+    void setBoxSelection(bool enabled)
+    {
+        if (boxSelection_ == enabled) return;
+        cancelEditGesture();
+        boxSelection_ = enabled;
+        repaint();
+    }
     static constexpr int rulerHeight = 32;
     bool boxSelection() const { return boxSelection_; }
     void setTransportLoop(std::pair<int64_t,int64_t> range)
@@ -153,7 +168,12 @@ private:
     int64_t rulerSampleAt(float x) const noexcept;
     float rulerSampleX(int64_t pos) const noexcept;
     double projectRate() const { return rulerMap_.length / rulerDuration_; }
-    float minimumSpan() const { return trackSeconds_>0 ? (float)std::min(.02,.12/trackSeconds_) : .02f; }
+    // Use double precision on the project axis. With a float camera a late
+    // syllable in a long recording would move in several-pixel steps.
+    double minimumSpan() const noexcept;
+    void setTimeWindow(double start, double span) noexcept;
+    static constexpr int minimumRows = 2;
+    void zoomPitchAt(float factor, float anchor);
     bool insideTake(float x) const;
     void paintNotes(juce::Graphics&);
     void paintWave(juce::Graphics&);
@@ -172,12 +192,22 @@ private:
     void beginPan(juce::Point<float>);
     void panTo(juce::Point<float>);
     juce::Point<float> panOrigin_;
-    float panStart_ = 0;
+    double panStart_ = 0;
     int panLow_ = 0;
     int64_t anchorSample_ = 0;
     float anchorOffset_ = 0;
     int64_t anchorStart_ = 0, anchorMin_ = 0, anchorMax_ = 0;
     bool anchorExists_ = false;
+    static constexpr int holdMs = 420, holdSlop = 6;
+    ::apex::HoldRipple holdRipple_;
+    bool holdCandidate_ = false;
+    void cancelEditGesture();
+    void visibilityChanged() override;
+    template<class Visitor> void visitCurvePoints(size_t index, Visitor&& visit) const;
+    int nearestCurvePoint(juce::Point<float> p, bool touch, int64_t& sample) const;
+    void showPointOptions(int index, int64_t sample, juce::Point<int> at);
+    void editCurvePoint(int index, int64_t sample, bool remove);
+    void paintEditGuide(juce::Graphics&);
     int pendingTouchTrim_ = -1;
     bool pendingLeft_ = false;
     std::vector<float> initialShape_;
@@ -197,8 +227,9 @@ private:
 
     std::map<int, juce::Point<float>> touches_;
     bool pinchActive_ = false;
-    juce::Point<float> pinchSeparation_, pinchAnchor_;
-    float pinchSpan_ = 1.0f;
+    juce::Point<float> pinchSeparation_;
+    float pinchMidi_ = 0.f;
+    double pinchAnchor_ = 0., pinchSpan_ = 1.;
     int pinchRows_ = 0;
     friend class VocalTuneInteractionTests;
     bool touchDown(int id, juce::Point<float> position);
@@ -211,13 +242,13 @@ private:
     void updatePinch();
     float editPitch(float midi) const;
 
-    float viewStartFrac_ = 0.0f;
-    float viewEndFrac_   = 1.0f;
+    double viewStartFrac_ = 0.0f;
+    double viewEndFrac_   = 1.0f;
     int64_t playheadSample_ = -1;
     bool renderInProgress_ = false;
     float scrollbarDragStartX_ = 0.0f;
-    float scrollbarDragStartViewStart_ = 0.0f;
-    float scrollbarDragStartViewEnd_ = 1.0f;
+    double scrollbarDragStartViewStart_ = 0.0f;
+    double scrollbarDragStartViewEnd_ = 1.0f;
 
     // ---- Coordinate mapping (used in Phase 6b painting + hit testing) -----
     float midiToY    (float midi) const noexcept;

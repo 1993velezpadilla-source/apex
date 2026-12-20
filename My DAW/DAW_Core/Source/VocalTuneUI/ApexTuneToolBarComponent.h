@@ -14,6 +14,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "ApexTuneHoldHint.h"
 
 namespace apex { namespace vocaltune {
 
@@ -82,11 +83,34 @@ private:
         void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
                               juce::Slider::SliderStyle, juce::Slider&) override;
     } parameterSkin_;
-    juce::Slider correctionSlider_;
-    juce::Slider driftSlider_;
-    juce::Slider modulationSlider_;
-    juce::Slider formantSlider_;
-    juce::Slider gainSlider_;
+    class Parameter final : public juce::Slider
+    {
+        bool moved = false;
+        TuneHoldHint hint;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            moved = false;
+            hint.begin(*this,e,getTooltip());
+            juce::Slider::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (e.source.isTouch() && !moved && e.getDistanceFromDragStart() <= 8) return;
+            moved = true;
+            hint.drag(e);
+            juce::Slider::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            hint.cancel();
+            juce::Slider::mouseUp(e);
+        }
+    };
+    Parameter correctionSlider_;
+    Parameter driftSlider_;
+    Parameter modulationSlider_;
+    Parameter formantSlider_;
+    Parameter gainSlider_;
 
     juce::Label  correctionLabel_;
     juce::Label  driftLabel_;
@@ -100,13 +124,30 @@ private:
     {
     public:
         void showPopup() override;
+    private:
+        TuneHoldHint hint;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (e.source.isTouch()) hint.begin(*this,e,getTooltip());
+            else juce::ComboBox::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (e.source.isTouch()) hint.drag(e);
+            else juce::ComboBox::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (!e.source.isTouch()) juce::ComboBox::mouseUp(e);
+            else if (hint.finish(e) && isEnabled()) showPopup();
+        }
     };
     ScaleChoice rootBox_, scaleBox_;
 
-    class Action final : public juce::TextButton
+    class Action final : public TuneHintButton
     {
     public:
-        using juce::TextButton::TextButton;
+        using TuneHintButton::TuneHintButton;
         void paintButton(juce::Graphics&,bool,bool) override;
     };
     Action projectButton_ { "Project" };

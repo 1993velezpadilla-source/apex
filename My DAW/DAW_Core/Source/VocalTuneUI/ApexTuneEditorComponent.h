@@ -85,30 +85,30 @@ public:
 private:
     friend class ApexTuneTrackView;
     APEX::SpaceUI::LookAndFeel skin_;
-    class TransportButton : public juce::TextButton
+    class TransportButton : public TuneHintButton
     {
     public:
-        using juce::TextButton::TextButton;
+        using TuneHintButton::TuneHintButton;
         void paintButton(juce::Graphics&, bool over, bool down) override;
     };
     TransportButton play_{"Play"}, stop_{"Stop"}, start_{"|<"};
     using Tool = ApexTunePitchTraceComponent::Tool;
-    class ToolButton : public juce::TextButton
+    class ToolButton : public TuneHintButton
     {
     public:
-        ToolButton() : juce::TextButton("Pitch") {}
+        ToolButton() : TuneHintButton("Pitch") {}
         Tool active = Tool::pitch;
         void paintButton(juce::Graphics&,bool,bool) override;
     } tools_;
-    class ModeButton : public juce::TextButton
+    class ModeButton : public TuneHintButton
     {
     public:
-        using juce::TextButton::TextButton;
+        using TuneHintButton::TuneHintButton;
         void paintButton(juce::Graphics&, bool, bool) override;
     };
     ModeButton select_{"Box"}, all_{"All"}, loop_{"Loop"}, controls_{"Controls"};
     ModeButton undo_{"Undo"}, zoomIn_{"T+"}, zoomOut_{"T-"},
-                     pitchIn_{"P+"}, pitchOut_{"P-"}, done_{"Done"};
+                     pitchIn_{"P+"}, pitchOut_{"P-"}, done_{"Done"}, fit_{"Fit"};
     void showTools();
     void showNoteOptions(juce::Point<int>);
     void applyAction(int);
@@ -118,6 +118,7 @@ private:
     std::vector<ApexTuneNote> originalNotes_;
     bool controlsExpanded_ = false;
     int overviewInset_=0;
+    int selectionCount_=0;
     juce::String projectRoot_{"C"}, projectMode_{"Chromatic"};
     void applyScaleReference(bool project, const juce::String& root, const juce::String& type);
     void syncLinkedScale();
@@ -138,6 +139,8 @@ private:
     bool restoreHistory(History& source, History& destination);
     bool applyingHistory_ = false;
     bool toolbarGestureActive_ = false;
+    bool toolbarGestureChanged_ = false;
+    void beforeParameterChange();
 
     void wireToolbar();
     void applyToAllNotes (std::function<void (ApexTuneNote&)> fn);

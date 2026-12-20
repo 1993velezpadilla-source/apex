@@ -27,7 +27,7 @@ public:
     bool cableVisible   = true;
     bool offscreenVisible = true;
 
-std::function<void()> onBubblegumClicked;
+    std::function<void()> onBubblegumClicked;
     std::function<void()> onSidePanelClicked;
     std::function<void()> onBrowserClicked;
     std::function<void()> onCableToggleClicked;
@@ -76,8 +76,21 @@ std::function<void()> onBubblegumClicked;
 
     juce::Rectangle<float> getTitleBarRightZone() const override
     {
-        auto zone = computeResponsiveToolbarZone(getWidth());
-        return phonePresentation_ ? zone.translated(0, phoneGrip).withTrimmedRight(phoneGrip - 10.f) : zone;
+        const int inset = frameInset();
+        if (!phonePresentation_)
+        {
+            // On larger desktop and tablet windows widen the icon targets.
+            const auto zone = computeResponsiveToolbarZone(getWidth()).translated(0.f, (float) inset);
+            return zone.withLeft(juce::jmin(zone.getX(), juce::jmax(zone.getRight()-290.f,
+                                                                     getWidth()*.5f+42.f)));
+        }
+
+        // Align actions to the right edge. At narrow widths the title yields
+        // first, preserving the two window controls, drag space and overflow.
+        const int right = getWidth() - inset;
+        const int left = juce::jmax(right - 142, getWidth() < 304
+            ? inset + 92 : getWidth() / 2 + 35);
+        return { (float) left, (float) inset, (float) juce::jmax(0, right - left), (float) kTitleH };
     }
 
     /** Pure responsive one-row layout used by paint, hit-testing, and tests. */
@@ -169,15 +182,7 @@ std::function<void()> onBubblegumClicked;
         addAndMakeVisible(multiSelect_);
         setSize(800, 340);
 
-        // ── APEX mixer identity ─────────────────────────────────────────────
-        // Violet-dominant chrome (deep ultraviolet wash) so the expanded /
-        // full-screen mixer reads as "Mixer = Violet with Blue/Cyan energy",
-        // not as a blue surface.
-        chromaBodyTint_ = juce::Colour(0xFF2B1B4A);
-
-        // Expand (maximize) button: high-visibility pink-magenta so it pops
-        // against the blue/cyan header energy instead of disappearing into it.
-        accentMaxColour_ = juce::Colour(0xFFFF3D9F); // apex pink
+        setPhonePresentation(false);
 
         titleBarRightPainter = [this](juce::Graphics& g, juce::Rectangle<float> zone)
         { paintToolbar(g, zone); };
@@ -199,15 +204,21 @@ std::function<void()> onBubblegumClicked;
     void setPhonePresentation(bool phone) noexcept
     {
         phonePresentation_ = phone;
-        dragHeaderHeight_ = kTitleH + (phone ? phoneGrip : 0);
+        dragHeaderHeight_ = kTitleH + frameInset();
         snapOnDrag_ = !phone;
-        setResizeGripWidth(phone ? phoneGrip : kResZone);
+        setResizeGripWidth(frameInset());
         pendingPhoneToolbarTap_.invalidate();
     }
 
     void setContent(juce::Component* content)
     {
         content_ = content;
+        // MixerStrip handles single-finger channel swipes and owns each
+        // thumb drag. A second, inertial JUCE drag listener can otherwise
+        // scroll the same channels during a vertical fader or pinch gesture.
+        // This viewport never hosts the portrait arranger.
+        if (auto* vp = dynamic_cast<juce::Viewport*>(content_))
+            vp->setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
         if (content_) addAndMakeVisible(content_);
         layoutContent();
     }
@@ -222,49 +233,76 @@ std::function<void()> onBubblegumClicked;
 protected:
     void paint(juce::Graphics& g) override
     {
-        if (isEmbedded())
+        g.fillAll(juce::Colour(0xff090a10));
+        if (isEmbedded()) return;
+        const auto header = getLocalBounds().reduced(frameInset()).withHeight(kTitleH);
+        g.setColour(juce::Colour(0xff11131e));
+        g.fillRoundedRectangle(header.toFloat(), 6.f);
+        if (getWidth() >= 304)
         {
-            g.fillAll(juce::Colour(0xff0c0c15));
-            return;
+            // The drag indicator belongs inside the movable title area.
+            g.setColour(juce::Colour(0xff55576a));
+            g.fillRoundedRectangle(header.getCentreX() - 19.f, header.getBottom() - 5.f,
+                                   38.f, 2.f, 1.f);
+            g.setColour(juce::Colour(0xffeef0f7));
+            g.setFont(juce::Font(13.5f, juce::Font::bold));
+            g.drawText("MIXER", header.translated(0, -2), juce::Justification::centred);
         }
-        if (!phonePresentation_)
+        const auto mouse = getMouseXYRelative().toFloat();
+        for (int id : { 1, 2 })
         {
-            FloatingWindowBase::paint(g);
-            return;
-        }
-        g.fillAll(juce::Colour(0xff0c0c15));
-        auto header = getLocalBounds().withTrimmedTop(phoneGrip).withHeight(kTitleH);
-        g.setColour(juce::Colour(0xff21192e));
-        g.fillRect(header);
-        g.setColour(juce::Colour(0xffeae6f4));
-        g.setFont(14.f);
-        g.drawText("MIXER", header, juce::Justification::centred);
-        auto minimize = header.withLeft(phoneGrip).withWidth(32).toFloat().getCentre();
-        g.drawLine(minimize.x - 5, minimize.y, minimize.x + 5, minimize.y, 2.f);
-        auto expand = minimize.translated(36, 0);
-        for (int dx : {-1, 1})
-            for (int dy : {-1, 1})
+            const auto box = windowButton(id);
+            const bool hover = box.contains(mouse);
+            const auto face = box.reduced(2.f, 2.f);
+            g.setColour(juce::Colour(hover ? 0xff302336 : 0xff191c29));
+            g.fillRoundedRectangle(face, 6.f);
+            g.setColour(juce::Colour(hover ? 0xffff4691 : 0xff33374b));
+            g.drawRoundedRectangle(face, 6.f, 1.f);
+            g.setColour(juce::Colour(hover ? 0xffff80b6 : 0xffe3e5f0));
+            const auto c = box.getCentre();
+            if (id == 1)
             {
-                const auto x = expand.x + 8.f * dx, y = expand.y + 6.f * dy;
-                g.drawLine(x, y, x - dx * 5.f, y, 2.f);
-                g.drawLine(x, y, x, y - dy * 4.f, 2.f);
+                g.drawLine(c.x - 6.f, c.y, c.x + 6.f, c.y, 2.f);
+                continue;
             }
+            for (int dx : {-1, 1})
+                for (int dy : {-1, 1})
+                {
+                    const float x = c.x + 7.f * dx, y = c.y + 5.5f * dy;
+                    g.drawLine(x, y, x - dx * 5.f, y, 1.8f);
+                    g.drawLine(x, y, x, y - dy * 4.f, 1.8f);
+                }
+        }
         paintToolbar(g, getTitleBarRightZone());
+    }
+
+    void paintOverChildren(juce::Graphics& g) override
+    {
+        if (isEmbedded()) return;
+        const auto edge = getLocalBounds().toFloat().reduced(1.f);
+        g.setColour(juce::Colour(0xff3e4156));
+        g.drawRoundedRectangle(edge, 7.f, 1.f);
+        if (getSnapMode() == SnapMode::None && !isMinimized())
+        {
+            g.setColour(juce::Colour(0xff818497));
+            for (float length : { 6.f, 10.f })
+                g.drawLine(edge.getRight() - length, edge.getBottom() - 2.f,
+                           edge.getRight() - 2.f, edge.getBottom() - length, 1.3f);
+        }
     }
 
     void layoutContent() override
     {
-        const int left = phonePresentation_ ? phoneGrip + 72 : 76;
-        const int width = juce::jmin(52, getWidth() / 2 - 30 - left);
+        const int left = (int) windowButton(2).getRight() + 4;
+        const int width = juce::jmin(48, getWidth() / 2 - 32 - left);
         multiSelect_.setVisible(!isEmbedded() && width >= 38);
         if (multiSelect_.isVisible())
-            multiSelect_.setBounds(left, (phonePresentation_ ? phoneGrip : 0) + 2, width, kTitleH - 4);
+            multiSelect_.setBounds(left, frameInset(), width, kTitleH);
         if (content_) content_->setVisible(!isMinimized());
         if (content_ && !isMinimized())
         {
-            auto ca = phonePresentation_ && !isEmbedded()
-                ? getLocalBounds().reduced(phoneGrip).withTrimmedTop(kTitleH)
-                : getContentArea();
+            const auto ca = isEmbedded() ? getLocalBounds()
+                : getLocalBounds().reduced(frameInset()).withTrimmedTop(kTitleH);
             content_->setBounds(ca);
             if (auto* vp = dynamic_cast<juce::Viewport*>(content_))
             {
@@ -284,61 +322,57 @@ public:
     // Keep this override public, matching FloatingWindowBase::resized().
     void resized() override
     {
-        if (phonePresentation_)
-            pendingPhoneToolbarTap_.invalidate(); // rotation / window resize
+        pendingPhoneToolbarTap_.invalidate();
         FloatingWindowBase::resized();
+    }
+
+    void visibilityChanged() override
+    {
+        pendingPhoneToolbarTap_.invalidate();
+        headerDragSource_ = -1;
+        FloatingWindowBase::visibilityChanged();
     }
 
 protected:
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (phonePresentation_)
+        if (isEmbedded() || headerDragSource_ >= 0) return;
+        const int id = chromeButtonAt(e.position);
+        if (id != 0 || pendingPhoneToolbarTap_.activeCount != 0)
         {
-            pendingPhoneToolbarTap_.invalidate();
-            // Base chrome minimizes/maximizes on mouseDown. On phones, also
-            // defer those left-side controls so a swipe cannot toggle them.
-            const int leftChrome = phoneLeftChromeButtonAt(e.position);
-            const int button = leftChrome != 0 ? 100 + leftChrome
-                                               : toolbarButtonAt(e.position);
-            if (button != 0)
-            {
-                toFront(true);
-                pendingPhoneToolbarTap_.begin(button);
-                return; // Never invoke a phone chrome action on finger-down.
-            }
+            toFront(true);
+            pendingPhoneToolbarTap_.begin(id, e.source.getIndex());
+            return;
         }
+        headerDragSource_ = e.source.getIndex();
         FloatingWindowBase::mouseDown(e);
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (phonePresentation_ && pendingPhoneToolbarTap_.pressed != 0)
+        if (pendingPhoneToolbarTap_.activeCount != 0)
         {
-            pendingPhoneToolbarTap_.move(e.getDistanceFromDragStartX(),
+            pendingPhoneToolbarTap_.move(e.source.getIndex(),
+                                         e.getDistanceFromDragStartX(),
                                          e.getDistanceFromDragStartY());
             return;
         }
+        if (headerDragSource_ != e.source.getIndex()) return;
         FloatingWindowBase::mouseDrag(e);
         clampTop();
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (phonePresentation_ && pendingPhoneToolbarTap_.pressed != 0)
+        if (pendingPhoneToolbarTap_.activeCount != 0)
         {
             const int pressed = pendingPhoneToolbarTap_.pressed;
-            const int released = pressed >= 100
-                ? (phoneLeftChromeButtonAt(e.position) != 0
-                    ? 100 + phoneLeftChromeButtonAt(e.position) : 0)
-                : toolbarButtonAt(e.position);
-            if (pendingPhoneToolbarTap_.release(
-                    released,
+            if (pendingPhoneToolbarTap_.release(e.source.getIndex(), chromeButtonAt(e.position),
                     e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY()))
             {
                 if (pressed >= 100)
                 {
-                    // Dispatch at the original painted orb centre; the
-                    // expanded phone hit zone may extend beyond its 12px art.
+                    // Keep the native snap menu and minimize/restore callbacks.
                     const float centreX = (float) kBtnPadL + (float) kBtnSize * 0.5f
                                         + (pressed == 102 ? (float)(kBtnSize + kBtnGap) : 0.0f);
                     FloatingWindowBase::mouseDown(e.withNewPosition(
@@ -349,39 +383,63 @@ protected:
             }
             return;
         }
+        if (headerDragSource_ != e.source.getIndex()) return;
+        headerDragSource_ = -1;
         FloatingWindowBase::mouseUp(e);
         clampTop();
     }
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (!phonePresentation_)
-            FloatingWindowBase::mouseDoubleClick(e);
+        if (!phonePresentation_ && !e.source.isTouch() && !isEmbedded()
+            && e.y < dragHeaderHeight_ && chromeButtonAt(e.position) == 0)
+            FloatingWindowBase::mouseDoubleClick(e.withNewPosition(
+                juce::Point<float>(e.position.x, (float) kTitleH * .5f)));
     }
+
+    void mouseMove(const juce::MouseEvent&) override { repaintHeader(); }
+    void mouseExit(const juce::MouseEvent&) override { repaintHeader(); }
 
 private:
     GlassMixerLookAndFeel glassStyle_;
     phoneui::MultipleSelectButton multiSelect_;
     bool phonePresentation_ = false;
-    mobile::PhoneChromeTapState pendingPhoneToolbarTap_;
-    int phoneLeftChromeButtonAt(juce::Point<float> p) const noexcept
+    mobile::PhoneTransportTapState pendingPhoneToolbarTap_;
+    int headerDragSource_ = -1;
+    int frameInset() const noexcept { return phonePresentation_ ? 14 : kFrameInset; }
+    void repaintHeader() { if (!isEmbedded()) repaint(0, frameInset(), getWidth(), kTitleH); }
+    juce::Rectangle<float> windowButton(int id) const noexcept
     {
-        if (isEmbedded() || p.y < phoneGrip || p.y >= phoneGrip + kTitleH || p.x < phoneGrip)
-            return 0;
-        if (p.x < phoneGrip + 32) return 1;
-        return p.x < phoneGrip + 72 ? 2 : 0;
+        const float w = phonePresentation_ ? 42.f : 32.f;
+        return { (float)frameInset() + (id - 1) * w, (float)frameInset(), w, (float) kTitleH };
+    }
+    int chromeButtonAt(juce::Point<float> p) const
+    {
+        if (isEmbedded()) return 0;
+        if (windowButton(1).contains(p)) return 101;
+        if (windowButton(2).contains(p)) return 102;
+        return toolbarButtonAt(p);
     }
     juce::Component* content_ = nullptr;
     void clampTop() { if (!isEmbedded() && getBounds().getY() < kMinTopY) setTopLeftPosition(getBounds().getX(), kMinTopY); }
 
-    static constexpr int phoneGrip = 18;
 
     using Btn = ToolbarButtonLayout;
 
     std::vector<Btn> buildBtns(juce::Rectangle<float> zone) const
     {
         if (!phonePresentation_)
-            return computeToolbarLayout(zone); // Desktop/iPad: unchanged.
+        {
+            auto buttons = computeToolbarLayout(zone);
+            const float step = buttons.empty() ? 0.f : (zone.getWidth()-4.f)/(float) buttons.size();
+            float x = zone.getX() + 2.f;
+            for (auto& button : buttons)
+            {
+                button.bounds = { x, zone.getY(), step - 2.f, zone.getHeight() };
+                x += step;
+            }
+            return buttons;
+        }
 
         const auto phone = mobile::phoneMixerToolbarLayout(
             juce::roundToInt(zone.getWidth()), juce::roundToInt(zone.getHeight()));
@@ -414,77 +472,25 @@ private:
     // ── Paint ─────────────────────────────────────────────────────────────
     void paintToolbar(juce::Graphics& g, juce::Rectangle<float> zone)
     {
-        // Phone hover/active glows extend beyond their 32-high hit targets.
-        // Keep them inside the title bar and clear of the Mixer strips and
-        // centred APEX title; desktop/iPad rendering is unchanged.
         juce::Graphics::ScopedSaveState paintState(g);
-        if (phonePresentation_)
+        g.reduceClipRegion(zone.toNearestInt());
+        const auto mouse = getMouseXYRelative().toFloat();
+        for (const auto& btn : buildBtns(zone))
         {
-            const auto clip = mobile::phoneMixerToolbarPaintClip(
-                getWidth(), kTitleH, juce::roundToInt(zone.getX()));
-            g.reduceClipRegion(juce::Rectangle<int>(
-                clip.x, clip.y + phoneGrip, clip.width, clip.height));
-        }
-        auto& t    = Theme::getInstance();
-        auto mouse = getMouseXYRelative().toFloat();
-        auto btns  = buildBtns(zone);
-
-        // Group pill backgrounds
-        auto pillBg = [&](juce::Rectangle<float> r)
-        {
-            g.setColour(juce::Colours::black.withAlpha(0.28f));
-            // Phone targets already fill the 32-unit title bar vertically;
-            // never paint the pill beyond the header into Mixer content.
-            const auto pill = r.expanded(phonePresentation_ ? 1.f : 4.f,
-                                         phonePresentation_ ? 0.f : 2.f);
-            g.fillRoundedRectangle(pill, 6.f);
-            g.setColour(juce::Colours::white.withAlpha(0.06f));
-            g.drawRoundedRectangle(pill, 6.f, 0.8f);
-        };
-        // Keep every hit target on the same single row.  The old fixed-index
-        // grouping assumed all seven actions were present, which made the
-        // background pills inaccurate as soon as a narrow window hid actions.
-        for (const auto& btn : btns)
-            pillBg(btn.bounds);
-
-        for (auto& btn : btns)
-        {
-            bool hov = btn.bounds.contains(mouse);
-            bool on  = isOn(btn.id);
-
-            juce::Colour accentOn = (btn.id == kBG)
-                ? juce::Colour(0xFFFF2D78) : t.colors.accent;
-
-            // Fill
-            if (on)
-                g.setColour(accentOn.withAlpha(0.28f));
-            else if (hov)
-                g.setColour(juce::Colours::white.withAlpha(0.09f));
-            else
-                g.setColour(juce::Colour(0x00000000)); // transparent
-            g.fillRoundedRectangle(btn.bounds, 4.f);
-
-            // Border
-            if (on)
-            {
-                g.setColour(accentOn.withAlpha(0.65f));
-                g.drawRoundedRectangle(btn.bounds, 4.f, 1.f);
-                // Glow
-                g.setColour(accentOn.withAlpha(0.12f));
-                g.fillRoundedRectangle(btn.bounds.expanded(2.f), 5.f);
-            }
-            else if (hov)
-            {
-                g.setColour(juce::Colours::white.withAlpha(0.20f));
-                g.drawRoundedRectangle(btn.bounds, 4.f, 0.8f);
-            }
-
-            // Icon colour
-            juce::Colour ic = on  ? juce::Colours::white
-                            : hov ? juce::Colours::white.withAlpha(0.88f)
-                                  : juce::Colours::white.withAlpha(0.48f);
-            g.setColour(ic);
-            drawIcon(g, btn.id, btn.bounds.getCentre(), ic);
+            const bool on = isOn(btn.id);
+            const bool hot = btn.bounds.contains(mouse);
+            const auto face = btn.bounds.reduced(.75f, 2.f);
+            g.setColour(juce::Colour(on ? 0xff411a31 : hot ? 0xff292d40 : 0xff191c29));
+            g.fillRoundedRectangle(face, 5.5f);
+            g.setColour(juce::Colour(on ? 0xfffe3684 : hot ? 0xff737890 : 0xff34374a));
+            g.drawRoundedRectangle(face, 5.5f, 1.f);
+            const auto ink = juce::Colour(on ? 0xffff8dba : hot ? 0xffffffff : 0xffd5d7e6);
+            const auto centre = btn.bounds.getCentre();
+            juce::Graphics::ScopedSaveState iconState(g);
+            g.addTransform(juce::AffineTransform::scale(phonePresentation_ ? 1.28f : 1.12f,
+                                                       phonePresentation_ ? 1.28f : 1.12f,
+                                                       centre.x, centre.y));
+            drawIcon(g, btn.id, centre, ink);
         }
     }
 

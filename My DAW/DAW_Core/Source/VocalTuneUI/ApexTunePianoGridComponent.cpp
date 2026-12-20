@@ -35,7 +35,10 @@ namespace
 }
 
 // -----------------------------------------------------------------------------
-ApexTunePianoGridComponent::ApexTunePianoGridComponent() = default;
+ApexTunePianoGridComponent::ApexTunePianoGridComponent()
+{
+    setTitle("Piano keys. Drag up or down to scroll pitch.");
+}
 ApexTunePianoGridComponent::~ApexTunePianoGridComponent() = default;
 
 // -----------------------------------------------------------------------------
@@ -84,6 +87,28 @@ float ApexTunePianoGridComponent::yToMidi (float y) const noexcept
 }
 
 // -----------------------------------------------------------------------------
+void ApexTunePianoGridComponent::mouseDown(const juce::MouseEvent& e)
+{
+    panSource_=e.source.getIndex();
+    panLow_=lowMidi_;
+    panRows_=highMidi_-lowMidi_+1;
+}
+
+void ApexTunePianoGridComponent::mouseDrag(const juce::MouseEvent& e)
+{
+    if (panSource_!=e.source.getIndex() || !onPan || getHeight()<=0
+        || panRows_!=highMidi_-lowMidi_+1 || panRows_>128) return;
+    const float dy=e.position.y-e.getMouseDownPosition().y;
+    if (std::abs(dy)<(e.source.isTouch()?5.f:2.f) && lowMidi_==panLow_) return;
+    const int lo=juce::jlimit(0,128-panRows_,panLow_+juce::roundToInt(dy*panRows_/getHeight()));
+    if (lo!=lowMidi_) onPan(lo,lo+panRows_-1);
+}
+
+void ApexTunePianoGridComponent::mouseUp(const juce::MouseEvent& e)
+{
+    if (panSource_==e.source.getIndex()) panSource_=-1;
+}
+
 void ApexTunePianoGridComponent::paint (juce::Graphics& g)
 {
     g.fillAll (Col::VocalTune::background());

@@ -1,4 +1,5 @@
 #pragma once
+#include "../ApexHoldRipple.h"
 #include "ApexSelectionSheet.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 #include <JuceHeader.h>
@@ -319,7 +320,7 @@ public:
     }
 
     void setClip(Clip* c, AudioFileManager* afm, double sr)
-    { if (clip_ != c) pointer_.reset(); clip_ = c; afm_ = afm; sr_ = sr; repaint(); }
+    { if (clip_ != c) { dotHold_.cancel(); pointer_.reset(); } clip_ = c; afm_ = afm; sr_ = sr; repaint(); }
 
     void setAutomationOverlay(AutomationManagerCore* manager,
                               const TrackID& trackId,
@@ -330,7 +331,7 @@ public:
     {
         if (manager != automationManager_ || trackId != automationTrackId_ || clipId != automationClipId_
             || selectedParameterId != selectedAutomationParameterId_ || !enabled)
-            pointer_.reset();
+        { dotHold_.cancel(); pointer_.reset(); }
         setViewportIgnoreDragFlag(enabled && selectedParameterId.isNotEmpty());
         automationManager_ = manager;
         automationTrackId_ = trackId;
@@ -589,6 +590,7 @@ private:
         pointer_ = e.source;
         dragged_ = false;
         created_ = grabbedPointTime_ < 0;
+        if (!created_ && finger) dotHold_.begin(e,500,5);
         if (created_)
         {
             anchor_ = e.position;
@@ -661,6 +663,7 @@ private:
         const float slop = ApexPointerPolicy::shouldKineticPan(e) ? 5.f : 1.f;
         if (!dragged_ && delta.getDistanceFromOrigin() < slop)
             return;
+        dotHold_.cancel();
         if (!dragged_ && !created_) capturePointEdit();
         dragged_ = true;
         moveGrabbedPoint(anchor_ + delta);
@@ -668,6 +671,7 @@ private:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        dotHold_.cancel();
         if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source)
             return;
         if (created_)
@@ -697,6 +701,7 @@ private:
     bool cancelMultiTouchEdit(const juce::MouseEvent& e)
     {
         if (!ApexPointerPolicy::isMultiTouchEdit(e, pointer_)) return false;
+        dotHold_.cancel();
         if (pointer_)
         {
             if (dragged_ && beforePointEdit_.isValid() && automationManager_)
@@ -783,6 +788,7 @@ private:
         repaint();
     }
 
+    ::apex::HoldRipple dotHold_;
     std::optional<juce::MouseInputSource> pointer_;
     juce::Point<float> anchor_;
     bool dragged_ = false, created_ = false;

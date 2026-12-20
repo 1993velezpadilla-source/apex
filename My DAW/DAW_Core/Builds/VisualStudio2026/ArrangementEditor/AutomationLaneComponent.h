@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../Source/ApexHoldRipple.h"
 
 #include "../../../Source/UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
@@ -518,6 +519,7 @@ public:
         if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source) return;
         if (e.getDistanceFromDragStart() >= 5)
         {
+            editHold_.cancel();
             insertOnTap_ = false;
             eraseOnTap_ = false;
         }
@@ -539,6 +541,7 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        editHold_.cancel();
         if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source) return;
         pointer_.reset();
         if (eraseOnTap_)
@@ -979,6 +982,7 @@ private:
 
     bool tensionDragActive_ = false;
     size_t tensionDragSegmentIndex_ = 0;
+    ::apex::HoldRipple editHold_;
     AutomationTensionHandleCore::Drag tensionDrag_;
     int64_t tensionLeftTime_ = 0, tensionRightTime_ = 0;
     bool cancelMultiTouchEdit(const juce::MouseEvent& e)
@@ -990,6 +994,7 @@ private:
 
     void cancelPointerEdit()
     {
+        editHold_.cancel();
         if (pointMoved_ && pointDragBeforeState_.isValid())
         {
             helper_.restoreLaneState(trackId_, parameterId_, pointDragBeforeState_);
@@ -1132,6 +1137,7 @@ private:
         const auto& a = lane->points[i];
         const auto& b = lane->points[i + 1];
         selectedPointIndex_ = -1;
+        if (e.source.isTouch()) editHold_.begin(e,500,5);
         tensionDragActive_ = true;
         tensionDragSegmentIndex_ = i;
         tensionLeftTime_ = a.timeSamples;
@@ -1158,6 +1164,7 @@ private:
         if (lane == nullptr || pointIndex >= lane->points.size())
             return;
 
+        if (e.source.isTouch()) editHold_.begin(e,500,5);
         pointDragActive_ = true;
         selectedPointIndex_ = (int)pointIndex;
         pointDragMinTime_ = pointIndex > 0 ? lane->points[pointIndex - 1].timeSamples + 1 : 0;

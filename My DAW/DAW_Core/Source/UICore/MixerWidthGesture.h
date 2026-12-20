@@ -18,6 +18,7 @@ public:
     void cancel() noexcept
     {
         touches.clear();
+        pinchViewport = nullptr;
         pinching = false;
     }
     bool suppressControl(const juce::MouseEvent& e) const
@@ -28,6 +29,11 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (!e.source.isTouch() || !isChannel || !isChannel(e.originalComponent)) return;
+        // A rotation or destroyed strip can swallow the previous mouseUp.
+        if (!touches.empty() && juce::Desktop::getInstance().getNumDraggingMouseSources() == 1)
+            cancel();
+        if (touches.empty() && !(usesPortraitRows && usesPortraitRows()))
+            pinchViewport = e.originalComponent->findParentComponentOfClass<juce::Viewport>();
         touches[e.source.getIndex()] = e.getScreenPosition().toFloat();
         if (touches.size() == 2)
             beginPinch();
@@ -59,18 +65,27 @@ public:
             return;
         }
 
-        if (startDistance <= 4.0f) return;
-        const float next = juce::jlimit(0.70f, 1.8f, startScale * second.getDistanceFrom(first) / startDistance);
+        if (startDistance <= 4.0f) { beginPinch(); return; }
+        // 80 / 96 = the narrowest channel width. Keep this in sync with
+        // MixerStrip so a pinch-out always responds immediately at the limit.
+        const float next = juce::jlimit(80.f/96.f, 1.8f,
+                                         startScale * second.getDistanceFrom(first) / startDistance);
         if (std::abs(next - scale) < 0.008f) return;
         scale = next;
         if (resizeChannels) resizeChannels(scale);
+        // Pin the relative point in the strip bank at the original pinch
+        // centre. Never promote a trailing single finger into a scroll.
+        if (auto* vp = pinchViewport.getComponent())
+            if (auto* bank = vp->getViewedComponent())
+                vp->setViewPosition(juce::jmax(0, juce::roundToInt(anchor * bank->getWidth() - focusX)),
+                                    vp->getViewPositionY());
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
         if (!e.source.isTouch()) return;
         if (touches.erase(e.source.getIndex()) == 0) return;
         if (touches.size() == 2) beginPinch();
-        if (touches.empty()) pinching = false;
+        if (touches.empty()) cancel();
     }
 private:
     void beginPinch()
@@ -81,9 +96,19 @@ private:
         portraitPinch.begin(span.x, span.y);
         startDistance = span.getDistanceFromOrigin();
         startScale = scale;
+        if (!portrait)
+            if (auto* vp = pinchViewport.getComponent())
+                if (auto* bank = vp->getViewedComponent())
+                {
+                    const auto centre = (touches.begin()->second + touches.rbegin()->second) * .5f;
+                    focusX = vp->getLocalPoint(nullptr, centre).x;
+                    anchor = (vp->getViewPositionX() + focusX) / (float)juce::jmax(1, bank->getWidth());
+                }
     }
 
     std::map<int, juce::Point<float>> touches;
+    juce::Component::SafePointer<juce::Viewport> pinchViewport;
+    float anchor = 0.f, focusX = 0.f;
     mobile::PortraitMixerPinch portraitPinch;
     bool pinching = false, portrait = false;
     float scale = 1.f, portraitWidthScale_ = 1.f;

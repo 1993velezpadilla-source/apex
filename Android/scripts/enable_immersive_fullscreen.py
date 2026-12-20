@@ -280,6 +280,7 @@ def main() -> int:
     # This comparison build uses an ephemeral signing key. Isolate its
     # storage so testing Apply never requires removing FullTest or Portrait.
     preview = {
+        "feature/android-port-studio-touch": (".studiotouch", "APEX Studio Touch"),
         "feature/android-port-buffer-output-level": (".leveltest", "APEX Level Test"),
         "feature/android-port-vocal-focus": (".vocalfocus", "APEX Vocal Focus"),
         "feature/android-port-vocal-clip-power": (".vocalpower", "APEX Vocal Power"),

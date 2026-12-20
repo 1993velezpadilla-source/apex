@@ -1654,13 +1654,8 @@ namespace ArrangementEditor
             // A clip renderer owns clip-long-press dispatch on its OWN
             // mouseUp. Do not open a second wheel from the display callback,
             // which sometimes ran before mouseUp and swallowed the menu.
-            const auto endedHoldPos = m_holdLocalPos.toInt();
-            const bool hadHoldGlow = m_holdActive;
             m_holdActive   = false;
             m_holdDragging = false;
-            if (hadHoldGlow)
-                repaint(endedHoldPos.x - 48, endedHoldPos.y - 48, 96, 96);
-
             // A stationary tap or a tiny digitizer jitter must NEVER enter
             // inertial motion, even though navigation is already active.
             const double swipeX = m_lastTouchPanPos.x - m_touchPanDownScreenPos.x;
@@ -1773,7 +1768,7 @@ namespace ArrangementEditor
             const bool still = std::abs(pos.x - m_touchPanDownScreenPos.x) < 10
                             && std::abs(pos.y - m_touchPanDownScreenPos.y) < 10;
 
-            // Fast touch menu: a still finger for 320 ms lights the glow pulse under
+            // Fast touch menu: a still finger for 320 ms arms the marquee under
             // it. Release at that point = right click; move = marquee.
             if (still && ! m_skipSlop)
             {
@@ -1784,12 +1779,10 @@ namespace ArrangementEditor
                     m_holdLocalPos = local;
                 }
 
-                if (m_holdActive)
-                    repaint(juce::Rectangle<int>((int) m_holdLocalPos.x - 40,
-                                                 (int) m_holdLocalPos.y - 40, 80, 80));
                 return true;
             }
 
+            cancelBackgroundHold();
             m_skipSlop = false;
 
             // Hold + drag = marquee (the hold armed it).
@@ -1872,6 +1865,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::stopTouchMomentumOnClipPress() noexcept
     {
+        cancelBackgroundHold();
         // Stop the previous fling as soon as a region takes a new finger.
         // Simply selecting a clip must not reuse a stale viewport anchor or
         // keep moving after finger-up (the reported timeline-flying bug).
@@ -2457,21 +2451,6 @@ namespace ArrangementEditor
             g.fillRect(x - 2, top, 5, juce::jmax(0, getHeight() - top));
             g.setColour(accent);
             g.drawVerticalLine(x, (float)top, (float)getHeight());
-        }
-
-        // Long-press glow: a pulsing ring under the finger while it is held.
-        // Release here = right click; move = marquee.
-        if (m_holdActive && ! m_holdDragging)
-        {
-            const double phase = (juce::Time::getMillisecondCounterHiRes() - m_holdStartMs) / 1000.0;
-            const float  pulse = 0.5f + 0.5f * (float) std::sin(phase * 6.2831853 * 1.6);
-            const float  radius = 16.0f + 8.0f * pulse;
-            const juce::Colour glow(0xFFFFB347);
-            g.setColour(glow.withAlpha(0.22f + 0.35f * pulse));
-            g.drawEllipse(m_holdLocalPos.x - radius, m_holdLocalPos.y - radius,
-                          radius * 2.0f, radius * 2.0f, 2.5f);
-            g.setColour(glow.withAlpha(0.16f + 0.12f * pulse));
-            g.fillEllipse(m_holdLocalPos.x - 11.0f, m_holdLocalPos.y - 11.0f, 22.0f, 22.0f);
         }
 
         // Full-value trim/fade feedback lives in the PINNED RULER, never
@@ -3804,6 +3783,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::cancelOutstandingClipEdits(bool keepBlade)
     {
+        cancelBackgroundHold();
         ++m_touchGestureEpoch;
         cancelClipDragForTouchNavigation();
         m_pendingExclusiveOnRelease.reset();
@@ -3870,6 +3850,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::mouseDown(const juce::MouseEvent& e)
     {
+        cancelBackgroundHold();
         // Split may start over a clip and end up with the second contact
         // over empty timeline. Route either order to the same pinch owner.
         if (e.source.isTouch() && m_toolState.getActiveTool() == EditorTool::Split
@@ -4006,6 +3987,13 @@ namespace ArrangementEditor
             break;
         case EditorTool::Select:
             handleSelectTool(e);
+            if (e.source.isTouch() && !m_viewOnlyMode && !m_twoFingerGestureActive
+                && m_selection.getSelectionCount()==0 && !findClipAt(e.getPosition())
+                && juce::Desktop::getInstance().getNumDraggingMouseSources()<=1)
+            {
+                m_menuFinger=e.source.getIndex();
+                m_menuRipple.begin(e,320,7);
+            }
             break;
 
         case EditorTool::Split:
@@ -4056,6 +4044,10 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::mouseDrag(const juce::MouseEvent& e)
     {
+        if (m_menuFinger>=0 && (m_menuFinger!=e.source.getIndex()
+            || !TouchNavigationMath::withinTapSlop(e.getMouseDownScreenPosition().x,
+                e.getMouseDownScreenPosition().y,e.getScreenPosition().x,e.getScreenPosition().y)))
+            cancelBackgroundHold();
         // Touch navigation (pan / pinch) works in EVERY mode — Free View's
         // whole purpose is free navigation, so this must come before the
         // view-only guard below.
@@ -4149,11 +4141,13 @@ namespace ArrangementEditor
         m_lastMousePos = e.getPosition();
         m_lastMouseMods = e.mods;
 
+        const bool releaseMenu=m_menuFinger==e.source.getIndex();
+        cancelBackgroundHold();
         // Background short-hold (320 ms) = native context menu.
         // No mouse emulation or destructive tool operation.
         if (e.source.getType() == juce::MouseInputSource::InputSourceType::touch
             && !m_viewOnlyMode && m_toolState.getActiveTool() == EditorTool::Select
-            && TouchNavigationMath::contextHoldReady(
+            && releaseMenu && TouchNavigationMath::contextHoldReady(
                 e.getLengthOfMousePress(),
                 e.getMouseDownScreenPosition().x, e.getMouseDownScreenPosition().y,
                 e.getScreenPosition().x, e.getScreenPosition().y)
