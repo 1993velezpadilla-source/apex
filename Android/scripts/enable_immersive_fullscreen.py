@@ -280,6 +280,7 @@ def main() -> int:
     # This comparison build uses an ephemeral signing key. Isolate its
     # storage so testing Apply never requires removing FullTest or Portrait.
     preview = {
+        "feature/android-port-floating-glass": (".floatingglass", "APEX Glass"),
         "feature/android-port-fx-hologram": (".fxhologram", "APEX FX"),
         "feature/android-port-bubblegum-glass": (".bubbleglass", "APEX Bubblegum"),
         # Builds 992 and 994 use .mixerstudio and .champagne with disposable keys.

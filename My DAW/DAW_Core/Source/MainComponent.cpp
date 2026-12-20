@@ -884,6 +884,8 @@ namespace
             juce::ResizableWindow::paint(g);
             auto grip = getTitleBarArea();
             if (grip.isEmpty()) return;
+            DAW::PluginInstanceCore::PluginEditorWindow::paintHostFrame(g, getLocalBounds(), getBorderThickness().getLeft());
+            DAW::floatingglass::header(g, grip.toFloat());
             for (auto* b : { getMinimiseButton(), getMaximiseButton(), getCloseButton() })
                 if (b && b->isVisible()) grip.setRight(juce::jmin(grip.getRight(), b->getX()));
             DAW::PluginInstanceCore::PluginEditorWindow::paintHeaderGrip(g, grip.toFloat(), getName());

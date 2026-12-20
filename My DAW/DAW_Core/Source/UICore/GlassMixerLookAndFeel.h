@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
 #include "CursorThemeCore.h"
+#include "FloatingGlass.h"
 
 namespace DAW {
 
@@ -34,7 +35,7 @@ public:
         setColour(juce::TooltipWindow::outlineColourId,    a.color.borderSoftB);
     }
 
-    // Minimal scroll bar: thin dark pill with magenta thumb
+    // Retain the viewport track and thumb geometry at every scale.
     void drawScrollbar(juce::Graphics& g, juce::ScrollBar& /*bar*/,
                        int x, int y, int width, int height,
                        bool isScrollbarVertical, int thumbStartPosition, int thumbSize,
@@ -55,8 +56,15 @@ public:
         const auto thumb = isScrollbarVertical
             ? track.withY((float)(y + thumbStartPosition)).withHeight((float)thumbSize)
             : track.withX((float)(x + thumbStartPosition)).withWidth((float)thumbSize);
-        g.setColour(juce::Colour(hot ? 0xfffe2f85 : 0xff777b94));
+        auto fill = floatingglass::spectrum(thumb);
+        fill.multiplyOpacity(hot ? 1.f : .72f);
+        g.setGradientFill(fill);
         g.fillRoundedRectangle(thumb, thickness * .5f);
+        if (!isScrollbarVertical && thumb.getWidth() > 34.f)
+        {
+            g.setColour(juce::Colour(0xbaffffff));
+            g.fillRoundedRectangle(thumb.withSizeKeepingCentre(18.f,1.4f),.7f);
+        }
     }
 
     void drawCornerResizer(juce::Graphics& g, int w, int h, bool /*isMouseOver*/, bool /*isMouseDragging*/) override

@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
 #include "../ThemeCore/Theme.h"
+#include "FloatingGlass.h"
 #include "../ThemeCore/ApexPrimitives.h"
 #include "../TrackCore/Track.h"
 #include "../ControlsCore/ModernControls.h"
@@ -4119,12 +4120,10 @@ void bindRouting(RoutingGraph* graph, void*)
                 ig.setGradientFill(floor);
                 ig.fillRect(fb.withTop(fb.getBottom() - fb.getHeight() * 0.28f));
             }
-            // Top magenta→violet signal hairline
+            // Match the floating frame at the seam without tinting the meters.
             {
-                juce::ColourGradient hl(
-                    a.color.magenta.withAlpha(0.45f), fb.getX(),       fb.getY(),
-                    a.color.violet.withAlpha(0.30f),  fb.getRight(),   fb.getY(), false);
-                hl.addColour(0.70, a.color.pink.withAlpha(0.22f));
+                auto hl = floatingglass::spectrum(fb.withHeight(1.f));
+                hl.multiplyOpacity(.40f);
                 ig.setGradientFill(hl);
                 ig.fillRect(fb.withHeight(1.f));
             }
@@ -4144,7 +4143,7 @@ void bindRouting(RoutingGraph* graph, void*)
                 auto bounds = target->getBounds().toFloat().reduced(1.0f);
                 g.setColour(Theme::getInstance().apex.color.cyan.withAlpha(0.14f));
                 g.fillRoundedRectangle(bounds, 6.0f);
-                g.setColour(Theme::getInstance().apex.color.cyan.withAlpha(0.72f));
+                g.setGradientFill(floatingglass::spectrum(bounds));
                 g.drawRoundedRectangle(bounds, 6.0f, 2.0f);
             }
     }

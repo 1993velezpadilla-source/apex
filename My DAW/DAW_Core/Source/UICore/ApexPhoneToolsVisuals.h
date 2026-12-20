@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <initializer_list>
 #include "MobilePanelGeometry.h"
+#include "FloatingGlass.h"
 #include "../ApexHoldRipple.h"
 #include "../ThemeCore/Theme.h"
 
@@ -183,6 +184,7 @@ public:
     juce::String activeToolLabel;
     void setActiveToolLabel(const juce::String& label) { if (activeToolLabel != label) { activeToolLabel = label; repaint(); } }
     bool editingGrid = false;
+    bool toolsPanelGlass = false;
     bool commandAvailable = true;
     bool allowCommand() const noexcept { return commandAvailable && !suppressClick_; }
     std::function<void(const juce::String&, const juce::String&)> onHint;
@@ -270,21 +272,30 @@ public:
         auto value = state ? label.fromFirstOccurrenceOf(":", false, false).trim() : juce::String{};
         if (name == "Click") name = "Metronome";
         const auto ink = (!isEnabled() || !commandAvailable) ? a.color.textSecondary.withAlpha(0.6f) : active ? a.color.magentaBright : a.color.textPrimary;
-        if (isEnabled() && commandAvailable && (active || down || hover))
+        if (toolsPanelGlass)
+        {
+            const bool available = isEnabled() && commandAvailable;
+            floatingglass::button(g, compactHeader ? r.reduced(0.f,3.f) : r,
+                                  available && active, available && (down || hover));
+        }
+        else if (isEnabled() && commandAvailable && (active || down || hover))
         {
             g.setColour(active ? a.color.magenta.withAlpha(0.12f) : a.color.panelB.brighter(0.08f));
             g.fillRoundedRectangle(r, 8.f);
         }
-        if (active && isEnabled() && commandAvailable)
+        if (!toolsPanelGlass && active && isEnabled() && commandAvailable)
         {
             g.setColour(a.color.magenta);
             g.fillRoundedRectangle(r.withWidth(2.f).reduced(0.f, 7.f), 1.f);
         }
+        const auto accent = toolsPanelGlass ? a.color.magentaBright.interpolatedWith(a.color.textPrimary,.38f) : a.color.magentaBright;
         if (editingGrid || compactHeader)
         {
-            const auto icon = r.removeFromTop(compactHeader ? 23.f : 29.f);
+            if (toolsPanelGlass)
+                r = compactHeader ? r.reduced(2.f,4.f) : r.reduced(4.f,2.f);
+            const auto icon = r.removeFromTop(compactHeader ? (toolsPanelGlass ? 18.f : 23.f) : 29.f);
             drawGlyph(g, glyphFor(compactHeader && activeToolLabel.isNotEmpty() ? activeToolLabel : raw), icon.withSizeKeepingCentre(compactHeader ? 18.f : 23.f, compactHeader ? 18.f : 23.f), ink);
-            g.setColour(ink);
+            g.setColour(active && isEnabled() && commandAvailable ? accent : ink);
             g.setFont(juce::Font(juce::FontOptions(compactHeader ? 10.f : 11.f)));
             g.drawFittedText(label, r.toNearestInt(), juce::Justification::centred, 2, 0.80f);
         }
@@ -299,7 +310,7 @@ public:
             {
                 auto top = text.removeFromTop(text.getHeight()*0.53f);
                 g.drawFittedText(name, top.toNearestInt(), juce::Justification::centredLeft, 1, 0.78f);
-                g.setColour(active ? a.color.magentaBright : a.color.textSecondary);
+                g.setColour(active ? accent : a.color.textSecondary);
                 g.setFont(juce::Font(juce::FontOptions(11.f)));
                 g.drawFittedText(value, text.toNearestInt(), juce::Justification::centredLeft, 1, 0.78f);
             }
@@ -311,6 +322,7 @@ public:
 class MultipleSelectButton final : public ToolButton
 {
 public:
+    bool floatingMixerGlass = false;
     MultipleSelectButton() : ToolButton("Multiple Select")
     {
         setTooltip(toolHint(getButtonText()));
@@ -340,7 +352,9 @@ public:
         const auto bounds = getLocalBounds().toFloat();
         const float iconSize = juce::jmin(22.f, bounds.getWidth() - 4.f, bounds.getHeight() - 4.f);
         const bool selected = getToggleState();
-        if (selected || down || hover)
+        if (floatingMixerGlass)
+            floatingglass::button(g, bounds.reduced(2.f), selected, down || hover);
+        else if (selected || down || hover)
         {
             const auto plate = bounds.withSizeKeepingCentre(juce::jmin(34.f, bounds.getWidth()),
                                                              juce::jmin(32.f, bounds.getHeight())).reduced(1.f);
@@ -434,9 +448,16 @@ public:
         const float left = (float)x + 10.f, right = (float)(x + width) - 10.f;
         if (right <= left) return;
         const float pos = juce::jlimit(left,right,sliderPos);
+        floatingglass::button(g, slider.getLocalBounds().toFloat().reduced(2.f),
+                              false, slider.isMouseOverOrDragging());
         g.setColour(a.color.borderSoftA); g.fillRoundedRectangle(left,cy-2.f,right-left,4.f,2.f);
-        g.setColour(a.color.magenta); g.fillRoundedRectangle(left,cy-2.f,pos-left,4.f,2.f);
+        juce::ColourGradient level(a.color.magentaBright,left,cy,a.color.cyan,right,cy,false);
+        level.addColour(.5,a.color.violetBright);
+        g.setGradientFill(level);
+        g.fillRoundedRectangle(left,cy-2.f,pos-left,4.f,2.f);
         g.fillEllipse(pos-5.f,cy-5.f,10.f,10.f);
+        g.setColour(a.color.textPrimary);
+        g.drawEllipse(pos-5.f,cy-5.f,10.f,10.f,1.f);
         g.setColour(a.color.textSecondary); g.setFont(juce::Font(juce::FontOptions(11.f)));
         g.drawText("Metronome volume", x+8,y,width-60,height/2,juce::Justification::centredLeft);
         g.setColour(a.color.textPrimary);

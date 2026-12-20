@@ -5,6 +5,7 @@
 #include "../ThemeCore/Theme.h"
 #include "../FloatingWindowCore/FloatingWindowBase.h"
 #include "GlassMixerLookAndFeel.h"
+#include "FloatingGlass.h"
 #include "MobilePanelGeometry.h"
 
 namespace DAW {
@@ -93,6 +94,16 @@ public:
         return { (float) left, (float) inset, (float) juce::jmax(0, right - left), (float) kTitleH };
     }
 
+    // Keep the eye, title and grab mark centred between the actual controls.
+    // A narrow toolbar can give up decoration without losing its drag area.
+    static float centeredTitleWidth(int width, int leftEnd, int rightStart) noexcept
+    {
+        if (width < 304) return 0.f;
+        const float centre = width * .5f;
+        const float space = 2.f * (juce::jmin(centre-leftEnd, rightStart-centre) - 3.f);
+        return space >= 54.f ? juce::jmin(space, 164.f) : 0.f;
+    }
+
     /** Pure responsive one-row layout used by paint, hit-testing, and tests. */
     static std::vector<ToolbarButtonLayout> computeToolbarLayout(
         juce::Rectangle<float> zone)
@@ -179,6 +190,7 @@ public:
         setLookAndFeel(&glassStyle_);
         setMinimumSize(kMinW, kMixerMinH);
         setHideTrafficLights(true);
+        multiSelect_.floatingMixerGlass = true;
         addAndMakeVisible(multiSelect_);
         setSize(800, 340);
 
@@ -235,18 +247,22 @@ protected:
     {
         g.fillAll(juce::Colour(0xff090a10));
         if (isEmbedded()) return;
-        const auto header = getLocalBounds().reduced(frameInset()).withHeight(kTitleH);
-        g.setColour(juce::Colour(0xff11131e));
-        g.fillRoundedRectangle(header.toFloat(), 6.f);
-        if (getWidth() >= 304)
+        const auto bounds = getLocalBounds().toFloat();
+        const auto header = bounds.reduced((float)frameInset()).withHeight((float)kTitleH);
+        floatingglass::frame(g,bounds,(float)frameInset());
+        if (!g.clipRegionIntersects(header.getSmallestIntegerContainer())) return;
+        floatingglass::header(g,header);
+        const auto zone = getTitleBarRightZone();
+        const int leftEnd = multiSelect_.isVisible() ? multiSelect_.getRight()
+                                                     : juce::roundToInt(windowButton(2).getRight());
+        const float width = centeredTitleWidth(getWidth(),leftEnd,(int)zone.getX());
+        if (width > 0.f)
         {
-            // The drag indicator belongs inside the movable title area.
-            g.setColour(juce::Colour(0xff55576a));
-            g.fillRoundedRectangle(header.getCentreX() - 19.f, header.getBottom() - 5.f,
-                                   38.f, 2.f, 1.f);
-            g.setColour(juce::Colour(0xffeef0f7));
-            g.setFont(juce::Font(13.5f, juce::Font::bold));
-            g.drawText("MIXER", header.translated(0, -2), juce::Justification::centred);
+            const auto cell = header.withSizeKeepingCentre(width,header.getHeight());
+            floatingglass::title(g,cell.withTrimmedBottom(4.f),"MIXER",14.f);
+            auto grab = cell.withSizeKeepingCentre(38.f,1.75f).withY(cell.getBottom()-5.f);
+            g.setGradientFill(floatingglass::spectrum(grab));
+            g.fillRoundedRectangle(grab,.88f);
         }
         const auto mouse = getMouseXYRelative().toFloat();
         for (int id : { 1, 2 })
@@ -254,11 +270,8 @@ protected:
             const auto box = windowButton(id);
             const bool hover = box.contains(mouse);
             const auto face = box.reduced(2.f, 2.f);
-            g.setColour(juce::Colour(hover ? 0xff302336 : 0xff191c29));
-            g.fillRoundedRectangle(face, 6.f);
-            g.setColour(juce::Colour(hover ? 0xffff4691 : 0xff33374b));
-            g.drawRoundedRectangle(face, 6.f, 1.f);
-            g.setColour(juce::Colour(hover ? 0xffff80b6 : 0xffe3e5f0));
+            floatingglass::button(g,face,id == 2 && isMaximized(),hover);
+            g.setColour(juce::Colour(hover ? 0xffffffff : 0xffeeeafa));
             const auto c = box.getCentre();
             if (id == 1)
             {
@@ -273,18 +286,21 @@ protected:
                     g.drawLine(x, y, x, y - dy * 4.f, 1.8f);
                 }
         }
-        paintToolbar(g, getTitleBarRightZone());
+        paintToolbar(g, zone);
     }
 
     void paintOverChildren(juce::Graphics& g) override
     {
         if (isEmbedded()) return;
-        const auto edge = getLocalBounds().toFloat().reduced(1.f);
-        g.setColour(juce::Colour(0xff3e4156));
-        g.drawRoundedRectangle(edge, 7.f, 1.f);
+        const auto bounds = getLocalBounds().toFloat();
+        if (bounds.reduced((float)frameInset()).contains(g.getClipBounds().toFloat())) return;
+        juce::Graphics::ScopedSaveState save(g);
+        g.excludeClipRegion(getLocalBounds().reduced(frameInset()).withTrimmedTop(kTitleH));
+        floatingglass::rim(g,bounds,(float)frameInset());
+        const auto edge = bounds.reduced(1.f);
         if (getSnapMode() == SnapMode::None && !isMinimized())
         {
-            g.setColour(juce::Colour(0xff818497));
+            g.setColour(juce::Colour(0xffb4efff));
             for (float length : { 6.f, 10.f })
                 g.drawLine(edge.getRight() - length, edge.getBottom() - 2.f,
                            edge.getRight() - 2.f, edge.getBottom() - length, 1.3f);
@@ -480,11 +496,8 @@ private:
             const bool on = isOn(btn.id);
             const bool hot = btn.bounds.contains(mouse);
             const auto face = btn.bounds.reduced(.75f, 2.f);
-            g.setColour(juce::Colour(on ? 0xff411a31 : hot ? 0xff292d40 : 0xff191c29));
-            g.fillRoundedRectangle(face, 5.5f);
-            g.setColour(juce::Colour(on ? 0xfffe3684 : hot ? 0xff737890 : 0xff34374a));
-            g.drawRoundedRectangle(face, 5.5f, 1.f);
-            const auto ink = juce::Colour(on ? 0xffff8dba : hot ? 0xffffffff : 0xffd5d7e6);
+            floatingglass::button(g,face,on,hot);
+            const auto ink = juce::Colour(on ? 0xffff9bda : hot ? 0xffffffff : 0xffe0daf5);
             const auto centre = btn.bounds.getCentre();
             juce::Graphics::ScopedSaveState iconState(g);
             g.addTransform(juce::AffineTransform::scale(phonePresentation_ ? 1.28f : 1.12f,
@@ -588,15 +601,14 @@ case kBG:
                 // default mixer size/position.
                 const float r = 4.6f;
                 juce::Path circ;
-                circ.startNewSubPath(c.x + r, c.y);
-                circ.addArc(c.x - r, c.y - r, r * 2.f, r * 2.f, 0.f, juce::MathConstants<float>::pi * 1.5f);
+                circ.addArc(c.x - r, c.y - r, r * 2.f, r * 2.f, 0.f, juce::MathConstants<float>::pi * 1.5f, true);
                 g.strokePath(circ, juce::PathStrokeType(1.3f,
                     juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                // Arrowhead at the arc end (top of the circle)
+                // Arrowhead at the arc start (top of the circle)
                 juce::Path head;
-                head.startNewSubPath(c.x - 1.2f, c.y - r - 1.2f);
+                head.startNewSubPath(c.x + 2.2f, c.y - r - 2.1f);
                 head.lineTo(c.x, c.y - r);
-                head.lineTo(c.x + 1.2f, c.y - r - 1.2f);
+                head.lineTo(c.x + 2.2f, c.y - r + 2.1f);
                 g.strokePath(head, juce::PathStrokeType(1.2f,
                     juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
                 break;

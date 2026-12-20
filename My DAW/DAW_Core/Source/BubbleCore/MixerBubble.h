@@ -1,6 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
-#include "../ThemeCore/Theme.h"
+#include "../UICore/FloatingGlass.h"
 #include "BubbleOrchestrator.h"
 
 namespace DAW {
@@ -45,34 +45,29 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        auto& t  = Theme::getInstance();
-        auto  bub = bubbleRect();
-
-        // Shadow
-        g.setColour(juce::Colours::black.withAlpha(0.45f));
-        g.fillEllipse(bub.translated(0.f, 5.f).expanded(2.f));
-
-        // Accent gradient body (visually distinct from task bubble)
-        juce::ColourGradient grad(t.apex.color.violetBright, bub.getCentreX(), bub.getY(),
-                                  t.apex.color.violet,   bub.getCentreX(), bub.getBottom(), false);
-        g.setGradientFill(grad);
-        g.fillEllipse(bub);
-
-        // Rim
-        g.setColour(juce::Colours::white.withAlpha(0.15f));
-        g.drawEllipse(bub.reduced(1.f), 1.f);
-        g.setColour(t.colors.border.withAlpha(0.8f));
-        g.drawEllipse(bub, 1.f);
-
-        // Merge zone glow — equal-pole magnet touching feedback
+        const auto face = bubbleRect();
+        g.setColour(juce::Colours::black.withAlpha(.42f));
+        g.fillEllipse(face.translated(0.f,2.f).expanded(1.f));
+        juce::ColourGradient body(juce::Colour(0xff411846),face.getTopLeft(),
+                                  juce::Colour(0xff073042),face.getBottomRight(),false);
+        body.addColour(.46,juce::Colour(0xff130c23));
+        g.setGradientFill(body);
+        g.fillEllipse(face);
+        auto halo = floatingglass::spectrum(face);
+        halo.multiplyOpacity(inMergeZone_ ? .42f : .16f);
+        g.setGradientFill(halo);
+        g.drawEllipse(face,6.f);
+        g.setGradientFill(floatingglass::spectrum(face));
+        g.drawEllipse(face,inMergeZone_ ? 2.3f : 1.45f);
+        g.setColour(juce::Colour(0x83fff0ff));
+        g.drawEllipse(face.reduced(1.f),.6f);
         if (inMergeZone_)
         {
-            g.setColour(t.apex.color.violet.withAlpha(0.45f));
-            g.drawEllipse(bub.expanded(6.f), 2.5f);
-            g.setColour(t.apex.color.violet.withAlpha(0.12f));
-            g.fillEllipse(bub.expanded(6.f));
+            g.setColour(juce::Colour(0xcc6ceeff));
+            g.drawEllipse(face.expanded(5.f),1.7f);
         }
-        drawMixerIcon(g, bub.reduced(14.f));
+        // The mixer has its own fader glyph, distinct from the collapsed FX eye.
+        drawMixerIcon(g,face.withSizeKeepingCentre(29.f,23.f));
     }
 
     // ── mouse (drag + click) ──────────────────────────────────────────────────
@@ -174,23 +169,17 @@ private:
     // Three vertical fader tracks at different levels
     void drawMixerIcon(juce::Graphics& g, juce::Rectangle<float> b)
     {
-        float x = b.getX(), y = b.getY(), w = b.getWidth(), h = b.getHeight();
-        float gap   = w / 4.f;
-        float lineW = 2.5f;
-        float levels[] = { 0.35f, 0.6f, 0.25f };
-
+        constexpr float levels[] = {.36f,.70f,.22f};
         for (int i = 0; i < 3; ++i)
         {
-            float lx     = x + gap * (i + 0.5f);
-            float thumbY = y + h * levels[i];
-
-            // Track line
-            g.setColour(juce::Colours::white.withAlpha(0.35f));
-            g.fillRoundedRectangle(lx - lineW * 0.5f, y, lineW, h, 1.f);
-
-            // Thumb
-            g.setColour(juce::Colours::white.withAlpha(0.95f));
-            g.fillRoundedRectangle(lx - 4.f, thumbY - 3.f, 8.f, 6.f, 2.f);
+            const float x = b.getX() + b.getWidth() * (i+.5f)/3.f;
+            const float y = b.getY() + b.getHeight()*levels[i];
+            g.setColour(juce::Colour(0xff78658f));
+            g.fillRoundedRectangle(x-.9f,b.getY(),1.8f,b.getHeight(),.9f);
+            g.setColour(juce::Colour(i == 0 ? 0xffff3da7 : i == 1 ? 0xffbc7dff : 0xff48eeff));
+            g.fillRoundedRectangle(x-.9f,y,1.8f,b.getBottom()-y,.9f);
+            g.setColour(juce::Colour(0xfffcf5ff));
+            g.fillRoundedRectangle(x-3.5f,y-2.2f,7.f,4.4f,1.6f);
         }
     }
 

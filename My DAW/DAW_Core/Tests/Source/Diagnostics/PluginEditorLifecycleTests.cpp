@@ -225,6 +225,36 @@ public:
         }
        #endif
 
+        beginTest("Plugin frame and grip leave the editor and header controls untouched");
+        {
+            using Shell = DAW::PluginInstanceCore::PluginEditorWindow;
+            using Layout = DAW::editorfit::HeaderLayout;
+            for (int inset : {0, 4, 10})
+            {
+                juce::Image image(juce::Image::ARGB, 320, 120, true, juce::SoftwareImageType{});
+                const auto content = image.getBounds().reduced(inset);
+                const auto grip = content.withHeight(Layout::height).withWidth(inset ? Layout::minGrip : 180);
+                {
+                    juce::Graphics g(image);
+                    Shell::paintHostFrame(g, image.getBounds(), inset);
+                    Shell::paintHeaderGrip(g, grip.toFloat(), "A very long plugin name that needs clipping");
+                    expect(g.getClipBounds() == image.getBounds());
+                }
+                bool borderPainted = false, gripPainted = false, clean = true;
+                const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+                for (int y = 0; y < image.getHeight(); ++y)
+                    for (int x = 0; x < image.getWidth(); ++x)
+                        if (pixels.getPixelColour(x, y).getAlpha() != 0)
+                        {
+                            if (!content.contains(x, y)) borderPainted = true;
+                            else if (grip.contains(x, y)) gripPainted = true;
+                            else clean = false;
+                        }
+                expect(borderPainted == (inset > 0));
+                expect(gripPainted && clean);
+            }
+        }
+
         beginTest("The plugin host reserves a drag handle and keeps compact actions reachable");
         {
             using Shell = DAW::PluginInstanceCore::PluginEditorWindow;

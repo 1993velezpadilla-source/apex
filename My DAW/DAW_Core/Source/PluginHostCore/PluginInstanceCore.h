@@ -6,6 +6,7 @@
 #include "PluginWindowScaleStore.h"
 #include "PluginEditorFitCore.h"
 #include "../UICore/ApexSelectionSheet.h"
+#include "../UICore/FloatingGlass.h"
 #include "../KeyBindingCore/KeyBindingManager.h"
 #include "../AutomationCore/PluginAutomationGestureCore.h"
 #include "../PluginSafetyCore/PluginSehGuardCore.h"
@@ -395,27 +396,38 @@ public:
             DBG("[PluginEditorWindow] fitToScreen: bounds=" + getBounds().toString());
         }
 
+        // Clip and track editors share the same paint-only treatment. Keep the
+        // frame in the existing resize border, outside the hosted editor.
+        static void paintHostFrame(juce::Graphics& g, juce::Rectangle<int> area, int inset)
+        {
+            if (inset <= 0 || area.isEmpty()) return;
+            juce::Graphics::ScopedSaveState saved(g);
+            g.excludeClipRegion(area.reduced(inset));
+            if (g.isClipEmpty()) return;
+            floatingglass::frame(g, area.toFloat(), (float) inset);
+            floatingglass::rim(g, area.toFloat(), (float) inset);
+        }
+
         static void paintHeaderGrip(juce::Graphics& g, juce::Rectangle<float> grip, const juce::String& title)
         {
-            // The grip is paint-only. All of its pixels, including the
-            // title on wider windows, belong to the host's drag handler.
+            // Both the title and the grip remain draggable, including the
+            // compact header where just the emblem and dots fit.
+            if (grip.isEmpty()) return;
+            juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(grip.toNearestInt());
             const bool showName = grip.getWidth() >= 132.f;
-            const float cx = showName ? grip.getX() + 21.f : grip.getCentreX();
+            const float cx = showName ? grip.getX() + 16.f : grip.getCentreX() - 17.f;
             const float cy = grip.getCentreY();
-            g.setColour(juce::Colour(0x30ffffff));
-            g.fillRect(grip.getRight()-3.f, cy-10.f, 1.f, 20.f);
-            g.setColour(juce::Colour(0xffc0b9cf));
-            for (int y : {-1, 1})
-                for (int x : {-3, -1, 1, 3})
-                    g.fillEllipse(cx + x*3.f - 1.45f, cy + y*3.f - 1.45f, 2.9f, 2.9f);
+            g.setColour(juce::Colour(0x509482c1));
+            g.fillRect(grip.getRight() - 3.f, cy - 10.f, 1.f, 20.f);
+            g.setColour(juce::Colour(0xffcfaddf));
+            for (int y : {-1, 0, 1})
+                for (int x : {-1, 1})
+                    g.fillEllipse(cx + x * 2.6f - 1.1f, cy + y * 5.f - 1.1f, 2.2f, 2.2f);
             if (showName)
-            {
-                g.setFont(juce::Font(11.f, juce::Font::bold));
-                g.setColour(juce::Colour(0xffe4e1ed));
-                g.drawText(title, grip.withTrimmedLeft(42.f).withTrimmedRight(10.f),
-                           juce::Justification::centredLeft, true);
-            }
-
+                floatingglass::title(g, grip.withTrimmedLeft(27.f).withTrimmedRight(9.f), title, 13.5f);
+            else
+                fxglass::eye(g, {grip.getCentreX() - 6.f, cy - 6.f, 30.f, 12.f});
         }
 
         static juce::Point<int> keepHandleVisible(juce::Point<int> pos, juce::Rectangle<int> area,
@@ -482,10 +494,8 @@ public:
 
         void paint(juce::Graphics& g) override
         {
-            g.fillAll(juce::Colour(0xFF1A1A1C));
-            // Subtle outer border
-            g.setColour(juce::Colour(0x60000000));
-            g.drawRect(getLocalBounds(), 1);
+            g.fillAll(juce::Colour(0xff090814));
+            paintHostFrame(g, getLocalBounds(), getBorderThickness().getLeft());
         }
 
         void clampSizeToScreen(int& w, int& h) const
@@ -513,19 +523,11 @@ public:
 
             void paint(juce::Graphics& g) override
             {
-                auto bounds = getLocalBounds().toFloat().reduced(4.f, 6.f);
-                bool hov = isMouseOver();
-
-                // Pill background — glass tint
-                g.setColour(juce::Colour(hov ? 0x28FFFFFF : 0x14FFFFFF));
-                g.fillRoundedRectangle(bounds, bounds.getHeight() * 0.5f);
-
-                // Subtle border
-                g.setColour(juce::Colour(hov ? 0x30FFFFFF : 0x18FFFFFF));
-                g.drawRoundedRectangle(bounds, bounds.getHeight() * 0.5f, 0.75f);
-
-                auto c = bounds.getCentre();
-                float r = juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.28f;
+                const auto bounds = getLocalBounds().toFloat().reduced(2.f, 6.f);
+                const bool hov = isMouseOver();
+                floatingglass::button(g, bounds, false, hov);
+                const auto c = bounds.getCentre();
+                const float r = juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.28f;
 
                 if (overflow_)
                 {
@@ -535,7 +537,7 @@ public:
                     return;
                 }
                 // Gear icon
-                g.setColour(juce::Colour(hov ? 0xF0FFFFFF : 0xAAFFFFFF));
+                g.setColour(juce::Colour(hov ? 0xffffffff : 0xffe6e0f4));
                 g.drawEllipse(c.x - r * 0.55f, c.y - r * 0.55f, r * 1.1f, r * 1.1f, 1.2f);
                 for (int i = 0; i < 8; ++i)
                 {
@@ -799,25 +801,7 @@ public:
                 auto full = getLocalBounds().toFloat();
                 auto header = full.removeFromTop((float)kHostHeaderH);
 
-                // ── Glass background gradient ──
-                juce::ColourGradient glass(
-                    juce::Colour(0xFF2C2C2E), 0, header.getY(),
-                    juce::Colour(0xFF1C1C1E), 0, header.getBottom(), false);
-                g.setGradientFill(glass);
-                g.fillRect(header);
-
-                // ── Top highlight — semi-transparent white edge ──
-                g.setColour(juce::Colour(0x12FFFFFF));
-                g.fillRect(header.getX(), header.getY(), header.getWidth(), 1.0f);
-
-                // ── Subtle inner glow line ──
-                g.setColour(juce::Colour(0x09FFFFFF));
-                g.fillRect(header.getX(), header.getY() + 1.0f, header.getWidth(), 1.0f);
-
-                // ── Bottom separator — crisp dark edge ──
-                g.setColour(juce::Colour(0x50000000));
-                g.fillRect(header.getX(), header.getBottom() - 1.0f, header.getWidth(), 1.0f);
-
+                floatingglass::header(g, header);
                 paintHeaderGrip(g, grip_.toFloat(), owner_.getName());
 
                 // ── Content area fill ──
@@ -908,21 +892,30 @@ public:
                 std::function<void()> onClick;
 
                 HeaderPillButton() { setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::PointingHandCursor)); }
-                void setText(juce::String text) { text_ = std::move(text); repaint(); }
+                void setText(juce::String text)
+                {
+                    if (text_ == text) return;
+                    text_ = std::move(text);
+                    repaint();
+                }
                 void setToggleState(bool active, juce::NotificationType) { if (active_ != active) { active_ = active; repaint(); } }
                 bool getToggleState() const noexcept { return active_; }
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat().reduced(2.f, 6.f);
-                    const bool hov = isMouseOver();
-                    g.setColour(active_ ? juce::Colour(text_ == "Bypass" ? 0xffbb3044 : 0xFF8F4DFF) : juce::Colour(hov ? 0x28FFFFFF : 0x14FFFFFF));
-                    g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
-                    g.setColour(active_ ? juce::Colour(0x99FFFFFF) : juce::Colour(0x28FFFFFF));
-                    g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 0.8f);
-                    g.setFont(juce::Font(9.0f, juce::Font::bold));
-                    g.setColour(juce::Colours::white.withAlpha(active_ ? 0.98f : 0.72f));
-                    g.drawText(text_, getLocalBounds(), juce::Justification::centred, false);
+                    const auto b = getLocalBounds().toFloat().reduced(2.f, 6.f);
+                    const bool bypass = active_ && text_ == "Bypass";
+                    floatingglass::button(g, b, active_ && !bypass, isMouseOver());
+                    if (bypass)
+                    {
+                        g.setColour(juce::Colour(0xb8831939));
+                        g.fillRoundedRectangle(b, 7.f);
+                        g.setColour(juce::Colour(0xffff6282));
+                        g.drawRoundedRectangle(b, 7.f, 1.f);
+                    }
+                    g.setFont(juce::FontOptions(11.8f, juce::Font::bold));
+                    g.setColour(active_ ? juce::Colours::white : juce::Colour(0xffebe4fb));
+                    g.drawFittedText(text_, b.toNearestInt(), juce::Justification::centred, 1, .82f);
                 }
 
                 void mouseUp(const juce::MouseEvent& e) override
@@ -950,26 +943,36 @@ public:
 
                 void setValue(float value)
                 {
-                    value_ = juce::jlimit(0.0f, 1.0f, value);
+                    const float next = juce::jlimit(0.0f, 1.0f, value);
+                    if (value_ == next) return;
+                    value_ = next;
                     repaint();
                 }
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat().reduced(2.f, 6.f);
-                    g.setColour(juce::Colour(0x18FFFFFF));
-                    g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
-                    auto fill = b;
-                    fill.setWidth(fill.getWidth() * value_);
-                    g.setColour(juce::Colour(0xFF7B3CFF));
-                    g.fillRoundedRectangle(fill, b.getHeight() * 0.5f);
-                    g.setColour(juce::Colour(0x33FFFFFF));
-                    g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 0.8f);
-                    g.setFont(juce::Font(9.0f, juce::Font::bold));
-                    g.setColour(juce::Colours::white.withAlpha(0.9f));
-                    g.drawText("Mix " + juce::String(juce::roundToInt(value_ * 100.0f)) + "%", getLocalBounds(), juce::Justification::centred, false);
+                    const auto b = getLocalBounds().toFloat().reduced(2.f, 6.f);
+                    floatingglass::button(g, b, false, isMouseOver());
+                    const auto line = b.reduced(6.f, 0.f).withTop(b.getBottom() - 7.f).withHeight(2.f);
+                    if (!line.isEmpty())
+                    {
+                        g.setColour(juce::Colour(0xff534062));
+                        g.fillRoundedRectangle(line, 1.f);
+                        if (value_ > 0.f)
+                        {
+                            g.setGradientFill(juce::ColourGradient(juce::Colour(0xffeb5cff), line.getTopLeft(),
+                                                                   juce::Colour(0xff50ebff), line.getTopRight(), false));
+                            g.fillRoundedRectangle(line.withWidth(line.getWidth() * value_), 1.f);
+                        }
+                    }
+                    g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+                    g.setColour(juce::Colour(0xfff6f0ff));
+                    g.drawFittedText("Mix " + juce::String(juce::roundToInt(value_ * 100.f)) + "%",
+                                     b.withTrimmedBottom(5.f).toNearestInt(), juce::Justification::centred, 1, .8f);
                 }
 
+                void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+                void mouseExit(const juce::MouseEvent&) override { repaint(); }
                 void mouseDown(const juce::MouseEvent&) override { dragStartValue_ = value_; }
                 void mouseDrag(const juce::MouseEvent& e) override
                 {
@@ -1011,16 +1014,13 @@ public:
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat().reduced(4.f, 6.f);
-                    bool hov = isMouseOver();
-                    g.setColour(juce::Colour(hov ? 0x28FFFFFF : 0x14FFFFFF));
-                    g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
-                    g.setColour(juce::Colour(hov ? 0x30FFFFFF : 0x18FFFFFF));
-                    g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 0.75f);
+                    const auto b = getLocalBounds().toFloat().reduced(2.f, 6.f);
+                    const bool hov = isMouseOver();
+                    floatingglass::button(g, b, false, hov);
                     // Underscore / minus icon
                     float cx = b.getCentreX(), cy = b.getCentreY() + 2.f;
                     float hw = b.getWidth() * 0.28f;
-                    g.setColour(juce::Colour(hov ? 0xF0FFFFFF : 0xAAFFFFFF));
+                    g.setColour(juce::Colour(hov ? 0xffffffff : 0xffe6e0f4));
                     g.fillRect(cx - hw, cy, hw * 2.f, 1.5f);
                 }
 
@@ -1040,15 +1040,12 @@ public:
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat().reduced(4.f, 6.f);
-                    bool hov = isMouseOver();
-                    g.setColour(juce::Colour(hov ? 0x60FF3B30 : 0x28FF3B30));
-                    g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
-                    g.setColour(juce::Colour(hov ? 0x50FF3B30 : 0x18FF3B30));
-                    g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 0.75f);
+                    const auto b = getLocalBounds().toFloat().reduced(2.f, 6.f);
+                    const bool hov = isMouseOver();
+                    floatingglass::button(g, b, false, hov);
                     float cx = b.getCentreX(), cy = b.getCentreY();
                     float s = juce::jmin(b.getWidth(), b.getHeight()) * 0.22f;
-                    g.setColour(juce::Colour(hov ? 0xF0FFFFFF : 0xAAFFFFFF));
+                    g.setColour(juce::Colour(hov ? 0xffff5b85 : 0xffffabc6));
                     g.drawLine(cx - s, cy - s, cx + s, cy + s, 1.5f);
                     g.drawLine(cx + s, cy - s, cx - s, cy + s, 1.5f);
                 }
@@ -1069,16 +1066,13 @@ public:
 
                 void paint(juce::Graphics& g) override
                 {
-                    auto b = getLocalBounds().toFloat().reduced(4.f, 6.f);
-                    bool hov = isMouseOver();
-                    g.setColour(juce::Colour(hov ? 0x28FFFFFF : 0x14FFFFFF));
-                    g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
-                    g.setColour(juce::Colour(hov ? 0x30FFFFFF : 0x18FFFFFF));
-                    g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 0.75f);
+                    const auto b = getLocalBounds().toFloat().reduced(2.f, 6.f);
+                    const bool hov = isMouseOver();
+                    floatingglass::button(g, b, false, hov);
                     // Four-corner arrows icon
                     float cx = b.getCentreX(), cy = b.getCentreY();
                     float s = juce::jmin(b.getWidth(), b.getHeight()) * 0.165f;
-                    g.setColour(juce::Colour(hov ? 0xF0FFFFFF : 0xAAFFFFFF));
+                    g.setColour(juce::Colour(hov ? 0xffffffff : 0xffe6e0f4));
                     juce::Path p;
                     // top-left arrow
                     p.startNewSubPath(cx - s * 1.7f, cy - s * 0.6f);

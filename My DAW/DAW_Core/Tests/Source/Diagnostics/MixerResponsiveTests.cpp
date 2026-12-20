@@ -147,6 +147,24 @@ public:
         expect(containsToolbarId(narrow, Window::kOverflow));
         expectToolbarLayoutIsBounded(*this, narrowZone, narrow);
 
+        beginTest("Floating title stays clear of window controls and toolbar");
+        expect(Window::centeredTitleWidth(303, 50, 246) == 0.f);
+        expect(Window::centeredTitleWidth(304, 122, 182) == 54.f);
+        expect(Window::centeredTitleWidth(304, 123, 182) == 0.f);
+        expect(Window::centeredTitleWidth(304, 122, 181) == 0.f);
+        for (int w = 304; w <= 1600; ++w)
+        {
+            const auto zone = Window::computeResponsiveToolbarZone(w);
+            const int right = (int) zone.getX();
+            const float title = Window::centeredTitleWidth(w, 112, right);
+            if (title > 0.f)
+            {
+                expect((w - title) * .5f >= 115.f);
+                expect((w + title) * .5f <= right - 3.f);
+            }
+            if (w >= 640) expect(title >= 82.f);
+        }
+
         beginTest("Widening the header restores eligible actions");
         const auto restored = Window::computeToolbarLayout(wideZone);
         expectEquals((int) restored.size(), 7);

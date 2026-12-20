@@ -12,6 +12,7 @@
 #include "TempoEntryPanel.h"
 #include "MobileTransportPortrait.h"
 #include "ApexPhoneToolsVisuals.h"
+#include "FloatingGlass.h"
 #include "MobilePanelGeometry.h"
 #include "../CommandCore/CommandManager.h"
 #include "../Automation/AutomationSystemCore.h"
@@ -882,8 +883,8 @@ private:
             viewport_.onVisibleAreaChanged = [this] { updateHintAnchor(); };
             viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
             const auto& a = Theme::getInstance().apex;
-            viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, a.color.magenta.withAlpha(0.65f));
-            viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::backgroundColourId, a.color.deepestA);
+            viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, a.color.cyan.withAlpha(.75f));
+            viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::backgroundColourId, juce::Colours::transparentBlack);
         }
         ~PhoneToolsPage() override
         {
@@ -934,6 +935,7 @@ private:
         {
             auto button = std::make_unique<phoneui::ToolButton>(label);
             button->editingGrid = editing_;
+            button->toolsPanelGlass = true;
             auto* ptr = button.get();
             ptr->commandAvailable = static_cast<bool>(action);
             ptr->onHint = [this, ptr](const juce::String& title, const juce::String& description)
@@ -1082,7 +1084,8 @@ private:
                 fill.addColour(0.27,a.color.panelB.interpolatedWith(violet,0.15f));
                 g.setGradientFill(fill); g.fillPath(shape);
                 juce::ColourGradient rim(a.color.magentaBright,r.getX(),r.getBottom(),
-                    violet,r.getRight(),r.getY(),false);
+                    a.color.cyan,r.getRight(),r.getY(),false);
+                rim.addColour(.55,violet);
                 g.setGradientFill(rim); g.strokePath(shape,juce::PathStrokeType(1.15f));
                 auto content = r.reduced(9.f,5.f);
                 auto badge = content.removeFromLeft(38.f).withSizeKeepingCentre(32.f,32.f);
@@ -1139,6 +1142,7 @@ private:
             addAndMakeVisible(transportTab_);
             addAndMakeVisible(close_);
             addAndMakeVisible(pin_);
+            pin_.toolsPanelGlass = close_.toolsPanelGlass = true;
             pin_.compactHeader = true;
             pin_.setButtonText(pinned_ ? "Pinned" : "Pin");
             pin_.onClick = [this]
@@ -1174,15 +1178,14 @@ private:
         PhoneToolsPage& transportPage() noexcept { return transport_; }
         void paint(juce::Graphics& g) override
         {
-            const auto& a = Theme::getInstance().apex;
             if (!pinned_) g.fillAll(juce::Colours::black.withAlpha(0.26f));
-            auto b = panel_.toFloat();
-            g.setColour(a.color.deepestA); g.fillRoundedRectangle(b, 12.f);
-            g.setColour(a.color.borderSoftA); g.drawRoundedRectangle(b.reduced(0.5f),12.f,1.f);
-            g.setColour(a.color.borderSoftB); g.fillRect(panel_.getX()+8,panel_.getY()+44,panel_.getWidth()-16,1);
-            const auto active = transportSelected_ ? transportTab_.getBounds() : editTab_.getBounds();
-            g.setColour(a.color.magenta);
-            g.fillRoundedRectangle(active.toFloat().reduced(9.f,0.f).withTrimmedTop(40.f).withHeight(2.f),1.f);
+            if (panel_.isEmpty()) return;
+            const auto b = panel_.toFloat();
+            // The viewport reaches to within 3 px of the frame. Keep the
+            // glass inside that margin so it never overlaps the scrollbar.
+            floatingglass::frame(g, b, 3.f);
+            floatingglass::header(g, b.reduced(3.f).withHeight(41.f));
+            floatingglass::rim(g, b, 3.f);
         }
         void resized() override
         {
@@ -1213,16 +1216,20 @@ private:
             void paintButton(juce::Graphics& g,bool hover,bool down) override
             {
                 const auto& a = Theme::getInstance().apex;
-                if (hover || down)
-                { g.setColour(a.color.panelB); g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(4.f),6.f); }
-                g.setColour(selected ? a.color.magentaBright : a.color.textSecondary);
-                g.setFont(juce::Font(juce::FontOptions(13.f,juce::Font::bold)));
-                g.drawText(getButtonText(),getLocalBounds(),juce::Justification::centred);
+                const auto face = getLocalBounds().toFloat().reduced(2.f,5.f);
+                floatingglass::button(g, face, selected, hover || down);
+                if (selected && face.getWidth() >= 104.f)
+                    floatingglass::title(g,face,getButtonText());
+                else
+                {
+                    g.setColour(selected ? a.color.magentaBright : a.color.textPrimary);
+                    g.setFont(juce::FontOptions(13.f,juce::Font::bold));
+                    g.drawFittedText(getButtonText(),face.toNearestInt(),juce::Justification::centred,1,.75f);
+                }
             }
         };
         void showTransport(bool on)
         {
-            transportSelected_ = on;
             edit_.clearHint(); transport_.clearHint();
             edit_.setVisible(!on); transport_.setVisible(on);
             editTab_.selected = !on; transportTab_.selected = on;
@@ -1232,7 +1239,6 @@ private:
         Tab editTab_, transportTab_;
         phoneui::ToolButton close_, pin_;
         juce::Rectangle<int> panel_;
-        bool transportSelected_ = false;
         bool pinned_ = false;
         std::function<void(bool)> onPinChanged_;
     };

@@ -15,7 +15,7 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 class ImmersiveManifestTests(unittest.TestCase):
     def run_patch(self, bundle, manifest_package=None, extra_activity_first=False,
                   launcher_exported=None, decoy_launcher_only_first=False, rerun=False, duplicate_launcher=False, split_launcher_filters=False, launcher_name="com.rmsl.juce.JuceActivity", duplicate_target_activity=False,
-                  champagne=False, bubblegum=False, ref_name=None, expect_fx=False):
+                  champagne=False, bubblegum=False, ref_name=None, expected_preview=None):
         with tempfile.TemporaryDirectory() as temporary:
             core = Path(temporary) / "DAW_Core"
             generated = core / "Builds" / "AndroidFull"
@@ -126,9 +126,10 @@ class ImmersiveManifestTests(unittest.TestCase):
                     self.assertEqual(java.read_bytes(), first_java)
                 if ref_name:
                     config = gradle.read_text(encoding="utf-8")
-                    if expect_fx:
-                        self.assertEqual(patched.get(f"{{{ANDROID_NS}}}label"), "APEX FX")
-                        self.assertIn('applicationIdSuffix ".fxhologram"', config)
+                    if expected_preview:
+                        suffix, label = expected_preview
+                        self.assertEqual(patched.get(f"{{{ANDROID_NS}}}label"), label)
+                        self.assertIn(f'applicationIdSuffix "{suffix}"', config)
                         self.assertEqual(config.count("applicationIdSuffix"), 1)
                     else:
                         self.assertIsNone(patched.get(f"{{{ANDROID_NS}}}label"))
@@ -152,14 +153,17 @@ class ImmersiveManifestTests(unittest.TestCase):
                                  "Rejected manifests must not create an Activity")
             return run
 
-    def test_fx_preview_uses_isolated_id_only_on_its_fulltest_export(self):
-        branch = "feature/android-port-fx-hologram"
-        for ref, bundle, expect_fx in (
-                (branch, "com.xziel.apex.fulltest", True),
-                (branch, "com.xziel.apex.mobileportrait", False),
-                ("main", "com.xziel.apex.fulltest", False)):
+    def test_glass_previews_are_isolated_only_on_their_own_fulltest_exports(self):
+        fx = "feature/android-port-fx-hologram"
+        glass = "feature/android-port-floating-glass"
+        for ref, bundle, expected in (
+                (fx, "com.xziel.apex.fulltest", (".fxhologram", "APEX FX")),
+                (glass, "com.xziel.apex.fulltest", (".floatingglass", "APEX Glass")),
+                (fx, "com.xziel.apex.mobileportrait", None),
+                (glass, "com.xziel.apex.mobileportrait", None),
+                ("main", "com.xziel.apex.fulltest", None)):
             with self.subTest(ref=ref, bundle=bundle):
-                run = self.run_patch(bundle, rerun=True, ref_name=ref, expect_fx=expect_fx)
+                run = self.run_patch(bundle, rerun=True, ref_name=ref, expected_preview=expected)
                 self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_bubblegum_preview_coexists_with_champagne(self):
