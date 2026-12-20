@@ -91,9 +91,8 @@ void BubblegumCableOverlayComponent::setCableAccentColour(juce::Colour colour)
 BubblegumCableOverlayComponent::~BubblegumCableOverlayComponent()
 {
     unbind();
-   #if !JUCE_ANDROID
-    ApexPresentationClock::instance().removeReceiver(this);
-   #endif
+    if (presentationReceiverRegistered_)
+        ApexPresentationClock::instance().removeReceiver(this);
 }
 
 void BubblegumCableOverlayComponent::unbind() noexcept
@@ -104,6 +103,13 @@ void BubblegumCableOverlayComponent::unbind() noexcept
         presentationUpdateActive_ = false;
     }
 
+   #if JUCE_ANDROID || JUCE_IOS
+    if (presentationReceiverRegistered_)
+    {
+        ApexPresentationClock::instance().removeReceiver(this);
+        presentationReceiverRegistered_ = false;
+    }
+   #endif
     geometryObserver_.clear();
     onTick = {};
     attachRoutingGraphListener(nullptr);
@@ -113,7 +119,7 @@ void BubblegumCableOverlayComponent::unbind() noexcept
     wasRendering_ = false;
     cachedSendRecords_.clear();
     cachedSnapshots_.clear();
-   #if JUCE_ANDROID
+   #if JUCE_ANDROID || JUCE_IOS
     lastMobileDamageBounds_ = {};
    #endif
 }
@@ -128,13 +134,6 @@ void BubblegumCableOverlayComponent::bind(BubblegumV2System* bgV2, MixerPanel* m
     snapshotCacheValid_ = false;
     cachedSendRecords_.clear();
     cachedSnapshots_.clear();
-
-   #if JUCE_ANDROID
-    // Explicit product decision: visual cables are absent in APEX Android.
-    // Bind no graph listener, schedule no cable paint, build no cable cache.
-    // Bubblegum routing, sends, sidechains and automation remain in AppCore.
-    return;
-   #endif
 
     // React to actual component moves as well as scrollbar callbacks. A
     // floating window can be resized with no change in its top-left corner.
@@ -176,11 +175,15 @@ void BubblegumCableOverlayComponent::updateMixerStacking()
 
 void BubblegumCableOverlayComponent::requestPresentationUpdates()
 {
-   #if JUCE_ANDROID
-    return; // Don't request the continuous cable redraw clock on phones.
+   #if JUCE_ANDROID || JUCE_IOS
+    if (!shouldRender()) return; // No continuous work for the disabled workspace.
    #endif
-    if (presentationUpdateActive_)
-        return;
+    if (presentationUpdateActive_) return;
+    if (!presentationReceiverRegistered_)
+    {
+        ApexPresentationClock::instance().addReceiver(this);
+        presentationReceiverRegistered_ = true;
+    }
 
     presentationUpdateActive_ =
         ApexPresentationClock::instance().requestContinuousUpdate(this) != 0;
@@ -188,16 +191,34 @@ void BubblegumCableOverlayComponent::requestPresentationUpdates()
 
 void BubblegumCableOverlayComponent::handlePresentationVisibilityChange()
 {
-   #if JUCE_ANDROID
-    return;
-   #endif
     if (isShowing())
     {
         updateMixerStacking();
         requestTopologyRefresh();
+        requestPresentationUpdates();
     }
     else
     {
+       #if JUCE_ANDROID || JUCE_IOS
+        if (presentationUpdateActive_)
+        {
+            ApexPresentationClock::instance().releaseContinuousUpdate(this);
+            presentationUpdateActive_ = false;
+        }
+        if (presentationReceiverRegistered_)
+        {
+            ApexPresentationClock::instance().removeReceiver(this);
+            presentationReceiverRegistered_ = false;
+        }
+        if (bgV2_) bgV2_->setSidechainCablesVisible(false);
+        pendingTouchAnchor_.reset();
+        pendingTouchSource_ = -1;
+        draggingWetDry_ = false;
+        cableAnchors_.clear();
+        cachedSnapshots_.clear();
+        lastMobileDamageBounds_ = {};
+        lastMobilePresentationMs_ = 0.0;
+       #endif
         wasRendering_ = false;
         snapshotCacheValid_ = false;
         compositeFrameDirty_ = true;
@@ -206,8 +227,8 @@ void BubblegumCableOverlayComponent::handlePresentationVisibilityChange()
 
 bool BubblegumCableOverlayComponent::shouldRender() const
 {
-   #if JUCE_ANDROID
-    return false; // Never render any cable or profiler overlay on Android.
+   #if JUCE_ANDROID || JUCE_IOS
+    if (!isShowing() || mobileRenderBounds_.isEmpty()) return false;
    #endif
     if (!bgV2_ || !bgV2_->routingGraph || !mixerPanel_)
         return false;
@@ -222,18 +243,17 @@ bool BubblegumCableOverlayComponent::shouldRender() const
 
 void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
 {
-   #if JUCE_ANDROID
-    juce::ignoreUnused(deltaSeconds);
-    return; // Avoid all geometry, routing scans, HUD and UI-thread work.
+   #if JUCE_ANDROID || JUCE_IOS
+    if (!shouldRender()) return;
    #endif
     const double timerStart = juce::Time::getMillisecondCounterHiRes();
 
-   #if JUCE_ANDROID
+   #if JUCE_ANDROID || JUCE_IOS
     // The desktop overlay is registered for continuous presentation; on a
     // phone its heavyweight route/setup work must not starve touch handling.
     // Independent audio callbacks and the rest of APEX keep their own cadence.
     if (lastMobilePresentationMs_ > 0.0
-        && timerStart - lastMobilePresentationMs_ < 100.0)
+        && timerStart - lastMobilePresentationMs_ < 33.0)
         return;
     lastMobilePresentationMs_ = timerStart;
    #endif
@@ -317,7 +337,7 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
     if (visibleAndSized && ((nowRendering && compositeFrameDirty_) || clearFrame))
     {
         ++paintedTickCount_;
-       #if JUCE_ANDROID
+       #if JUCE_ANDROID || JUCE_IOS
         // Redrawing a full-screen transparent overlay on Android is expensive
         // even when drawing a single cable. Invalidate only cable geometry
         // and its previous location. First frame/topology refresh can still
@@ -329,8 +349,8 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
         lastMobileDamageBounds_ = damage;
         if (!combined.isEmpty())
             repaint(combined);
-        else if (clearFrame)
-            repaint();
+        else if (clearFrame || snapshotStale || forceRefresh)
+            repaint(mobileRenderBounds_);
        #else
         repaint();
        #endif
@@ -345,9 +365,8 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
 
 void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
 {
-   #if JUCE_ANDROID
-    juce::ignoreUnused(g);
-    return;
+   #if JUCE_ANDROID || JUCE_IOS
+    if (!shouldRender() || !g.reduceClipRegion(mobileRenderBounds_)) return;
    #endif
     paintRateMeter_.tick();
     const double paintStart = juce::Time::getMillisecondCounterHiRes();
@@ -382,7 +401,13 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
     const float viewWidth = (float) (hasViewport ? viewport_->getMaximumVisibleWidth() : view->getWidth());
     const float vpLeftX = getLocalPoint(view, juce::Point<float>{}).x;
     const float vpRightX = getLocalPoint(view, juce::Point<float>{ viewWidth, 0.f }).x;
-    const float laneLimit = juce::jmax(0.f, (float) getHeight() - 8.f);
+    const float laneLimit = juce::jmax(0.f,
+       #if JUCE_ANDROID || JUCE_IOS
+        (float) mobileRenderBounds_.getBottom() - 8.f
+       #else
+        (float) getHeight() - 8.f
+       #endif
+    );
     const float routingNodeY = juce::jmin(laneLimit,
         getLocalPoint(view, juce::Point<float>{ 0.f, (float) view->getHeight() }).y + 3.f);
     const float laneBottomY = juce::jmin(laneLimit, routingNodeY + (float) kCableZoneH - 20.f);
@@ -666,7 +691,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
     // ── Composite frame cache ──────────────────────────────────────────────
     // Only re-bake cachedFrame_ when topology/layout changed or sidechain is
     // animating. Static cables with all cache hits blit the previous frame.
-   #if !JUCE_ANDROID
+   #if !JUCE_ANDROID && !JUCE_IOS
     const int w = getWidth(), h = getHeight();
     const bool frameSizeChanged = !cachedFrame_.isValid()
                                   || cachedFrame_.getWidth() != w
@@ -678,7 +703,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
     }
    #endif
 
-   #if JUCE_ANDROID
+   #if JUCE_ANDROID || JUCE_IOS
     // Mobile: the expensive part of the user's 130-310ms paint captures was
     // NOT paintAll (often 0.00ms). Full-screen ARGB cache clear/upload/blit
     // remains outside that profiler counter. Avoid an extra 1536x864 buffer
@@ -773,7 +798,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             if (!scCables.empty())
             {
                 bgV2_->sidechainCable.thicknessMultiplier = sidechainCableThickness_;
-               #if JUCE_ANDROID
+               #if JUCE_ANDROID || JUCE_IOS
                 // On phones the legacy 2.5D sidechain pipeline costs multiple
                 // full-window paint passes. Keep real active/bypassed routes
                 // visible and interactive with a lightweight cyan path.
@@ -909,7 +934,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
     // frame must be blitted ONCE at reduced opacity — blitting the same
     // frame a second time at 45% over itself re-composites to full opacity
     // and the transparency effect silently disappears.
-   #if !JUCE_ANDROID
+   #if !JUCE_ANDROID && !JUCE_IOS
     if (draggingWetDry_)
         g.setOpacity(0.45f);
     g.drawImageAt(cachedFrame_, 0, 0);
@@ -1083,11 +1108,28 @@ void BubblegumCableOverlayComponent::mouseExit(const juce::MouseEvent&)
     }
 }
 
+static bool isMobileCableTouch(const juce::MouseEvent& event)
+{
+   #if JUCE_ANDROID || JUCE_IOS
+    return event.source.isTouch();
+   #else
+    juce::ignoreUnused(event);
+    return false;
+   #endif
+}
+
 void BubblegumCableOverlayComponent::mouseDown(const juce::MouseEvent& e)
 {
     if (bgV2_ == nullptr)
         return;
 
+    // A finger may be beginning a scroll: do not mutate routing at contact.
+    if (isMobileCableTouch(e) && pendingTouchSource_ >= 0)
+    {
+        pendingTouchAnchor_.reset();
+        draggingWetDry_ = false;
+        return;
+    }
     // Find the cable endpoint anchor under the cursor.
     const juce::Point<float> pos = e.position.toFloat();
     for (const auto& anchor : cableAnchors_)
@@ -1097,6 +1139,15 @@ void BubblegumCableOverlayComponent::mouseDown(const juce::MouseEvent& e)
 
         if (anchor.sourceTrack.isEmpty() || anchor.destTrack.isEmpty())
             continue;
+
+        if (isMobileCableTouch(e))
+        {
+            pendingTouchSource_ = e.source.getIndex();
+            pendingTouchAnchor_ = anchor;
+            wetDryStartY_ = e.getScreenPosition().y;
+            wetDryStartLevel_ = bgV2_->getSendLevelFromTo(anchor.sourceTrack, anchor.destTrack);
+            return;
+        }
 
         FORENSIC_LOG("[CABLE OVERLAY CLICK] "
             << (anchor.isSidechain ? "sidechain" : "send")
@@ -1137,6 +1188,20 @@ void BubblegumCableOverlayComponent::mouseDown(const juce::MouseEvent& e)
 
 void BubblegumCableOverlayComponent::mouseDrag(const juce::MouseEvent& e)
 {
+    if (isMobileCableTouch(e))
+    {
+        if (pendingTouchSource_ != e.source.getIndex() || !pendingTouchAnchor_) return;
+        if (!draggingWetDry_)
+        {
+            if (e.getDistanceFromDragStart() < 7) return;
+            const auto& a = *pendingTouchAnchor_;
+            if (!a.isDestination || a.isSidechain || std::abs(e.getDistanceFromDragStartY()) < std::abs(e.getDistanceFromDragStartX()))
+            { pendingTouchAnchor_.reset(); return; }
+            draggingWetDry_ = true;
+            wetDrySrc_ = a.sourceTrack;
+            wetDryDest_ = a.destTrack;
+        }
+    }
     if (!draggingWetDry_ || bgV2_ == nullptr)
         return;
 
@@ -1150,8 +1215,22 @@ void BubblegumCableOverlayComponent::mouseDrag(const juce::MouseEvent& e)
     repaint();
 }
 
-void BubblegumCableOverlayComponent::mouseUp(const juce::MouseEvent&)
+void BubblegumCableOverlayComponent::mouseUp(const juce::MouseEvent& e)
 {
+    if (isMobileCableTouch(e))
+    {
+        if (pendingTouchSource_ != e.source.getIndex()) return;
+        const auto anchor = pendingTouchAnchor_;
+        pendingTouchAnchor_.reset();
+        pendingTouchSource_ = -1;
+        if (anchor && !draggingWetDry_ && !e.mouseWasDraggedSinceMouseDown() && bgV2_ && shouldRender()
+            && anchor->point.getDistanceFrom(e.position) <= 12.f)
+        {
+            if (anchor->isSidechain) bgV2_->toggleSidechainActiveFrom(anchor->sourceTrack, anchor->destTrack);
+            else bgV2_->toggleSendActiveFrom(anchor->sourceTrack, anchor->destTrack);
+            requestTopologyRefresh();
+        }
+    }
     draggingWetDry_ = false;
 }
 

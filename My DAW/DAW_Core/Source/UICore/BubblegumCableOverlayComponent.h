@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <JuceHeader.h>
+#include <optional>
 #include "../Bubblegum/BubblegumV2System.h"
 #include "../Bubblegum/BubblegumAppearanceSettings.h"
 #include "../Bubblegum/BubblegumAnchorResolver.h"
@@ -35,9 +36,10 @@ public:
     {
         setOpaque(false);
         setInterceptsMouseClicks(true, false);  // receive mouseMove for tooltips; hitTest=false blocks no clicks
-       #if !JUCE_ANDROID
+       #if !JUCE_ANDROID && !JUCE_IOS
         auto& presentationClock = ApexPresentationClock::instance();
         presentationClock.addReceiver(this);
+        presentationReceiverRegistered_ = true;
         presentationUpdateActive_ = presentationClock.requestContinuousUpdate(this) != 0;
        #endif
     }
@@ -59,9 +61,8 @@ public:
 
     bool hitTest(int x, int y) override
     {
-       #if JUCE_ANDROID
-        juce::ignoreUnused(x, y);
-        return false; // No invisible cable regions intercept Android touches.
+       #if JUCE_ANDROID || JUCE_IOS
+        if (!isShowing() || !mobileRenderBounds_.contains(x, y)) return false;
        #endif
         if (!snapshotCacheValid_ || !shouldRender()) return false;
         // Only intercept clicks that land on a cable endpoint anchor; every
@@ -82,8 +83,8 @@ public:
 
     void notifyMotionFinished()
     {
-       #if JUCE_ANDROID
-        return; // Cable visuals are disabled; routing state is unaffected.
+       #if JUCE_ANDROID || JUCE_IOS
+        if (!isShowing()) return;
        #endif
         forceTopologyRefreshFrames_ = 0;
         snapshotCacheValid_ = false;
@@ -93,8 +94,8 @@ public:
 
     void requestTopologyRefresh()
     {
-       #if JUCE_ANDROID
-        return; // No UI cable cache on Android.
+       #if JUCE_ANDROID || JUCE_IOS
+        if (!isShowing()) return;
        #endif
         lastMixerScreenX_ = std::numeric_limits<int>::min();
         lastMixerScreenY_ = std::numeric_limits<int>::min();
@@ -102,7 +103,20 @@ public:
         compositeFrameDirty_ = true;
         cachedSourceId_.clear();
         forceTopologyRefreshFrames_ = juce::jmax(forceTopologyRefreshFrames_, 8);
+       #if JUCE_ANDROID || JUCE_IOS
+        repaint(mobileRenderBounds_);
+       #else
         repaint();
+       #endif
+    }
+
+    void setMobileRenderBounds(juce::Rectangle<int> bounds)
+    {
+        if (mobileRenderBounds_ == bounds) return;
+        const auto old = mobileRenderBounds_;
+        mobileRenderBounds_ = bounds;
+        if (isShowing()) repaint(old.getUnion(bounds));
+        requestTopologyRefresh();
     }
 
     void onPresentationTick(double deltaSeconds) override;
@@ -152,6 +166,8 @@ private:
     juce::Viewport*    viewport_   = nullptr;
     bool               wasRendering_ = false;
     bool               presentationUpdateActive_ = false;
+    bool               presentationReceiverRegistered_ = false;
+    juce::Rectangle<int> mobileRenderBounds_;
 
     // Last known viewport scroll and Mixer screen position.
     mutable int lastViewportScrollX_ = -1;
@@ -159,7 +175,7 @@ private:
     mutable int lastMixerScreenX_    = std::numeric_limits<int>::min();
     mutable int lastMixerScreenY_    = std::numeric_limits<int>::min();
 
-   #if JUCE_ANDROID
+   #if JUCE_ANDROID || JUCE_IOS
     double lastMobilePresentationMs_ = 0.0;
     juce::Rectangle<int> lastMobileDamageBounds_;
     // Keep transparent-overlay invalidations confined to cable pixels, not
@@ -253,6 +269,8 @@ private:
 
     // ── Wet/dry knob drag state (destination anchor) ───────────────────────
     bool    draggingWetDry_ = false;
+    std::optional<CableAnchorHit> pendingTouchAnchor_;
+    int pendingTouchSource_ = -1;
     TrackID wetDrySrc_;
     TrackID wetDryDest_;
     float   wetDryStartLevel_ = 0.f;

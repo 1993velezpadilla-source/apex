@@ -89,7 +89,7 @@ public:
         // Align actions to the right edge. At narrow widths the title yields
         // first, preserving the two window controls, drag space and overflow.
         const int right = getWidth() - inset;
-        const int left = juce::jmax(right - 142, getWidth() < 304
+        const int left = juce::jmax(right - 190, getWidth() < 304
             ? inset + 92 : getWidth() / 2 + 35);
         return { (float) left, (float) inset, (float) juce::jmax(0, right - left), (float) kTitleH };
     }
@@ -222,6 +222,22 @@ public:
         pendingPhoneToolbarTap_.invalidate();
     }
 
+    void setMobileRoutingVisualsEnabled(bool enabled)
+    {
+        if (mobileRoutingVisualsEnabled_ == enabled) return;
+        mobileRoutingVisualsEnabled_ = enabled;
+        resized();
+        repaint();
+    }
+
+    juce::Rectangle<int> getMobileRoutingLane() const noexcept
+    {
+        if (!phonePresentation_ || !mobileRoutingVisualsEnabled_ || isEmbedded() || isMinimized()) return {};
+        const auto area = getLocalBounds().reduced(frameInset()).withTrimmedTop(kTitleH);
+        const int h = mobile::phoneMixerRoutingLaneHeight(area.getHeight());
+        return h > 0 ? area.withTrimmedTop(area.getHeight() - h) : juce::Rectangle<int>{};
+    }
+
     void setContent(juce::Component* content)
     {
         content_ = content;
@@ -317,8 +333,9 @@ protected:
         if (content_) content_->setVisible(!isMinimized());
         if (content_ && !isMinimized())
         {
-            const auto ca = isEmbedded() ? getLocalBounds()
+            auto ca = isEmbedded() ? getLocalBounds()
                 : getLocalBounds().reduced(frameInset()).withTrimmedTop(kTitleH);
+            ca.removeFromBottom(getMobileRoutingLane().getHeight());
             content_->setBounds(ca);
             if (auto* vp = dynamic_cast<juce::Viewport*>(content_))
             {
@@ -420,6 +437,7 @@ private:
     GlassMixerLookAndFeel glassStyle_;
     phoneui::MultipleSelectButton multiSelect_;
     bool phonePresentation_ = false;
+    bool mobileRoutingVisualsEnabled_ = false;
     mobile::PhoneTransportTapState pendingPhoneToolbarTap_;
     int headerDragSource_ = -1;
     int frameInset() const noexcept { return phonePresentation_ ? 14 : kFrameInset; }
@@ -457,7 +475,7 @@ private:
             return buttons;
         }
 
-        const auto phone = mobile::phoneMixerToolbarLayout(
+        const auto phone = mobile::phoneMixerRoutingToolbarLayout(
             juce::roundToInt(zone.getWidth()), juce::roundToInt(zone.getHeight()));
         std::vector<Btn> buttons;
         buttons.reserve((size_t) phone.count);
@@ -466,7 +484,8 @@ private:
             const auto& item = phone.buttons[i];
             const int id = item.action == mobile::phoneMixerBrowser ? kBrowser
                          : item.action == mobile::phoneMixerFXChain ? kSidePanel
-                         : item.action == mobile::phoneMixerReset ? kReset : kOverflow;
+                         : item.action == mobile::phoneMixerReset ? kReset
+                         : item.action == mobile::phoneMixerCables ? kCable : kOverflow;
             const auto& b = item.bounds;
             buttons.push_back({ { zone.getX() + (float) b.x,
                                   zone.getY() + (float) b.y,
@@ -670,10 +689,10 @@ case kBG:
         bool addedAny = false;
         for (int id = kSettings; id <= kReset; ++id)
         {
-            // The phone toolbar must not offer unbound desktop actions or
-            // routing-cable visuals. Sends remains in the phone Transport.
+            // On mobile the cable switch controls the optional routing workspace.
+            // Offscreen navigation follows that same switch.
             if (phonePresentation_ && id != kBrowser
-                                   && id != kSidePanel && id != kReset)
+                                   && id != kSidePanel && id != kReset && id != kCable)
                 continue;
             if (isVisible(id))
                 continue;

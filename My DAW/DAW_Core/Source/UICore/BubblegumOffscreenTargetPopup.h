@@ -77,6 +77,11 @@ public:
         scrollViewport_.setViewedComponent(&contentComp_, false);
         scrollViewport_.setScrollBarsShown(true, false, true, false);
         scrollViewport_.setScrollBarThickness(4);
+       #if JUCE_ANDROID || JUCE_IOS
+        // Let the parent arbitrate a finger swipe versus a routing row tap.
+        scrollViewport_.setInterceptsMouseClicks(false, true);
+        scrollViewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+       #endif
         addAndMakeVisible(scrollViewport_);
 
         setSize((int)idealWidth, (int)totalH);
@@ -130,6 +135,9 @@ public:
             (int)kOuterPad, (int)kOuterPad,
             getWidth() - (int)(kOuterPad * 2.0f),
             getHeight() - (int)(kOuterPad * 2.0f));
+       #if JUCE_ANDROID || JUCE_IOS
+        contentComp_.setSize(juce::jmax(1, scrollViewport_.getMaximumVisibleWidth()), contentComp_.getHeight());
+       #endif
     }
 
     void paint(juce::Graphics& g) override
@@ -360,11 +368,31 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         isMouseButtonDown_ = true;
+       #if JUCE_ANDROID || JUCE_IOS
+        touchScrollStart_ = scrollViewport_.getViewPositionY();
+       #endif
         repaint();
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        if (e.source.isTouch() && e.getDistanceFromDragStart() >= 7)
+        {
+            scrollViewport_.setViewPosition(0, touchScrollStart_ - e.getDistanceFromDragStartY());
+            repaint();
+        }
+       #else
+        juce::ignoreUnused(e);
+       #endif
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        isMouseButtonDown_ = false;
+       #if JUCE_ANDROID || JUCE_IOS
+        if (e.mouseWasDraggedSinceMouseDown()) { repaint(); return; }
+       #endif
         // Close X button hit test
         {
             auto closeArea = juce::Rectangle<float>(
@@ -523,6 +551,7 @@ private:
     BubblegumOffscreenDetectionCore::OffscreenGroup offscreenGroup_;
     juce::Point<float> hoverPosition_{-1000, -1000};
     bool isMouseButtonDown_ = false;
+    int touchScrollStart_ = 0;
     juce::Component contentComp_;
     juce::Viewport scrollViewport_;
     std::map<TrackID, float> rowAnimAlpha_;  // 0..1 fade per row

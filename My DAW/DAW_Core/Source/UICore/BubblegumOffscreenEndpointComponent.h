@@ -201,7 +201,9 @@ public:
         setOpaque(false);
         setInterceptsMouseClicks(true, true);
         setAlwaysOnTop(true);
+       #if !JUCE_ANDROID && !JUCE_IOS
         startTimerHz(60);
+       #endif
     }
 
     ~BubblegumOffscreenEndpointComponent() override
@@ -226,7 +228,7 @@ public:
         for (const auto& group : offscreenGroups_)
         {
             auto endpointBounds = getEndpointBounds(group.direction);
-            if (endpointBounds.expanded(4.0f).contains(p))
+            if (endpointHitBounds(endpointBounds).contains(p))
                 return true;
         }
 
@@ -254,10 +256,22 @@ public:
         DBG("[BubblegumOffscreenEndpoint] setMixerVisible=" << (int)visible);
         if (!visible && activePopup_)
             closePopup();
+       #if JUCE_ANDROID || JUCE_IOS
+        pendingTouchDirection_.reset();
+        pendingTouchSource_ = -1;
+        if (visible) startTimerHz(30); else stopTimer();
+       #endif
         repaint();
     }
 
     bool isMixerVisible() const { return mixerVisible_; }
+
+    void setMobileRoutingLane(juce::Rectangle<float> bounds)
+    {
+        if (mobileRoutingLane_ == bounds) return;
+        mobileRoutingLane_ = bounds;
+        repaint();
+    }
 
     /**
      * Set the Y center for endpoint placement (in local coords).
@@ -575,15 +589,51 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (!mixerVisible_) return;
+       #if JUCE_ANDROID || JUCE_IOS
+        if (pendingTouchSource_ >= 0) { pendingTouchDirection_.reset(); return; }
+       #endif
         for (const auto& group : offscreenGroups_)
         {
             auto endpointBounds = getEndpointBounds(group.direction);
-            if (endpointBounds.contains(e.position.toFloat()))
+            if (
+               #if JUCE_ANDROID || JUCE_IOS
+                endpointHitBounds(endpointBounds).contains(e.position.toFloat())
+               #else
+                endpointBounds.contains(e.position.toFloat())
+               #endif
+            )
             {
+               #if JUCE_ANDROID || JUCE_IOS
+                pendingTouchSource_ = e.source.getIndex();
+                pendingTouchDirection_ = group.direction;
+               #else
                 handleEndpointClick(group, endpointBounds);
+               #endif
                 return;
             }
         }
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        if (pendingTouchSource_ != e.source.getIndex()) return;
+        const auto direction = pendingTouchDirection_;
+        pendingTouchDirection_.reset();
+        pendingTouchSource_ = -1;
+        if (!mixerVisible_ || !direction || e.mouseWasDraggedSinceMouseDown()) return;
+        for (const auto& group : offscreenGroups_)
+            if (group.direction == *direction)
+            {
+                auto bounds = getEndpointBounds(group.direction);
+                if (endpointHitBounds(bounds).contains(e.position.toFloat()))
+                    handleEndpointClick(group, bounds);
+                return;
+            }
+       #else
+        juce::ignoreUnused(e);
+       #endif
     }
 
 private:
@@ -599,7 +649,14 @@ private:
     // Settings
     bool autoClosePopupOnTargetSelect_ = false;
     bool autoScrollOnTargetSelect_ = true;
+   #if JUCE_ANDROID || JUCE_IOS
+    bool mixerVisible_ = false;
+    int pendingTouchSource_ = -1;
+    std::optional<BubblegumOffscreenDetectionCore::Direction> pendingTouchDirection_;
+   #else
     bool mixerVisible_ = true;
+   #endif
+    juce::Rectangle<float> mobileRoutingLane_;
 
     // Animation & Positioning
     juce::Point<float> currentPopupPos_;
@@ -640,8 +697,24 @@ private:
             repaint();
     }
 
+    juce::Rectangle<float> endpointHitBounds(juce::Rectangle<float> bounds) const
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        return bounds.expanded(8.f).getIntersection(mobileRoutingLane_);
+       #else
+        return bounds.expanded(4.f);
+       #endif
+    }
+
     juce::Rectangle<float> getEndpointBounds(BubblegumOffscreenDetectionCore::Direction dir) const
     {
+       #if JUCE_ANDROID || JUCE_IOS
+        if (mobileRoutingLane_.isEmpty()) return {};
+        constexpr float size = 28.f, pad = 8.f;
+        const float x = dir == BubblegumOffscreenDetectionCore::Direction::Left
+            ? mobileRoutingLane_.getX() + pad : mobileRoutingLane_.getRight() - pad - size;
+        return {x, mobileRoutingLane_.getBottom() - size - 5.f, size, size};
+       #endif
         // Position bubbles at the outer bottom corners of the mixer, not the screen edges
         float y = mixerBoundsLocal_.isEmpty()
             ? (cableZoneCenterY_ >= 0.f
@@ -832,6 +905,21 @@ private:
         int popupW = activePopup_->getWidth();
         int popupH = activePopup_->getHeight();
 
+       #if JUCE_ANDROID || JUCE_IOS
+        // A maximised phone mixer has no external room for the desktop flyout.
+        // Put the scrollable picker above its corner button, inside the mixer.
+        auto safe = mixerBoundsLocal_.getIntersection(getLocalBounds().toFloat()).reduced(8.f);
+        safe = safe.withBottom(juce::jmin(safe.getBottom(), mobileRoutingLane_.getY() - 4.f));
+        if (safe.getWidth() < 150.f || safe.getHeight() < 48.f) return false;
+        popupW = juce::jmin(popupW, (int)safe.getWidth());
+        popupH = juce::jmin(popupH, (int)safe.getHeight());
+        if (activePopup_->getWidth() != popupW || activePopup_->getHeight() != popupH)
+            activePopup_->setSize(popupW, popupH);
+        targetPopupPos_ = {juce::jlimit(safe.getX(), safe.getRight() - popupW,
+                                      anchorBounds.getCentreX() - popupW * .5f),
+                           safe.getBottom() - popupH};
+        return true;
+       #else
         const auto placement = computeExternalFlyoutPlacement(
             mixerBoundsLocal_, anchorBounds,
             { (float)popupW, (float)popupH }, getFlyoutWorkAreaLocal(), 12.0f,
@@ -841,6 +929,7 @@ private:
 
         targetPopupPos_ = placement.bounds.getPosition();
         return true;
+       #endif
     }
 
     void closePopup()
