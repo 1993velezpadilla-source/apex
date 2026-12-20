@@ -25,6 +25,23 @@ static void require(bool ok, const char* message)
 {
     if (!ok) throw std::runtime_error(message);
 }
+// Precision C's responsive controls are on a canvas inside a viewport.
+// Resolve each control against the current editor, including after reopen.
+static juce::Component* editorControl(juce::Component& editor, const juce::String& name)
+{
+    const auto visit = [&](auto&& self, juce::Component& parent) -> juce::Component*
+    {
+        for (auto* child : parent.getChildren())
+        {
+            if (child->getName() == name) return child;
+            if (auto* found = self(self, *child)) return found;
+        }
+        return nullptr;
+    };
+    if (auto* found = visit(visit, editor)) return found;
+    throw std::runtime_error("Missing editor control "+name.toStdString());
+}
+
 static double db(double rms) { return 20.0 * std::log10(std::max(1e-12, rms)); }
 static double rms(const std::vector<float>& x, size_t begin, size_t end)
 {
@@ -905,10 +922,7 @@ int main(int argc,char** argv)
             require(bool(editor),"Editor unavailable");
             auto child=[&](const juce::String& name)->juce::Component*
             {
-                for(int i=0;i<editor->getNumChildComponents();++i)
-                    if(auto* item=editor->getChildComponent(i); item && item->getName()==name)
-                        return item;
-                throw std::runtime_error("Missing editor control "+name.toStdString());
+                return editorControl(*editor, name);
             };
             auto* timing=dynamic_cast<juce::ComboBox*>(child("CLEAN TIMING"));
             auto* preset=dynamic_cast<juce::ComboBox*>(child("C3 PRESET"));
@@ -958,10 +972,7 @@ int main(int argc,char** argv)
             require(bool(editor),"Editor unavailable");
             auto child=[&](const juce::String& name)->juce::Component*
             {
-                for(int i=0;i<editor->getNumChildComponents();++i)
-                    if(auto* item=editor->getChildComponent(i); item && item->getName()==name)
-                        return item;
-                throw std::runtime_error("Missing editor control "+name.toStdString());
+                return editorControl(*editor, name);
             };
             auto* timing=dynamic_cast<juce::ComboBox*>(child("VOCAL CURVE"));
             auto* preset=dynamic_cast<juce::ComboBox*>(child("C3 PRESET"));
