@@ -2,9 +2,16 @@
 
 #include <juce_graphics/juce_graphics.h>
 #include "MixerCableGeometry.h"
+#include "ChampagneSelection.h"
 
 namespace DAW::hardware
 {
+// Shared by the arranger bezel and the live glints at its four corners.
+inline float headerBevelUnit(float w, float h) noexcept
+{
+    return juce::jmin(.46f*w, .83f*h, 68.f);
+}
+
 namespace bezel
 {
 using Point = juce::Point<float>;
@@ -46,12 +53,15 @@ inline void seam(juce::Graphics& g, const juce::Path& path, Point hot, Ink hue, 
     edge(g, path, hue.interpolatedWith(juce::Colours::white, .62f), width * .39f);
 }
 
-inline void enamel(juce::Graphics& g, const juce::Path& face, float w, float h, float line)
+inline void enamel(juce::Graphics& g, const juce::Path& face, float w, float h, float line, bool selected)
 {
-    Ramp black(Ink(0xff0c0c10), 0.f, 0.f, Ink(0xff0b0b0d), w, h * .4f, false);
-    black.addColour(.22, Ink(0xff141417));
-    black.addColour(.49, Ink(0xff101012));
-    black.addColour(.85, Ink(0xff151517));
+    // The selected strip has a warm graphite finish, baked directly into
+    // the existing gradient so the animated highlight needs no panel fill.
+    Ramp black(Ink(selected ? 0xff211b12 : 0xff0c0c10), 0.f, 0.f,
+               Ink(selected ? 0xff201a11 : 0xff0b0b0d), w, h * .4f, false);
+    black.addColour(.22, Ink(selected ? 0xff231e17 : 0xff141417));
+    black.addColour(.49, Ink(selected ? 0xff161413 : 0xff101012));
+    black.addColour(.85, Ink(selected ? 0xff241f18 : 0xff151517));
     g.setGradientFill(black);
     g.fillPath(face);
     edge(g, face, Ink(0xb5000000), line * 2.7f);
@@ -61,23 +71,19 @@ inline void enamel(juce::Graphics& g, const juce::Path& face, float w, float h, 
 inline void perimeter(juce::Graphics& g, const juce::Path& path, bool selected, float line)
 {
     if (selected)
-    {
-        const Ink pink(0xffff168d);
-        edge(g, path, pink.withAlpha(.13f), line * 5.f);
-        edge(g, path, pink.withAlpha(.33f), line * 2.5f);
-        edge(g, path, pink.withAlpha(.92f), line * 1.18f);
-    }
+        champagne::contour(g, path, line);
     else
         edge(g, path, Ink(0x668c8c99), line * .62f);
 }
 
-inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected)
+inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, bool header = false)
 {
     // Keep the corner cuts at their native pitch. Only the straight rails
     // gain length when the user expands a row or opens the arranger.
     // The title and keys use a finite inset on wide tablets.
-    const float u = juce::jmin(w * .265f, h, 180.f);
-    const float a = .012f*u, cut = .180f*u, corner = .208f*u;
+    const float u = header ? headerBevelUnit(w,h) : juce::jmin(w * .265f, h, 180.f);
+    const float a = header ? juce::jmin(.92f,.05f*u) : .012f*u;
+    const float cut = .180f*u, corner = .208f*u;
     const float line = juce::jlimit(.86f, 2.1f, .0092f*u);
     const auto outer = facet({{cut,a},{w-cut,a},{w-a,corner},{w-a,h-corner},
                               {w-cut,h-a},{cut,h-a},{a,h-corner},{a,corner}});
@@ -92,7 +98,7 @@ inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected)
     g.setGradientFill(steel);
     g.fillPath(outer);
 
-    const float x = .061f*u, y = .041f*u, shoulder = .222f*u;
+    const float x = .061f*u, y = a + .029f*u, shoulder = .222f*u;
     const float bend = .134f*u, top = .238f*u, end = .347f*u;
     for (bool bottom : {false, true})
     {
@@ -120,7 +126,7 @@ inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected)
     const auto face = facet({{shoulder,y},{w-shoulder,y},{w-bend,top},{w-x,end},
                              {w-x,h-end},{w-bend,h-top},{w-shoulder,h-y},{shoulder,h-y},
                              {bend,h-top},{x,h-end},{x,end},{bend,top}});
-    enamel(g, face, w, h, line);
+    enamel(g, face, w, h, line, selected);
     for (bool bottom : {false, true})
         for (bool right : {false, true})
         {
@@ -206,7 +212,7 @@ inline void column(juce::Graphics& g, float w, float h, float head, float foot, 
     const auto face = facet({{apex,2*a},{w-apex,2*a},{w-knee,.75f*crown},{w-side,crown},
                              {w-side,base},{.732f*w,base+.65f*lift},{tip.x,tip.y},
                              {.268f*w,base+.65f*lift},{side,base},{side,crown},{knee,.75f*crown}});
-    enamel(g, face, w, h, line);
+    enamel(g, face, w, h, line, selected);
     if (shoulder > 0.f)
         for (bool right : {false, true})
         {
@@ -223,6 +229,13 @@ inline void column(juce::Graphics& g, float w, float h, float head, float foot, 
     g.setColour(track);
     g.drawLine(tip.x, tip.y, tip.x, h-a, line*.88f);
 }
+}
+
+inline void headerChassis(juce::Graphics& g, int w, int h, juce::Colour track, bool selected)
+{
+    if (w < 2 || h < 2) return;
+    juce::Graphics::ScopedSaveState save(g);
+    bezel::row(g, float(w), float(h), track.withAlpha(1.f), selected, true);
 }
 
 inline void chassis(juce::Graphics& g, int w, int h, int head, int foot, bool horizontal,

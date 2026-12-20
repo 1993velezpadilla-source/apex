@@ -338,13 +338,16 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         preFaderBtn_.repaint();
     }
 
-    void setSelected(bool sel)
+    void setSelected(bool sel, bool primary = true)
     {
-        if (lastSetSelectedValue_ == sel && lastSetSelectedInitialised_)
+        const bool pulse = sel && primary;
+        if (lastSetSelectedValue_ == sel && lastSetSelectedInitialised_ && pulseSelected_ == pulse)
             return;
         lastSetSelectedValue_       = sel;
         lastSetSelectedInitialised_ = true;
 
+        pulseSelected_ = pulse;
+        selectionPulse_ = {};
         selectionVisual_.setSelected(sel);
 
         repaint();
@@ -497,7 +500,6 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         panKnob_.externalLabel = enabled;
         panKnob_.setViewportIgnoreDragFlag(true);
         meter_.setHorizontal(enabled);
-        clipIndicator_.compact = enabled;
         quickMenu_.setVisible(enabled);
         resized();
         repaint();
@@ -518,7 +520,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         if (over > 0.f) meter_.setClipOverDb(over);
         else if (wasClipped) meter_.clearClip();
         if (wasClipped != meter_.isClipLatched())
-            repaint(clipIndicator_.getBounds().expanded(30, 4));
+            repaint(clipIndicator_.getBounds());
         meter_.tick();
         if (vu_.isVisible())
             vu_.tick();
@@ -781,7 +783,6 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             meter_.setBounds(quickBounds(row.meter));
             quickMenu_.setBounds(quickBounds(row.menu));
             armBtn_.setBounds(track_.isMaster() ? juce::Rectangle<int>() : quickBounds(row.arm));
-            clipIndicator_.compact = false;
             clipIndicator_.setEnabledForStrip(true);
             if (clipIndicator_.getParentComponent() == nullptr) addAndMakeVisible(clipIndicator_);
             clipIndicator_.setBounds(quickBounds(row.clip));
@@ -1313,7 +1314,9 @@ private:
 
     // Reuse the clip indicator's existing UI pulse. No animation timer,
     // audio callbacks or per-frame repaint of the strip background.
-    int blinkWait_ = 0, blinkFrame_ = 0, glowFrame_ = 0;
+    int blinkWait_ = 0, blinkFrame_ = 0;
+    bool pulseSelected_ = false;
+    champagne::Pulse selectionPulse_;
 
     // Small local reflections over the cached bevel. Use the same bounds
     // for invalidation and drawing so a blink never refreshes the meters.
@@ -1337,16 +1340,33 @@ private:
         {
             const auto tip = MixerCableGeometry::tip(w,h);
             hot(tip.x,tip.y);
+            const float crown = (float)verticalLayout().crown;
+            if (crown > 0.f)
+            {
+                const auto shoulder = juce::jmin(.31f*w, .73f*crown);
+                const float x = .054f*w + .32f*shoulder;
+                hot(x, .48f*crown);
+                hot(w-x, .48f*crown);
+            }
         }
     }
 
     void stepHardwareEye()
     {
         if (!listenersAttached_) return;
-        if (selectionVisual_.isSelected() && !quickSendModeActive_)
+        // isShowing() includes scrolled-out strips. Avoid invalidating those
+        // and skip the resting part of each heartbeat completely.
+        if (pulseSelected_ && !quickSendModeActive_)
         {
-            glowFrame_ = (glowFrame_+1)%54;
-            visitReflections([this](juce::Rectangle<float> b) { repaint(b.getSmallestIntegerContainer()); });
+            auto visible = getLocalBounds();
+            for (auto* host = getParentComponent(); host && !visible.isEmpty(); host = host->getParentComponent())
+                visible = visible.getIntersection(getLocalArea(host, host->getLocalBounds()));
+            if (!visible.isEmpty() && selectionPulse_.advance(juce::Time::getMillisecondCounter()))
+                visitReflections([this, visible](juce::Rectangle<float> b)
+                {
+                    const auto dirty = b.getSmallestIntegerContainer().getIntersection(visible);
+                    if (!dirty.isEmpty()) repaint(dirty);
+                });
         }
         if (--blinkWait_ > 0) return;
         if (++blinkFrame_ > 4)
@@ -1380,7 +1400,7 @@ private:
         hardware::title(g, hardware::rect(row.name), track_.getName(), channelNumber_,
                         track_.getColor(), track_.isMaster(), true);
         hardware::readout(g, hardware::rect(row.value), FaderRangeCore::gainToDb(track_.getVolume()),
-                          meter_.isClipLatched(), draggingFader_);
+                          meter_.getClipOverDb(), draggingFader_);
         hardware::rail(g, faderTrackBounds_, getFaderThumbBounds(), true, draggingFader_);
     }
 
@@ -1918,7 +1938,6 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
 
         void setMeter(LevelMeter* meter) { meter_ = meter; }
 
-        bool compact = false;
         std::function<void()> onClear;
         std::function<void()> wakeMeters;
 
@@ -1928,25 +1947,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
             setVisible(shouldBeEnabled);
         }
 
-        void paint(juce::Graphics& g) override
-        {
-            if (meter_ == nullptr || ! meter_->isClipLatched())
-                return;
-
-            auto b = getLocalBounds().toFloat();
-            if (compact) b = b.reduced(3.f, 2.f);
-            b = b.withSizeKeepingCentre(b.getWidth(), juce::jmin(23.f, b.getHeight()));
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xfffd3049), 0.f, b.getY(),
-                                                    juce::Colour(0xffa4001d), 0.f, b.getBottom(), false));
-            g.fillRoundedRectangle(b, 3.f);
-            g.setColour(juce::Colour(0xffff7780));
-            g.drawRoundedRectangle(b.reduced(.5f), 3.f, 1.f);
-            g.setColour(juce::Colours::white);
-            g.setFont(juce::Font(juce::jlimit(9.f, 14.f, b.getHeight()*.65f), juce::Font::bold));
-            g.drawFittedText("CLIP +" + juce::String(meter_->getClipOverDb(), 1),
-                             b.reduced(1.f, 0.f).toNearestInt(), juce::Justification::centred, 1, .57f);
-        }
-
+        // Transparent hit target. The strip paints both display states in
+        // hardware::readout, regardless of additional vertical touch padding.
         void mouseUp(const juce::MouseEvent& e) override
         {
             if (e.mouseWasDraggedSinceMouseDown() || !getLocalBounds().contains(e.getPosition())) return;
@@ -1954,8 +1956,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
             if (!meter_ || !meter_->isClipLatched()) return;
             if (onClear) onClear();
             else meter_->clearClip();
-            if (auto* parent = getParentComponent()) parent->repaint(getBounds().expanded(30, 4));
-            repaint();
+            if (auto* strip = getParentComponent()) strip->repaint(getBounds());
         }
 
     private:
@@ -1980,9 +1981,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
                     ? juce::String("Sample peak is ") + juce::String(overDb, 1)
                         + " dB above 0 dBFS. Click to reset."
                     : juce::String("No sample clip. Click after a clip to reset."));
-                if (!compact)
-                    if (auto* parent = getParentComponent()) parent->repaint(getBounds().expanded(28, 8));
-                repaint();
+                if (auto* strip = getParentComponent()) strip->repaint(getBounds());
             }
         }
 
@@ -2208,7 +2207,8 @@ private:
         // fader travel and the M/S/R controls.
         clipIndicator_.setMeter(&meter_);
         clipIndicator_.setEnabledForStrip(true);
-        clipIndicator_.setBounds(readoutBounds_.withSizeKeepingCentre(48, juce::jmax(1, l.footer - 1)));
+        clipIndicator_.setBounds(readoutBounds_.withSizeKeepingCentre(
+            readoutBounds_.getWidth(), juce::jmax(readoutBounds_.getHeight(), l.footer)));
         if (clipIndicator_.getParentComponent() == nullptr)
             addAndMakeVisible(clipIndicator_);
     }
@@ -2586,17 +2586,11 @@ private:
             g.setOpacity(1.f);
             g.drawImageTransformed(cachedPremiumBase_,juce::AffineTransform::scale(1.f/density));
         }
-        if (selected)
-        {
-            const float level = .095f*(1.f - std::cos(juce::MathConstants<float>::twoPi*glowFrame_/54.f));
+        if (selected && pulseSelected_ && selectionPulse_.strength > 0.f)
             visitReflections([&](juce::Rectangle<float> b)
             {
-                if (!g.clipRegionIntersects(b.getSmallestIntegerContainer())) return;
-                g.setGradientFill(juce::ColourGradient(accent.withAlpha(level), b.getCentre(),
-                    accent.withAlpha(0.f), b.getCentre().withX(b.getRight()), true));
-                g.fillRect(b);
+                champagne::glint(g, b, selectionPulse_.strength);
             });
-        }
         if (!quickMix_ && l.crown > 0)
             paintHardwareEye(g,hardware::eyeArea(w,l.crown));
     }
@@ -3025,7 +3019,7 @@ inputBtn_.onClick = [this]
 
         hardware::rail(g, faderTrackBounds_, getFaderThumbBounds(), false, draggingFader_);
         hardware::readout(g, readoutBounds_.toFloat(), FaderRangeCore::gainToDb(track_.getVolume()),
-                          meter_.isClipLatched(), draggingFader_);
+                          meter_.getClipOverDb(), draggingFader_);
     }
 
     void layoutMasterMode()
@@ -3103,7 +3097,7 @@ inputBtn_.onClick = [this]
 
     void paintMasterMode(juce::Graphics& g)
     {
-        paintMetalBase(g, selectionVisual_.isSelected());
+        paintMetalBase(g, selectionVisual_.isSelected() && !quickSendModeActive_);
         const auto l = verticalLayout();
         hardware::title(g, {(float)l.margin, (float)l.crown,
                             (float)(verticalWidth() - 2*l.margin - (utilityBtn_.isVisible() ? 34 : 0)),
@@ -4816,7 +4810,7 @@ private:
         {
             if (!strip) continue;
             const bool sel = selectedTrackIds_.count(strip->getTrack().getID()) > 0;
-            strip->setSelected(sel);
+            strip->setSelected(sel, strip->getTrack().getID() == selectedTrackId_);
         }
     }
 
@@ -4845,7 +4839,7 @@ private:
                     && track->hasPendingPeakLevel())
                     updatePresentationDemand();
             });
-            strip->setSelected(selectedTrackIds_.count(track->getID()) > 0);
+            strip->setSelected(selectedTrackIds_.count(track->getID()) > 0, track->getID() == selectedTrackId_);
             strip->setAccentColour(track->getColor());
             auto parentColour = juce::Colours::transparentBlack;
             if (folderBus_ != nullptr)
@@ -5076,7 +5070,7 @@ strip->onQuickSendToggleRequested = [this, track](const TrackID&)
             if (auto* master = trackManager_.getMasterTrack())
             {
                 auto strip = std::make_unique<MixerStrip>(*master, faderRange_);
-                strip->setSelected(selectedTrackIds_.count(master->getID()) > 0);
+                strip->setSelected(selectedTrackIds_.count(master->getID()) > 0, master->getID() == selectedTrackId_);
                 strip->setAccentColour(juce::Colour(0xFF222222)); // matte black — no gold
                 strip->activateLava();
                 // Matte penthouse: near-black bubble body, no gold anywhere

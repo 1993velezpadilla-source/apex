@@ -216,15 +216,34 @@ inline void dial(juce::Graphics& g, Box b, float value)
     g.drawImage(turnedFace(face.getWidth()*scale), face);
     g.setGradientFill(Ramp::vertical(Colour(0x70ffffff), Colour(0xaa000000), face));
     g.drawEllipse(face, juce::jmax(.5f,.012f*d));
-    juce::Path ring;
-    for (int i = 0; i < 5; ++i)
+    // Two independent LED banks, measured from twelve o'clock outwards.
+    // Partially fill the leading segment so fine pan changes remain visible.
+    value = juce::jlimit(-1.f, 1.f, value);
+    const int segments = d >= 28.f ? 5 : 3;
+    const float step = 1.f / segments, radius = .582f*d;
+    const juce::PathStrokeType stroke(juce::jmax(.82f, .032f*d));
+    juce::Path sockets, lit;
+    for (int i = 0; i < segments; ++i)
     {
-        const float theta = -.99f + .405f*i;
-        ring.addCentredArc(cx,cy,.582f*d,.582f*d,0.f,theta,theta+.35f,true);
+        const float first = (i + .13f)*step, span = .74f*step;
+        sockets.addCentredArc(cx,cy,radius,radius,0.f,first,first+span,true);
+        sockets.addCentredArc(cx,cy,radius,radius,0.f,-first-span,-first,true);
+        const float fraction = juce::jlimit(0.f,1.f,std::abs(value)*segments-i);
+        if (fraction > 0.f)
+        {
+            const float end = first + span*fraction;
+            if (value > 0.f) lit.addCentredArc(cx,cy,radius,radius,0.f,first,end,true);
+            else             lit.addCentredArc(cx,cy,radius,radius,0.f,-end,-first,true);
+        }
     }
-    g.setColour(cyan);
-    g.strokePath(ring, juce::PathStrokeType(juce::jmax(.78f,.025f*d)));
-    const float angle = juce::jlimit(-1.f,1.f,value) * juce::MathConstants<float>::pi * .75f;
+    g.setColour(Colour(0xff36373b));
+    g.strokePath(sockets, stroke);
+    if (!lit.isEmpty())
+    {
+        g.setColour(cyan);
+        g.strokePath(lit, stroke);
+    }
+    const float angle = value * juce::MathConstants<float>::pi * .75f;
     const auto pointer = juce::Point<float>(std::sin(angle), -std::cos(angle)) * d;
     const juce::Line<float> index(rim.getCentre()+pointer*.135f, rim.getCentre()+pointer*.484f);
     const float width = juce::jmax(1.3f,.061f*d);

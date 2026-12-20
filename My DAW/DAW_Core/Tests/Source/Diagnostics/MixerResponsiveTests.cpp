@@ -529,6 +529,7 @@ public:
         DAW::TrackRow row(track);
         juce::Component strip;
         row.setBounds(0, 80, 290, 80);
+        row.setChannelNumber(3);
         row.setInlineMixer(&strip);
         expect(strip.getParentComponent() == &row);
         expectEquals(row.getLocalArea(&strip, strip.getLocalBounds()).getBottom(), 80);
@@ -548,6 +549,40 @@ public:
         row.setInlineMixer(&strip);
         expect(strip.getParentComponent() == &row);
         row.setInlineMixer(nullptr);
+
+        beginTest("Only the primary selection pulses, and Quick Send keeps its own highlights");
+        row.setSelected(true, false);
+        expect(row.isSelected() && !row.needsPresentationTick());
+        row.setSelected(true, true);
+        expect(row.isSelected() && row.needsPresentationTick());
+        row.setQuickSendModeActive(true);
+        expect(row.isSelected() && !row.needsPresentationTick());
+        row.setQuickSendModeActive(false);
+        expect(row.needsPresentationTick());
+        row.setSelected(false);
+        expect(!row.needsPresentationTick());
+
+        beginTest("The champagne pulse rests and stays inside the primary header");
+        DAW::champagne::Pulse pulse;
+        int changes = 0;
+        for (juce::uint32 t = 0; t < 1600u; ++t)
+            if (pulse.advance(t)) ++changes;
+        expect(changes > 0 && changes <= 17 && pulse.strength == 0.f);
+        expect(DAW::champagne::heartbeat(240) > DAW::champagne::heartbeat(760));
+        expect(DAW::champagne::heartbeat(760) > 0.f);
+        for (auto bounds : {juce::Rectangle<int>(108,106), juce::Rectangle<int>(192,58),
+                            juce::Rectangle<int>(280,72), juce::Rectangle<int>(44,36)})
+        {
+            int lights = 0;
+            DAW::hardware::visitHeaderLights(bounds.getWidth(), bounds.getHeight(),
+                [&](juce::Rectangle<float> b)
+                {
+                    expect(!b.isEmpty() && bounds.toFloat().contains(b));
+                    expect(!b.contains(bounds.toFloat().getCentre()));
+                    ++lights;
+                });
+            expectEquals(lights, 4);
+        }
     }
 };
 static InlineMixerRowTests inlineMixerRowTests;
@@ -1765,6 +1800,57 @@ public:
         }
         DAW::FaderRangeCore::setGlobalInstance(priorRange);
 
+        beginTest("PAN banks are dark at centre and fill outwards on the active side only");
+        auto ledPixels = [](float pan)
+        {
+            juce::Image img(juce::Image::ARGB, 120, 96, true, juce::SoftwareImageType{});
+            juce::Graphics g(img);
+            DAW::hardware::dial(g, img.getBounds().toFloat(), pan);
+            const juce::Image::BitmapData data(img, juce::Image::BitmapData::readOnly);
+            std::pair<int, int> counts{};
+            // Sample only the outer LED ring, excluding the rotating cyan index.
+            for (int y = 0; y < data.height; ++y)
+                for (int x = 0; x < data.width; ++x)
+                {
+                    if (std::hypot(x + .5f - 60.f, y + .5f - 51.384f) < 39.f) continue;
+                    const auto c = data.getPixelColour(x, y);
+                    if (c.getRed() < 80 && c.getGreen() > 150 && c.getBlue() > 150 && c.getAlpha() > 80)
+                        ++(x < 60 ? counts.first : counts.second);
+                }
+            return counts;
+        };
+        const auto centred = ledPixels(0.f);
+        expect(centred.first == 0 && centred.second == 0);
+        int previousLeft = 0, previousRight = 0;
+        for (float amount : {.05f, .25f, .5f, .75f, 1.f})
+        {
+            const auto left = ledPixels(-amount), right = ledPixels(amount);
+            expect(left.second == 0 && left.first > previousLeft);
+            expect(right.first == 0 && right.second > previousRight);
+            previousLeft = left.first;
+            previousRight = right.second;
+        }
+
+        beginTest("Clip and gain occupy the same glass even during a fader drag");
+        for (const int width : {43, 68, 119})
+        {
+            auto render = [=](float over)
+            {
+                juce::Image img(juce::Image::ARGB, width + 8, 27, true, juce::SoftwareImageType{});
+                juce::Graphics g(img);
+                DAW::hardware::readout(g, {4.f, 4.f, (float)width, 19.f}, -3.f, over, true);
+                return img;
+            };
+            const auto gain = render(0.f), clip = render(3.6f);
+            int changedFootprint = 0;
+            for (int y = 0; y < gain.getHeight(); ++y)
+                for (int x = 0; x < gain.getWidth(); ++x)
+                    if (gain.getPixelAt(x,y).isTransparent() != clip.getPixelAt(x,y).isTransparent())
+                        ++changedFootprint;
+            expectEquals(changedFootprint, 0);
+            expect(clip.getPixelAt(8,7).getRed() > 120 && gain.getPixelAt(8,7).getRed() < 100);
+        }
+
         beginTest("Normal and Master strips both reserve a readable clip box");
         const auto previousGlobalRange = DAW::FaderRangeCore::getGlobalInstance();
         DAW::FaderRangeCore range;
@@ -1774,22 +1860,30 @@ public:
         masterTrack.setMaster(true);
         DAW::MixerStrip normalStrip(normalTrack, range);
         DAW::MixerStrip masterStrip(masterTrack, range);
-        normalStrip.setBounds(0, 0, 80, 520);
-        masterStrip.setBounds(0, 0, 170, 520);
-        auto checkClipBox = [this](juce::Component& strip, const juce::String& label)
+        auto checkClipBox = [this](DAW::MixerStrip& strip, bool portrait, bool master,
+                                   int bankWidth = DAW::VerticalMixerLayout::channelWidth)
         {
             auto* box = strip.findChildWithID("mixer.clip-indicator");
-            expect(box != nullptr, label + ": strip must own a clip indicator");
-            if (box == nullptr)
-                return;
-            expect(box->isVisible(), label + ": clip indicator must be visible");
-            expectEquals(box->getWidth(), 48, label + ": clip readout must fit a numeric value");
-            expect(box->getHeight() >= 14, label + ": clip reset hit target must be practical");
-            expect(box->getX() >= 0 && box->getRight() <= strip.getWidth(),
-                   label + ": clip readout must stay inside its strip");
+            expect(box != nullptr, "Strip must own a clip indicator");
+            if (box == nullptr) return;
+            const int w = strip.getWidth(), h = strip.getHeight();
+            const auto value = portrait
+                ? DAW::hardware::rect(DAW::mobile::hardwareRow(w,h,master).value).toNearestInt()
+                : DAW::hardware::valueArea(w, {w,h,master,bankWidth}).toNearestInt();
+            expect(box->isVisible() && box->getBounds().contains(value));
+            expectEquals(box->getWidth(), value.getWidth(), "Entire glass resets the clipped peak");
+            expect(box->getHeight() >= (portrait ? 24 : 14), "Keep touch padding around the glass");
+            expect(strip.getLocalBounds().contains(box->getBounds()));
         };
-        checkClipBox(normalStrip, "normal track");
-        checkClipBox(masterStrip, "Master");
+
+        // A compact bank is a scaled 80px channel. A cropped 96px channel
+        // at the viewport boundary intentionally retains its full geometry.
+        normalStrip.channelWidthScale = 80.f / DAW::VerticalMixerLayout::channelWidth;
+        normalStrip.setBounds(0, 0, 80, 520);
+        checkClipBox(normalStrip, false, false, 80);
+        normalStrip.channelWidthScale = 1.f;
+        normalStrip.setSize(DAW::VerticalMixerLayout::channelWidth, 520);
+        masterStrip.setBounds(0, 0, 170, 520);
 
         beginTest("Clip reset in both hardware layouts preserves gain and the adjacent strip");
         auto testClipTap = [this](DAW::MixerStrip& strip, DAW::Track& owner, DAW::Track& other)
@@ -1831,6 +1925,8 @@ public:
                 normalStrip.setSize(392, 96);
                 masterStrip.setSize(392, 96);
             }
+            checkClipBox(normalStrip, portrait, false);
+            checkClipBox(masterStrip, portrait, true);
             testClipTap(normalStrip, normalTrack, masterTrack);
             testClipTap(masterStrip, masterTrack, normalTrack);
         }

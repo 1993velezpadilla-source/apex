@@ -18,7 +18,8 @@
 #include "../TrackCore/TrackReorderCore.h"
 #include "../ControlsCore/ModernControls.h"
 #include "TrackColorPalette.h"
-#include "TrackSelectionVisualCore.h"
+#include "TrackRenameEditor.h"
+#include "ArrangerHardware.h"
 #include "ApexPresentationClock.h"
 #include "InputTrimFloatingPanel.h"
 #include "../AnalogVuMeterCore/CompactVuNeedle.h"
@@ -56,8 +57,6 @@ public:
             DBG("[TrackRow] Master UI solo hidden = true");
 
         isFolderBus_ = (track_.getRole() == TrackRole::FolderBus);
-        selectionVisual_.setAccentColour(track_.isMaster() ? masterAccentColour()
-                                                            : track_.getColor());
     }
 
     // Shared WAV/take-header rename action. All mutations use checked history.
@@ -112,10 +111,10 @@ public:
         }),false);
     }
 
-    /** MASTER identity accent — dark magenta foundation, not gold. */
+    /** Track identity remains separate from the selection light. */
     static juce::Colour masterAccentColour()
     {
-        return Theme::getInstance().apex.color.magentaDeep;
+        return juce::Colour(0xffff168d);
     }
 
     juce::String getTooltip() override { return currentTooltip_; }
@@ -196,8 +195,6 @@ public:
     void trackPropertyChanged(Track*) override
     {
         isFolderBus_ = (track_.getRole() == TrackRole::FolderBus);
-        selectionVisual_.setAccentColour(track_.isMaster() ? masterAccentColour()
-                                                            : track_.getColor());
         resized();
         repaint();
     }
@@ -246,17 +243,14 @@ public:
         return {juce::jmax(0,getWidth()-(h>=54?81:91)),y+(h>=54?h-27:juce::jmax(0,(h-25)/2)),27,25};
     }
 
-    void setSelected(bool s)
+    void setSelected(bool s, bool primary = true)
     {
-        if (selected_ == s)
-            return;
-
+        const bool animate = s && primary;
+        if (selected_ == s && pulseSelected_ == animate) return;
         selected_ = s;
-        // While Quick Send mode is active, suppress the neon selection outline —
-        // receiving rows are highlighted by their send-colour feedback instead.
-        if (!quickSendModeActive_)
-            selectionVisual_.setSelected(s);
-
+        pulseSelected_ = animate;
+        selectionPulse_ = {};
+        if (!animate && !track_.isMaster()) headerFace_.release();
         repaint();
         if (onPresentationDemandChanged)
             onPresentationDemandChanged();
@@ -288,9 +282,7 @@ public:
         if (quickSendModeActive_ == on)
             return;
         quickSendModeActive_ = on;
-        // Restore the real selection outline when the mode exits.
-        if (!on)
-            selectionVisual_.setSelected(selected_);
+        selectionPulse_ = {};
         repaint();
         if (onPresentationDemandChanged)
             onPresentationDemandChanged();
@@ -359,6 +351,7 @@ public:
     std::function<juce::PopupMenu()> getMixerToolsMenu;
 
     bool isMasterRow() const { return track_.isMaster(); }
+    void setChannelNumber(int channel) { channelNumber_ = channel; }
     void openMixerTrackMenu(juce::Component& anchor)
     {
         contextScreenPoint_ = anchor.getScreenBounds().getCentre();
@@ -369,6 +362,9 @@ public:
     {
         if (foldedNumber_ == number) return;
         foldedNumber_ = number;
+        selectionPulse_ = {};
+        resized();
+        if (number >= 0 && rename_) rename_->close(true);
         phoneRowTap_.invalidate();
         phoneRowTracking_ = false;
         repaint();
@@ -390,6 +386,7 @@ public:
         if (inlineMixer_ != nullptr && inlineMixer_->getParentComponent() == this)
             removeChildComponent(inlineMixer_.getComponent());
         inlineMixer_ = strip;
+        headerFace_.release();
         // The hardware owns its density-aware cache and live meter layers.
         setHeaderImageBuffering(headerImageBufferRequested_);
         inlineMeterTick_ = std::move(meterTick);
@@ -401,9 +398,9 @@ public:
     bool needsPresentationTick() const
     {
         if (inlineMixer_ != nullptr) return true;
-        return track_.isMaster()
-            || selectionVisual_.needsAnimationTick()
-            || (!automationBounds_.isEmpty() && hasTrackAutomation());
+        return (pulseSelected_ && !quickSendModeActive_)
+            || (foldedNumber_ < 0 && (track_.isMaster()
+                || (!automationBounds_.isEmpty() && hasTrackAutomation())));
     }
 
     /** Present this row's visual-only animation from TrackList's shared clock.
@@ -420,14 +417,13 @@ public:
         }
         const float dt = (float) juce::jlimit(0.0, 0.25, deltaSeconds);
 
-        if (selectionVisual_.needsAnimationTick())
-        {
-            selectionVisual_.stepSweep(dt);
-            selectionVisual_.getLavaCore().stepExternal(dt);
-            // The selection material is the row background; keep this repaint
-            // local to the row and never ask the whole TrackList to repaint.
-            repaint(getLocalBounds());
-        }
+        const auto now = juce::Time::getMillisecondCounter();
+        if (pulseSelected_ && !quickSendModeActive_ && selectionPulse_.advance(now))
+            hardware::visitHeaderLights(getWidth(), getPrimaryHeight(), [this](hardware::Box b)
+            {
+                repaint(b.getSmallestIntegerContainer());
+            });
+        if (foldedNumber_ >= 0) return;
 
         if (!automationBounds_.isEmpty() && hasTrackAutomation())
         {
@@ -438,8 +434,9 @@ public:
                         .getIntersection(getLocalBounds()));
         }
 
-        if (track_.isMaster())
+        if (track_.isMaster() && hardware::masterLid(now) != masterLid_)
         {
+            masterLid_ = hardware::masterLid(now);
             repaint(masterEyeBounds_.expanded(2.f).getSmallestIntegerContainer()
                         .getIntersection(getLocalBounds()));
         }
@@ -485,97 +482,56 @@ public:
     void paint(juce::Graphics& g) override
     {
         const int primaryHeight = getPrimaryHeight();
-        if (foldedNumber_ >= 0)
+        auto& a = Theme::getInstance().apex;
+        const bool master = track_.isMaster();
+        const auto lane = getLocalBounds().withHeight(primaryHeight);
+        if (g.clipRegionIntersects(lane))
         {
-            const auto& c = Theme::getInstance().apex.color;
-            const auto tint = track_.isMaster() ? c.magenta : track_.getColor();
-            const auto lane = getLocalBounds().withHeight(primaryHeight);
-            g.fillAll(c.deepestB);
-            g.setColour(selected_ ? c.panelC : c.panelA);
-            g.fillRect(lane.reduced(0,1));
-            g.setColour(tint);
-            g.fillRect(lane.withWidth(3));
-            g.setColour(selected_ ? c.textPrimary : c.textSecondary);
-            g.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
-            g.drawText(track_.isMaster() ? juce::String("M") : juce::String(foldedNumber_), lane,
-                       juce::Justification::centred);
-            if (selected_ && !quickSendModeActive_) { g.setColour(c.magenta); g.drawRect(lane, 3); }
-            return;
+            juce::Graphics::ScopedSaveState save(g);
+            g.reduceClipRegion(lane);
+            g.fillAll(juce::Colour(0xff06070a));
+            // The live portrait mixer is a child with its own chrome.
+            if (inlineMixer_ == nullptr)
+            {
+                const auto tint = master ? masterAccentColour() : track_.getColor();
+                const bool selected = selected_ && !quickSendModeActive_;
+                headerFace_.paint(g, lane.getWidth(), primaryHeight, tint, selected,
+                                  headerImageBufferRequested_ && (pulseSelected_ || master),
+                                  selectionPulse_.strength);
+                if (foldedNumber_ >= 0)
+                {
+                    g.setColour(selected ? champagne::gold() : a.color.textPrimary);
+                    g.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
+                    g.drawFittedText(master ? juce::String("M") : juce::String(foldedNumber_),
+                                     lane.reduced(4,0), juce::Justification::centred, 1);
+                }
+                else
+                    paintHeaderControls(g, lane.toFloat());
+            }
         }
-        // Real mixer/track controls cannot extend over virtual take rows.
-        g.saveState();
-        g.reduceClipRegion(0, 0, getWidth(), primaryHeight);
+        if (g.getClipBounds().getBottom() > primaryHeight)
+            paintTakeLanes(g, primaryHeight);
+    }
+
+    void paintHeaderControls(juce::Graphics& g, juce::Rectangle<float> bounds)
+    {
         auto& t = Theme::getInstance();
         auto& a = t.apex;
-        auto bounds = getLocalBounds().toFloat().withHeight((float)primaryHeight);
         const bool master = track_.isMaster();
-
-        // Background — tracks stay dark; identity comes from thin accents.
-        // MASTER gets a dark wine/magenta foundation with eye motif + splatter.
-        if (master)
-        {
-            g.setColour(a.color.deepestB.interpolatedWith(a.color.magentaDeep, 0.14f));
-            g.fillRect(bounds);
-
-            // Creative-energy splatter along the header edges (cached, capped).
-            ensureMasterDecor();
-            ApexPrimitives::drawSplatter(g, masterSplatter_, a.color.magenta,
-                                         a.decor.splatterOpacity * 0.8f);
-            ApexPrimitives::drawSplatter(g, masterSplatter2_, a.color.violet,
-                                         a.decor.splatterOpacity * 0.55f);
-
-            ApexBrand::get().eye(g, masterEyeBounds_,
-                                 juce::Time::getMillisecondCounterHiRes() / 1000.0);
-
-            // Strong magenta top edge — master hierarchy reads immediately.
-            g.setColour(a.color.magenta.withAlpha(0.9f));
-            g.fillRect(bounds.getX(), bounds.getY(), bounds.getWidth(), 3.f);
-        }
-        else
-        {
-            g.setColour(a.color.panelA);
-            g.fillRect(bounds);
-        }
-
         // Plugin drag highlight
         if (pluginDropHover_)
         {
             g.setColour(a.color.cyan.withAlpha(0.18f));
-            g.fillRect(getLocalBounds().toFloat());
-            g.setColour(a.color.cyan.withAlpha(0.7f));
-            g.drawRect(getLocalBounds().toFloat().reduced(1.f), 2.f);
-        }
-
-        // Selection depth + one-shot sweep (no looping animation).
-        selectionVisual_.paintInto(g, bounds);
-        if (selected_ && !quickSendModeActive_)
-        {
-            g.setColour(a.color.magenta.withAlpha(0.16f));
             g.fillRect(bounds);
+            g.setColour(a.color.cyan.withAlpha(0.7f));
+            g.drawRect(bounds.reduced(1.f), 2.f);
         }
 
-        // Master-selected seal — same palette as a regular selected track
-        // (near-black body + magenta), so the master matches the rest of the
-        // selection language instead of standing out in gold.
-        if (track_.isMaster() && selected_)
-        {
-            const auto b = getLocalBounds().toFloat();
-            juce::Rectangle<float> seal(b.getRight() - 82, 4, 76, 14);
-            g.setColour(juce::Colour(0xFF1A0012).withAlpha(0.92f));
-            g.fillRoundedRectangle(seal, 7.0f);
-            g.setColour(Theme::getInstance().apex.color.magenta.withAlpha(0.95f));
-            g.drawRoundedRectangle(seal, 7.0f, 1.0f);
-            g.setFont(Theme::getInstance().fonts.bold.withHeight(8.5f));
-            g.setColour(juce::Colours::white.withAlpha(0.92f));
-            g.drawText("MASTER SELECTED", seal, juce::Justification::centred);
-        }
-
-        // Bubblegum send feedback highlight (painted AFTER selection overlay
-        // so the pink outline/glow isn’t washed out by the depth layers).
+        // Routing feedback retains its own colour independent of selection.
         if (bgFeedback_ == BgFeedback::Source)
         {
             auto pinkCol = a.color.pink;
-            auto rowBounds = getLocalBounds().toFloat();
+            auto rowBounds = bounds;
 
             // Source: outer glow halo
             g.setColour(pinkCol.withAlpha(0.08f));
@@ -591,12 +547,12 @@ public:
 
             // Left accent bar (source indicator)
             g.setColour(pinkCol.withAlpha(0.75f));
-            g.fillRect(0.f, 0.f, 3.f, (float)getHeight());
+            g.fillRect(0.f, 0.f, 3.f, bounds.getHeight());
         }
         else if (bgFeedback_ == BgFeedback::SendTarget)
         {
             auto pinkCol = sendFeedbackColour_;
-            auto rowBounds = getLocalBounds().toFloat();
+            auto rowBounds = bounds;
             float levelFactor = juce::jlimit(0.f, 1.f, bgFeedbackLevel_ * 0.5f);
             float intensity = 0.45f + levelFactor * 0.15f;
 
@@ -606,11 +562,11 @@ public:
 
             // Left edge glow
             g.setColour(pinkCol.withAlpha(0.40f * intensity));
-            g.fillRect(0.f, 0.f, 2.f, (float)getHeight());
+            g.fillRect(0.f, 0.f, 2.f, bounds.getHeight());
 
             // Right edge glow
             g.setColour(pinkCol.withAlpha(0.15f * intensity));
-            g.fillRect((float)getWidth() - 2.f, 0.f, 2.f, (float)getHeight());
+            g.fillRect((float)getWidth() - 2.f, 0.f, 2.f, bounds.getHeight());
 
             // Very subtle internal tint
             g.setColour(pinkCol.withAlpha(0.02f * intensity));
@@ -622,7 +578,7 @@ public:
          if (quickSendSource_)
          {
              auto goldCol = juce::Colour(0xFFFFC94D);
-             auto rowBounds = getLocalBounds().toFloat();
+             auto rowBounds = bounds;
 
              // Outer glow halo
              g.setColour(goldCol.withAlpha(0.10f));
@@ -638,7 +594,7 @@ public:
 
              // Left accent bar (source indicator)
              g.setColour(goldCol.withAlpha(0.90f));
-             g.fillRect(0.f, 0.f, 4.f, (float)getHeight());
+             g.fillRect(0.f, 0.f, 4.f, bounds.getHeight());
 
              // "QUICK SEND" seal at the top-right of the row
              juce::Rectangle<float> seal(rowBounds.getRight() - 92, 4, 88, 14);
@@ -656,7 +612,7 @@ public:
          if (quickSendReceiveTarget_)
          {
              auto cyanCol = juce::Colour(0xFF00FFFF);
-             auto rowBounds = getLocalBounds().toFloat();
+             auto rowBounds = bounds;
 
              // Outer glow halo
              g.setColour(cyanCol.withAlpha(0.15f));
@@ -670,30 +626,6 @@ public:
              g.setColour(cyanCol.withAlpha(0.05f));
              g.fillRect(rowBounds.reduced(1.f));
          }
-
-        // Quick Send receiving-track highlight (distinct from selection and send feedback)
-        // Drawn as a cyan outline when the row is a valid receive target during Quick Send mode.
-        if (quickSendReceiveTarget_)
-        {
-            auto cyanCol = juce::Colour(0xFF00FFFF);
-            auto rowBounds = getLocalBounds().toFloat();
-
-            // Outer glow halo
-            g.setColour(cyanCol.withAlpha(0.15f));
-            g.drawRect(rowBounds.expanded(1.5f), 3.f);
-
-            // Solid cyan outline
-            g.setColour(cyanCol.withAlpha(0.8f));
-            g.drawRect(rowBounds.reduced(0.5f), 2.f);
-
-            // Subtle internal tint
-            g.setColour(cyanCol.withAlpha(0.05f));
-            g.fillRect(rowBounds.reduced(1.f));
-        }
-
-        // Bottom separator
-        g.setColour(a.color.borderSoftA.withAlpha(0.45f));
-        g.fillRect(bounds.getX(), bounds.getBottom() - 1.f, bounds.getWidth(), 1.f);
 
         // Indent + nesting guides for child tracks
         const float indentPx = (float) (indentLevel_ * kIndentStepPx);
@@ -720,110 +652,58 @@ public:
             g.fillRect(stubX, stubY, (float) kIndentStepPx - 4.f, 1.f);
         }
 
-        // Reserve a left inset so the (thickened) DAW window frame never
-        // covers the color palette strip or the folder chevron.
-        bounds.removeFromLeft(kColorStripFrameInsetPx);
-
-        // Folder expand/collapse chevron — sits to the RIGHT of the color
-        // strip with a small gap so the two click targets never overlap.
-        // 16px hit target so the arrow is easy to see and click.
-        if (isFolderBus_ && !master)
-        {
-            float chevX = bounds.getX() + 6.f + kColorStripChevronGapPx;
-            float chevY = (getHeight() - 16.f) * 0.5f;
-            auto chev = juce::Rectangle<float>(chevX, chevY, 16.f, 16.f);
-            chevronBounds_ = chev;
-        }
-        else
-        {
-            chevronBounds_ = {};
-        }
-
-        // Track colour strip (clickable) — drawn for all non-master tracks
-        colorStripBounds_ = bounds.removeFromLeft(6.f);
-        g.setColour(master ? masterAccentColour() : track_.getColor());
-        g.fillRect(colorStripBounds_);
-
-        // Chevron drawn NEXT TO the color strip (folder buses only)
+        // The colour picker keeps its full hit area with a narrow light
+        // inset between the corners. The name editor replaces the title.
         if (isFolderBus_ && !master)
             drawFolderChevron(g, chevronBounds_, folderExpanded_, chevronHover_);
+        const auto stripe = colorStripBounds_.withSizeKeepingCentre(1.7f,
+            juce::jmin(27.f, bounds.getHeight() * .32f));
+        g.setColour((master ? masterAccentColour() : track_.getColor()).withAlpha(.94f));
+        g.fillRoundedRectangle(stripe, .85f);
+        if (!isRenamingTrack())
+        {
+            hardware::headerTitle(g, nameHitBounds_, track_.getName(), channelNumber_, track_.getColor(), master);
+            if (master)
+            {
+                if (g.clipRegionIntersects(masterEyeBounds_.getSmallestIntegerContainer()))
+                    hardware::apexEye(g, masterEyeBounds_, masterLid_);
+            }
+            else if (compactPhoneRow_)
+            {
+                g.setColour(track_.isMonitoring() ? a.color.activeGreen : a.color.textPrimary);
+                const auto c = phoneMenuBounds_.getCentre().translated(-1.5f, 0.f);
+                for (int i = -1; i <= 1; ++i) g.fillEllipse(c.x + i * 4.8f - 1.3f, c.y - 1.3f, 2.6f, 2.6f);
+            }
+            else
+            {
+                drawHeaderSelector(g, playlistBounds_, "WAV", juce::Colour(0xffc5abff), false);
+                drawAutomationTargetButton(g, automationTargetBounds_, automationTargetHover_);
+            }
+        }
+        else if (TrackRenameEditor::usesWholeRow(getPrimaryHeight()))
+            return;
 
-        // Track name — top half (folder buses skip the chevron lane)
-        g.setColour(a.color.textPrimary);
-        g.setFont(t.fonts.bold);
-        auto nameBounds = bounds.removeFromLeft(bounds.getWidth());
-        if (isFolderBus_ && !master)
-            nameBounds.removeFromLeft(16.f);
-        nameBounds = nameBounds.reduced(8, 0);
-        nameBounds = nameBounds.removeFromTop(nameBounds.getHeight() * 0.5f);
-        if (!master)
-        {
-            const float firstControl = compactPhoneRow_ ? phoneMenuBounds_.getX()
-                : automationTargetBounds_.isEmpty() ? playlistBounds_.getX() : automationTargetBounds_.getX();
-            nameBounds.setRight(juce::jmax(nameBounds.getX(), firstControl - 4.f));
-        }
-        if (master)
-        {
-            nameBounds.setLeft(juce::jmax(8.f, nameBounds.getX() - 4.f));
-            nameBounds.setRight(juce::jmax(nameBounds.getX(), masterEyeBounds_.getX() - 1.f));
-            g.drawFittedText(track_.getName(), nameBounds.toNearestInt(),
-                             juce::Justification::centredLeft, 1, .65f);
-        }
-        else
-            g.drawText(track_.getName(), nameBounds, juce::Justification::centredLeft);
-        if (!master && compactPhoneRow_)
-        {
-            playlistBounds_ = {};
-            g.setColour(track_.isMonitoring() ? a.color.activeGreen : a.color.textSecondary);
-            const auto c = phoneMenuBounds_.getCentre();
-            for (int i = -1; i <= 1; ++i) g.fillEllipse(c.x + i * 6.f - 1.5f, c.y - 1.5f, 3.f, 3.f);
-        }
-        else if (!master)
-        {
-            g.setColour(juce::Colour(0xff2f2944));
-            g.fillRoundedRectangle(playlistBounds_, 4.f);
-            g.setColour(juce::Colour(0xffa895df));
-            g.drawRoundedRectangle(playlistBounds_, 4.f, 1.f);
-            g.setFont(t.fonts.small);
-            g.setColour(juce::Colours::white);
-            g.drawText("WAV v", playlistBounds_.toNearestInt(), juce::Justification::centred);
-        }
-
-        // M / S / Monitor / R / A / Trim / Target — bottom half
         drawMSRButton(g, muteBounds_, "M", track_.isMuted(), muteHover_, t.colors.warning);
         drawMSRButton(g, soloBounds_, "S", track_.isSoloed(), soloHover_, a.color.activeGreen);
         if (!master)
         {
             drawMonitorButton(g, monitorBounds_, track_.isMonitoring(), monitorHover_);
             drawMSRButton(g, armBounds_, "R", track_.isArmed(), armHover_, t.colors.transportRecord);
-            // PRE/POST and Input TRIM are mixer-only; preserve their actual
-            // DSP/routing controls and remove clutter from arranger rows.
             drawAutomationButton(g, automationBounds_, track_.isAutomationVisible(), track_.isAutomationMuted(), automationHover_);
             drawInputButton(g, inputBounds_, inputHover_);
-            drawAutomationTargetButton(g, automationTargetBounds_, automationTargetHover_);
         }
 
-        // Bottom resize handle (master is not resizable)
-        if (!master)
+        if (!master && resizeHover_)
         {
-            g.setColour(resizeHover_ ? a.color.magenta.withAlpha(0.55f)
-                                     : a.color.borderSoftA.withAlpha(0.25f));
-            g.fillRect(0.f, (float)getHeight() - 2.f, (float)getWidth(), 2.f);
+            g.setColour(champagne::gold().withAlpha(.75f));
+            g.fillRoundedRectangle(.30f * getWidth(), (float)getPrimaryHeight()-3.f, .40f * getWidth(), 2.f, 1.f);
         }
+    }
 
-        // Row frame so headers read as their own panel — restrained hairline.
-        {
-            auto r = bounds.reduced(1.5f);
-            g.setColour(master ? a.color.magenta.withAlpha(0.38f)
-                               : a.color.borderSoftA.withAlpha(0.55f));
-            g.drawRect(r, master ? 1.5f : 1.0f);
-            if (selected_ && !quickSendModeActive_)
-            {
-                g.setColour(a.color.magentaBright);
-                g.drawRect(getLocalBounds().toFloat().withHeight((float)primaryHeight), 2.5f);
-            }
-        }
-        g.restoreState();
+    void paintTakeLanes(juce::Graphics& g, int primaryHeight)
+    {
+        auto& a = Theme::getInstance().apex;
+        const bool master = track_.isMaster();
         if (playlistExtraHeight_ > 0 && !master)
         {
             const int takeHeight = getVirtualTakeHeight();
@@ -884,34 +764,33 @@ public:
         }
     }
 
-    /** Builds/caches the master-row decorative geometry (eye + splatter)
-        only when master and only when bounds are (re)assigned. */
-    void ensureMasterDecor()
+    // Geometry is determined during layout so even a double-click before
+    // the first paint uses the same name bounds as the visible label.
+    void layoutTitle()
     {
-        if (! track_.isMaster())
-            return;
-
-        const auto bounds = getLocalBounds().toFloat();
-        if (masterDecorBounds_ == bounds && ! masterSplatter_.empty())
-            return; // cache valid
-
-        masterDecorBounds_ = bounds;
-        auto& a = Theme::getInstance().apex;
-
-        // Reserve the upper right lane. The lower half belongs to M/S.
-        const float eyeW = juce::jmin(76.f, bounds.getWidth() * .38f);
-        const float half = getPrimaryHeight() * .5f;
-        masterEyeBounds_ = {bounds.getRight() - eyeW - 5.f, 5.f,
-                            eyeW, juce::jmax(0.f, half - 6.f)};
-
-        // Splatter hugging the top and bottom edges — away from the name text.
-        auto topZone = bounds.withHeight(juce::jmin(14.0f, bounds.getHeight() * 0.30f));
-        auto botZone = topZone.translated(0.0f, bounds.getHeight() - topZone.getHeight());
-        masterSplatter_  = ApexPrimitives::buildSplatterPaths(topZone,  (juce::uint32) a.decor.splatterSeed, 34);
-        masterSplatter2_ = ApexPrimitives::buildSplatterPaths(botZone,  (juce::uint32) (a.decor.splatterSeed ^ 0x5EED), 26);
+        const bool master = track_.isMaster();
+        const float half = .5f * getPrimaryHeight();
+        const float left = kColorStripFrameInsetPx + (master ? 0.f : (float)(indentLevel_ * kIndentStepPx));
+        colorStripBounds_ = {left, 0.f, 6.f, 2.f * half};
+        chevronBounds_ = {};
+        if (isFolderBus_ && !master)
+            chevronBounds_ = {left + 6.f + kColorStripChevronGapPx, half - 8.f, 16.f, 16.f};
+        const float nameLeft = chevronBounds_.isEmpty() ? left + 9.f : chevronBounds_.getRight() + 3.f;
+        const float eyeW = juce::jmin(66.f, getWidth() * .34f, half * 1.65f);
+        masterEyeBounds_ = {getWidth() - eyeW - 8.f, half * .07f, eyeW, half * .88f};
+        const float right = master ? masterEyeBounds_.getX() : compactPhoneRow_ ? phoneMenuBounds_.getX()
+            : automationTargetBounds_.isEmpty() ? playlistBounds_.getX() : automationTargetBounds_.getX();
+        nameHitBounds_ = {nameLeft, 0.f, juce::jmax(0.f, right - nameLeft - (compactPhoneRow_ ? 0.f : 3.f)), half};
     }
-    
+
     void resized() override
+    {
+        layoutTrackRename();
+        layoutHeaderControls();
+        layoutTitle();
+    }
+
+    void layoutHeaderControls()
     {
         if (inlineMixer_ != nullptr)
         {
@@ -936,8 +815,8 @@ public:
         if (compactPhoneRow_ && !isMaster)
         {
             const float half = bounds.getHeight() * 0.5f;
-            phoneMenuBounds_ = juce::Rectangle<float>((float)juce::jmax(0, getWidth() - 40), 0.f,
-                (float)juce::jmin(40, getWidth()), half);
+            const auto menuW = juce::jmin(40.f, .30f*getWidth());
+            phoneMenuBounds_ = { getWidth()-menuW, 0.f, menuW, half };
             const float slot = juce::jmax(0.f, bounds.getWidth() / 3.f);
             const float top = bounds.getY() + half;
             muteBounds_ = {bounds.getX(), top, slot, half};
@@ -1516,10 +1395,8 @@ public:
         if (foldedNumber_ >= 0 || e.y >= getPrimaryHeight()) return;
         // Double-click on name area — always renames this single track only.
         // Multi-track bulk rename is in the right-click context menu.
-        auto nameArea = getLocalBounds().toFloat();
-        nameArea.removeFromLeft(6.f);
-        nameArea = nameArea.removeFromLeft(96.f);
-        if (nameArea.contains(e.position))
+        if (isRenamingTrack()) return;
+        if (nameHitBounds_.contains(e.position))
         {
             startTrackRename();
         }
@@ -1542,6 +1419,8 @@ public:
                 || (!track_.isMaster() && trimBounds_.contains(e.position))
                 || (!track_.isMaster() && inputBounds_.contains(e.position))
                 || colorStripBounds_.contains(e.position)
+                || phoneMenuBounds_.contains(e.position)
+                || playlistBounds_.contains(e.position)
                 || (!track_.isMaster() && automationBounds_.contains(e.position))
                 || (!track_.isMaster() && automationTargetBounds_.contains(e.position))
                 || (isFolderBus_ && !track_.isMaster() && chevronBounds_.contains(e.position));
@@ -1563,118 +1442,42 @@ public:
     }
 
 private:
-    struct TrackRenameEditor final : juce::Component
-    {
-        struct ConfirmButton final : juce::Button
-        {
-            ConfirmButton() : juce::Button("Confirm rename") { setTooltip("Confirm rename"); }
-            void paintButton(juce::Graphics& g, bool over, bool down) override
-            {
-                const auto box = getLocalBounds().toFloat().reduced(0.6f);
-                const auto green = juce::Colour(0xff65f5a9);
-                g.setColour(juce::Colour(down ? 0xff115437 : over ? 0xff19563f : 0xff103c30));
-                g.fillRoundedRectangle(box, 6.f);
-                g.setColour(green.withAlpha(hasKeyboardFocus(false) ? 1.f : 0.66f));
-                g.drawRoundedRectangle(box, 6.f, 1.f);
-                const float size = juce::jmin(box.getWidth(), box.getHeight());
-                if (size < 4.f) return;
-                const auto c = box.getCentre();
-                juce::Path check;
-                check.startNewSubPath(c.x - 0.32f * size, c.y);
-                check.lineTo(c.x - 0.12f * size, c.y + 0.21f * size);
-                check.lineTo(c.x + 0.32f * size, c.y - 0.24f * size);
-                g.setColour(green);
-                g.strokePath(check, juce::PathStrokeType(0.13f * size,
-                    juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            }
-        };
-        juce::TextEditor editor;
-        ConfirmButton accept;
-        juce::TextButton cancel{"X"};
-        std::function<void(bool)> finish;
-        bool closing = false;
-        TrackRenameEditor()
-        {
-            addAndMakeVisible(editor);
-            addAndMakeVisible(accept);
-            addAndMakeVisible(cancel);
-            cancel.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff942d4e));
-            accept.setMouseClickGrabsKeyboardFocus(false);
-            cancel.setMouseClickGrabsKeyboardFocus(false);
-            editor.setFont(Theme::getInstance().fonts.bold);
-            editor.setColour(juce::TextEditor::backgroundColourId, Theme::getInstance().colors.surface);
-            editor.setColour(juce::TextEditor::textColourId, Theme::getInstance().colors.text);
-            accept.onClick = editor.onReturnKey = [this]{ close(true); };
-            cancel.onClick = editor.onEscapeKey = [this]{ close(false); };
-            const juce::Component::SafePointer<TrackRenameEditor> weak(this);
-            editor.onFocusLost = [weak]
-            {
-                juce::MessageManager::callAsync([weak]
-                {
-                    if (weak && !weak->hasKeyboardFocus(true)) weak->close(true);
-                });
-            };
-            juce::Desktop::getInstance().addGlobalMouseListener(this);
-        }
-        ~TrackRenameEditor() override
-        {
-            juce::Desktop::getInstance().removeGlobalMouseListener(this);
-            editor.onFocusLost = nullptr;
-        }
-        void mouseDown(const juce::MouseEvent& e) override
-        {
-            if (e.eventComponent != this && !isParentOf(e.eventComponent)) close(true);
-        }
-        void close(bool save)
-        {
-            if (closing) return;
-            closing = true;
-            setVisible(false);
-            juce::MessageManager::callAsync([weak=juce::Component::SafePointer<TrackRenameEditor>(this),save]
-            {
-                if (weak)
-                {
-                    auto done = weak->finish;
-                    if (done) done(save);
-                }
-            });
-        }
-        void resized() override
-        {
-            auto area = getLocalBounds();
-            const int side = juce::jmin(28, getHeight(), getWidth()/4);
-            cancel.setBounds(area.removeFromRight(side));
-            accept.setBounds(area.removeFromRight(side));
-            editor.setBounds(area);
-        }
-    };
     std::unique_ptr<TrackRenameEditor> rename_;
+    bool isRenamingTrack() const noexcept { return rename_ != nullptr; }
+
+    void layoutTrackRename()
+    {
+        if (rename_)
+            rename_->setBounds(TrackRenameEditor::boundsFor(getWidth(), getPrimaryHeight()));
+    }
+
     void startTrackRename()
     {
-        if (!rename_ || rename_->closing)
+        if (rename_ || foldedNumber_ >= 0) return;
+        rename_ = std::make_unique<TrackRenameEditor>(track_.getName());
+        rename_->finish = [this](const juce::String& name)
         {
-            rename_ = std::make_unique<TrackRenameEditor>();
-            rename_->editor.setText(track_.getName(), false);
-            rename_->finish = [this](bool save)
+            rename_.reset();
+            repaint(0, 0, getWidth(), getPrimaryHeight());
+            if (name.isNotEmpty() && name != track_.getName())
             {
-                const auto name = rename_->editor.getText().trim();
-                rename_.reset();
-                if (save && name.isNotEmpty() && name != track_.getName())
-                {
-                    if (onRenameTrack) onRenameTrack(track_.getID(),name);
-                    else track_.setName(name);
-                }
-            };
-            addAndMakeVisible(*rename_);
-        }
-        rename_->setBounds(getLocalBounds().withHeight(juce::jmin(34, getPrimaryHeight())).reduced(3,1));
-        rename_->toFront(false);
-        rename_->editor.grabKeyboardFocus();
-        rename_->editor.selectAll();
+                if (onRenameTrack) onRenameTrack(track_.getID(), name);
+                else track_.setName(name);
+            }
+        };
+        addAndMakeVisible(*rename_);
+        layoutTrackRename();
+        repaint(0, 0, getWidth(), getPrimaryHeight());
+        rename_->begin();
     }
 
     Track& track_;
-    TrackSelectionVisualCore selectionVisual_;
+    hardware::HeaderFace headerFace_;
+    champagne::Pulse selectionPulse_;
+    bool pulseSelected_ = false;
+    int channelNumber_ = 0;
+    float masterLid_ = 1.f;
+    juce::Rectangle<float> nameHitBounds_;
     juce::String currentTooltip_;
     CompactVuNeedle vu_;
 
@@ -2252,10 +2055,7 @@ public:
           setQuickSendTargetHighlight(on);
       }
 
-    // MASTER decorative cache (built lazily by ensureMasterDecor)
-    juce::Rectangle<float>     masterDecorBounds_ { -1.0f, -1.0f, -1.0f, -1.0f };
-    juce::Rectangle<float>     masterEyeBounds_;
-    std::vector<juce::Path>    masterSplatter_, masterSplatter2_;
+    juce::Rectangle<float> masterEyeBounds_;
 
     juce::Rectangle<float> pianoRollBounds_, muteBounds_, soloBounds_, monitorBounds_, armBounds_, trimBounds_;
     juce::Rectangle<float> preFaderBounds_;
@@ -2321,49 +2121,23 @@ public:
     juce::Rectangle<float> automationBounds_;
     juce::Rectangle<float> automationTargetBounds_;
     float autoPulsePhase_ = 0.f;
-    mutable juce::Rectangle<float> colorStripBounds_;
-    mutable juce::Rectangle<float> playlistBounds_;
+    juce::Rectangle<float> colorStripBounds_;
+    juce::Rectangle<float> playlistBounds_;
+
+    // Keep the native touch rectangles, even on expanded rows. Only the
+    // painted keycaps share the mixer's proportions and maximum height.
+    static juce::Rectangle<float> headerKeyFace(juce::Rectangle<float> hit)
+    {
+        const float h = juce::jmin(28.f, hit.getHeight() * .83f, hit.getWidth() * .83f);
+        const float w = juce::jmin(hit.getWidth() * .88f, 1.22f * h);
+        return hit.withSizeKeepingCentre(w, h);
+    }
 
     void drawMSRButton(juce::Graphics& g, const juce::Rectangle<float>& bounds,
                        const juce::String& text, bool isOn, bool hovered, juce::Colour color)
     {
-        if (bounds.isEmpty()) return;
-        auto& t = Theme::getInstance();
-        auto& a = t.apex;
-        if (compactPhoneRow_ && !track_.isMaster())
-        {
-            g.setColour(isOn ? color : a.color.textSecondary);
-            if (text == "R")
-            {
-                const auto c = bounds.getCentre();
-                if (isOn) g.fillEllipse(c.x - 5.f, c.y - 5.f, 10.f, 10.f);
-                else g.drawEllipse(c.x - 5.f, c.y - 5.f, 10.f, 10.f, 1.5f);
-            }
-            else
-            {
-                g.setFont(t.fonts.bold);
-                g.drawText(text, bounds, juce::Justification::centred);
-            }
-            return;
-        }
-
-        // Background: idle dark / hover lift / active semantic fill
-        if (isOn)
-            g.setColour(color.darker(0.15f));
-        else if (hovered)
-            g.setColour(a.color.panelC.brighter(a.state.hoverStrength * 4.0f));
-        else
-            g.setColour(a.color.panelC);
-        g.fillRoundedRectangle(bounds, a.metric.radiusControl);
-
-        // Border
-        g.setColour(isOn ? color.withAlpha(0.55f) : a.color.borderSoftA);
-        g.drawRoundedRectangle(bounds, a.metric.radiusControl, a.metric.strokeThin);
-
-        // Text
-        g.setColour(isOn ? a.color.textPrimary : a.color.textSecondary);
-        g.setFont(t.fonts.bold);
-        g.drawText(text, bounds, juce::Justification::centred);
+        if (bounds.isEmpty() || !g.clipRegionIntersects(bounds.getSmallestIntegerContainer())) return;
+        hardware::key(g, headerKeyFace(bounds), text, isOn, color, text == "R", hovered);
     }
 
     void drawFolderChevron(juce::Graphics& g, juce::Rectangle<float> b, bool open, bool hovered)
@@ -2427,36 +2201,53 @@ public:
         g.drawText("TRIM", bounds, juce::Justification::centred, false);
     }
 
+    static void drawHeaderSelector(juce::Graphics& g, juce::Rectangle<float> bounds,
+                                   const juce::String& label, juce::Colour accent, bool hovered)
+    {
+        if (bounds.getWidth() < 8.f || bounds.getHeight() < 6.f
+            || !g.clipRegionIntersects(bounds.getSmallestIntegerContainer())) return;
+        juce::Graphics::ScopedSaveState save(g);
+        g.reduceClipRegion(bounds.getSmallestIntegerContainer());
+        const auto b = bounds.withSizeKeepingCentre(bounds.getWidth() - 1.f,
+                                                      juce::jmin(28.f, bounds.getHeight() * .83f));
+        const auto path = hardware::metal::octagon(b, juce::jmin(b.getWidth(), b.getHeight()) * .17f);
+        auto satin = juce::ColourGradient::vertical(juce::Colour(0xff38373d), juce::Colour(0xff17171c), b);
+        satin.addColour(.18, juce::Colour(0xff25242a));
+        g.setGradientFill(satin);
+        g.fillPath(path);
+        if (hovered)
+        {
+            g.setColour(accent.withAlpha(.14f));
+            g.fillPath(path);
+        }
+        g.setGradientFill(juce::ColourGradient::vertical(
+            hovered ? accent : juce::Colour(0xff929097), juce::Colour(0xff39383e), b));
+        g.strokePath(path, juce::PathStrokeType(.8f));
+
+        auto text = b.reduced(2.f, 0.f);
+        if (b.getWidth() >= 24.f)
+        {
+            const auto c = text.removeFromRight(9.f).getCentre();
+            juce::Path arrow;
+            arrow.startNewSubPath(c.x - 2.2f, c.y - 1.1f);
+            arrow.lineTo(c.x, c.y + 1.3f);
+            arrow.lineTo(c.x + 2.2f, c.y - 1.1f);
+            g.setColour(accent.interpolatedWith(juce::Colours::white, hovered ? .45f : .18f));
+            g.strokePath(arrow, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved,
+                                                      juce::PathStrokeType::rounded));
+        }
+        g.setColour(juce::Colour(0xffefeff2));
+        g.setFont(juce::Font(juce::FontOptions(juce::jlimit(7.5f, 12.f, b.getHeight() * .56f))));
+        g.drawFittedText(label, text.toNearestInt(), juce::Justification::centred, 1, .68f);
+    }
+
     void drawInputButton(juce::Graphics& g, const juce::Rectangle<float>& bounds, bool hovered)
     {
-        if (bounds.isEmpty()) return;
-        auto& t = Theme::getInstance();
-        auto& a = t.apex;
-        const int  first = track_.getInputFirstChannel();
-        const bool mono  = track_.isInputMono();
-        const juce::String label = mono
-            ? "In " + juce::String(first + 1)
-            : "In " + juce::String(first + 1) + "/" + juce::String(first + 2);
-
-        g.setColour(hovered ? a.color.panelC.brighter(a.state.hoverStrength * 4.0f)
-                            : a.color.panelC);
-        g.fillRoundedRectangle(bounds, a.metric.radiusControl);
-        g.setColour(hovered ? a.color.cyan.withAlpha(0.65f) : a.color.borderSoftA);
-        g.drawRoundedRectangle(bounds, a.metric.radiusControl, a.metric.strokeThin);
-
-        g.setColour(hovered ? a.color.textPrimary : a.color.textSecondary);
-        g.setFont(juce::Font(8.0f, juce::Font::bold));
-        auto textArea = bounds.withTrimmedRight(8.0f).reduced(2.0f, 0.0f);
-        g.drawText(label, textArea.toNearestInt(), juce::Justification::centred, false);
-
-        // dropdown arrow
-        auto c = juce::Point<float>(bounds.getRight() - 5.0f, bounds.getCentreY());
-        juce::Path arrow;
-        arrow.startNewSubPath(c.x - 2.2f, c.y - 1.1f);
-        arrow.lineTo(c.x, c.y + 1.4f);
-        arrow.lineTo(c.x + 2.2f, c.y - 1.1f);
-        g.setColour(a.color.cyan.withAlpha(hovered ? 0.95f : 0.55f));
-        g.strokePath(arrow, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (bounds.isEmpty() || !g.clipRegionIntersects(bounds.getSmallestIntegerContainer())) return;
+        const int first = track_.getInputFirstChannel();
+        auto label = "In " + juce::String(first + 1);
+        if (!track_.isInputMono()) label << "/" << first + 2;
+        drawHeaderSelector(g, bounds, label, Theme::getInstance().apex.color.cyan, hovered);
     }
 
     void showInputSourceMenu()
@@ -2526,76 +2317,46 @@ public:
     void drawAutomationButton(juce::Graphics& g, const juce::Rectangle<float>& bounds,
                               bool visible, bool muted, bool hovered)
     {
-        if (bounds.isEmpty()) return;
-        auto& t = Theme::getInstance();
-        auto& a = t.apex;
-        const auto accent = track_.getColor();
-        const bool hasAutomation = hasTrackAutomation();
-        const float pulse = hasAutomation ? 0.5f + 0.5f * std::sin(autoPulsePhase_) : 0.0f;
-
-        if (hasAutomation)
+        if (bounds.isEmpty() || !g.clipRegionIntersects(bounds.getSmallestIntegerContainer())) return;
+        const auto face = headerKeyFace(bounds);
+        const auto accent = muted ? Theme::getInstance().apex.color.textMuted : track_.getColor();
+        hardware::key(g, face, "A", visible, accent, false, hovered);
+        // A small status light distinguishes populated automation from a
+        // visible but empty lane. It remains inside the key's hit target.
+        if (hasTrackAutomation())
         {
-            const float glowAlpha = visible ? 0.18f : 0.10f + pulse * 0.22f;
-            g.setColour((muted ? a.color.textMuted : accent).withAlpha(glowAlpha));
-            g.fillRoundedRectangle(bounds.expanded(3.0f + pulse * 2.0f), 6.0f);
+            const float pulse = .5f + .5f * std::sin(autoPulsePhase_);
+            const float alpha = visible || muted ? .95f : .58f + .42f * pulse;
+            const float y = face.getBottom() - .15f * face.getHeight();
+            g.setColour(accent.interpolatedWith(juce::Colours::white, .18f).withAlpha(alpha));
+            g.drawLine(face.getCentreX() - .19f * face.getWidth(), y,
+                       face.getCentreX() + .19f * face.getWidth(), y, 1.25f);
         }
-
-        juce::Colour bg = visible ? accent.withAlpha(muted ? 0.25f : 0.78f)
-                         : hasAutomation ? accent.withAlpha(muted ? 0.12f : 0.16f + pulse * 0.10f)
-                         : hovered ? a.color.panelC.brighter(a.state.hoverStrength * 4.0f)
-                                   : a.color.panelC;
-        g.setColour(bg);
-        g.fillRoundedRectangle(bounds, a.metric.radiusControl);
-        g.setColour(visible ? accent.brighter(0.35f).withAlpha(muted ? 0.35f : 0.75f)
-                    : hasAutomation ? accent.withAlpha(muted ? 0.28f : 0.50f + pulse * 0.25f)
-                    : a.color.borderSoftA);
-        g.drawRoundedRectangle(bounds, a.metric.radiusControl, a.metric.strokeThin);
-
-        g.setColour(muted ? a.color.textMuted
-                    : visible && accent.getPerceivedBrightness() > .70f ? juce::Colour(0xff10131f)
-                    : visible || hasAutomation ? a.color.textPrimary : a.color.textSecondary);
-        g.setFont(juce::Font(10.0f, juce::Font::bold));
-        g.drawText("A", bounds, juce::Justification::centred, false);
     }
 
     void drawMonitorButton(juce::Graphics& g, const juce::Rectangle<float>& bounds,
                            bool isOn, bool hovered)
     {
-        if (bounds.isEmpty()) return;
-        auto& t = Theme::getInstance();
-        auto& a = t.apex;
-        auto color = a.color.cyan;
-
-        if (isOn)
-            g.setColour(color.darker(0.15f));
-        else if (hovered)
-            g.setColour(a.color.panelC.brighter(a.state.hoverStrength * 4.0f));
-        else
-            g.setColour(a.color.panelC);
-        g.fillRoundedRectangle(bounds, a.metric.radiusControl);
-
-        g.setColour(isOn ? color.withAlpha(0.55f) : a.color.borderSoftA);
-        g.drawRoundedRectangle(bounds, a.metric.radiusControl, a.metric.strokeThin);
-
-        const auto iconColour = isOn ? a.color.textPrimary : a.color.textSecondary;
-        auto r = bounds.reduced(5.0f);
-        auto c = r.getCentre();
-        g.setColour(iconColour);
+        if (bounds.isEmpty() || !g.clipRegionIntersects(bounds.getSmallestIntegerContainer())) return;
+        const auto face = headerKeyFace(bounds);
+        const float d = face.getHeight();
+        if (d < 4.f) return;
+        const auto cyan = Theme::getInstance().apex.color.cyan;
+        hardware::key(g, face, {}, isOn, cyan, false, hovered);
+        const auto c = face.getCentre();
+        g.setColour(isOn ? cyan.interpolatedWith(juce::Colours::white, .45f) : juce::Colour(0xffefeff2));
         juce::Path ear;
-        ear.startNewSubPath(c.x - 5.0f, c.y + 1.0f);
-        ear.quadraticTo(c.x - 5.0f, c.y - 6.0f, c.x, c.y - 6.0f);
-        ear.quadraticTo(c.x + 5.0f, c.y - 6.0f, c.x + 5.0f, c.y + 1.0f);
-        g.strokePath(ear, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.fillRoundedRectangle(c.x - 6.0f, c.y - 0.5f, 2.5f, 5.5f, 1.2f);
-        g.fillRoundedRectangle(c.x + 3.5f, c.y - 0.5f, 2.5f, 5.5f, 1.2f);
-        g.drawLine(c.x - 1.8f, c.y + 4.2f, c.x + 2.0f, c.y + 2.2f, 1.3f);
-        g.fillEllipse(c.x + 1.3f, c.y + 1.5f, 2.4f, 2.4f);
+        ear.addCentredArc(c.x, c.y, .24f*d, .24f*d, 0.f, -juce::MathConstants<float>::halfPi,
+                          juce::MathConstants<float>::halfPi, true);
+        g.strokePath(ear, juce::PathStrokeType(juce::jmax(.9f, .084f*d)));
+        for (const float side : { -1.f, 1.f })
+            g.fillRoundedRectangle(c.x + side*.22f*d - .068f*d, c.y - .02f*d, .136f*d, .25f*d, .05f*d);
     }
-    
+
     void drawAutomationTargetButton(juce::Graphics& g, const juce::Rectangle<float>& bounds, bool hovered)
     {
-        if (bounds.isEmpty() || !track_.isAutomationVisible()) return;
-        auto& t = Theme::getInstance();
+        if (bounds.isEmpty() || !g.clipRegionIntersects(bounds.getSmallestIntegerContainer())
+            || !track_.isAutomationVisible()) return;
         const auto label = track_.getActiveAutomationParameterId() == "track.pan" ? "Pan"
                          : track_.getActiveAutomationParameterId() == "track.tape_stop" ? "Tape"
                          : track_.getActiveAutomationParameterId() == "instrument.main" ? "Inst"
@@ -2604,27 +2365,7 @@ public:
                          : track_.getActiveAutomationParameterId().startsWith("clip.") && track_.getActiveAutomationParameterId().endsWith(".time_stretch") ? "Strtch"
                          : "Vol";
 
-        auto& a = Theme::getInstance().apex;
-        juce::Colour bg = hovered ? a.color.panelC.brighter(a.state.hoverStrength * 4.0f)
-                                  : a.color.panelB.withAlpha(0.85f);
-        g.setColour(bg);
-        g.fillRoundedRectangle(bounds, a.metric.radiusControl);
-        g.setColour(track_.getColor().withAlpha(hovered ? 0.85f : 0.55f));
-        g.drawRoundedRectangle(bounds.reduced(0.4f), a.metric.radiusControl, a.metric.strokeThin);
-
-        g.setColour(a.color.textPrimary.withAlpha(0.90f));
-        g.setFont(juce::Font(8.0f, juce::Font::bold));
-        auto textArea = bounds.withTrimmedRight(10.0f).reduced(2.0f, 0.0f);
-        g.drawText(label, textArea.toNearestInt(), juce::Justification::centred, false);
-
-        // dropdown arrow
-        auto c = juce::Point<float>(bounds.getRight() - 6.0f, bounds.getCentreY());
-        juce::Path arrow;
-        arrow.startNewSubPath(c.x - 2.5f, c.y - 1.2f);
-        arrow.lineTo(c.x, c.y + 1.5f);
-        arrow.lineTo(c.x + 2.5f, c.y - 1.2f);
-        g.setColour(a.color.textPrimary.withAlpha(hovered ? 0.95f : 0.60f));
-        g.strokePath(arrow, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        drawHeaderSelector(g, bounds, label, track_.getColor(), hovered);
     }
 
     void showAutomationTargetMenu()
@@ -3196,7 +2937,7 @@ public:
         for (auto* row : trackRows_)
         {
             if (row == nullptr || !row->isShowing()
-                || !visibleArea.intersects(row->getBounds()))
+                || !visibleArea.intersects(row->getBounds().withHeight(row->getPrimaryHeight())))
                 continue;
 
             row->presentationTick(deltaSeconds);
@@ -3669,6 +3410,7 @@ public:
 
     void clearSelection()
     {
+        primaryTrackId_.clear();
         selectedTrackIds_.clear();
         for (auto* row : trackRows_)
             row->setSelected(false);
@@ -3678,6 +3420,7 @@ public:
     /** Select a track by ID — updates visual state only (does not fire onTrackSelected). */
     void selectTrackById(const TrackID& id)
     {
+        primaryTrackId_ = id;
         selectedTrackIds_.clear();
         if (id.isNotEmpty())
             selectedTrackIds_.insert(id);
@@ -3687,12 +3430,13 @@ public:
     }
 
     /** Multi-selection: mark all rows in the set as selected, others deselected. */
-    void applyMultiSelectionVisual(const std::vector<juce::String>& selectedIds)
+    void applyMultiSelectionVisual(const std::vector<juce::String>& selectedIds, const TrackID& primary = {})
     {
+        primaryTrackId_ = primary.isEmpty() && !selectedIds.empty() ? selectedIds.back() : primary;
         selectedTrackIds_.clear();
         selectedTrackIds_.insert(selectedIds.begin(), selectedIds.end());
         for (auto* row : trackRows_)
-            row->setSelected(selectedTrackIds_.count(row->getTrackID()) > 0);
+            row->setSelected(selectedTrackIds_.count(row->getTrackID()) > 0, row->getTrackID() == primaryTrackId_);
         updatePresentationDemand();
     }
 
@@ -3758,6 +3502,7 @@ private:
     bool folderDropIsAdoption_ = false;
     std::unordered_set<TrackID> collapsedFolders_;
     std::unordered_set<TrackID> selectedTrackIds_;
+    TrackID primaryTrackId_;
     bool   quickSendModeActive_ = false;
     TrackID quickSendSourceId_;
 
@@ -3790,7 +3535,7 @@ private:
         for (auto* row : trackRows_)
         {
             if (row != nullptr && row->isShowing()
-                && visibleArea.intersects(row->getBounds())
+                && visibleArea.intersects(row->getBounds().withHeight(row->getPrimaryHeight()))
                 && row->needsPresentationTick())
                 return true;
         }
@@ -4025,9 +3770,10 @@ private:
         {
             auto* masterRow = new TrackRow(*trackManager_.getMasterTrack());
             masterRow->setFoldedTrackNumber(foldedHeaders_ ? 0 : -1);
+            masterRow->setCompactPhoneRow(compactPhoneHeader_);
             masterRow->onPhoneRowScroll = [this](int dy) { return onReorderAutoScroll && onReorderAutoScroll(dy); };
             masterRow->setDesiredHeight(108);
-            masterRow->setSelected(selectedTrackIds_.count(masterRow->getTrackID()) > 0);
+            masterRow->setSelected(selectedTrackIds_.count(masterRow->getTrackID()) > 0, masterRow->getTrackID() == primaryTrackId_);
             masterRow->onPresentationDemandChanged = [this]
             {
                 updatePresentationDemand();
@@ -4118,10 +3864,11 @@ private:
             {
                 const int visibleRowIndex = trackRows_.size() - (trackManager_.hasMasterTrack() ? 1 : 0);
                 auto* row = new TrackRow(*track);
+                row->setChannelNumber(i + 1);
                 row->setFoldedTrackNumber(foldedHeaders_ ? visibleRowIndex + 1 : -1);
                 row->setCompactPhoneRow(compactPhoneHeader_);
                 row->onPhoneRowScroll = [this](int dy) { return onReorderAutoScroll && onReorderAutoScroll(dy); };
-                row->setSelected(selectedTrackIds_.count(row->getTrackID()) > 0);
+                row->setSelected(selectedTrackIds_.count(row->getTrackID()) > 0, row->getTrackID() == primaryTrackId_);
                 row->setIndentLevel(depth);
                 row->onPresentationDemandChanged = [this]
                 {

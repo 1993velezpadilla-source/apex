@@ -1016,7 +1016,7 @@ void MainComponent::syncTrackSelectionVisuals()
     const DAW::TrackID primaryId = primary.isValid() ? primary.trackId : DAW::TrackID{};
 
     if (trackList_)
-        trackList_->applyMultiSelectionVisual(ids);
+        trackList_->applyMultiSelectionVisual(ids, primaryId);
     if (mixerPanel_)
         mixerPanel_->setTrackSelectionVisual(ids, primaryId);
 }
@@ -11046,12 +11046,9 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
         {
             auto primaryTrack = multiSelection_.getPrimaryTarget(DAW::SelectionKind::Track);
             multiSelection_.clear();
-            // Restore single-track visual if one was primary
-            if (primaryTrack.isValid() && trackList_)
-            {
+            if (primaryTrack.isValid())
                 multiSelection_.selectSingle(primaryTrack);
-                trackList_->applyMultiSelectionVisual({ primaryTrack.trackId });
-            }
+            syncTrackSelectionVisuals();
             return true;
         }
     }

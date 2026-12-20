@@ -56,19 +56,24 @@ inline Box handle(const VerticalMixerLayout& l, float norm)
             (float)l.capWidth, (float)l.capHeight};
 }
 
-inline void readout(juce::Graphics& g, Box b, float db, bool clipped, bool dragging)
+// Gain and the latched overload are two states of the same glass display.
+// The separate reset hit area may be taller, but never determines its paint.
+inline void readout(juce::Graphics& g, Box b, float db, float clipOverDb, bool dragging)
 {
     if (b.isEmpty() || !g.clipRegionIntersects(b.getSmallestIntegerContainer())) return;
     juce::Graphics::ScopedSaveState state(g);
+    const bool clipped = clipOverDb > 0.f;
     const auto ink = juce::Colour(0xffff168d);
     const float radius = juce::jlimit(1.5f,7.f,b.getHeight()*.19f);
-    auto bevel = juce::ColourGradient::vertical(juce::Colour(0xff85858a),juce::Colour(0xff47474a),b);
-    bevel.addColour(.45,juce::Colour(0xff303032));
+    auto bevel = juce::ColourGradient::vertical(juce::Colour(clipped ? 0xffffa3a7 : 0xff85858a),
+                                                juce::Colour(clipped ? 0xfff24b59 : 0xff47474a), b);
+    bevel.addColour(.45,juce::Colour(clipped ? 0xffbd283b : 0xff303032));
     g.setGradientFill(bevel);
     g.fillRoundedRectangle(b,radius);
     b = b.reduced(.78f);
-    auto glass = juce::ColourGradient::vertical(juce::Colour(0xff010102),juce::Colour(0xff101012),b);
-    glass.addColour(.65,juce::Colour(0xff080809));
+    auto glass = juce::ColourGradient::vertical(juce::Colour(clipped ? 0xffe21e3a : 0xff010102),
+                                                juce::Colour(clipped ? 0xff790518 : 0xff101012), b);
+    glass.addColour(.65,juce::Colour(clipped ? 0xffa40823 : 0xff080809));
     g.setGradientFill(glass);
     g.fillRoundedRectangle(b,radius*.86f);
     const auto top = b.getTopLeft();
@@ -77,12 +82,20 @@ inline void readout(juce::Graphics& g, Box b, float db, bool clipped, bool dragg
     gloss.addColour(.78,juce::Colour(0x0aebfaff));
     g.setGradientFill(gloss);
     g.fillRoundedRectangle(b,radius*.86f);
+    if (clipped)
+    {
+        const auto value = "CLIP +" + juce::String(clipOverDb, 1);
+        const auto size = juce::jlimit(7.f,22.f,juce::jmin(b.getHeight()*.78f, b.getWidth()*.215f));
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::Font(juce::FontOptions(size,juce::Font::bold)));
+        g.drawFittedText(value,b.reduced(2.f,0.f).toNearestInt(),juce::Justification::centred,1,.62f);
+        return;
+    }
     if (dragging)
     {
         g.setColour(ink);
         g.drawRoundedRectangle(b,radius*.86f,.85f);
     }
-    if (clipped) return;
     const auto value = db <= -95.99f ? juce::String::fromUTF8("-\xe2\x88\x9e dB") :
                         juce::String(std::abs(db) < .05f ? 0.f : db, 1) + " dB";
     g.setColour(juce::Colour(0xffeff5f7));
