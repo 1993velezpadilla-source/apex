@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <initializer_list>
 #include "MobilePanelGeometry.h"
+#include "../ApexHoldRipple.h"
 #include "../ThemeCore/Theme.h"
 
 namespace DAW::phoneui
@@ -187,11 +188,18 @@ public:
     std::function<void(const juce::String&, const juce::String&)> onHint;
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (onHint && !e.mods.isRightButtonDown())
+        if (onHint && isEnabled() && !e.mods.isRightButtonDown()
+            && toolHint(getButtonText().replace(" (Active)", "")).isNotEmpty())
         {
             gesture_.begin(e.source.getIndex());
-            suppressClick_ = false;
-            startTimer(480);
+            if (gesture_.cancelled || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1)
+                cancelPress();
+            else
+            {
+                suppressClick_ = false;
+                ripple_.begin(e, hintMs, dragSlop);
+                startTimer(hintMs);
+            }
         }
         juce::TextButton::mouseDown(e);
     }
@@ -200,17 +208,19 @@ public:
         if (gesture_.down)
         {
             gesture_.move(e.source.getIndex(),e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
-            if (gesture_.cancelled) { stopTimer(); suppressClick_ = true; }
+            if (gesture_.cancelled || e.getDistanceFromDragStart() > dragSlop) cancelPress();
         }
         juce::TextButton::mouseDrag(e);
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
         stopTimer();
+        ripple_.cancel();
         if (gesture_.down)
         {
             gesture_.move(e.source.getIndex(),e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
-            suppressClick_ = !gesture_.release(e.source.getIndex());
+            suppressClick_ = !gesture_.release(e.source.getIndex())
+                          || e.getDistanceFromDragStart() > dragSlop || e.getLengthOfMousePress() >= hintMs;
         }
         juce::Component::SafePointer<ToolButton> self(this);
         juce::TextButton::mouseUp(e);
@@ -218,18 +228,32 @@ public:
     }
     void visibilityChanged() override
     {
-        if (!isShowing()) { stopTimer(); gesture_.reset(); suppressClick_ = false; }
+        if (!isShowing()) { stopTimer(); ripple_.cancel(); gesture_.reset(); suppressClick_ = false; }
     }
     void timerCallback() override
     {
         stopTimer();
-        if (!isShowing() || !gesture_.hold()) return;
+        if (!isShowing() || !isEnabled() || !isMouseButtonDown(true)
+            || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1 || !gesture_.hold())
+        {
+            cancelPress();
+            return;
+        }
         suppressClick_ = true;
         const auto label = getButtonText().replace(" (Active)", "");
         const auto description = toolHint(label);
         if (onHint && description.isNotEmpty()) onHint(label,description);
     }
 private:
+    static constexpr int hintMs = 480, dragSlop = 8;
+    ::apex::HoldRipple ripple_;
+    void cancelPress()
+    {
+        stopTimer();
+        ripple_.cancel();
+        gesture_.cancelled = true;
+        suppressClick_ = true;
+    }
     mobile::ToolHintGesture gesture_;
     bool suppressClick_ = false;
 public:

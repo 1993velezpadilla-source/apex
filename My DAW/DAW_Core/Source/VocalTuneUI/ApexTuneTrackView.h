@@ -450,8 +450,8 @@ private:
         target.setSize(src.getWidth(),src.getHeight());
         target.viewStartFrac_=src.viewStartFrac_;
         target.viewEndFrac_=src.viewEndFrac_;
-        if (target.lowMidi_!=src.lowMidi_ || target.highMidi_!=src.highMidi_)
-            target.setMidiRange(src.lowMidi_,src.highMidi_);
+        if (target.lowMidi_!=src.lowMidi_ || target.highMidi_!=src.highMidi_ || target.rowOffset_!=src.rowOffset_)
+            target.setPitchWindow(src.lowMidi_+src.rowOffset_, src.highMidi_-src.lowMidi_+1);
     }
     void paintNeighbours(size_t index,juce::Graphics& g,bool wave)
     {

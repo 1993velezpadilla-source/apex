@@ -56,6 +56,87 @@ public:
         expect(trace.nudgeSelectedNotes(-1.f, false));
         expectEquals(state.notes.front().targetMidi, 63.f);
 
+        beginTest("Power OFF greys all notes of that take alone and restores their scale colours on re-enable");
+        {
+            ApexTuneClipState take, neighbour;
+            auto inKey = note;
+            inKey.detectedMidi = inKey.targetMidi = 60.f;
+            inKey.startSample = 0;
+            inKey.endSample = 22050;
+            auto outOfKey = inKey;
+            outOfKey.detectedMidi = outOfKey.targetMidi = 61.f;
+            outOfKey.startSample = 22050;
+            outOfKey.endSample = 44100;
+            take.notes = neighbour.notes = {inKey, outOfKey};
+            take.bypassed = neighbour.bypassed = false;
+            ApexTunePitchTraceComponent first, other;
+            for (auto* t : { &first, &other })
+            {
+                t->setSize(500,250+ruler);
+                t->setClipState(t==&first ? &take : &neighbour);
+                t->setSourceAudio(audio->data(),(int)audio->size(),44100);
+                t->setScaleInfo("C","Minor");
+                t->setMidiRange(48,72);
+            }
+            first.selectSingleNote(0);
+            auto sampleFills = [](ApexTunePitchTraceComponent& t)
+            {
+                juce::Image image(juce::Image::ARGB,t.getWidth(),t.getHeight(),true);
+                juce::Graphics g(image);
+                t.paintNotes(g);
+                return std::make_pair(image.getPixelAt(125,juce::roundToInt(t.midiToY(60.f))),
+                                      image.getPixelAt(375,juce::roundToInt(t.midiToY(61.f))));
+            };
+            const auto enabled=sampleFills(first);
+            expect(enabled.first!=enabled.second);
+            take.bypassed=true;
+            const auto off=sampleFills(first);
+            expect(off.first.isOpaque() && off.first.getSaturation()<.2f);
+            expect(off.first==off.second && sampleFills(other)==enabled);
+            take.bypassed=false;
+            expect(sampleFills(first)==enabled);
+        }
+
+        beginTest("At two visible rows, vertical motion can centre a note without changing time or pitch");
+        {
+            ApexTunePitchTraceComponent t;
+            ApexTunePianoGridComponent keys;
+            keys.setSize(48,240);
+            t.setSize(500,240+ruler);
+            t.setClipState(&state);
+            t.setSourceAudio(audio->data(),(int)audio->size(),44100);
+            t.setScaleInfo("C", "Minor");
+            t.onMidiRangeChanged=[&](int lo,int hi,float offset){ keys.setMidiRange(lo,hi,offset); };
+            t.setTimeWindow(.25,.5);
+            t.setMidiRange(63,64);
+            t.beginPan({300.f,180.f+ruler});
+            for (int dy : {-1,-17,-60,-89,0,-60})
+            {
+                t.panTo({300.f,180.f+ruler+dy});
+                expectWithinAbsoluteError(t.midiToY(63.f),180.f+ruler+dy,.002f);
+                expectWithinAbsoluteError(keys.midiToY(63.f),180.f+dy,.002f);
+                expectWithinAbsoluteError(t.yToMidi(180.f+ruler+dy),63.f,.0001f);
+                expect(t.viewStartFrac_==.25 && t.viewEndFrac_==.75);
+            }
+            t.dragMode_=ApexTunePitchTraceComponent::DragMode::None;
+            t.zoomPitchAt(1.5f,63.f);
+            t.zoomPitchAt(.66f,63.f);
+            expectWithinAbsoluteError(t.midiToY(63.f),ruler+120.f,.002f);
+            t.touchDown(1,{180.f,ruler+100.f});
+            t.touchDown(2,{320.f,ruler+140.f});
+            t.touchDrag(1,{180.f,ruler+107.f});
+            t.touchDrag(2,{320.f,ruler+147.f});
+            t.touchUp(1);
+            t.touchUp(2);
+            expectWithinAbsoluteError(t.midiToY(63.f),ruler+127.f,.002f);
+            expectWithinAbsoluteError(keys.yToMidi(127.f),63.f,.0001f);
+            expectEquals(state.notes.front().targetMidi,63.f);
+            t.setPitchWindow(-2.f,2);
+            expect(t.lowMidi_==0 && t.rowOffset_==0.f);
+            t.setPitchWindow(127.f,2);
+            expect(t.highMidi_==127 && t.rowOffset_==0.f);
+        }
+
         beginTest("Detail zoom follows the selected syllable, remains reversible and preserves the scrollbar at the end");
         {
             ApexTunePitchTraceComponent t;

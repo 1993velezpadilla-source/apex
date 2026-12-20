@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../ApexHoldRipple.h"
 #include "../ThemeCore/Theme.h"
 #include "../PluginHostCore/PluginChainCore.h"
 #include "../PluginHostCore/PluginInstanceCore.h"
@@ -19,7 +20,7 @@ namespace DAW {
  *
  * Lives inside MixerStrip. One per chain slot (up to PluginChainCore::kMaxSlots).
  */
-class PluginSlotUI : public juce::Component, private juce::Timer
+class PluginSlotUI : public juce::Component
 {
 public:
     static constexpr int kSlotH = 18;
@@ -91,6 +92,8 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        cancelPress();
+        if (!isEnabled() || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1) return;
         if (e.mods.isPopupMenu() && chain_.hasPlugin(slotIndex_))
         {
             showContextMenu(e.getScreenPosition());
@@ -104,10 +107,10 @@ public:
         if (input == juce::MouseInputSource::InputSourceType::touch
             || input == juce::MouseInputSource::InputSourceType::pen)
         {
-            directPressPending_ = true;
-            directPressHeld_ = false;
+            directSource_ = e.source.getIndex();
             directDownScreen_ = e.getScreenPosition();
-            startTimer(550);
+            // An empty slot only browses. It has no secondary action to signal.
+            if (chain_.hasPlugin(slotIndex_)) ripple_.begin(e,holdMs,dragSlop);
             return;
         }
         activateSlot();
@@ -115,36 +118,36 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (directPressPending_
-            && e.getScreenPosition().toFloat().getDistanceFrom(directDownScreen_.toFloat()) > 9.0f)
-        {
-            directPressPending_ = false;
-            stopTimer(); // scrolling/reordering never activates plugin editor
-        }
+        if (!withinPress(e)) cancelPress();
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (!directPressPending_ && !directPressHeld_) return;
-        const bool activate = directPressPending_ && !directPressHeld_
-            && e.getScreenPosition().toFloat().getDistanceFrom(directDownScreen_.toFloat()) <= 9.0f;
-        directPressPending_ = false;
-        directPressHeld_ = false;
-        stopTimer();
-        if (activate) activateSlot();
+        const bool activate = withinPress(e) && isShowing() && isEnabled();
+        cancelPress();
+        if (!activate) return;
+        if (e.getLengthOfMousePress() >= holdMs && chain_.hasPlugin(slotIndex_))
+            showContextMenu(directDownScreen_);
+        else
+            activateSlot();
+    }
+
+    void visibilityChanged() override
+    {
+        if (!isShowing()) cancelPress();
     }
 
 private:
-    void timerCallback() override
+    bool withinPress(const juce::MouseEvent& e) const
     {
-        stopTimer();
-        if (!directPressPending_) return;
-        directPressPending_ = false;
-        directPressHeld_ = true;
-        if (chain_.hasPlugin(slotIndex_))
-            showContextMenu(directDownScreen_);
-        else
-            showPluginBrowser();
+        return directSource_ == e.source.getIndex()
+            && juce::Desktop::getInstance().getNumDraggingMouseSources() <= 1
+            && e.getScreenPosition().getDistanceFrom(directDownScreen_) <= dragSlop;
+    }
+    void cancelPress()
+    {
+        directSource_ = -1;
+        ripple_.cancel();
     }
 
     void activateSlot()
@@ -157,8 +160,9 @@ private:
         else showPluginBrowser();
     }
 
-    bool directPressPending_ = false;
-    bool directPressHeld_ = false;
+    static constexpr int holdMs = 550, dragSlop = 9;
+    int directSource_ = -1;
+    ::apex::HoldRipple ripple_;
     juce::Point<int> directDownScreen_;
 
     int               slotIndex_;

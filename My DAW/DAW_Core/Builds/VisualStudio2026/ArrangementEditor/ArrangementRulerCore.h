@@ -7,11 +7,12 @@
 #pragma once
 #include <JuceHeader.h>
 #include "ArrangementZoomCore.h"
+#include "../../../Source/ApexHoldRipple.h"
 #include <functional>
 
 namespace ArrangementEditor
 {
-    class ArrangementRulerCore : public juce::Component, private juce::Timer
+    class ArrangementRulerCore : public juce::Component
     {
     public:
         ArrangementRulerCore(const TimelineZoomController& zoom);
@@ -53,7 +54,11 @@ namespace ArrangementEditor
         bool loopEnabled() const { return isLoopEnabled && isLoopEnabled(); }
         juce::Point<int> m_dragStart;
 
-        void timerCallback() override;
+        static constexpr int rangeHoldMs = 520;
+        static constexpr int rangeHoldSlop = 8;
+        ::apex::HoldRipple m_rangeRipple;
+        bool m_rangeHoldCandidate = false;
+        void cancelRangeHold();
         void showRangeMenu();
         void drawGrid(juce::Graphics& g);
         void drawPlayhead(juce::Graphics& g);

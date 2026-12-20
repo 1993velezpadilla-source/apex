@@ -134,8 +134,8 @@ ApexTuneEditorComponent::ApexTuneEditorComponent()
     controls_.setTooltip("Show or hide note controls. Stays open when switching takes.");
     controls_.onClick = [this] { controlsExpanded_ = !controlsExpanded_; resized(); repaint(); };
     done_.onClick = [this] { closeEditor(); };
-    pitchTrace_->onMidiRangeChanged = [this](int lo, int hi) { pianoGrid_->setMidiRange(lo, hi); };
-    pianoGrid_->onPan = [this](int lo,int hi) { pitchTrace_->setMidiRange(lo,hi); };
+    pitchTrace_->onMidiRangeChanged = [this](int lo, int hi, float offset) { pianoGrid_->setMidiRange(lo, hi, offset); };
+    pianoGrid_->onPan = [this](float bottom, int rows) { pitchTrace_->setPitchWindow(bottom, rows); };
     wireToolbar();
 
     pitchTrace_->onNoteEditStarted = [this]

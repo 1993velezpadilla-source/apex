@@ -42,9 +42,11 @@ ApexTunePianoGridComponent::ApexTunePianoGridComponent()
 ApexTunePianoGridComponent::~ApexTunePianoGridComponent() = default;
 
 // -----------------------------------------------------------------------------
-void ApexTunePianoGridComponent::setMidiRange (int lowMidi, int highMidi)
+void ApexTunePianoGridComponent::setMidiRange (int lowMidi, int highMidi, float offset)
 {
     if (highMidi <= lowMidi) return;
+    if (lowMidi == lowMidi_ && highMidi == highMidi_ && offset == rowOffset_) return;
+    rowOffset_ = offset;
     lowMidi_  = lowMidi;
     highMidi_ = highMidi;
     repaint();
@@ -59,8 +61,7 @@ void ApexTunePianoGridComponent::setHighlightedMidi (int midi)
 
 // -----------------------------------------------------------------------------
 //  Shared Y mapping. MUST match ApexTunePitchTraceComponent::midiToY().
-//  Visible MIDI range covers (lowMidi - 0.5) .. (highMidi + 0.5) so the
-//  lowest and highest rows are fully visible (not half-clipped at the edges).
+//  The fractional translation is identical for keys, labels and note hits.
 // -----------------------------------------------------------------------------
 float ApexTunePianoGridComponent::midiToY (float midi) const noexcept
 {
@@ -68,9 +69,8 @@ float ApexTunePianoGridComponent::midiToY (float midi) const noexcept
     const float h       = (float) getHeight();
     if (numRows <= 0 || h <= 0.0f) return 0.0f;
 
-    const float topMidi = (float) highMidi_ + 0.5f;
-    const float botMidi = (float) lowMidi_  - 0.5f;
-    const float frac    = (topMidi - midi) / (topMidi - botMidi);
+    const float topMidi = highMidi_ + rowOffset_ + 0.5f;
+    const float frac    = (topMidi - midi) / numRows;
     return h * juce::jlimit (0.0f, 1.0f, frac);
 }
 
@@ -80,17 +80,16 @@ float ApexTunePianoGridComponent::yToMidi (float y) const noexcept
     const float h       = (float) getHeight();
     if (numRows <= 0 || h <= 0.0f) return (float) lowMidi_;
 
-    const float topMidi = (float) highMidi_ + 0.5f;
-    const float botMidi = (float) lowMidi_  - 0.5f;
+    const float topMidi = highMidi_ + rowOffset_ + 0.5f;
     const float frac    = juce::jlimit (0.0f, 1.0f, y / h);
-    return topMidi - frac * (topMidi - botMidi);
+    return topMidi - frac * numRows;
 }
 
 // -----------------------------------------------------------------------------
 void ApexTunePianoGridComponent::mouseDown(const juce::MouseEvent& e)
 {
     panSource_=e.source.getIndex();
-    panLow_=lowMidi_;
+    panLow_=lowMidi_+rowOffset_;
     panRows_=highMidi_-lowMidi_+1;
 }
 
@@ -99,9 +98,8 @@ void ApexTunePianoGridComponent::mouseDrag(const juce::MouseEvent& e)
     if (panSource_!=e.source.getIndex() || !onPan || getHeight()<=0
         || panRows_!=highMidi_-lowMidi_+1 || panRows_>128) return;
     const float dy=e.position.y-e.getMouseDownPosition().y;
-    if (std::abs(dy)<(e.source.isTouch()?5.f:2.f) && lowMidi_==panLow_) return;
-    const int lo=juce::jlimit(0,128-panRows_,panLow_+juce::roundToInt(dy*panRows_/getHeight()));
-    if (lo!=lowMidi_) onPan(lo,lo+panRows_-1);
+    const float bottom=panLow_+dy*panRows_/getHeight();
+    if (bottom!=lowMidi_+rowOffset_) onPan(bottom,panRows_);
 }
 
 void ApexTunePianoGridComponent::mouseUp(const juce::MouseEvent& e)
@@ -119,7 +117,8 @@ void ApexTunePianoGridComponent::paint (juce::Graphics& g)
     // -------------------------------------------------------------------------
     // Draw a row per MIDI value, from low to high.
     // -------------------------------------------------------------------------
-    for (int midi = lowMidi_; midi <= highMidi_; ++midi)
+    const int lastRow = highMidi_ + (rowOffset_ > 0.f ? 1 : 0);
+    for (int midi = lowMidi_; midi <= lastRow; ++midi)
     {
         const float ytop = midiToY ((float) midi + 0.5f);
         const float ybot = midiToY ((float) midi - 0.5f);
@@ -147,12 +146,14 @@ void ApexTunePianoGridComponent::paint (juce::Graphics& g)
             g.setColour(accent);
             g.fillRect(w-3.f,ytop,3.f,rowH);
         }
+        // Never squeeze a label into a sliver of a key at the viewport edge.
+        if (rowH<10.f && (midi==lowMidi_ || midi==lastRow) && rowOffset_>0.f) continue;
         const bool sparse=rowH<12.f;
         const bool landmark=tonic || (tonic_<0 && octaveC);
         const float cy=(ytop+ybot)*.5f;
         const float size=juce::jlimit(9.5f,13.f,rowH-1.f);
         const auto centre=juce::jlimit(size*.5f,juce::jmax(size*.5f,getHeight()-size*.5f),cy);
-        const bool clear=highlightedMidi_<lowMidi_ || highlightedMidi_>highMidi_
+        const bool clear=highlightedMidi_<lowMidi_ || highlightedMidi_>lastRow
             || std::abs(midiToY((float)highlightedMidi_)-centre)>size+2.f;
         if (selected || !sparse || (landmark && clear && rowH>=1.5f))
         {

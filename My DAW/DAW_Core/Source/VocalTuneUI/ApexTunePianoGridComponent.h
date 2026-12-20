@@ -27,7 +27,7 @@ public:
     ~ApexTunePianoGridComponent() override;
 
     // Inclusive MIDI range.
-    void setMidiRange (int lowMidi, int highMidi);
+    void setMidiRange (int lowMidi, int highMidi, float offset = 0.f);
     int  getLowMidi()  const { return lowMidi_;  }
     int  getHighMidi() const { return highMidi_; }
 
@@ -46,7 +46,7 @@ public:
     float yToMidi (float y) const noexcept;
 
     // The editor owns the shared range. The keyboard only requests a move.
-    std::function<void(int,int)> onPan;
+    std::function<void(float bottom, int rows)> onPan;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -55,7 +55,8 @@ public:
     void resized() override;
 
 private:
-    int panSource_=-1, panLow_=0, panRows_=0;
+    int panSource_=-1, panRows_=0;
+    float panLow_=0.f, rowOffset_=0.f;
     int tonic_ = -1;
     int lowMidi_         = 36;   // C2
     int highMidi_        = 84;   // C6

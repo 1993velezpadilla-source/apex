@@ -40,7 +40,7 @@ public:
     void setSourceAudio (const float* mono, int numSamples, double sampleRate);
 
     // ---- View configuration ------------------------------------------------
-    std::function<void(int, int)> onMidiRangeChanged;
+    std::function<void(int, int, float)> onMidiRangeChanged;
     void setProjectTime(const TuneTimeline& map,double start,double length)
     {
         rulerMap_=map; rulerStartSeconds_=start; rulerDuration_=length;
@@ -54,6 +54,7 @@ public:
     void zoomPitch(float factor);
     std::function<void(const ApexTuneNote&, bool restart)> onAudition;
     void setMidiRange   (int lowMidi, int highMidi);
+    void setPitchWindow (float bottom, int rows);
     bool isInScale(int midi) const noexcept;
     struct Reading
     {
@@ -139,6 +140,8 @@ private:
     std::pair<float, float> peaksBetween(int64_t start, int64_t end) const;
     int lowMidi_   = 36;
     int highMidi_  = 84;
+    // The viewport moves continuously even when note editing snaps to scale.
+    float rowOffset_ = 0.f;
 
     juce::String scaleRoot_ = "C";
     juce::String scaleType_ = "Chromatic";
@@ -193,7 +196,7 @@ private:
     void panTo(juce::Point<float>);
     juce::Point<float> panOrigin_;
     double panStart_ = 0;
-    int panLow_ = 0;
+    float panLow_ = 0.f;
     int64_t anchorSample_ = 0;
     float anchorOffset_ = 0;
     int64_t anchorStart_ = 0, anchorMin_ = 0, anchorMax_ = 0;
