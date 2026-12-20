@@ -198,7 +198,7 @@ inline void row(G& g,Box b,const juce::String& name, int number,Ink colour,const
     const auto layout=columns(b.getWidth());
     const float cy=b.getCentreY(),x=b.getX(),kx=x+layout.knob,sx=x+layout.sc,dx=x+layout.erase;
     const float radius=juce::jmin(18.8f,b.getHeight()*.36f,layout.hitHalf*.86f);
-    const float small=radius*.61f;
+    const float ringRadius=radius*.61f;
     const auto tint=colour.withAlpha(1.f).withMultipliedBrightness(1.38f);
     g.setGradientFill(juce::ColourGradient(tint.withAlpha(s.selectedMaster?.3f:.15f),x,cy,
                        tint.withAlpha(0.f),x+juce::jmin(72.f,b.getWidth()),cy,false));
@@ -241,17 +241,17 @@ inline void row(G& g,Box b,const juce::String& name, int number,Ink colour,const
         }
         else
         {
-            const auto circle=disc(dx,cy,small);
+            const auto circle=disc(dx,cy,ringRadius);
             g.setGradientFill(juce::ColourGradient(Ink(0xff422448),circle.getTopLeft(),Ink(0xff18102c),circle.getBottomRight(),false));
             g.fillEllipse(circle);g.setColour(Ink(0x9cbf86db)); g.drawEllipse(circle,.8f);
-            g.setColour(Ink(0xfffaf7ff));const float d=small*.37f;
+            g.setColour(Ink(0xfffaf7ff));const float d=ringRadius*.37f;
             g.drawLine(dx-d,cy-d,dx+d,cy+d,1.36f);g.drawLine(dx+d,cy-d,dx-d,cy+d,1.36f);
         }
     }
     else
     {
         g.setColour(Ink(0xffdec2ff).withAlpha(juce::jmin(1.f,2.f*t)));
-        g.drawEllipse(disc(kx,cy,small),1.35f);
+        g.drawEllipse(disc(kx,cy,ringRadius),1.35f);
     }
     pulse(g,kx,cy,radius,t,s.creating);
 }

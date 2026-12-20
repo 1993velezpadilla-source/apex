@@ -452,6 +452,7 @@ public:
         TrackID source, target;
         bool full = false, touch = false, active = false;
         int row = -1;
+        bool justCreated = false;
     } pending_;
     unsigned tapSerial_ = 0;
 
@@ -465,7 +466,7 @@ public:
     {
         const auto tap = pending_;
         discardPendingTap();
-        if (!routeStillCurrent(tap.source, tap.target, tap.row, tap.full)
+        if (tap.justCreated || !routeStillCurrent(tap.source, tap.target, tap.row, tap.full)
             || !bgV2_->hasSendFromTo(tap.source, tap.target)
             || tap.active != bgV2_->isSendActiveFromTo(tap.source, tap.target)) return;
         bgV2_->toggleSendActiveFrom(tap.source, tap.target);
@@ -473,10 +474,10 @@ public:
         if (onSendChanged) onSendChanged();
     }
 
-    void queueBypass(const RoutePress& p, bool touch)
+    void rememberTap(const RoutePress& p, bool touch)
     {
         pending_ = { p.source, p.target, p.full, touch,
-                     bgV2_->isSendActiveFromTo(p.source, p.target), p.row };
+                     bgV2_->isSendActiveFromTo(p.source, p.target), p.row, !p.exists };
         const auto serial = ++tapSerial_;
         juce::Component::SafePointer<BubblegumV2PanelUI> safe(this);
         juce::Timer::callAfterDelay(juce::MouseEvent::getDoubleClickTimeout(), [safe, serial]()
@@ -672,7 +673,7 @@ public:
             {
                 if (!p.secondTap)
                 {
-                    queueBypass(p, e.source.isTouch());
+                    rememberTap(p, e.source.isTouch());
                     return;
                 }
                 constexpr float unity = 1.f; // routing gain, 0.0 dB
@@ -686,7 +687,11 @@ public:
             else
                 bgV2_->handleTargetTapFrom(p.source, p.target);
             if (p.exists != bgV2_->hasSendFromTo(p.source, p.target))
+            {
                 triggerSendPulse(p.source, p.target, !p.exists);
+                // Double-tapping a hollow ring must leave the new route on.
+                if (!p.exists) rememberTap(p, e.source.isTouch());
+            }
         }
         refresh();
         if (onSendChanged) onSendChanged();

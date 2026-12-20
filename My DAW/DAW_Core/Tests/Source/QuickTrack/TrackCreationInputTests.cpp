@@ -35,6 +35,10 @@
 #include "../../../Source/QuickTrackCore/QuickTrackBuilderCore.h"
 #include "../../../Source/RoutingCore/MasterRouteStateCore.h"
 #include "../../../Source/Bubblegum/BubblegumSendStateCore.h"
+#include "../../../Source/Bubblegum/BubblegumSidechainStateCore.h"
+#include "../../../Source/Bubblegum/BubblegumSendLevelCore.h"
+#include "../../../Source/UICore/BubblegumSendGeometry.h"
+#include "../../../Source/UICore/SendTouchGesture.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedHandoffProof.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ClipPreparedWorkerProof.h"
@@ -1169,6 +1173,57 @@ public:
             restored.restoreState(state);
             expect(!restored.isInputMono(), "stereo choice persists");
             expectEquals(restored.getInputFirstChannel(), 0);
+        }
+
+        beginTest("Bubblegum input keeps send gain, bypass and sidechain independent");
+        {
+            EngineHarness h(48000.0);
+            auto* voice = h.addTrack("Intro");
+            auto* bus = h.addTrack("Hook");
+            expect(voice != nullptr && bus != nullptr);
+            if (voice == nullptr || bus == nullptr) return;
+            const auto from = voice->getID(), to = bus->getID();
+            BubblegumSendStateCore sends;
+            BubblegumSendLevelCore levels;
+            BubblegumSidechainStateCore sc;
+            sends.createSend(h.graph, from, to);
+            const float initial = levels.getLevel(h.graph, from, to);
+            expectEquals(initial, 1.0f, "The reset point must equal a new send");
+            expectEquals(BubblegumGlass::angleForGain(initial), 0.f, "Unity points straight up");
+            expect(sc.createSidechain(h.graph, from, to) != nullptr);
+            sends.toggleSendActive(h.graph, from, to);
+            for (bool touch : { false, true })
+            {
+                SendTouchGesture drag;
+                expect(drag.begin(0, 20, 100, true, touch));
+                expect(drag.move(0, 20, 140) && drag.adjusting());
+                levels.setLevel(h.graph, from, to, .35f);
+                expect(!drag.mayActivate(drag.release(0, 20, 100), false),
+                       "Returning to the starting point cannot toggle bypass");
+                expect(!sends.isSendActive(h.graph, from, to));
+                expect(sc.isSidechainActive(h.graph, from, to));
+                levels.setLevel(h.graph, from, to, initial);
+                const auto snapshot = h.graph.getSnapshotPublisher().get();
+                expect(snapshot != nullptr);
+                if (!snapshot) return;
+                int matches = 0;
+                for (const auto& edge : snapshot->edges)
+                    if (edge.type == ConnectionType::Send)
+                    {
+                        ++matches;
+                        expect(!edge.active, "A reset does not unmute a paused route");
+                        expectEquals(edge.gain, initial);
+                    }
+                expectEquals(matches, 1);
+            }
+            sc.deleteSidechain(h.graph, from, to);
+            expect(!sc.sidechainExists(h.graph, from, to));
+            expect(sends.sendExists(h.graph, from, to));
+            expect(!sends.isSendActive(h.graph, from, to));
+            expect(sc.createSidechain(h.graph, from, to) != nullptr);
+            sends.deleteSend(h.graph, from, to);
+            expect(!sends.sendExists(h.graph, from, to));
+            expect(sc.isSidechainActive(h.graph, from, to));
         }
 
         beginTest("BusHasNoHardwareInput");
