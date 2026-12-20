@@ -44,12 +44,12 @@ public:
 
     bool isDesktopMatrixOpen() const noexcept
     {
-        return kDesktop && fullScreenMode_ && isVisible() && !phonePresentation_;
+        return matrixAllowed() && fullScreenMode_ && isVisible();
     }
 
     juce::Rectangle<float> matrixButtonBounds() const noexcept
     {
-        const auto r = BubblegumMatrix::button(getWidth(), kDesktop && !phonePresentation_, fullScreenMode_);
+        const auto r = BubblegumMatrix::button(getWidth(), matrixAllowed(), fullScreenMode_);
         return { float(r.x), float(r.y), float(r.w), float(r.h) };
     }
 
@@ -74,7 +74,17 @@ public:
         ApexPresentationClock::instance().removeReceiver(this);
     }
 
-    // Mobile retains the Bubblegum Sends UI but must never open Matrix.
+    bool matrixAllowed() const noexcept { return phonePresentation_ ? mobileMatrixEnabled_ : kDesktop; }
+    void setMobileMatrixEnabled(bool enabled)
+    {
+        if (mobileMatrixEnabled_ == enabled) return;
+        if (!enabled && phonePresentation_ && fullScreenMode_) leaveMatrix();
+        mobileMatrixEnabled_ = enabled;
+        matrixPressed_ = eyeBtnPressed_ = false;
+        repaint();
+    }
+
+    // Compact mobile Sends remains the default; Matrix is opt-in.
     void setPhonePresentation(bool isPhone)
     {
         if (phonePresentation_ == isPhone) return;
@@ -147,6 +157,7 @@ public:
     void constrainPhonePanelToParent()
     {
         if (!phonePresentation_ || !isVisible()) return;
+        if (fullScreenMode_) { fitMatrixToParent(); return; }
         if (auto* parent = getParentComponent())
         {
             const auto old = getBounds();
@@ -366,7 +377,7 @@ public:
             repaint(matrixButtonBounds().getSmallestIntegerContainer());
             return;
         }
-        if (!phonePresentation_ && eyeBtnBounds().contains(e.position))
+        if (matrixAllowed() && eyeBtnBounds().contains(e.position))
         {
             eyeBtnPressed_ = true;
             repaint();
@@ -430,7 +441,7 @@ public:
         if (eyeBtnPressed_)
         {
             eyeBtnPressed_ = false;
-            if (!phonePresentation_ && eyeBtnBounds().contains(e.position) && tap)
+            if (matrixAllowed() && eyeBtnBounds().contains(e.position) && tap)
                 toggleFullScreenMode();
             repaint();
             return;
@@ -463,7 +474,7 @@ public:
     {
         // Repaint header for close button hover state
         bool overClose = closeBtnHitBounds().contains(e.position);
-        bool overEye = !phonePresentation_ && eyeBtnBounds().contains(e.position);
+        bool overEye = matrixAllowed() && eyeBtnBounds().contains(e.position);
         const bool overMatrix = matrixButtonBounds().contains(e.position);
         if (overClose != closeBtnHovered_ || overEye != eyeBtnHovered_ || overMatrix != matrixHovered_)
         {
@@ -489,7 +500,7 @@ public:
 
     void parentSizeChanged() override
     {
-        if (fullScreenMode_ && !phonePresentation_) fitMatrixToParent();
+        if (fullScreenMode_) fitMatrixToParent();
     }
 
     // ── Content mouse handling ───────────────────────────────────────────
@@ -927,6 +938,7 @@ private:
     juce::Point<float> mousePos_ { -1000.f, -1000.f };
 
     bool phonePresentation_ = false;
+    bool mobileMatrixEnabled_ = false;
     int phoneSafeTop_ = 0;
     int phoneSafeBottom_ = 0;
     bool fullScreenMode_ = false;
@@ -1077,7 +1089,12 @@ private:
     {
         if (auto* parent = getParentComponent())
         {
-            const auto area = parent->getLocalBounds();
+            auto area = parent->getLocalBounds();
+            if (phonePresentation_)
+            {
+                area.removeFromTop(juce::jlimit(0, area.getHeight(), phoneSafeTop_));
+                area.removeFromBottom(juce::jlimit(0, area.getHeight(), phoneSafeBottom_));
+            }
             const int inset = juce::jlimit(0, 14, juce::jmin(area.getWidth(), area.getHeight()) / 50);
             setBounds(area.reduced(inset));
         }
@@ -1115,10 +1132,7 @@ private:
     void toggleFullScreenMode()
     {
         if (fullScreenMode_) { leaveMatrix(); return; }
-       #if JUCE_ANDROID
-        return;
-       #else
-        if (phonePresentation_) return;
+        if (!matrixAllowed()) return;
         cancelSendGesture();
         compactBoundsBeforeFull_ = getBounds();
         compactScrollBeforeFull_ = viewport_.getViewPositionY();
@@ -1133,7 +1147,6 @@ private:
         toFront(true);
         if (onMatrixVisibilityChanged) onMatrixVisibilityChanged();
         repaint();
-       #endif
     }
 
     void rebuildFullRows()

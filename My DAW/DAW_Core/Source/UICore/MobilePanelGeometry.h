@@ -653,7 +653,7 @@ constexpr PanelBounds phoneMixerToolbarPaintClip(int windowWidth,
 // Bubblegum Sends is launched from the phone Transport, never the Send Matrix.
 enum PhoneMixerToolbarAction
 {
-    phoneMixerBrowser = 0, phoneMixerFXChain, phoneMixerReset, phoneMixerOverflow
+    phoneMixerBrowser = 0, phoneMixerFXChain, phoneMixerReset, phoneMixerOverflow, phoneMixerCables
 };
 struct PhoneMixerToolbarButton
 {
@@ -695,6 +695,33 @@ constexpr PhoneMixerToolbarLayout phoneMixerToolbarLayout(int zoneW, int zoneH) 
     if (visible < 3)
         out.buttons[out.count++] = { { x, y, targetW, targetH }, phoneMixerOverflow };
     return out;
+}
+
+// Keep the established compact toolbar geometry available to its existing callers.
+// The advanced routing toolbar prioritises the optional cable switch and FX.
+constexpr PhoneMixerToolbarLayout phoneMixerRoutingToolbarLayout(int zoneW, int zoneH) noexcept
+{
+    PhoneMixerToolbarLayout out{};
+    constexpr int pad = 1, gap = 4, w = 44, h = 32;
+    if (zoneW < w + 2 * pad || zoneH < h) return out;
+    const int count = zoneW >= 190 ? 4 : zoneW >= 142 ? 3 : zoneW >= 94 ? 2 : 1;
+    constexpr PhoneMixerToolbarAction actions[] = {
+        phoneMixerCables, phoneMixerFXChain, phoneMixerBrowser, phoneMixerReset
+    };
+    for (int i = 0; i < count; ++i)
+        out.buttons[out.count++] = {
+            { pad + i * (w + gap), (zoneH - h) / 2, w, h },
+            count < 4 && i == count - 1 ? phoneMixerOverflow : actions[i]
+        };
+    return out;
+}
+
+// Reserve a routing-only lane, not the scrollbar or fader hit targets.
+// Extremely short windows keep the existing mixer usable.
+constexpr int phoneMixerRoutingLaneHeight(int contentHeight) noexcept
+{
+    const int available = contentHeight > 116 ? contentHeight - 116 : 0;
+    return available < 38 ? 0 : available > 72 ? 72 : available;
 }
 
 constexpr PanelBounds fitBubblegumSends(int viewportW, int viewportH,

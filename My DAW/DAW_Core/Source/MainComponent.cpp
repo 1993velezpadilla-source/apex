@@ -46,21 +46,19 @@
 
 namespace
 {
-    // Android and iPhone share the phone Mixer policy; iPad, Windows and Mac
-    // retain the original dock/desktop presentation.
+    // Android, iPhone and iPad share the orientation-aware mobile mixer.
+    // Windows and macOS retain the desktop presentation.
     static bool usesPhoneMixerPresentation()
     {
-       #if JUCE_ANDROID
+       #if JUCE_ANDROID || JUCE_IOS
         return true;
-       #elif JUCE_IOS
-        return !juce::SystemStats::getDeviceDescription().containsIgnoreCase("iPad");
        #else
         return false;
        #endif
     }
 
-    // FX floats independently on all phones and tablets, including iPads
-    // that use the desktop Mixer. Touch on Windows still uses desktop pins.
+    // FX floats independently on phones and tablets. Touch on Windows
+    // still uses desktop pins.
     static constexpr bool usesMobileFxPresentation() noexcept
     {
        #if JUCE_ANDROID || JUCE_IOS
@@ -1602,11 +1600,8 @@ MainComponent::MainComponent()
     // Use the single authoritative click state from ApplicationCore.
     clickState_ = &appCore_.getClickState();
     transportBar_ = std::make_unique<DAW::TransportBar>(appCore_.getTransport(), clickState_);
-   #if JUCE_ANDROID
+   #if JUCE_ANDROID || JUCE_IOS
     transportBar_->setPhoneLayout(true);
-   #elif JUCE_IOS
-    transportBar_->setPhoneLayout(
-        !juce::SystemStats::getDeviceDescription().containsIgnoreCase("iPad"));
    #endif
     appendMainStartupTrace("ctor.transport-bar.created");
     addAndMakeVisible(transportBar_.get());
@@ -3574,7 +3569,16 @@ MainComponent::MainComponent()
     {
         return c && (dynamic_cast<DAW::MixerStrip*>(c) || c->findParentComponentOfClass<DAW::MixerStrip>());
     };
-    mixerWidthGesture_.resizeChannels = [this](float scale) { mixerPanel_->sizeChannels(scale); };
+    mixerWidthGesture_.resizeChannels = [this](float scale)
+    {
+        mixerPanel_->sizeChannels(scale);
+        if (usesPhoneMixerPresentation() && mixerPanel_->mobileRoutingVisualsEnabled())
+        {
+            offscreenRefreshCache_.active = false;
+            refreshBubblegumOffscreenState();
+            cableOverlay_.notifyMotion();
+        }
+    };
     mixerWidthGesture_.usesPortraitRows = [this] { return inlineMixOpen_ && portraitMixerLayout(); };
     mixerWidthGesture_.resizePortraitWidth = [this] { resized(); };
     mixerWidthGesture_.resizePortraitHeight = [this](float ratio, juce::Point<float> screenFocus)
@@ -3631,6 +3635,11 @@ MainComponent::MainComponent()
         options.filenameSuffix = "settings";
         options.osxLibrarySubFolder = "Application Support";
         phoneMixerSettings_ = std::make_unique<juce::PropertiesFile>(options);
+        const bool routing = phoneMixerSettings_->getBoolValue("mobileRoutingVisuals", false);
+        mixerPanel_->setMobileRoutingVisualsEnabled(routing);
+        mixerWindow_->setMobileRoutingVisualsEnabled(routing);
+        mixerWindow_->cableVisible = routing;
+        mixerWindow_->offscreenVisible = routing;
     }
     mixerWindow_->onMaximizeChanged = [this](bool full)
     {
@@ -3718,11 +3727,9 @@ MainComponent::MainComponent()
         mixerWindow_->browserOpen = browserChrome_->isVisible();
         mixerWindow_->refreshToolbar();
     };
-   #if JUCE_ANDROID
-    // Android UX: no visible routing cables (including the overlay's profiler).
-    // Keep the component hidden and inert; the real Bubblegum routing/send
-    // engine and its panels continue working without visual cable graphics.
-    // Startup/Loading overlays are already sized in MainComponent::resized().
+   #if JUCE_ANDROID || JUCE_IOS
+    // Mobile routing graphics are opt-in and only mounted visually when the
+    // floating mixer has a dedicated routing lane.
     addChildComponent(cableOverlay_);
    #else
     addAndMakeVisible(cableOverlay_);
@@ -3735,7 +3742,12 @@ MainComponent::MainComponent()
         refreshBubblegumOffscreenState();
     };
    #endif
+   #if JUCE_ANDROID || JUCE_IOS
+    addChildComponent(offscreenEndpoint_);
+    offscreenEndpoint_.setMixerVisible(false);
+   #else
     addAndMakeVisible(offscreenEndpoint_);
+   #endif
     offscreenEndpoint_.toFront(false);
 
     // Bind offscreen endpoint
@@ -3761,9 +3773,72 @@ MainComponent::MainComponent()
         cableOverlay_.requestTopologyRefresh();
     };
 
+    // These controls must work even before the first visible routing overlay.
+    mixerPanel_->onExclusiveTrackMute = [this](const DAW::TrackID& id)
+    {
+        exclusiveMuteTrack(id);
+    };
+    mixerPanel_->onStripQuickSendToggleRequested = [this](const DAW::TrackID& id)
+    {
+        toggleQuickSendMode(id);
+    };
+    mixerPanel_->onQuickSendToggleSendRequested = [this](const DAW::TrackID& id)
+    {
+        if (quickSendMode_.isActive())
+        {
+            const auto source = quickSendMode_.getSourceTrackId();
+            if (source.isNotEmpty() && id != source)
+            {
+                // Toggle send: if exists, remove; else create. Query with the
+                // explicit Quick Send source (see timeline onQuickSendToggleSend).
+                if (appCore_.getBubblegumV2().hasSendFromTo(source, id))
+                {
+                    quickSendDeleteSendTo(id);
+                }
+                else
+                {
+                    quickSendCreateSend(id);
+                }
+            }
+        }
+    };
+    mixerPanel_->onQuickSendToggleSidechainRequested = [this](const DAW::TrackID& id)
+    {
+        if (quickSendMode_.isActive())
+        {
+            const auto source = quickSendMode_.getSourceTrackId();
+            if (source.isNotEmpty() && id != source)
+            {
+                // Toggle sidechain: if exists, remove; else create
+                auto& bgV2 = appCore_.getBubblegumV2();
+                if (bgV2.hasSidechainFromTo(source, id))
+                    bgV2.removeSidechainFrom(source, id);
+                else
+                    bgV2.handleSidechainTapFrom(source, id);
+                refreshBubblegumFeedback();
+                updateQuickSendUI();
+                cableOverlay_.notifyMotionFinished();
+            }
+        }
+    };
+    mixerPanel_->onStripPreFaderToggled = [this](const DAW::TrackID& id)
+    {
+        handlePreFaderTogglePressed(id);
+    };
+
     mixerWindow_->onCableToggleClicked = [this]
     {
-        if (mixerPanel_)
+        if (usesPhoneMixerPresentation() && mixerPanel_ && mixerWindow_)
+        {
+            const bool enabled = !mixerPanel_->mobileRoutingVisualsEnabled();
+            mixerPanel_->setMobileRoutingVisualsEnabled(enabled);
+            mixerWindow_->setMobileRoutingVisualsEnabled(enabled);
+            mixerWindow_->offscreenVisible = enabled;
+            if (phoneMixerSettings_) phoneMixerSettings_->setValue("mobileRoutingVisuals", enabled);
+            if (bubblegumPanel_) bubblegumPanel_->setMobileMatrixEnabled(enabled);
+            resized();
+        }
+        else if (mixerPanel_)
             mixerPanel_->toggleCableForceVisible();
         if (mixerWindow_ && mixerPanel_)
         {
@@ -4998,7 +5073,7 @@ MainComponent::MainComponent()
 
    #if JUCE_ANDROID || JUCE_IOS
     // Phones start on Arrangement. The Mixer launcher expands portrait track headers.
-    // iPad keeps its desktop mixer and Matrix presentation.
+    // Tablets use the same mobile presentation and optional routing workspace.
     if (usesPhoneMixerPresentation())
     {
         mixerDocked_ = false;
@@ -5043,12 +5118,9 @@ MainComponent::MainComponent()
     // Bubblegum V2 floating send panel - lives on MainComponent, not inside mixer
     bubblegumPanel_ = std::make_unique<DAW::BubblegumV2PanelUI>();
     bubblegumPanel_->bind(&appCore_.getBubblegumV2(), &appCore_.getTrackManager());
-   #if JUCE_ANDROID
+   #if JUCE_ANDROID || JUCE_IOS
     bubblegumPanel_->setPhonePresentation(true);
-   #elif JUCE_IOS
-    // iPad retains the desktop Send Matrix; iPhone gets Sends only.
-    bubblegumPanel_->setPhonePresentation(
-        !juce::SystemStats::getDeviceDescription().containsIgnoreCase("iPad"));
+    bubblegumPanel_->setMobileMatrixEnabled(mixerPanel_->mobileRoutingVisualsEnabled());
    #endif
     bubblegumPanel_->onIsMasterSelected = [this]
     {
@@ -5069,15 +5141,13 @@ MainComponent::MainComponent()
     {
         commitContinuousTopologyGesture(description);
     };
-   #if !JUCE_ANDROID && !JUCE_IOS
-    // The endpoint layer is always on top. Hide its entire subtree before
-    // closing the popup, so no child or fading proxy can cover Matrix controls.
+    // Hide routing graphics and endpoints while the Matrix owns the workspace.
     bubblegumPanel_->onMatrixVisibilityChanged = [this]
     {
-        offscreenEndpoint_.setVisible(!bubblegumPanel_->isDesktopMatrixOpen());
+        if (!usesPhoneMixerPresentation())
+            offscreenEndpoint_.setVisible(!bubblegumPanel_->isDesktopMatrixOpen());
         refreshBubblegumOffscreenState();
     };
-   #endif
     bubblegumPanel_->onCloseRequested = [this]
     {
         // X button on panel ? deactivate Bubblegum system + collapse to orb
@@ -7730,8 +7800,23 @@ void MainComponent::refreshBubblegumOffscreenState()
 
     // Offscreen bubbles are shown when the Mixer is visible and Bubblegum
     // routing is active (or the existing force-visible option is enabled).
-    const bool offscreenActive = mixerVisible
+    bool offscreenActive = mixerVisible
         && (appCore_.getBubblegumV2().isActive() || mixerPanel_->isOffscreenForceVisible());
+    if (usesPhoneMixerPresentation())
+    {
+        const auto lane = mixerWindow_ ? mixerWindow_->getMobileRoutingLane() : juce::Rectangle<int>{};
+        const bool show = mixerVisible && !portraitMixerLayout() && !lane.isEmpty()
+            && mixerPanel_->mobileRoutingVisualsEnabled()
+            && !(bubblegumPanel_ && bubblegumPanel_->isDesktopMatrixOpen());
+        if (show)
+        {
+            cableOverlay_.setMobileRenderBounds(mixerBounds);
+            offscreenEndpoint_.setMobileRoutingLane(getLocalArea(mixerWindow_.get(), lane).toFloat());
+        }
+        cableOverlay_.setVisible(show);
+        offscreenEndpoint_.setVisible(show);
+        offscreenActive = show;
+    }
 
     offscreenEndpoint_.setMixerVisible(offscreenActive);
 
@@ -7815,58 +7900,6 @@ void MainComponent::refreshBubblegumOffscreenState()
         auto visible = visibleStrips.find(representative);
         return visible != visibleStrips.end() ? visible->second : nullptr;
     };
-    mixerPanel_->onExclusiveTrackMute = [this](const DAW::TrackID& id)
-    {
-        exclusiveMuteTrack(id);
-    };
-    mixerPanel_->onStripQuickSendToggleRequested = [this](const DAW::TrackID& id)
-    {
-        toggleQuickSendMode(id);
-    };
-    mixerPanel_->onQuickSendToggleSendRequested = [this](const DAW::TrackID& id)
-    {
-        if (quickSendMode_.isActive())
-        {
-            const auto source = quickSendMode_.getSourceTrackId();
-            if (source.isNotEmpty() && id != source)
-            {
-                // Toggle send: if exists, remove; else create. Query with the
-                // explicit Quick Send source (see timeline onQuickSendToggleSend).
-                if (appCore_.getBubblegumV2().hasSendFromTo(source, id))
-                {
-                    quickSendDeleteSendTo(id);
-                }
-                else
-                {
-                    quickSendCreateSend(id);
-                }
-            }
-        }
-    };
-    mixerPanel_->onQuickSendToggleSidechainRequested = [this](const DAW::TrackID& id)
-    {
-        if (quickSendMode_.isActive())
-        {
-            const auto source = quickSendMode_.getSourceTrackId();
-            if (source.isNotEmpty() && id != source)
-            {
-                // Toggle sidechain: if exists, remove; else create
-                auto& bgV2 = appCore_.getBubblegumV2();
-                if (bgV2.hasSidechainFromTo(source, id))
-                    bgV2.removeSidechainFrom(source, id);
-                else
-                    bgV2.handleSidechainTapFrom(source, id);
-                refreshBubblegumFeedback();
-                updateQuickSendUI();
-                cableOverlay_.notifyMotionFinished();
-            }
-        }
-    };
-    mixerPanel_->onStripPreFaderToggled = [this](const DAW::TrackID& id)
-    {
-        handlePreFaderTogglePressed(id);
-    };
-
     // Helper: query send/sidechain existence using effectiveSource directly on the graph
     // when bgV2 panel is closed (sourceSync is empty).
     auto trackHasSend = [&](const DAW::TrackID& tid) -> bool
@@ -7919,7 +7952,11 @@ void MainComponent::refreshBubblegumOffscreenState()
                 ++trackNumber;
                 return;
             }
-            const auto stripBounds = getLocalArea(visibleStrip, visibleStrip->getLocalBounds());
+            // A strip hidden behind the pinned Master may have a clipped width of zero.
+            auto localStrip = visibleStrip->getLocalBounds();
+            if (usesPhoneMixerPresentation())
+                localStrip.setWidth(juce::jmax(1, visibleStrip->getPreferredWidth()));
+            const auto stripBounds = getLocalArea(visibleStrip, localStrip);
             targetPositions[trackId] = (float) stripBounds.getCentreX();
             targetNames[trackId]     = track->getName();
             targetNumbers[trackId]   = trackNumber;
@@ -7937,7 +7974,13 @@ void MainComponent::refreshBubblegumOffscreenState()
     for (int i = 0; i < tm.getNumTracks(); ++i)
         addTrackIfTargeted(tm.getTrack(i));
 
-    if (tm.hasMasterTrack())
+    if (usesPhoneMixerPresentation())
+    {
+        // Match scrollMixerViewportToTrack: Master is pinned, never a scroll target.
+        viewportBounds.setWidth(DAW::MixerPanel::computeSafeNormalViewportWidth(
+            mixerViewport_.getViewWidth(), mixerPanel_->getMasterStripWidth()));
+    }
+    else if (tm.hasMasterTrack())
         addTrackIfTargeted(tm.getMasterTrack());
 
     offscreenEndpoint_.updateOffscreenTargets(
@@ -8521,6 +8564,8 @@ void MainComponent::componentVisibilityChanged(juce::Component& component)
             slimeSidePanel_->toFront(false);
         }
     }
+    if (&component == mixerWindow_.get() && usesPhoneMixerPresentation())
+        refreshBubblegumOffscreenState();
     if (&component == mixerWindow_.get() && (mixerWindow_->isEmbedded() || mixerWindow_->isMaximized()))
         juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)]
         {
@@ -8624,8 +8669,7 @@ void MainComponent::dockMixer()
 {
    #if JUCE_ANDROID || JUCE_IOS
     if (portraitMixerLayout()) { setInlineMixOpen(true); resized(); return; }
-    // Android/iPhone only: do not reparent the floating mixer into a dock.
-    // iPad still follows the desktop docking path below.
+    // Mobile does not reparent the floating mixer into a dock.
     if (usesPhoneMixerPresentation())
     {
         if (mixerWindow_)
@@ -10532,7 +10576,7 @@ void MainComponent::resized()
     if (quitSafetyDialog_)
         quitSafetyDialog_->setBounds(getLocalBounds());
 
-    // Desktop and iPad keep their original layout. Phone transport stays at
+    // Desktop keeps its original layout. Mobile transport stays at
     // the bottom for thumb reach and leaves the Arrangement dominant.
     const bool phoneLayout = usesPhoneMixerPresentation();
     if (phoneLayout) fitPhoneAudioDevicePanel();
@@ -10843,13 +10887,8 @@ void MainComponent::resized()
 
     cableOverlay_.setBounds(getLocalBounds());
     offscreenEndpoint_.setBounds(getLocalBounds());
-    if (phoneLayout)
-    {
-        // Keep Bubblegum routing audio intact, but never paint Matrix cables
-        // or desktop-only offscreen routing endpoints over phone controls.
-        cableOverlay_.setVisible(false);
-        offscreenEndpoint_.setVisible(false);
-    }
+    // Mobile routing visibility is derived from the user's preference and
+    // the dedicated floating-mixer lane in refreshBubblegumOffscreenState().
    #if JUCE_DEBUG
     // Left of the custom title-bar window controls so the overlay never covers
     // the minimize / maximize / close buttons.

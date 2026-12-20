@@ -17,7 +17,11 @@ class BubblegumOffscreenTargetPopup : public juce::Component,
                                       public ApexPresentationClock::TickReceiver
 {
 public:
+   #if JUCE_ANDROID || JUCE_IOS
+    static constexpr float kRowHeight   = 44.0f;
+   #else
     static constexpr float kRowHeight   = 32.0f;
+   #endif
     static constexpr float kMaxHeight   = 220.0f;
     static constexpr float kMinWidth    = 200.0f;
     static constexpr float kMaxWidth    = 310.0f;
@@ -77,6 +81,11 @@ public:
         scrollViewport_.setViewedComponent(&contentComp_, false);
         scrollViewport_.setScrollBarsShown(true, false, true, false);
         scrollViewport_.setScrollBarThickness(4);
+       #if JUCE_ANDROID || JUCE_IOS
+        // Let the parent arbitrate a finger swipe versus a routing row tap.
+        scrollViewport_.setInterceptsMouseClicks(false, false);
+        scrollViewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+       #endif
         addAndMakeVisible(scrollViewport_);
 
         setSize((int)idealWidth, (int)totalH);
@@ -130,6 +139,9 @@ public:
             (int)kOuterPad, (int)kOuterPad,
             getWidth() - (int)(kOuterPad * 2.0f),
             getHeight() - (int)(kOuterPad * 2.0f));
+       #if JUCE_ANDROID || JUCE_IOS
+        contentComp_.setSize(juce::jmax(1, scrollViewport_.getMaximumVisibleWidth()), contentComp_.getHeight());
+       #endif
     }
 
     void paint(juce::Graphics& g) override
@@ -227,6 +239,10 @@ public:
                 g.drawEllipse(dotBounds, 1.5f);
             }
 
+           #if JUCE_ANDROID || JUCE_IOS
+            // Mobile corner lists navigate only. Edit routes in Sends or Matrix.
+            const float delX = rowBounds.getRight() - kRowCloseZoneW;
+           #else
             // --- Delete button (right) — trash bin icon ---
             // Popup's close X lives in the popup header, so each row reserves a
             // corner safety zone (kRowCloseZoneW) and then places the trash icon
@@ -273,6 +289,7 @@ public:
                 g.drawLine(cx + 2.5f, lineTop, cx + 2.5f - 0.3f, lineBot, 0.8f);
             }
 
+           #endif
             // --- Track label area (center) ---
             float textLeft = dotX + kDotSize + 10.0f;
             if (target.hasSidechain)
@@ -360,11 +377,31 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         isMouseButtonDown_ = true;
+       #if JUCE_ANDROID || JUCE_IOS
+        touchScrollStart_ = scrollViewport_.getViewPositionY();
+       #endif
         repaint();
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        if (e.source.isTouch() && e.getDistanceFromDragStart() >= 7)
+        {
+            scrollViewport_.setViewPosition(0, touchScrollStart_ - e.getDistanceFromDragStartY());
+            repaint();
+        }
+       #else
+        juce::ignoreUnused(e);
+       #endif
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        isMouseButtonDown_ = false;
+       #if JUCE_ANDROID || JUCE_IOS
+        if (e.mouseWasDraggedSinceMouseDown()) { repaint(); return; }
+       #endif
         // Close X button hit test
         {
             auto closeArea = juce::Rectangle<float>(
@@ -389,6 +426,13 @@ public:
 
             if (rowBounds.contains(e.position))
             {
+               #if JUCE_ANDROID || JUCE_IOS
+                if (!vpBounds.contains(e.position)) return;
+                // Navigation may refresh offscreenGroup_ synchronously.
+                const auto trackId = target.trackId;
+                if (onTargetSelected) onTargetSelected(trackId);
+                return;
+               #else
                 // Right-click on a sidechain row = delete (mirrors trash-icon behaviour)
                 if (e.mods.isRightButtonDown() && target.hasSidechain)
                 {
@@ -501,6 +545,7 @@ public:
                         onClose();
                 }
                 return;
+               #endif
             }
 
             y += kRowHeight;
@@ -523,6 +568,7 @@ private:
     BubblegumOffscreenDetectionCore::OffscreenGroup offscreenGroup_;
     juce::Point<float> hoverPosition_{-1000, -1000};
     bool isMouseButtonDown_ = false;
+    int touchScrollStart_ = 0;
     juce::Component contentComp_;
     juce::Viewport scrollViewport_;
     std::map<TrackID, float> rowAnimAlpha_;  // 0..1 fade per row

@@ -4011,8 +4011,24 @@ void bindRouting(RoutingGraph* graph, void*)
     bool isSidePanelOpen() const noexcept        { return sidePanelOpen_; }
     void setSidePanelOpen(bool open) noexcept    { sidePanelOpen_ = open; }
     bool isBrowserOpen() const noexcept          { return browserOpen_; }
-    bool areCablesVisible() const noexcept       { return isBubblegumModeActive() || cableForceVisible_; }
-    bool isOffscreenForceVisible() const noexcept { return offscreenForceVisible_; }
+    bool areCablesVisible() const noexcept
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        return mobileRoutingVisualsEnabled_;
+       #else
+        return isBubblegumModeActive() || cableForceVisible_;
+       #endif
+    }
+    bool isOffscreenForceVisible() const noexcept
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        return mobileRoutingVisualsEnabled_;
+       #else
+        return offscreenForceVisible_;
+       #endif
+    }
+    void setMobileRoutingVisualsEnabled(bool enabled) noexcept { mobileRoutingVisualsEnabled_ = enabled; }
+    bool mobileRoutingVisualsEnabled() const noexcept { return mobileRoutingVisualsEnabled_; }
 
     void toggleSidePanel()
     {
@@ -5399,6 +5415,7 @@ strip->onQuickSendToggleRequested = [this, track](const TrackID&)
     bool    browserOpen_           = false;
     bool    settingsMenuOpen_      = false;
     bool    masterUtilityOpen_     = false;
+    bool    mobileRoutingVisualsEnabled_ = false;
     bool    cableForceVisible_     = true;
     bool    offscreenForceVisible_ = true;
     bool    allTracksFullDepth_    = false;

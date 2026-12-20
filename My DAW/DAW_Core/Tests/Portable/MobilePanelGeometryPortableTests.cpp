@@ -4109,3 +4109,34 @@ constexpr bool touchBladeGestureRegression()
     return true;
 }
 static_assert(touchBladeGestureRegression());
+
+
+// Optional routing toolbar: all actions remain reachable, with no undersized
+// hit targets or overlap as the floating mixer is resized.
+constexpr bool mobileRoutingToolbarAcceptance()
+{
+    using namespace DAW::mobile;
+    for (int w = 0; w <= 1400; ++w)
+        for (int h : {0, 31, 32, 44, 60})
+        {
+            const auto layout = phoneMixerRoutingToolbarLayout(w, h);
+            if (w < 46 || h < 32) { if (layout.count != 0) return false; continue; }
+            if (layout.count < 1 || layout.count > 4) return false;
+            for (int i = 0; i < layout.count; ++i)
+            {
+                const auto button = layout.buttons[i];
+                if (!inside(button.bounds, w, h) || button.bounds.width != 44 || button.bounds.height != 32) return false;
+                if (i && layout.buttons[i-1].bounds.x + 48 != button.bounds.x) return false;
+            }
+            if (layout.count > 1 && layout.buttons[0].action != phoneMixerCables) return false;
+            if (layout.count < 4 && layout.buttons[layout.count-1].action != phoneMixerOverflow) return false;
+            if (layout.count == 4 && layout.buttons[3].action != phoneMixerReset) return false;
+        }
+    for (int h = 0; h < 1500; ++h)
+    {
+        const int lane = phoneMixerRoutingLaneHeight(h);
+        if (lane != 0 && (lane < 38 || lane > 72 || h - lane < 116)) return false;
+    }
+    return true;
+}
+static_assert(mobileRoutingToolbarAcceptance());
