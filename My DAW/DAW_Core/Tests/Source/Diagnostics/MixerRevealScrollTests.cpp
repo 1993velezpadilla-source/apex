@@ -28,17 +28,24 @@ public:
 
     void runTest() override
     {
-        using DAW::MixerPanel;
+        // Keep the compact-width cases and also exercise the factory bank.
+        // The expected offsets are independent reference values in logical px.
+        checkWidth(80, 54, 300, 62, 120, 246, 574);
+        checkWidth(DAW::MixerPanel::kStripW, 182, 476, 94, 136, 294, 686);
+    }
 
-        // Strip layout mirrors MixerPanel: strip i starts at i*(kStripW+kStripGap).
-        constexpr int kStripW   = DAW::MixerPanel::kStripW;   // 80
-        constexpr int kStripGap = DAW::MixerPanel::kStripGap; // 2
-        constexpr int kPitch    = kStripW + kStripGap;        // 82
-        constexpr int kViewW    = 600;
+private:
+    void checkWidth(int kStripW, int right7, int right10, int partialRight,
+                    int pinnedReveal, int left3, int left7)
+    {
+        using DAW::MixerPanel;
+        const int kPitch = kStripW + MixerPanel::kStripGap;
+        constexpr int kViewW = 600;
+        const juce::String sizeLabel = juce::String(kStripW) + " px: ";
 
         auto stripX = [kPitch](int i) { return i * kPitch; };
 
-        beginTest ("Fully visible strip leaves scroll position unchanged");
+        beginTest (sizeLabel + "Fully visible strip leaves scroll position unchanged");
         {
             // Strip 0 at the origin, viewport at 0.
             expectEquals (MixerPanel::computeRevealScrollX (stripX (0), kStripW, kViewW, 0, 1000),
@@ -50,24 +57,22 @@ public:
             expectEquals (MixerPanel::computeRevealScrollX (stripX (4), kStripW, kViewW, 300, 1000),
                           300, "visible strip at scroll 300 -> unchanged");
             // Strip exactly flush with the right edge is fully visible.
-            expectEquals (MixerPanel::computeRevealScrollX (stripX (6), kStripW, kViewW, 0, 1000),
+            expectEquals (MixerPanel::computeRevealScrollX (kViewW - kStripW, kStripW, kViewW, 0, 1000),
                           0, "strip flush with right edge -> no scroll");
         }
 
-        beginTest ("Strip off-screen to the right scrolls the minimum positive delta");
+        beginTest (sizeLabel + "Strip off-screen to the right scrolls the minimum positive delta");
         {
-            // Strip 7: x=574, right edge 654 > 600 -> reveal 54.
             expectEquals (MixerPanel::computeRevealScrollX (stripX (7), kStripW, kViewW, 0, 1000),
-                          54, "strip 7 revealed with minimum delta");
-            // Strip 10: x=820 -> reveal 300.
+                          right7, "strip 7 revealed with minimum delta");
             expectEquals (MixerPanel::computeRevealScrollX (stripX (10), kStripW, kViewW, 0, 1000),
-                          300, "strip 10 revealed with minimum delta");
+                          right10, "strip 10 revealed with minimum delta");
             // Partially visible strip (right edge clipped) -> reveal the clipped part only.
             expectEquals (MixerPanel::computeRevealScrollX (stripX (1), kStripW, 100, 0, 1000),
-                          62, "partially clipped strip revealed by the clipped amount");
+                          partialRight, "partially clipped strip revealed by the clipped amount");
         }
 
-        beginTest ("Pinned-Master reveal uses the full preferred strip width");
+        beginTest (sizeLabel + "Pinned-Master reveal uses the full preferred strip width");
         {
             constexpr int masterW = 170;
             constexpr int viewportW = 662;
@@ -78,30 +83,28 @@ public:
 
             // At this position the Master hard wall leaves only 42 rendered
             // pixels of the strip.  That clipped width must not be used as
-            // proof that the full 80-pixel strip is visible.
+            // proof that the full preferred strip is visible.
             expectEquals (MixerPanel::computeRevealScrollX (partialX, clippedW, safeW,
                                                              currentX, 1000),
                           currentX,
                           "clipped render width alone would falsely pass");
             expectEquals (MixerPanel::computeRevealScrollX (partialX, kStripW, safeW,
                                                              currentX, 1000),
-                          120,
+                          pinnedReveal,
                           "full preferred width reveals the strip before Master");
-            expect (partialX >= 120 && partialX + kStripW <= 120 + safeW,
+            expect (partialX >= pinnedReveal && partialX + kStripW <= pinnedReveal + safeW,
                     "full preferred strip width fits after the minimum reveal");
         }
 
-        beginTest ("Strip off-screen to the left scrolls the minimum negative delta");
+        beginTest (sizeLabel + "Strip off-screen to the left scrolls the minimum negative delta");
         {
-            // Strip 3 (x=246) with viewport scrolled to 500 -> reveal 246.
             expectEquals (MixerPanel::computeRevealScrollX (stripX (3), kStripW, kViewW, 500, 1000),
-                          246, "strip 3 revealed from the left");
-            // Strip 7 (x=574) with viewport scrolled to 600 -> reveal 574.
-            expectEquals (MixerPanel::computeRevealScrollX (stripX (7), kStripW, kViewW, 600, 1000),
-                          574, "strip 7 revealed from the left");
+                          left3, "strip 3 revealed from the left");
+            expectEquals (MixerPanel::computeRevealScrollX (stripX (7), kStripW, kViewW, 700, 1000),
+                          left7, "strip 7 revealed from the left");
         }
 
-        beginTest ("First track clamps at scroll 0");
+        beginTest (sizeLabel + "First track clamps at scroll 0");
         {
             expectEquals (MixerPanel::computeRevealScrollX (stripX (0), kStripW, kViewW, 500, 1000),
                           0, "first strip clamps to 0");
@@ -109,9 +112,8 @@ public:
                           0, "first strip at scroll 0 stays 0");
         }
 
-        beginTest ("Last track never exceeds the maximum scroll extent");
+        beginTest (sizeLabel + "Last track never exceeds the maximum scroll extent");
         {
-            // Strip 20: x=1640, right edge 1720 -> naive reveal 1120 > maxX 1000.
             expectEquals (MixerPanel::computeRevealScrollX (stripX (20), kStripW, kViewW, 900, 1000),
                           1000, "reveal clamps to maximum scroll extent");
             // Degenerate maxX (content not wider than viewport) -> 0.
@@ -119,7 +121,7 @@ public:
                           0, "degenerate maxX clamps to 0");
         }
 
-        beginTest ("Repeated keyboard navigation follows selection without oscillation");
+        beginTest (sizeLabel + "Repeated keyboard navigation follows selection without oscillation");
         {
             // Simulate stepping down the strips: each reveal is monotonic and
             // never re-centers (a re-centering implementation would jump back
@@ -145,15 +147,13 @@ public:
                 expect (newX <= curX, "upward navigation never scrolls forwards");
                 curX = newX;
             }
-            // Final scroll equals the reveal of strip 12 (12*82 + 80 - 600 = 464):
-            // strip 7 (x=574) is fully visible there, so no backward scroll.
             expectEquals (curX, stripX (12) + kStripW - kViewW,
                           "already-visible strips cause no backward scroll");
         }
 
-        beginTest ("Reveal is idempotent once the strip is visible");
+        beginTest (sizeLabel + "Reveal is idempotent once the strip is visible");
         {
-            // After revealing strip 7 (54), calling again with the same state
+            // After revealing strip 7, calling again with the same state
             // must not move the viewport (no jitter on repeated keys).
             const int revealed = MixerPanel::computeRevealScrollX (stripX (7), kStripW, kViewW, 0, 1000);
             expectEquals (MixerPanel::computeRevealScrollX (stripX (7), kStripW, kViewW, revealed, 1000),
