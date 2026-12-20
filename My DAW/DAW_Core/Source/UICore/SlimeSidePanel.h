@@ -1,7 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
-#include "../ThemeCore/Theme.h"
+#include "FxHologram.h"
 #include "FxPanelInteractionCore.h"
 
 namespace DAW {
@@ -51,10 +51,10 @@ public:
     void mouseUp(const juce::MouseEvent& e) override;
     bool hitTest(int x, int y) override;
 
-    static constexpr int kClosedW = 34;
-    static constexpr int kClosedH = 60;
-    static constexpr int kOpenW = 320;
-    static constexpr int kOpenH = 370;
+    static constexpr int kClosedW = 52;
+    static constexpr int kClosedH = 54;
+    static constexpr int kOpenW = 334;
+    static constexpr int kOpenH = 408;
 
 private:
     void timerCallback() override;
@@ -261,11 +261,11 @@ inline void SlimeSidePanel::setAnimationState(float t)
 inline void SlimeSidePanel::defineClosedPoints(PtArray& p)
 {
     const float pts[kNumPts][2] = {
-        {0, 20}, {4, 10}, {12, 12}, {20, 18},
-        {26, 26}, {28, 34}, {24, 42}, {18, 48},
-        {10, 50}, {4, 46}, {0, 38}, {0, 28},
-        {0, 20}, {0, 20}, {0, 20}, {0, 20},
-        {0, 20}, {0, 20}, {0, 20}, {0, 20}
+        {4, 13}, {6, 7}, {10, 4}, {15, 4},
+        {22, 5}, {30, 7}, {37, 10}, {43, 15},
+        {47, 21}, {48, 28}, {47, 35}, {44, 41},
+        {39, 46}, {32, 49}, {25, 50}, {18, 49},
+        {11, 45}, {7, 39}, {5, 31}, {4, 22}
     };
     for (int i = 0; i < kNumPts; ++i)
         p.pts[i] = { pts[i][0], pts[i][1] };
@@ -274,11 +274,11 @@ inline void SlimeSidePanel::defineClosedPoints(PtArray& p)
 inline void SlimeSidePanel::defineOpenPoints(PtArray& p)
 {
     const float pts[kNumPts][2] = {
-        {0, 20}, {8, 6}, {32, 4}, {70, 8},
-        {120, 14}, {180, 22}, {240, 34}, {288, 52},
-        {310, 82}, {312, 140}, {308, 196}, {298, 248},
-        {274, 288}, {238, 318}, {194, 340}, {146, 346},
-        {100, 338}, {60, 318}, {28, 282}, {8, 238}
+        {4, 16}, {7, 6}, {18, 5}, {60, 8},
+        {122, 14}, {196, 23}, {254, 31}, {298, 43},
+        {324, 69}, {330, 121}, {326, 216}, {319, 284},
+        {299, 340}, {267, 375}, {218, 398}, {162, 404},
+        {101, 394}, {44, 356}, {15, 296}, {6, 207}
     };
     for (int i = 0; i < kNumPts; ++i)
         p.pts[i] = { pts[i][0], pts[i][1] };
@@ -302,7 +302,7 @@ inline void SlimeSidePanel::rebuildPath()
     auto& p = currentPath_;
     p.startNewSubPath(currentPts_.pts[0]);
 
-    const float tension = 0.28f;
+    const float tension = 0.16f;
     for (int i = 0; i < kNumPts; ++i)
     {
         const auto& curr = currentPts_.pts[i];
@@ -310,10 +310,15 @@ inline void SlimeSidePanel::rebuildPath()
         const auto& prev = currentPts_.pts[(i - 1 + kNumPts) % kNumPts];
         const auto& afterNext = currentPts_.pts[(i + 2) % kNumPts];
 
-        const float cpx1 = curr.x + (next.x - prev.x) * tension;
-        const float cpy1 = curr.y + (next.y - prev.y) * tension;
-        const float cpx2 = next.x - (afterNext.x - curr.x) * tension;
-        const float cpy2 = next.y - (afterNext.y - curr.y) * tension;
+        // A long straight side meets a short upper corner. Limit each
+        // tangent to the segment length so the corner cannot form a loop.
+        const float distance = curr.getDistanceFrom(next) * 0.44f;
+        const float k1 = juce::jmin(tension, distance / juce::jmax(1.f, prev.getDistanceFrom(next)));
+        const float k2 = juce::jmin(tension, distance / juce::jmax(1.f, curr.getDistanceFrom(afterNext)));
+        const float cpx1 = curr.x + (next.x - prev.x) * k1;
+        const float cpy1 = curr.y + (next.y - prev.y) * k1;
+        const float cpx2 = next.x - (afterNext.x - curr.x) * k2;
+        const float cpy2 = next.y - (afterNext.y - curr.y) * k2;
 
         p.cubicTo(cpx1, cpy1, cpx2, cpy2, next.x, next.y);
     }
@@ -322,104 +327,88 @@ inline void SlimeSidePanel::rebuildPath()
 
 inline void SlimeSidePanel::syncBoundsAndContent()
 {
-    bool showContent = (state_ == VisualState::OpenPuddle || state_ == VisualState::Opening);
     if (fxContent_)
     {
-        const int inset = 14;
-        const int bottomReserve = 52; // curved area reserved for Add button
         const int w = placementArea_.isEmpty() ? kOpenW : juce::jmin(kOpenW, placementArea_.getWidth());
         const int h = placementArea_.isEmpty() ? kOpenH : juce::jmin(kOpenH, placementArea_.getHeight());
-        contentArea_ = { inset, inset + 2, juce::jmax(0, w - inset * 2), juce::jmax(0, h - inset * 2 - bottomReserve) };
+        const int inset = juce::jmin(16, w / 18);
+        const int top = juce::jmin(16, h / 16);
+        const int foot = juce::jmin(54, h * 13 / 100);
+        contentArea_ = { inset, top, juce::jmax(0, w - inset * 2), juce::jmax(0, h - top - foot) };
         fxContent_->setBounds(contentArea_);
-        fxContent_->setVisible(showContent);
+        // The controls should not float outside the glass mid-morph.
+        const bool reveal = isOpen() && animationT_ > 0.88f;
+        if (reveal) fxContent_->setAlpha(juce::jlimit(0.f, 1.f, (animationT_ - .88f) / .12f));
+        fxContent_->setVisible(reveal);
     }
 }
 
 inline void SlimeSidePanel::paint(juce::Graphics& g)
 {
-    auto& t = Theme::getInstance();
-
-    // Closed-state pop: the drip must stay visible/noticeable when the panel
-    // is collapsed. Keyed off the ClosedDrip state (or the tail of the closing
-    // animation) so the emphasis appears as soon as the puddle finishes
-    // closing — not just on the very next frame.
-    const bool closedDrip = (state_ == VisualState::ClosedDrip || animationT_ < 0.1f);
-
+    const auto b = currentPath_.getBounds();
+    if (b.isEmpty()) return;
+    const float x = b.getX(), y = b.getY(), w = b.getWidth(), h = b.getHeight();
+    const auto rose = juce::Colour(0xffff24ab), ice = juce::Colour(0xff0aeaff);
+    const auto violet = juce::Colour(0xff944aff);
+    const bool tiny = animationT_ < .14f;
+    const auto edge = [&](float width, float alpha)
     {
-        // APEX deep-navy slime body — slim/flowing geometry preserved
-        auto& a = t.apex;
-        juce::ColourGradient bodyGrad(
-            a.color.panelB.brighter(0.06f), 0, 0,
-            a.color.deepestA, 0, (float)getHeight(), false);
-        bodyGrad.addColour(0.25f, a.color.panelA);
-        bodyGrad.addColour(0.65f, a.color.deepestB);
-        g.setGradientFill(bodyGrad);
-        g.fillPath(currentPath_);
+        juce::ColourGradient rim(rose, x, y + h*.24f, ice, x + w, y + h*.68f, false);
+        rim.addColour(.18, juce::Colour(0xffff53d8));
+        rim.addColour(.42, violet);
+        rim.addColour(.68, juce::Colour(0xff656bff));
+        rim.addColour(.91, juce::Colour(0xff58faff));
+        rim.multiplyOpacity(alpha);
+        g.setGradientFill(rim);
+        g.strokePath(currentPath_, juce::PathStrokeType(width));
+    };
+    const auto light = [&](juce::Colour c, float u, float v, float radius, float alpha)
+    {
+        const float cx = x + u*w, cy = y + v*h, r = radius*w;
+        g.setGradientFill(juce::ColourGradient(c.withAlpha(alpha),cx,cy,
+                          c.withAlpha(0.f),cx+r,cy,true));
+        g.fillEllipse(cx-r,cy-r,r*2.f,r*2.f);
+    };
+    edge(7.f, .10f);
+    edge(4.f, .13f);
+    juce::ColourGradient body(juce::Colour(0xfc211027), x,y,
+                              juce::Colour(0xfd060a19), x+w*.38f,y+h, false);
+    body.addColour(.28, juce::Colour(0xfd0b0a19));
+    body.addColour(.70, juce::Colour(0xfd0c091c));
+    g.setGradientFill(body);
+    g.fillPath(currentPath_);
+    {
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(currentPath_);
+        light(rose, .06f,.01f,.39f,.18f);
+        light(rose, .08f,.87f,.27f,.13f);
+        light(violet, .86f,.05f,.33f,.17f);
+        light(ice, .96f,.83f,.31f,.15f);
+        light(violet, .53f,1.08f,.27f,.18f);
+        edge(tiny ? 10.f : 32.f,.018f);
+        edge(tiny ? 6.f : 20.f,.026f);
+        edge(tiny ? 3.f : 12.f,.050f);
+        edge(tiny ? 3.f : 8.f,.061f);
+        edge(5.f,.13f);
+        light(rose,.01f,.22f,.09f,.26f);
+        light(ice,.97f,.53f,.095f,.20f);
     }
-
-    if (closedDrip)
+    edge(1.25f, .98f);
+    g.setColour(juce::Colours::white.withAlpha(.51f));
+    g.strokePath(currentPath_, juce::PathStrokeType(.45f));
+    // Small specular catches follow the rim as the drop expands.
+    for (int index : {1, 5, 8, 13, 17})
     {
-        // Soft violet radial glow behind the drip — fill lift.
-        auto b = currentPath_.getBounds();
-        const float glowR = juce::jmax(b.getWidth(), b.getHeight()) * 0.75f;
-        juce::ColourGradient glow(
-            t.apex.color.violet.withAlpha(0.10f),
-            b.getCentreX(), b.getCentreY(),
-            t.apex.color.violet.withAlpha(0.0f),
-            b.getCentreX() + glowR, b.getCentreY(),
-            false);
-        g.setGradientFill(glow);
-        g.fillPath(currentPath_);
+        const auto point = currentPts_.pts[index];
+        const float u = (point.x-x)/w, v = (point.y-y)/h;
+        light(index < 6 || index == 17 ? rose : ice,u,v,tiny ? .10f : .047f,.26f);
+        light(juce::Colours::white,u,v,tiny ? .035f : .012f,.84f);
     }
-
-    if (closedDrip)
+    if (tiny)
     {
-        // Closed-state emphasis — outer halo, stronger outline, inner accent.
-        g.setColour(t.apex.color.violet.withAlpha(0.18f));
-        g.strokePath(currentPath_, juce::PathStrokeType(3.5f)); // soft halo
-
-        g.setColour(t.apex.color.violet.withAlpha(0.55f));
-        g.strokePath(currentPath_, juce::PathStrokeType(1.5f)); // main outline
-
-        g.setColour(t.apex.color.violetBright.withAlpha(0.45f));
-        g.strokePath(currentPath_, juce::PathStrokeType(0.8f)); // inner accent
-
-        // Small magenta presence dot at the drip's lower-left with a tiny glow —
-        // a "status" dot that makes the closed state unmistakable.
-        auto b = currentPath_.getBounds();
-        const float dotX = b.getX() + b.getWidth() * 0.18f;
-        const float dotY = b.getY() + b.getHeight() * 0.86f;
-        g.setColour(t.apex.color.magenta.withAlpha(0.35f));
-        g.fillEllipse(dotX - 4.5f, dotY - 4.5f, 9.0f, 9.0f);
-        g.setColour(t.apex.color.magenta.withAlpha(0.85f));
-        g.fillEllipse(dotX - 1.5f, dotY - 1.5f, 3.0f, 3.0f);
-    }
-    else
-    {
-        // Violet flowing edge — transformation accent (slightly raised while
-        // open for consistency with the closed-state pop).
-        g.setColour(t.apex.color.violet.withAlpha(0.38f));
-        g.strokePath(currentPath_, juce::PathStrokeType(1.5f));
-    }
-
-    {
-        auto b = currentPath_.getBounds();
-        juce::Path hl;
-        hl.addEllipse(b.getX() + b.getWidth() * 0.04f,
-                      b.getY() + b.getHeight() * 0.01f,
-                      b.getWidth() * 0.30f,
-                      b.getHeight() * 0.08f);
-        g.setColour(t.apex.color.violet.withAlpha(0.05f));
-        g.fillPath(hl);
-    }
-
-    if (animationT_ > 0.6f)
-    {
-        auto b = currentPath_.getBounds();
-        g.setColour(t.apex.color.magenta.withAlpha(0.10f));
-        g.fillEllipse(b.getX() + b.getWidth() * 0.80f, b.getY() + b.getHeight() * 0.86f, 7, 7);
-        g.setColour(t.apex.color.cyan.withAlpha(0.08f));
-        g.fillEllipse(b.getX() + b.getWidth() * 0.22f, b.getY() + b.getHeight() * 0.91f, 4, 4);
+        const auto c = b.getCentre();
+        light(violet,.5f,.55f,.51f,.36f);
+        fxglass::eye(g, {c.x-w*.39f, c.y-h*.116f, w*.78f, w*.306f});
     }
 }
 
@@ -456,6 +445,9 @@ inline void SlimeSidePanel::mouseUp(const juce::MouseEvent& e)
 
 inline bool SlimeSidePanel::hitTest(int x, int y)
 {
+    if (state_ == VisualState::ClosedDrip) return getLocalBounds().contains(x, y);
+    // Keep the entire compact header reachable under the sloping shoulder.
+    if (isOpen() && contentArea_.withHeight(56).contains(x,y)) return true;
     return currentPath_.contains((float)x, (float)y);
 }
 

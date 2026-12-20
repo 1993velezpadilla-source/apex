@@ -12,32 +12,12 @@
 #include "../CommandCore/CommandManager.h"
 #include "../CommandCore/GeneralCommands.h"
 #include "../UICore/SlimeSidePanel.h"
+#include "../UICore/FxRackGlass.h"
 #include "PluginPickerSheet.h"
 #include "../UICore/ClipFxFloatingPanel.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
 
 namespace DAW {
-
-namespace {
-
-// Script typeface for the hand-signed "FX CHAIN" / "MASTER FX" wordmark.
-// Scans the system font list ONCE (static cache) and prefers a cursive face,
-// falling back to the default sans if none of the candidates exist.
-const juce::String& getScriptTypeface()
-{
-    static const juce::String name = []()
-    {
-        const char* candidates[] = { "Brush Script MT", "Segoe Script",
-                                     "Lucida Handwriting", "Edwardian Script ITC" };
-        for (auto* c : candidates)
-            if (juce::Font::findAllTypefaceNames().contains(juce::String(c)))
-                return juce::String(c);
-        return juce::String();
-    }();
-    return name;
-}
-
-} // namespace
 
 class MixerPluginSidePanel;
 
@@ -48,10 +28,13 @@ public:
 
     std::function<void(const juce::MouseWheelDetails&)> onWheel;
 
+    std::function<void()> onViewChanged;
+
     void visibleAreaChanged(const juce::Rectangle<int>& area) override
     {
         if (area.getX() != 0)
             setViewPosition(0, area.getY());
+        if (onViewChanged) onViewChanged();
     }
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
@@ -86,14 +69,14 @@ class MixerPluginSidePanel : public juce::Component,
 {
 public:
     static constexpr int kPreferredWidth  = 240;
-    static constexpr int kSlotHeight      = 44;
-    static constexpr int kHeaderH         = 48;
-    static constexpr int kControlsH       = 44;
-    static constexpr int kAddBtnH         = 32;
+    static constexpr int kSlotHeight      = 56;
     static constexpr int kMaxVisibleSlots = 5;
 
-    int getViewportTop()   const noexcept { return kHeaderH + kControlsH; }
-
+    int headerHeight() const noexcept { return getHeight() < 166 ? 34 : getHeight() < 213 ? 40 : 56; }
+    int controlsHeight() const noexcept { return getHeight() < 166 ? 30 : getHeight() < 213 ? 34 : 50; }
+    int addHeight() const noexcept { return getHeight() < 166 ? 30 : getHeight() < 213 ? 34 : 48; }
+    int slotHeight() const noexcept { return juce::jlimit(30,kSlotHeight,viewport_.getHeight()-8); }
+    int getViewportTop() const noexcept { return headerHeight() + controlsHeight(); }
     int getMaxViewportH()  const noexcept { return kMaxVisibleSlots * kSlotHeight + 8; }
 
     std::function<void(const TrackID& srcTrack, int srcSlot,
@@ -146,16 +129,12 @@ public:
     explicit MixerPluginSidePanel(PluginScannerCore& scanner)
         : scanner_(scanner)
     {
-        viewport_.setScrollBarsShown(true, false);
+        // Leave kinetic touch scrolling to JUCE. The eye is a separate
+        // rail outside the viewport, so it never overlays a plug-in control.
+        viewport_.setScrollBarsShown(false, false, true, false);
         viewport_.setViewedComponent(&content_, false);
-        viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::ColourIds::trackColourId,
-            juce::Colour(0xFF40E0A0).withAlpha(0.04f));
-        viewport_.getVerticalScrollBar().setColour(juce::ScrollBar::ColourIds::thumbColourId,
-            juce::Colour(0xFF40E0A0).withAlpha(0.18f));
         viewport_.setRepaintsOnMouseActivity(false);
-
-        // All forged glyph strokes use the same prominence as the central
-        // spine and eye. Occupied cards still mask the decoration below.
+        viewport_.onViewChanged = [this] { repaint(railBounds_); };
         livingSeal_.setProminence(1.0f);
         viewport_.onWheel = [this](const juce::MouseWheelDetails& wheel)
         {
@@ -178,6 +157,8 @@ public:
     ~MixerPluginSidePanel() override
     {
         stopTimer();
+        viewport_.onViewChanged = nullptr;
+        viewport_.setViewedComponent(nullptr, false);
         if (trackManager_)
             trackManager_->removeListener(this);
         // JUCE unparents child Components during teardown but does not own or
@@ -224,6 +205,7 @@ public:
 
     void setTrack(Track* track, PluginChainCore* chain)
     {
+        if (track_ != track) viewport_.setViewPosition(0, 0);
         track_ = track;
         chain_ = chain;
         lastObservedSlotCount_ = -1;
@@ -307,210 +289,102 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        auto& t = Theme::getInstance();
-        auto w = getWidth();
-
-        // ── HEADER ──────────────────────────────────────────────────────
-        auto headerArea = titleBounds_;
-        auto paintAction = [&](juce::Rectangle<int> target, HeaderAction action,
-                               const juce::String& label, bool enabled)
+        const auto pink = juce::Colour(0xffff27a2);
+        auto title = titleBounds_.reduced(2, 1);
+        const bool compact = headerHeight() < 50;
+        auto heading = title.removeFromTop(compact ? 15 : 21);
+        if (heading.getWidth() >= 71)
         {
-            const bool active = enabled && (hoverAction_ == action || pressedAction_ == action);
-            auto pill = target.toFloat().reduced(1.f, 5.f);
-            g.setColour(juce::Colour(active ? 0xff51263f : 0xff201b2d));
-            g.fillRoundedRectangle(pill, 7.f);
-            g.setColour(juce::Colour(active ? 0xffff5aa2 : 0xff493655));
-            g.drawRoundedRectangle(pill.reduced(0.5f), 7.f, 1.f);
-            g.setColour(juce::Colour(enabled ? 0xffffc0de : 0xff90899e));
-            g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
-            g.drawText(label, target, juce::Justification::centred);
-        };
-        paintAction(copyBounds_, HeaderAction::copy, copied_ ? "Done" : "Copy", canCopy());
-        paintAction(pasteBounds_, HeaderAction::paste, "Paste", canPaste());
-        {
-            auto cb = closeBtnBounds_.toFloat();
-            if (closeHovered_)
-            {
-                g.setColour(juce::Colour(0xFFEF4444).withAlpha(0.18f));
-                g.fillRoundedRectangle(cb, 4.f);
-            }
-            float cx = cb.getCentreX(), cy = cb.getCentreY();
-            g.setColour(juce::Colours::white.withAlpha(closeHovered_ ? 0.85f : 0.45f));
-            float s = 3.5f;
-            juce::Path xp;
-            xp.startNewSubPath(cx - s, cy - s); xp.lineTo(cx + s, cy + s);
-            xp.startNewSubPath(cx + s, cy - s); xp.lineTo(cx - s, cy + s);
-            g.strokePath(xp, juce::PathStrokeType(1.3f));
+            const auto dots = heading.removeFromRight(14);
+            fxglass::grip(g,dots.toFloat().getCentre(),draggingHeader_);
         }
-
-        // Pin on a phone, attach/detach on desktop.
-        {
-            bool attached = isSlimeAttached ? isSlimeAttached() : true;
-            auto db = detachBtnBounds_.toFloat();
-            if (detachHovered_)
-            {
-                g.setColour(juce::Colour(0xFF40E0A0).withAlpha(0.16f));
-                g.fillRoundedRectangle(db, 4.f);
-            }
-            float cx = db.getCentreX(), cy = db.getCentreY();
-            g.setColour(juce::Colours::white.withAlpha(detachHovered_ ? 0.85f : 0.45f));
-            float s = 3.5f;
-            juce::Path ap;
-            if (phonePresentation_)
-            {
-                const bool pinned = isSlimePinned && isSlimePinned();
-                g.setColour(pinned ? t.apex.color.magenta : juce::Colours::white.withAlpha(0.65f));
-                ap.startNewSubPath(cx - 4, cy - 5); ap.lineTo(cx + 4, cy - 5);
-                ap.startNewSubPath(cx - 2, cy - 5); ap.lineTo(cx - 2, cy + 1);
-                ap.lineTo(cx - 4, cy + 3); ap.lineTo(cx + 4, cy + 3);
-                ap.lineTo(cx + 2, cy + 1); ap.lineTo(cx + 2, cy - 5);
-                ap.startNewSubPath(cx, cy + 3); ap.lineTo(cx, cy + 8);
-            }
-            else if (attached)
-            {
-                ap.startNewSubPath(cx - s, cy + s);
-                ap.lineTo(cx + s, cy - s);
-                ap.startNewSubPath(cx - s, cy - s);
-                ap.lineTo(cx + s, cy - s);
-                ap.lineTo(cx + s, cy + s);
-            }
-            else
-            {
-                ap.startNewSubPath(cx + s, cy - s);
-                ap.lineTo(cx - s, cy + s);
-                ap.startNewSubPath(cx + s, cy + s);
-                ap.lineTo(cx - s, cy + s);
-                ap.lineTo(cx - s, cy - s);
-            }
-            g.strokePath(ap, juce::PathStrokeType(1.3f));
-        }
-
-        // Title area
-        auto titleArea = headerArea.reduced(6, 3);
-        auto& a = t.apex;
+        g.setFont(juce::FontOptions(heading.getWidth() < 63 ? 11.3f : 13.f,juce::Font::bold));
+        g.setColour(pink);
+        g.drawText(track_ && track_->isMaster() ? "MASTER FX" : "FX CHAIN",heading,
+                   juce::Justification::centredLeft,true);
         if (track_)
         {
-            // "FX CHAIN" / "MASTER FX" — hand-signed script wordmark with a
-            // soft glow (offset passes at low alpha, then the crisp wordmark).
-            const juce::String scriptName = getScriptTypeface();
-            juce::Font script;
-            if (scriptName.isNotEmpty())
-                script = juce::Font(juce::FontOptions(scriptName, 15.f, juce::Font::plain));
-            else
-                script = juce::Font(10.5f, juce::Font::bold);
-
-            juce::String primary = track_->isMaster() ? "MASTER FX" : "FX CHAIN";
-            auto primaryArea = titleArea.removeFromTop(16);
-
-            g.setFont(script);
-            g.setColour(a.color.magenta.withAlpha(0.28f));
-            g.drawText(primary, primaryArea.translated(0, 1), juce::Justification::centredLeft, true);
-            g.drawText(primary, primaryArea.translated(0, -1), juce::Justification::centredLeft, true);
-            g.setColour(a.color.magenta);
-            g.drawText(primary, primaryArea, juce::Justification::centredLeft, true);
-
-            // Tiny violet micro-underline under the wordmark.
-            g.setColour(a.color.violet.withAlpha(0.45f));
-            g.fillRect(primaryArea.getX(), primaryArea.getBottom() - 1, 26, 1);
-
-            g.setFont(juce::Font(juce::FontOptions(17.f, juce::Font::bold)));
-            g.setColour(a.color.textPrimary);
-            juce::String trackName = track_->getName();
-            auto tnArea = titleArea;
-            g.drawText(trackName, tnArea, juce::Justification::centredLeft, true);
-        }
-        else
-        {
-            // Same script wordmark treatment at reduced alpha when no track.
-            const juce::String scriptName = getScriptTypeface();
-            juce::Font script;
-            if (scriptName.isNotEmpty())
-                script = juce::Font(juce::FontOptions(scriptName, 15.f, juce::Font::plain));
-            else
-                script = juce::Font(10.5f, juce::Font::bold);
-
-            auto primaryArea = titleArea.removeFromTop(16);
-            g.setFont(script);
-            g.setColour(a.color.magenta.withAlpha(0.28f));
-            g.drawText("FX CHAIN", primaryArea.translated(0, 1), juce::Justification::centredLeft, true);
-            g.drawText("FX CHAIN", primaryArea.translated(0, -1), juce::Justification::centredLeft, true);
-            g.setColour(a.color.magenta.withAlpha(0.55f));
-            g.drawText("FX CHAIN", primaryArea, juce::Justification::centredLeft, true);
-
-            g.setColour(a.color.violet.withAlpha(0.30f));
-            g.fillRect(primaryArea.getX(), primaryArea.getBottom() - 1, 26, 1);
-        }
-
-        // (Header sigil removed — the approved Living Seal owns this panel's
-        //  processing/transformation identity. See the body decoration below.)
-
-        // ── SEPARATOR ───────────────────────────────────────────────────
-        int sepY = kHeaderH;
-        g.setColour(a.color.violet.withAlpha(0.22f));
-        g.fillRect(6, sepY, w - 12, 1);
-
-        // Global controls use the same bounds for every clipped repaint.
-
-        if (chain_)
-        {
-            const bool bypass = allEffectsBypassed();
-            const auto bb = bypassBtnBounds_.toFloat().reduced(4.f,6.f);
-            g.setColour(bypass ? juce::Colour(0xffb4253b) : juce::Colour(0xff0e2621));
-            g.fillRoundedRectangle(bb, 6.f);
-            g.setColour(bypass ? juce::Colour(0xffff6473) : a.color.activeGreen.withAlpha(.5f));
-            g.drawRoundedRectangle(bb.reduced(.5f), 6.f, 1.f);
-            g.setColour(bypass ? juce::Colours::white : a.color.activeGreen);
-            g.fillEllipse(bb.getX()+8.f,bb.getCentreY()-3.f,6.f,6.f);
             g.setColour(juce::Colours::white);
-            g.setFont(juce::Font(10.5f,juce::Font::bold));
-            g.drawText(bypass ? "BYPASS" : "ACTIVE", bb.withTrimmedLeft(20.f),
-                       juce::Justification::centredLeft);
-            paintMixKnob(g,mixSliderBounds_.withSizeKeepingCentre(42,26).toFloat(),
-                         chainMixValue_,a.color.violet);
+            g.setFont(juce::FontOptions(compact ? 17.f : 21.f,juce::Font::bold));
+            g.drawText(track_->getName(),title,juce::Justification::centredLeft,true);
         }
+        auto action = [&](juce::Rectangle<int> target, HeaderAction id,
+                          const juce::String& label, bool enabled)
+        {
+            const bool hot = enabled && (hoverAction_ == id || pressedAction_ == id);
+            auto pill = target.toFloat().reduced(1.5f,4.f);
+            if (pill.isEmpty()) return;
+            g.setGradientFill(juce::ColourGradient(juce::Colour(hot ? 0xff603053 : 0xff30243e),
+                              pill.getTopLeft(),juce::Colour(0xff101022),pill.getBottomLeft(),false));
+            g.fillRoundedRectangle(pill,8.f);
+            g.setColour(hot ? pink : juce::Colour(0xff554462));
+            g.drawRoundedRectangle(pill,8.f,.85f);
+            g.setColour(juce::Colour(enabled ? 0xfffdf8ff : 0xffb1a8c1));
+            g.setFont(juce::FontOptions(target.getWidth() < 43 ? 10.8f : 12.8f));
+            g.drawText(label,target,juce::Justification::centred);
+        };
+        action(copyBounds_,HeaderAction::copy,copied_ ? "Done" : "Copy",canCopy());
+        action(pasteBounds_,HeaderAction::paste,"Paste",canPaste());
 
-        // ── No-track placeholder ────────────────────────────────────────
+        const auto close = closeBtnBounds_.toFloat().getCentre();
+        if (closeHovered_) fxglass::bloom(g,close,17.f,pink.withAlpha(.44f));
+        g.setColour(juce::Colour(0xfff6eaff));
+        g.drawLine(close.x-5.f,close.y-5.f,close.x+5.f,close.y+5.f,1.5f);
+        g.drawLine(close.x+5.f,close.y-5.f,close.x-5.f,close.y+5.f,1.5f);
+        const bool pinned = phonePresentation_ ? isSlimePinned && isSlimePinned()
+                                               : isSlimeAttached && isSlimeAttached();
+        const auto pin = detachBtnBounds_.toFloat().getCentre();
+        if (detachHovered_ || pinned) fxglass::bloom(g,pin,15.f,pink.withAlpha(.21f));
+        juce::Path glyph;
+        glyph.startNewSubPath(-5.f,-6.f); glyph.lineTo(5.f,-6.f);
+        glyph.startNewSubPath(-3.f,-6.f); glyph.lineTo(-3.f,0.f);
+        glyph.lineTo(-5.5f,3.f); glyph.lineTo(5.5f,3.f);
+        glyph.lineTo(3.f,0.f); glyph.lineTo(3.f,-6.f);
+        glyph.startNewSubPath(0.f,3.f); glyph.lineTo(0.f,8.f);
+        g.setColour(pinned ? pink : juce::Colour(0xffdfd7ed));
+        g.strokePath(glyph,juce::PathStrokeType(1.6f,juce::PathStrokeType::curved,
+                     juce::PathStrokeType::rounded),
+                     juce::AffineTransform::rotation(pinned ? 0.f : .63f).translated(pin.x,pin.y));
+
+        const float y = float(headerHeight() - 1);
+        juce::ColourGradient divider(pink.withAlpha(.58f),4.f,y,juce::Colour(0x445d73ee),float(getWidth()),y,false);
+        divider.addColour(.24,juce::Colour(0xffb4bfff));
+        divider.addColour(.47,juce::Colour(0x997d49b2));
+        g.setGradientFill(divider);
+        g.fillRect(4.f,y,float(juce::jmax(0,getWidth()-14)),.9f);
         if (!chain_)
         {
-            g.setColour(t.colors.textSecondary.withAlpha(0.25f));
-            g.setFont(juce::Font(10.5f));
-            g.drawText("Select a track", getLocalBounds().withTrimmedTop(getViewportTop()),
-                       juce::Justification::centred);
+            g.setColour(juce::Colour(0xffaea0c2));
+            g.setFont(juce::FontOptions(14.f));
+            g.drawText("Select a track",viewport_.getBounds(),juce::Justification::centred);
+            return;
         }
-
-        // ── APEX Living Seal — the approved processing identity ─────────
-        // Forged runic spine + integrated living eye, centred in the panel
-        // body. Painted in paint() so every plugin row, knob, and label
-        // renders ON TOP of it. Paint-only decoration — it is not a Component
-        // and can never intercept plugin interaction.
-        // Gaze follows the cursor (message-thread-relative, smoothed).
-        livingSeal_.setGazeTarget(getMouseXYRelative().toFloat(), isMouseOver());
-
-        // Layering rule: the artwork ALWAYS renders behind functional plugin
-        // UI. Additionally, every OCCUPIED plugin slot masks the seal out of
-        // its card area (excludeClipRegion) so plugin names, bypass dots, Mix
-        // knobs, close/expand controls and slot borders stay perfectly clean.
-        // Empty rows keep the watermark visible — empty areas retain the APEX
-        // identity, occupied areas stay readable.
-        if (chain_ != nullptr && !slotWidgets_.isEmpty())
-        {
-            juce::Graphics::ScopedSaveState sealSave(g);
-            const auto vpPos = viewport_.getBounds().getPosition() - viewport_.getViewPosition();
-            for (auto* widget : slotWidgets_)
-            {
-                auto* slotWidget = dynamic_cast<SlotWidget*>(widget);
-                if (slotWidget == nullptr) continue;
-                if (!chain_->hasPlugin(slotWidget->getSlotIndex())) continue;
-
-                auto cardRect = widget->getBounds().translated(vpPos.x, vpPos.y)
-                                    .getIntersection(livingSeal_.getBounds().toNearestInt());
-                if (!cardRect.isEmpty())
-                    g.excludeClipRegion(cardRect);
-            }
-            livingSeal_.paint(g);
-        }
+        const bool bypass = allEffectsBypassed();
+        const auto tint = juce::Colour(bypass ? 0xffff5267 : 0xff02f69b);
+        const auto b = bypassBtnBounds_.toFloat().reduced(5.f,compact ? 5.f : 10.f);
+        g.setColour(juce::Colour(bypass ? 0xff2a0c1b : 0xff061f1e));
+        g.fillRoundedRectangle(b,8.f);
+        g.setColour(tint.withAlpha(.09f));
+        g.drawRoundedRectangle(b,8.f,4.f);
+        g.setColour(tint.withAlpha(.68f));
+        g.drawRoundedRectangle(b,8.f,.95f);
+        const auto lamp = b.getCentre().withX(b.getX()+13.f);
+        fxglass::bloom(g,lamp,11.f,tint.withAlpha(.40f));
+        g.setColour(tint);
+        g.fillEllipse(lamp.x-3.8f,lamp.y-3.8f,7.6f,7.6f);
+        g.setColour(juce::Colour(0xfff9f6ff));
+        g.setFont(juce::FontOptions(13.f,juce::Font::bold));
+        g.drawText(bypass ? "BYPASS" : "ACTIVE",b.withTrimmedLeft(21.f),juce::Justification::centred);
+        auto mix = mixSliderBounds_.toFloat();
+        fxglass::wetDial(g,mix.removeFromRight(46.f),chainMixValue_,true);
+        g.drawText("MIX",mix,juce::Justification::centredRight);
+        if (hasRows())
+            drawRail(g);
         else
         {
+            juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(railBounds_.getUnion(viewport_.getBounds()));
+            livingSeal_.setGazeTarget(getMouseXYRelative().toFloat(),isMouseOver(true));
             livingSeal_.paint(g);
         }
     }
@@ -518,34 +392,47 @@ public:
     void resized() override
     {
         layoutHeader();
-        auto b = getLocalBounds();
-        b.removeFromTop(kHeaderH);
-        auto strip = b.removeFromTop(kControlsH);
-        bypassBtnBounds_ = strip.removeFromLeft(92);
-        mixSliderBounds_ = strip.removeFromRight(62);
-        b.removeFromBottom(kAddBtnH + 20); // reserve space for Add button in bottom curve
-        b = b.withTrimmedRight(8); // keep scrollbar inside the panel's right curve
-        if (b.getHeight() > getMaxViewportH())
-            b = b.withSizeKeepingCentre(b.getWidth(), getMaxViewportH());
-        viewport_.setBounds(b);
+        auto body = getLocalBounds();
+        body.removeFromTop(headerHeight());
+        auto strip = body.removeFromTop(controlsHeight());
+        strip.removeFromRight(8);
+        bypassBtnBounds_ = strip.removeFromLeft(99);
+        mixSliderBounds_ = strip.removeFromRight(78);
+        body.removeFromBottom(addHeight());
+        if (body.getHeight() > getMaxViewportH())
+            body = body.withSizeKeepingCentre(body.getWidth(),getMaxViewportH());
+        // The original runes occupy 421 of the seal's 620 design units.
+        // Let them fill the available height, clipping only peripheral dust.
+        livingSeal_.setBounds(body.toFloat().expanded(0.f,body.getHeight()*.13f));
+        body.removeFromRight(6);
+        railBounds_ = body.removeFromRight(getWidth() < 245 ? 30 : 38);
+        viewport_.setBounds(body);
         layoutContent();
         positionAddButton();
-
-        // Living Seal occupies the panel body between the controls strip and
-        // the Add button — tall vertical composition, aspect-fitted internally.
-        livingSeal_.setBounds(juce::Rectangle<float>(
-            4.0f, (float) getViewportTop() + 2.0f,
-            (float) getWidth() - 8.0f,
-            juce::jmax(0.0f, (float) getHeight() - (float) getViewportTop()
-                           - (float) kAddBtnH - 24.0f)));
     }
 
     void mouseDown(const juce::MouseEvent& e) override
     {
         bypassPressed_ = false;
         auto pt = e.position.toInt();
+        draggingEye_ = false;
+        if (hasRows() && railBounds_.contains(pt))
+        {
+            const auto rail = eyeRail();
+            if (rail.scrollable())
+            {
+                draggingEye_ = true;
+                const float y = e.position.y - float(railBounds_.getY());
+                const float delta = y - rail.thumb(viewport_.getViewPositionY());
+                // Preserve where the eye was grabbed. Pressing the track jumps to that point.
+                eyeOffset_ = std::abs(delta) <= 16.f ? delta : 0.f;
+                viewport_.setViewPosition(0,rail.scrollFor(y - eyeOffset_));
+                repaint(railBounds_);
+            }
+            return;
+        }
 
-        auto headerArea = getLocalBounds().removeFromTop(kHeaderH);
+        auto headerArea = getLocalBounds().removeFromTop(headerHeight());
         if (headerArea.contains(pt))
         {
             pressedAction_ = headerActionAt(pt);
@@ -557,7 +444,7 @@ public:
             return;
         }
 
-        auto controlsArea = getLocalBounds().removeFromTop(getViewportTop()).withTrimmedTop(kHeaderH);
+        auto controlsArea = getLocalBounds().removeFromTop(getViewportTop()).withTrimmedTop(headerHeight());
         if (controlsArea.contains(pt))
         {
             if (chain_ == nullptr) return;
@@ -581,11 +468,16 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (draggingEye_)
+        {
+            viewport_.setViewPosition(0,eyeRail().scrollFor(e.position.y - railBounds_.getY() - eyeOffset_));
+            return;
+        }
         if (e.getDistanceFromDragStart()>=8) bypassPressed_ = false;
         if (pressedAction_ != HeaderAction::none && e.getDistanceFromDragStart() >= 8)
         {
             pressedAction_ = HeaderAction::none;
-            repaint(getLocalBounds().removeFromTop(kHeaderH));
+            repaint(getLocalBounds().removeFromTop(headerHeight()));
         }
         if (draggingHeader_)
         {
@@ -593,12 +485,8 @@ public:
             {
                 if (e.getDistanceFromDragStart() >= 8)
                 {
-                    if (slime->isAttached())
-                    {
-                        slime->setAttachmentMode(SlimeSidePanel::AttachmentMode::Detached);
-                        slime->toFront(false);
-                        repaint(getLocalBounds().removeFromTop(kHeaderH));
-                    }
+                    // A pinned desktop FX panel follows its mixer until explicitly unpinned.
+                    if (slime->isAttached()) return;
                     slime->getDragger().dragComponent(slime, e, nullptr);
                     slime->constrainToPlacementArea();
                 }
@@ -613,11 +501,17 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (draggingEye_)
+        {
+            draggingEye_ = false;
+            repaint(railBounds_);
+            return;
+        }
         const auto pressed = pressedAction_;
         pressedAction_ = HeaderAction::none;
         if (pressed != HeaderAction::none)
         {
-            repaint(getLocalBounds().removeFromTop(kHeaderH));
+            repaint(getLocalBounds().removeFromTop(headerHeight()));
             if (e.getDistanceFromDragStart() < 8 && headerActionAt(e.position.toInt()) == pressed)
             {
                 if (pressed == HeaderAction::close) { if (onCloseRequested) onCloseRequested(); }
@@ -630,6 +524,7 @@ public:
                             && bypassBtnBounds_.contains(e.position.toInt());
         bypassPressed_ = false;
         if (toggle && chain_) toggleAllEffects();
+        if (draggingHeader_) repaint(titleBounds_);
         draggingHeader_ = false;
         draggingHeaderMix_ = false;
     }
@@ -653,7 +548,7 @@ public:
             hoverAction_ = action;
             closeHovered_ = newCloseHover;
             detachHovered_ = newDetachHover;
-            repaint(getLocalBounds().removeFromTop(kHeaderH));
+            repaint(getLocalBounds().removeFromTop(headerHeight()));
         }
     }
 
@@ -664,7 +559,7 @@ public:
             hoverAction_ = HeaderAction::none;
             closeHovered_ = false;
             detachHovered_ = false;
-            repaint(getLocalBounds().removeFromTop(kHeaderH));
+            repaint(getLocalBounds().removeFromTop(headerHeight()));
         }
     }
 
@@ -683,7 +578,7 @@ public:
         {
             juce::Graphics::ScopedSaveState clip(g);
             g.reduceClipRegion(viewport_.getBounds());
-            const int indicatorY = viewport_.getY() + 4 + (tuneRows_.size() + reorderDropIndex_) * kSlotHeight - viewport_.getViewPositionY();
+            const int indicatorY = viewport_.getY() + 4 + (tuneRows_.size() + reorderDropIndex_) * slotHeight() - viewport_.getViewPositionY();
             g.setColour(a.color.magenta);
             g.fillRect(viewport_.getX() + 4, indicatorY - 1, viewport_.getWidth() - 8, 2);
         }
@@ -696,7 +591,6 @@ public:
             g.drawRect(getLocalBounds().withTrimmedTop(getViewportTop()).toFloat(), 1.5f);
         }
 
-        // (Sigil is painted in paint(), beneath child components.)
     }
 
 private:
@@ -707,9 +601,10 @@ private:
     ScrollForwardingViewport viewport_;
     ContentComponent         content_;
 
-    // Approved Living Seal (paint-only decoration; see ThemeCore/ApexLivingSeal.h)
+    // The seal animates only when the rack is empty.
     ApexLivingSeal livingSeal_;
     bool           sealWasVisible_ = false;
+    juce::uint32   lastSealTick_ = 0;
     juce::OwnedArray<juce::Component> slotWidgets_;
     juce::OwnedArray<ClipFxPluginRow> tuneRows_;
     juce::uint32 lastTuneRefresh_ = 0;
@@ -766,13 +661,16 @@ private:
 
     void layoutHeader()
     {
-        // Keep the action strip under the curved edge. Leave the entire
-        // title and all unused header space available as a drag handle.
-        auto row = getLocalBounds().removeFromTop(kHeaderH);
-        row.removeFromRight(juce::jlimit(12,90,getWidth()-235));
-        const int icon = juce::jmin(phonePresentation_ ? 36 : 28, row.getWidth()/6);
-        const int label = juce::jmin(43, row.getWidth()/5);
-        auto take = [&](int width) { return row.removeFromRight(width).withTrimmedTop(6).withTrimmedBottom(2); };
+        // Keep the action strip inside the sloping glass shoulder.
+        auto row = getLocalBounds().removeFromTop(headerHeight());
+        row.removeFromRight(juce::jlimit(18,48,getWidth()/6));
+        const int icon = juce::jmin(35,row.getWidth()/7);
+        const int label = juce::jmin(47,row.getWidth()/5);
+        auto take = [&](int width)
+        {
+            auto r = row.removeFromRight(width);
+            return r.withTrimmedTop(headerHeight() < 50 ? 7 : 16).withTrimmedBottom(2);
+        };
         closeBtnBounds_ = take(icon);
         detachBtnBounds_ = take(icon);
         pasteBounds_ = take(label);
@@ -839,137 +737,38 @@ private:
     float chainMixValue_ = 1.0f;
     std::unordered_map<int, SlotVisualState> cachedVisibleStates_;
 
-    // ── Single MIX knob painter ─────────────────────────────────────────
-    static void paintMixKnob(juce::Graphics& g, juce::Rectangle<float> bounds,
-                              float normalized, juce::Colour accent)
+    bool hasRows() const noexcept { return !slotWidgets_.isEmpty() || !tuneRows_.isEmpty(); }
+
+    fxpanel::EyeRail eyeRail() const noexcept
     {
-        const float value = juce::jlimit(0.0f, 1.0f, normalized);
-        const float cx = bounds.getCentreX();
-        const float cy = bounds.getCentreY();
-
-        const float bodyD = 16.f;
-        const float bx = cx - bodyD * 0.5f;
-        const float by = cy - bodyD * 0.5f;
-        auto bodyRect = juce::Rectangle<float>(bx, by, bodyD, bodyD);
-
-        const float arcR = bodyD * 0.5f + 0.6f;
-        const float arcCx = bodyRect.getCentreX();
-        const float arcCy = bodyRect.getCentreY();
-        const float startA = juce::MathConstants<float>::pi * 1.25f;
-        const float endA   = juce::MathConstants<float>::pi * 2.75f;
-        const float valA   = startA + (endA - startA) * value;
-
-        // Label — left side of knob
-        g.setFont(juce::Font(7.5f, juce::Font::bold));
-        g.setColour(accent.withAlpha(0.65f));
-        g.drawText("MIX",
-                   juce::Rectangle<float>(bounds.getX() - 16.f, bounds.getCentreY() - 5.f, 22.f, 10.f),
-                   juce::Justification::centredRight, false);
-
-        // Drop shadow
-        g.setColour(juce::Colours::black.withAlpha(0.25f));
-        g.fillEllipse(bodyRect.translated(0, 1.f));
-
-        // Body fill
-        g.setColour(juce::Colour(0xFF1A1C24));
-        g.fillEllipse(bodyRect);
-
-        // Track arc
-        juce::Path trackArc;
-        trackArc.addCentredArc(arcCx, arcCy, arcR, arcR, 0.f, startA, endA, true);
-        g.setColour(accent.withAlpha(0.12f));
-        g.strokePath(trackArc, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved,
-                                                     juce::PathStrokeType::rounded));
-        // Value arc
-        if (value > 0.001f)
-        {
-            juce::Path valArc;
-            valArc.addCentredArc(arcCx, arcCy, arcR, arcR, 0.f, startA, valA, true);
-            g.setColour(accent.withAlpha(0.85f));
-            g.strokePath(valArc, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved,
-                                                       juce::PathStrokeType::rounded));
-        }
-
-        // Pointer
-        const float pOut = bodyD * 0.5f - 0.5f;
-        const float pIn  = bodyD * 0.25f;
-        auto ptOn = [](float cx_, float cy_, float r, float a) {
-            return juce::Point<float>(cx_ + std::sin(a) * r, cy_ - std::cos(a) * r);
-        };
-        auto pS = ptOn(arcCx, arcCy, pIn, valA);
-        auto pE = ptOn(arcCx, arcCy, pOut, valA);
-        g.setColour(juce::Colours::white.withAlpha(0.80f));
-        g.drawLine(pS.x, pS.y, pE.x, pE.y, 1.2f);
-
-        // Centre dot
-        g.setColour(juce::Colours::white.withAlpha(0.15f));
-        g.fillEllipse(arcCx - 0.8f, arcCy - 0.8f, 1.6f, 1.6f);
-
-        // Percentage text below
-        g.setFont(juce::Font(7.5f));
-        g.setColour(juce::Colours::white.withAlpha(0.60f));
-        g.drawText(juce::String(juce::roundToInt(value * 100.f)) + "%",
-                   bounds.withY(bounds.getBottom() - 10.f).withHeight(10.f),
-                   juce::Justification::centred, false);
+        return {viewport_.getHeight(),content_.getHeight()};
     }
 
-    // ── Per-plugin mini MIX knob painter ────────────────────────────────
-    static void paintSlotMixKnob(juce::Graphics& g, juce::Rectangle<float> bounds,
-                                  float normalized, juce::Colour accent)
+    void drawRail(juce::Graphics& g) const
     {
-        const float value = juce::jlimit(0.0f, 1.0f, normalized);
-        const float cx = bounds.getCentreX();
-        const float cy = bounds.getCentreY();
-
-        const float bodyD = 18.f;
-        const float bx = cx - bodyD * 0.5f;
-        const float by = cy - bodyD * 0.5f;
-        auto bodyRect = juce::Rectangle<float>(bx, by, bodyD, bodyD);
-
-        const float arcR = bodyD * 0.5f + 0.6f;
-        const float arcCx = bodyRect.getCentreX();
-        const float arcCy = bodyRect.getCentreY();
-        const float startA = juce::MathConstants<float>::pi * 1.25f;
-        const float endA   = juce::MathConstants<float>::pi * 2.75f;
-        const float valA   = startA + (endA - startA) * value;
-
-        g.setColour(juce::Colours::black.withAlpha(0.20f));
-        g.fillEllipse(bodyRect.translated(0, 1.f));
-
-        g.setColour(juce::Colour(0xFF1A1C24));
-        g.fillEllipse(bodyRect);
-
-        juce::Path trackArc;
-        trackArc.addCentredArc(arcCx, arcCy, arcR, arcR, 0.f, startA, endA, true);
-        g.setColour(accent.withAlpha(0.10f));
-        g.strokePath(trackArc, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved,
-                                                     juce::PathStrokeType::rounded));
-        if (value > 0.001f)
+        const auto rail = eyeRail();
+        const auto b = railBounds_.toFloat();
+        if (b.getHeight() < 10.f) return;
+        const float x = b.getCentreX(), y = b.getY() + rail.thumb(viewport_.getViewPositionY());
+        const auto top = b.getY()+7.f, bottom = b.getBottom()-7.f;
+        const auto pink = juce::Colour(0xffff228b), purple = juce::Colour(0xff9553ff);
+        g.setGradientFill(juce::ColourGradient(pink,x,top,purple,x,bottom,false));
+        g.drawLine(x,top,x,bottom,1.5f);
+        for (const auto point : {juce::Point<float>{x,top},juce::Point<float>{x,bottom}})
         {
-            juce::Path valArc;
-            valArc.addCentredArc(arcCx, arcCy, arcR, arcR, 0.f, startA, valA, true);
-            g.setColour(accent.withAlpha(0.80f));
-            g.strokePath(valArc, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved,
-                                                       juce::PathStrokeType::rounded));
+            const auto colour = point.y == top ? pink : purple;
+            fxglass::bloom(g,point,7.f,colour.withAlpha(.54f));
+            g.setColour(colour);
+            g.fillEllipse(x-2.9f,point.y-2.9f,5.8f,5.8f);
         }
-
-        const float pOut = bodyD * 0.5f - 0.5f;
-        const float pIn  = bodyD * 0.25f;
-        auto ptOn = [](float cx_, float cy_, float r, float a) {
-            return juce::Point<float>(cx_ + std::sin(a) * r, cy_ - std::cos(a) * r);
-        };
-        auto pS = ptOn(arcCx, arcCy, pIn, valA);
-        auto pE = ptOn(arcCx, arcCy, pOut, valA);
-        g.setColour(juce::Colours::white.withAlpha(0.75f));
-        g.drawLine(pS.x, pS.y, pE.x, pE.y, 1.0f);
-
-        // Tiny percentage
-        g.setFont(juce::Font(6.5f));
-        g.setColour(juce::Colours::white.withAlpha(0.50f));
-        g.drawText(juce::String(juce::roundToInt(value * 100.f)),
-                   bounds.withY(bounds.getBottom() - 8.f).withHeight(8.f),
-                   juce::Justification::centred, false);
+        const float w = juce::jmin(b.getWidth()-2.f,draggingEye_ ? 36.f : 32.f);
+        fxglass::bloom(g,{x,y},w*.56f,juce::Colour(draggingEye_ ? 0xca9223ff : 0x859223ff));
+        fxglass::eye(g,{x-w*.50f,y-w*.20f,w,w*.40f});
     }
+
+    juce::Rectangle<int> railBounds_;
+    bool draggingEye_ = false;
+    float eyeOffset_ = 0.f;
 
     bool allEffectsBypassed() const
     {
@@ -1027,8 +826,8 @@ private:
 
     int insertionAt(int panelY) const
     {
-        return fxpanel::insertionIndex(panelY - tuneRows_.size()*kSlotHeight, viewport_.getY(), viewport_.getViewPositionY(),
-                                       chain_ ? chain_->getNumSlots() : 0, kSlotHeight);
+        return fxpanel::insertionIndex(panelY - tuneRows_.size()*slotHeight(), viewport_.getY(), viewport_.getViewPositionY(),
+                                       chain_ ? chain_->getNumSlots() : 0, slotHeight());
     }
 
     void trackReorderDrag(const juce::DragAndDropTarget::SourceDetails& details)
@@ -1115,6 +914,7 @@ private:
 
     void rebuildSlots()
     {
+        draggingEye_ = draggingHeader_ = draggingHeaderMix_ = false;
         copied_ = false;
         pressedAction_ = HeaderAction::none;
         tuneRows_.clear();
@@ -1159,12 +959,15 @@ private:
         const auto clips = tuneClipsOnTrack(true);
         if (clips.isEmpty())
         {
+            if (tuneRows_.isEmpty()) return;
             tuneRows_.clear();
+            repaint();
             layoutContent();
             return;
         }
         if (tuneRows_.isEmpty())
         {
+            repaint();
             auto* row = tuneRows_.add(new ClipFxPluginRow);
             content_.addAndMakeVisible(row);
             row->name = "Vocal Tune";
@@ -1202,19 +1005,20 @@ private:
 
     void layoutContent()
     {
-        const int width = fxpanel::listWidth(viewport_.getWidth(), viewport_.getScrollBarThickness());
+        const int width = viewport_.getWidth();
         int y = 4;
         for (auto* row : tuneRows_)
         {
-            row->setBounds(0, y, juce::jmax(0, width - 4), kSlotHeight);
-            y += kSlotHeight;
+            row->setBounds(0, y, width, slotHeight());
+            y += slotHeight();
         }
         for (auto* w : slotWidgets_)
         {
-            w->setBounds(0, y, juce::jmax(0, width - 4), kSlotHeight);
-            y += kSlotHeight;
+            w->setBounds(0, y, width, slotHeight());
+            y += slotHeight();
         }
-        content_.setSize(width, juce::jmax(y, viewport_.getHeight()));
+        content_.setSize(width, juce::jmax(y + 4, viewport_.getHeight()));
+        repaint(railBounds_);
         viewport_.setViewPosition(0, viewport_.getViewPositionY());
     }
 
@@ -1223,8 +1027,8 @@ private:
         if (!addBtn_) return;
         auto b = getLocalBounds();
         b.removeFromTop(getViewportTop());
-        auto bottomArea = b.removeFromBottom(kAddBtnH + 24);
-        addBtn_->setBounds(bottomArea.reduced(30, 4));
+        auto bottomArea = b.removeFromBottom(addHeight());
+        addBtn_->setBounds(bottomArea.reduced(getWidth()/8,0));
     }
 
     void timerCallback() override
@@ -1240,13 +1044,15 @@ private:
         syncBypassHeader();
         advanceDragAutoScroll();
 
-        // Drive the Living Seal timeline from the existing 60 Hz poll.
-        // Repaint is clipped to the seal's body area, not the whole panel.
-        if (livingSeal_.needsRepaint())
+        // No animated background or idle repaints beneath an occupied rack.
+        // Idle shimmer needs fewer frames than the opening or drag feedback.
+        const auto elapsed = now - lastSealTick_;
+        const bool idle = livingSeal_.getPhase() == ApexLivingSeal::Phase::Idle;
+        if (!hasRows() && livingSeal_.needsRepaint() && elapsed >= (idle ? 48u : 30u))
         {
-            livingSeal_.update(1.0f / 60.0f);
-            repaint(livingSeal_.getContentBounds().toNearestInt()
-                        .getIntersection(getLocalBounds()));
+            lastSealTick_ = now;
+            livingSeal_.update(juce::jmin(elapsed,100u) * .001f);
+            repaint(railBounds_.getUnion(viewport_.getBounds()));
         }
 
         const int currentSlotCount = chain_->getNumSlots();
@@ -1257,10 +1063,10 @@ private:
         }
 
         const auto viewArea = viewport_.getViewArea();
-        const int viewTop = viewArea.getY() - tuneRows_.size()*kSlotHeight;
-        const int viewBottom = viewArea.getBottom() - tuneRows_.size()*kSlotHeight;
-        const int visibleStart = juce::jlimit(0, juce::jmax(0, currentSlotCount - 1), viewTop / kSlotHeight);
-        const int visibleEnd = juce::jlimit(0, juce::jmax(0, currentSlotCount - 1), juce::jmax(0, (viewBottom - 1) / kSlotHeight));
+        const int viewTop = viewArea.getY() - tuneRows_.size()*slotHeight();
+        const int viewBottom = viewArea.getBottom() - tuneRows_.size()*slotHeight();
+        const int visibleStart = juce::jlimit(0, juce::jmax(0, currentSlotCount - 1), viewTop / slotHeight());
+        const int visibleEnd = juce::jlimit(0, juce::jmax(0, currentSlotCount - 1), juce::jmax(0, (viewBottom - 1) / slotHeight()));
 
         for (auto it = cachedVisibleStates_.begin(); it != cachedVisibleStates_.end();)
         {
@@ -1297,7 +1103,10 @@ private:
         // transition of the FX panel — never on track switches, repaints,
         // or plugin edits while the panel stays open.
         if (sealVisible && ! sealWasVisible_)
+        {
+            lastSealTick_ = juce::Time::getMillisecondCounter();
             livingSeal_.startOpening();
+        }
         sealWasVisible_ = sealVisible;
 
         if (sealVisible)
@@ -1345,91 +1154,11 @@ private:
 
         void paint(juce::Graphics& g) override
         {
-            auto& t = Theme::getInstance();
-            auto b = getLocalBounds();
             auto* chain = owner_.chain_;
-            if (!chain) return;
-
-            auto* slot = chain->getSlot(index_);
-            bool hasPlugin = (slot != nullptr);
-            bool bypassed = hasPlugin && slot->isEffectBypassed();
-            bool sandboxed = hasPlugin && slot->isSandboxed();
-
-            auto& a = Theme::getInstance().apex;
-
-            // Subtle separator
-            g.setColour(a.color.borderSoftA.withAlpha(0.35f));
-            g.fillRect((float)b.getX() + 4, (float)b.getY(), (float)b.getWidth() - 8, 1.f);
-
-            // Hover glow — thin violet edge
-            if (hovered_)
-            {
-                g.setColour(a.color.violet.withAlpha(0.06f));
-                g.fillRect((float)b.getX() + 4, (float)b.getY(), (float)b.getWidth() - 8, (float)b.getHeight());
-            }
-
-            // Selection accent — thin pink left edge
-            if (selected_)
-            {
-                g.setColour(a.color.pink.withAlpha(0.75f));
-                g.fillRect(b.getX() + 4.f, b.getY() + 3.f, 2.f, b.getHeight() - 6.f);
-            }
-
-            if (!hasPlugin) return;
-
-            const float cy = b.getCentreY();
-
-            // Identical two-column grip for mouse and touch on every platform.
-            g.setColour(a.color.textMuted);
-            auto grip = b.removeFromLeft(18);
-            for (int row = -1; row <= 1; ++row)
-                for (int column = 0; column < 2; ++column)
-                    g.fillEllipse((float)grip.getX() + 5.0f + column * 4.0f, cy + row * 4.0f - 0.8f, 1.6f, 1.6f);
-
-            const fxpanel::RowLayout layout(getWidth());
-            const auto region = [this](int l,int r) {
-                return juce::Rectangle<int>(l,0,juce::jmax(0,r-l),getHeight());
-            };
-            const auto bypassArea=region(layout.bypassStart,layout.bypassEnd).toFloat();
-            const auto dot=bypassArea.getCentre();
-            const auto colour=bypassed ? juce::Colour(0xffffac32) : a.color.activeGreen;
-            g.setColour(colour.withAlpha(.11f));
-            g.fillEllipse(dot.x-10.f,dot.y-10.f,20.f,20.f);
-            g.setColour(colour);
-            g.fillEllipse(dot.x-4.5f,dot.y-4.5f,9.f,9.f);
-            const auto knobRect=region(layout.mixStart,layout.mixEnd);
-            const auto xArea=region(layout.removeStart,layout.removeEnd);
-            auto nameArea=region(layout.bypassEnd,layout.mixStart).reduced(1,0);
-            if (sandboxed)
-            {
-                auto badgeArea = nameArea.removeFromRight(34).reduced(1, 8);
-                g.setColour(a.color.violet.withAlpha(0.22f));
-                g.fillRoundedRectangle(badgeArea.toFloat(), 3.f);
-                g.setColour(a.color.violet);
-                g.setFont(juce::Font(7.5f, juce::Font::bold));
-                g.drawText("SBX", badgeArea, juce::Justification::centred);
-            }
-            g.setFont(juce::Font(10.5f));
-            g.setColour(bypassed ? a.color.textMuted : a.color.textPrimary);
-            g.drawText(slot->getName(), nameArea.toFloat(),
-                       juce::Justification::centredLeft, true);
-
-            // Mini Mix knob
-            const float wet = chain->getSlotMix(index_);
-            paintSlotMixKnob(g, knobRect.toFloat(), wet, a.color.violet);
-
-            // Delete X is always visible, including touch devices without hover.
-            {
-                auto xHit = xArea.withSizeKeepingCentre(18,22);
-                g.setColour(juce::Colour(0xFFEF4444).withAlpha(0.40f));
-                g.fillRoundedRectangle(xHit.toFloat(), 3.f);
-                float cx = xHit.getCentreX(), cy2 = xHit.getCentreY(), s = 3.5f;
-                g.setColour(juce::Colours::white.withAlpha(0.8f));
-                juce::Path xp;
-                xp.startNewSubPath(cx - s, cy2 - s); xp.lineTo(cx + s, cy2 + s);
-                xp.startNewSubPath(cx + s, cy2 - s); xp.lineTo(cx - s, cy2 + s);
-                g.strokePath(xp, juce::PathStrokeType(1.5f));
-            }
+            auto* slot = chain ? chain->getSlot(index_) : nullptr;
+            if (slot)
+                fxglass::slot(g,getLocalBounds(),slot->getName(),slot->isEffectBypassed(),
+                              chain->getSlotMix(index_),selected_,hovered_);
         }
 
         void mouseEnter(const juce::MouseEvent&) override { hovered_ = true;  repaint(); }
@@ -1445,6 +1174,7 @@ private:
             dragStarted_ = false;
             touchInput_ = e.source.isTouch();
             touchStartView_ = owner_.viewport_.getViewPositionY();
+            dragStartPos_ = e.getScreenPosition();
             touchGesture_.begin(targetAt(e.position.toInt()));
             const auto target = touchGesture_.target();
             setViewportIgnoreDragFlag(touchInput_ && (target == fxpanel::Target::Handle || target == fxpanel::Target::Mix));
@@ -1454,7 +1184,7 @@ private:
                 return; // actions commit on release, after swipe/tap arbitration
             }
 
-            if (target == fxpanel::Target::None || target == fxpanel::Target::Remove ||
+            if (target == fxpanel::Target::None || target == fxpanel::Target::Menu ||
                 target == fxpanel::Target::Bypass)
                 return; // same press/release rule for mouse and emulated touch
 
@@ -1482,19 +1212,16 @@ private:
         {
             setViewportIgnoreDragFlag(false);
             const auto target = touchGesture_.target();
-            if (touchInput_ || target == fxpanel::Target::Bypass || target == fxpanel::Target::Remove)
+            if (touchInput_ || target == fxpanel::Target::Bypass || target == fxpanel::Target::Menu)
             {
                 touchInput_ = false;
                 if (!touchGesture_.canTap(targetAt(e.position.toInt()), e.getDistanceFromDragStart())
                     || owner_.viewport_.getViewPositionY() != touchStartView_) return;
                 auto* chain = owner_.chain_;
                 if (!chain || !chain->hasPlugin(index_)) return;
-                if (target == fxpanel::Target::Remove)
+                if (target == fxpanel::Target::Menu)
                 {
-                    if (owner_.onPluginChainEditRequested)
-                        owner_.onPluginChainEditRequested(*chain, [chain, this] { chain->removePlugin(index_); }, "Remove Plugin");
-                    else chain->removePlugin(index_);
-                    owner_.rebuildSlots();
+                    showContextMenu();
                     return;
                 }
                 if (target == fxpanel::Target::Bypass)
@@ -1524,9 +1251,9 @@ private:
         {
             auto* chain = owner_.chain_;
             if (touchInput_ || touchGesture_.target() == fxpanel::Target::Bypass
-                            || touchGesture_.target() == fxpanel::Target::Remove)
+                            || touchGesture_.target() == fxpanel::Target::Menu)
             {
-                const auto delta = e.getOffsetFromDragStart();
+                const auto delta = e.getScreenPosition() - dragStartPos_;
                 const auto motion = touchGesture_.update((float)delta.x, (float)delta.y, e.getLengthOfMousePress());
                 if (motion == fxpanel::Motion::Pending) return;
                 if (motion == fxpanel::Motion::Scroll)
@@ -1574,7 +1301,7 @@ private:
                                    juce::String(index_);
 
             int ghostW = juce::jmax(140, getWidth());
-            int ghostH = kSlotHeight;
+            int ghostH = getHeight();
             juce::Image ghost(juce::Image::ARGB, ghostW, ghostH, true);
             {
                 juce::Graphics gg(ghost);
@@ -1587,7 +1314,7 @@ private:
             }
             dragStarted_ = true;
             clickedForToggle_ = false;
-            owner_.startDragging(dragDesc, this, juce::ScaledImage(ghost), true);
+            owner_.startDragging(dragDesc, this, juce::ScaledImage(ghost), true, nullptr, &e.source);
         }
 
         void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
@@ -1817,19 +1544,7 @@ private:
 
         void paint(juce::Graphics& g) override
         {
-            auto& t = Theme::getInstance();
-            auto& a = t.apex;
-            auto b = getLocalBounds().toFloat().reduced(16.f, 2.f);
-
-            // Dark pill with magenta glyph — primary creation affordance
-            g.setColour(a.color.panelC.withAlpha(hovered_ ? 1.0f : 0.75f));
-            g.fillRoundedRectangle(b, a.metric.radiusControl);
-            g.setColour(a.color.magenta.withAlpha(hovered_ ? 0.75f : 0.40f));
-            g.drawRoundedRectangle(b, a.metric.radiusControl, a.metric.strokeThin);
-
-            g.setFont(juce::Font(10.5f, juce::Font::bold));
-            g.setColour(a.color.magenta.withAlpha(hovered_ ? 1.0f : 0.65f));
-            g.drawText("+ ADD EFFECT", b, juce::Justification::centred);
+            fxglass::addEffect(g,getLocalBounds().toFloat(),hovered_);
         }
 
         void mouseEnter(const juce::MouseEvent&) override { hovered_ = true;  repaint(); }

@@ -24,7 +24,7 @@ int main()
         RowLayout r(w);
         require(r.hit(-1) == Target::None && r.hit(w) == Target::None);
         require(r.bypassEnd-r.bypassStart >= (w >= 204 ? 44 : 36));
-        require(r.removeStart-r.mixEnd >= 4);
+        require(r.menuStart-r.mixEnd >= 4);
         require(r.mixStart-r.bypassEnd >= 38);
         for (int x=0; x<w; ++x)
         {
@@ -33,8 +33,8 @@ int main()
             else if (x < r.bypassEnd) require(t == Target::Bypass);
             else if (x < r.mixStart) require(t == Target::Body);
             else if (x < r.mixEnd) require(t == Target::Mix);
-            else if (x < r.removeStart || x >= r.removeEnd) require(t == Target::None);
-            else require(t == Target::Remove);
+            else if (x < r.menuStart || x >= r.menuEnd) require(t == Target::None);
+            else require(t == Target::Menu);
             g.begin(t);
             for (int dx=-8; dx<=8; ++dx)
             {
@@ -46,7 +46,7 @@ int main()
             require(!g.canTap(t,0));
         }
     }
-    for (auto target : {Target::Body, Target::Bypass, Target::Remove, Target::Mix, Target::Handle})
+    for (auto target : {Target::Body, Target::Bypass, Target::Menu, Target::Mix, Target::Handle})
     {
         g.begin(target);
         require(g.update(0, 20, 50) == Motion::Scroll);
@@ -61,7 +61,7 @@ int main()
     g.begin(Target::Mix);
     require(g.update(20, 2, 100) == Motion::Mix);
     require(g.update(20, 40, 200) == Motion::Mix);
-    g.begin(Target::Remove);
+    g.begin(Target::Menu);
     require(g.update(2, 2, 100) == Motion::Pending && g.canTap());
     // Vertical rails never create horizontal overflow, even when the rail
     // appears/disappears or DPI changes its thickness.
@@ -71,6 +71,24 @@ int main()
             const int content = listWidth(width, rail);
             require(content >= 0 && content <= width);
             require(content <= std::max(0, width - rail));
+        }
+    for (int view : {0, 1, 32, 46, 96, 138, 177, 204, 437})
+        for (int rows : {0, 1, 3, 4, 8, 32, 128})
+        {
+            const EyeRail rail(view, rows * 56 + 8);
+            if (!rail.scrollable())
+            {
+                require(rail.thumb(0) == view * 0.5f);
+                require(rail.scrollFor(200.f) == 0);
+                continue;
+            }
+            require(rail.scrollFor(-10.f) == 0 && rail.scrollFor(float(view + 10)) == rail.limit);
+            require(rail.thumb(0) == rail.inset && rail.thumb(rail.limit) == view - rail.inset);
+            for (int y = 0; y <= rail.limit; ++y)
+            {
+                require(rail.scrollFor(rail.thumb(y)) == y);
+                require(rail.thumb(y - 1) <= rail.thumb(y));
+            }
         }
     require(edgeScrollStep(80, 160) == 0);
     require(edgeScrollStep(0, 160) < 0);

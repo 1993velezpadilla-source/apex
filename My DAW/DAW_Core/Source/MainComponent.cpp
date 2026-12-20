@@ -59,6 +59,17 @@ namespace
        #endif
     }
 
+    // FX floats independently on all phones and tablets, including iPads
+    // that use the desktop Mixer. Touch on Windows still uses desktop pins.
+    static constexpr bool usesMobileFxPresentation() noexcept
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        return true;
+       #else
+        return false;
+       #endif
+    }
+
    #if JUCE_ANDROID
     // Android's JUCE/Oboe device exposes the OS-negotiated route. Request a
     // modest channel count rather than asking a phone for 64 inputs; USB
@@ -3634,8 +3645,6 @@ MainComponent::MainComponent()
         // A phone's persistent Mixer deck replaces the floating desktop
         // restore bubble. Closing must not reintroduce a draggable desktop orb.
         if (mixerBubble_) mixerBubble_->setVisible(!usesPhoneMixerPresentation());
-        if (slimeSidePanel_ && slimeSidePanel_->isAttached())
-            slimeSidePanel_->setVisible(false);
     };
     mixerWindow_->onDragEnded = [this]
     {
@@ -3830,6 +3839,8 @@ MainComponent::MainComponent()
         monitorSection_->setBounds(monitorArea);
 
         mixerViewport_.setBounds(mixerArea);
+        if (mixerDocked_ && slimeSidePanel_ && slimeSidePanel_->isAttached())
+            updateSlimeAttachedPosition();
         // MixerPanel::rebuildStrips() is the content-width authority.  Only
         // update the height here; never replace the Master-aware width with a
         // normal-strip-only estimate.
@@ -4243,17 +4254,24 @@ MainComponent::MainComponent()
     {
         if (slimeSidePanel_)
         {
-            if (usesPhoneMixerPresentation())
+            if (usesMobileFxPresentation())
             {
+                // Pin only controls whether the floating bubble survives close.
                 slimeSidePanel_->togglePin();
-                pluginSidePanel_->repaint();
             }
             else
             {
                 slimeSidePanel_->toggleAttachment();
-                if (slimeSidePanel_->isAttached()) updateSlimeAttachedPosition();
+                if (slimeSidePanel_->isAttached())
+                {
+                    if (!isMixerOpen())
+                        DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleMixer);
+                    updateSlimeAttachedPosition();
+                    slimeSidePanel_->toFront(false);
+                }
                 else slimeSidePanel_->nudgeDetached();
             }
+            pluginSidePanel_->repaint();
         }
     };
     pluginSidePanel_->isSlimeAttached = [this]() -> bool
@@ -4261,21 +4279,32 @@ MainComponent::MainComponent()
         return slimeSidePanel_ ? slimeSidePanel_->isAttached() : true;
     };
 
-    pluginSidePanel_->setPhonePresentation(usesPhoneMixerPresentation());
+    pluginSidePanel_->setPhonePresentation(usesMobileFxPresentation());
     pluginSidePanel_->isSlimePinned = [this] { return slimeSidePanel_ && slimeSidePanel_->isPinned(); };
-    // The phone FX panel belongs to the main surface, independently of Mixer.
+    // The mobile FX panel belongs to the main surface, independently of Mixer.
     slimeSidePanel_ = std::make_unique<DAW::SlimeSidePanel>(pluginSidePanel_.get());
-    slimeSidePanel_->setPhonePresentation(usesPhoneMixerPresentation());
+    slimeSidePanel_->setPhonePresentation(usesMobileFxPresentation());
     slimeSidePanel_->onStateChanged = [this](bool open)
     {
         DBG("[MainComponent] Slime side panel state changed: open=" + juce::String((int)open));
+        if (mixerPanel_) mixerPanel_->setSidePanelOpen(open);
         if (mixerWindow_)
+        {
             mixerWindow_->sidePanelOpen = open;
+            mixerWindow_->refreshToolbar();
+        }
+        if (!open && slimeSidePanel_->isAttached())
+        {
+            // A plug-in add can open FX while the mixer is hidden. Only
+            // leave an attached bubble behind when its host is visible.
+            slimeSidePanel_->setVisible(isMixerOpen());
+            if (slimeSidePanel_->isVisible()) slimeSidePanel_->toFront(false);
+        }
         if (bubbleTaskbar_ && !open)
             bubbleTaskbar_->unregisterWindow("sidepanel");
         resized();
     };
-    if (usesPhoneMixerPresentation()) addChildComponent(slimeSidePanel_.get());
+    if (usesMobileFxPresentation()) addChildComponent(slimeSidePanel_.get());
     else addAndMakeVisible(slimeSidePanel_.get());
 
     // Plugin browser panel - categorized FX explorer
@@ -4540,9 +4569,16 @@ MainComponent::MainComponent()
     auto quickAccessSidePanel = [this]
     {
         if (!slimeSidePanel_) return;
-        auto wasOpen = slimeSidePanel_->isOpen();
+        const bool wasOpen = slimeSidePanel_->isOpen() && slimeSidePanel_->isVisible();
         DBG("[MainComponent] Quick access Slime Side Panel toggle, wasOpen=" + juce::String((int)wasOpen));
-        slimeSidePanel_->toggle();
+        if (wasOpen)
+            slimeSidePanel_->closePanel();
+        else
+        {
+            if (slimeSidePanel_->isAttached() && !isMixerOpen())
+                DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleMixer);
+            slimeSidePanel_->openPanel();
+        }
         if (bubbleTaskbar_ && wasOpen)
             bubbleTaskbar_->setWindowMinimized("sidepanel", false);
         DBG("[MainComponent] Slime side panel toggled via quick access, nowOpen=" + juce::String((int)slimeSidePanel_->isOpen()));
@@ -4931,8 +4967,6 @@ MainComponent::MainComponent()
             mixerWindow_->restoreIfMinimized();
             mixerWindow_->toFront(false);
             mixerBubble_->setVisible(false);
-            if (slimeSidePanel_ && slimeSidePanel_->isAttached())
-                slimeSidePanel_->setVisible(true);
         }
     };
     addAndMakeVisible(mixerBubble_.get()); // visible from start - mixer starts in bubble
@@ -4945,15 +4979,11 @@ MainComponent::MainComponent()
         mixerBubble_->setVisible(!usesPhoneMixerPresentation());
         if (!usesPhoneMixerPresentation())
             mixerBubble_->toFront(false);
-        if (slimeSidePanel_ && slimeSidePanel_->isAttached())
-            slimeSidePanel_->setVisible(false);
         resized();
     };
     mixerWindow_->onRestored = [this]
     {
         mixerBubble_->setVisible(false);
-        if (slimeSidePanel_ && slimeSidePanel_->isAttached())
-            slimeSidePanel_->setVisible(true);
     };
 
    #if JUCE_ANDROID || JUCE_IOS
@@ -5096,8 +5126,6 @@ MainComponent::MainComponent()
             mixerWindow_->restoreIfMinimized();
             mixerWindow_->toFront(false);
             mixerBubble_->setVisible(false);
-            if (slimeSidePanel_ && slimeSidePanel_->isAttached())
-                slimeSidePanel_->setVisible(true);
         }
 
         // Toggle via single source of truth
@@ -5871,8 +5899,18 @@ MainComponent::MainComponent()
         }
         else
         {
-            if (mixerWindow_->isVisible()) { mixerWindow_->setVisible(false); mixerBubble_->setVisible(DAW::mobile::desktopRestoreBubbleVisible(usesPhoneMixerPresentation())); if (slimeSidePanel_ && slimeSidePanel_->isAttached()) slimeSidePanel_->setVisible(false); }
-            else { mixerWindow_->setVisible(true); mixerWindow_->restoreIfMinimized(); mixerWindow_->toFront(false); mixerBubble_->setVisible(false); if (slimeSidePanel_ && slimeSidePanel_->isAttached()) slimeSidePanel_->setVisible(true); }
+            if (mixerWindow_->isVisible())
+            {
+                mixerWindow_->setVisible(false);
+                mixerBubble_->setVisible(DAW::mobile::desktopRestoreBubbleVisible(usesPhoneMixerPresentation()));
+            }
+            else
+            {
+                mixerWindow_->setVisible(true);
+                mixerWindow_->restoreIfMinimized();
+                mixerWindow_->toFront(false);
+                mixerBubble_->setVisible(false);
+            }
         }
         resized();
     });
@@ -8457,6 +8495,18 @@ void MainComponent::scrollBarMoved(juce::ScrollBar* scrollBar, double /*newRange
 
 void MainComponent::componentVisibilityChanged(juce::Component& component)
 {
+    // Follow every floating mixer show/hide, including Quick Send and
+    // restore paths that bypass the mixer toolbar. Docking reparents the
+    // viewport and intentionally hides the old floating shell.
+    if (&component == mixerWindow_.get() && !mixerDocked_ && slimeSidePanel_ && slimeSidePanel_->isAttached())
+    {
+        slimeSidePanel_->setVisible(component.isVisible());
+        if (component.isVisible())
+        {
+            updateSlimeAttachedPosition();
+            slimeSidePanel_->toFront(false);
+        }
+    }
     if (&component == mixerWindow_.get() && (mixerWindow_->isEmbedded() || mixerWindow_->isMaximized()))
         juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)]
         {
@@ -8515,19 +8565,21 @@ void MainComponent::updateSlimeAttachedPosition()
 {
     if (!slimeSidePanel_) return;
     const bool phone = usesPhoneMixerPresentation();
-    slimeSidePanel_->setPhonePresentation(phone);
-    const int top = phone ? phoneChromeBottom() + 8 : 8;
+    const int top = 8 + (phone ? phoneChromeBottom()
+                               : usesMobileFxPresentation() && transportBar_ ? transportBar_->getBottom() : 0);
     const int bottom = phone && transportBar_ ? transportBar_->getHeight() + 8 : 8;
-    slimeSidePanel_->setPlacementArea({8, top, juce::jmax(1, getWidth() - 16), juce::jmax(1, getHeight() - top - bottom)});
-    if (phone || !mixerWindow_ || !slimeSidePanel_->isAttached()) return;
+    const juce::Rectangle<int> area {8, top, juce::jmax(1, getWidth() - 16), juce::jmax(1, getHeight() - top - bottom)};
+    slimeSidePanel_->setPlacementArea(area);
+    if (usesMobileFxPresentation() || !mixerWindow_ || !slimeSidePanel_->isAttached()) return;
 
-    auto mixerBounds = mixerWindow_->getBounds();
-    auto anchorLocal = getLocalPoint(nullptr, mixerBounds.getTopRight());
-
-    int posX = anchorLocal.x + 5;
-    int posY = anchorLocal.y + 18; // offset so slime top aligns with mixer top
-    slimeSidePanel_->setTopLeftPosition(posX, posY);
-    slimeSidePanel_->constrainToPlacementArea();
+    // Both hosts are direct siblings of FX in MainComponent coordinates.
+    // The closed and expanded glass share a 4 px transparent left inset.
+    const auto mixerBounds = mixerDocked_ ? mixerViewport_.getBounds() : mixerWindow_->getBounds();
+    const int header = mixerDocked_ || mixerWindow_->isEmbedded() ? 0
+        : DAW::FloatingWindowBase::kFrameInset + DAW::FloatingWindowBase::kTitleH;
+    const auto anchored = slimeSidePanel_->getBounds().withPosition(mixerBounds.getRight() - 4,
+                                                                   mixerBounds.getY() + header);
+    slimeSidePanel_->setBounds(anchored.constrainedWithin(area));
 }
 
 void MainComponent::setupBubblePhysics()
@@ -8549,8 +8601,6 @@ void MainComponent::undockMixer()
     {
         mixerWindow_->setVisible(false);
         if (mixerBubble_) mixerBubble_->setVisible(DAW::mobile::desktopRestoreBubbleVisible(usesPhoneMixerPresentation()));
-        if (slimeSidePanel_ && slimeSidePanel_->isAttached())
-            slimeSidePanel_->setVisible(false);
     };
     resized();
     mixerWindow_->resized();
@@ -8584,6 +8634,11 @@ void MainComponent::dockMixer()
     // Maintain explicit Android owner of mixer viewport: no phantom
     // floating mixer window and no hidden parent swallowing touch input.
     resized();
+    if (slimeSidePanel_ && slimeSidePanel_->isAttached())
+    {
+        slimeSidePanel_->setVisible(true);
+        slimeSidePanel_->toFront(false);
+    }
 }
 
 void MainComponent::initializeSafeStartupAudio()

@@ -3833,6 +3833,7 @@ void bindRouting(RoutingGraph* graph, void*)
         return bgV2_ != nullptr && bgV2_->panel.isOpen();
     }
     bool isSidePanelOpen() const noexcept        { return sidePanelOpen_; }
+    void setSidePanelOpen(bool open) noexcept    { sidePanelOpen_ = open; }
     bool isBrowserOpen() const noexcept          { return browserOpen_; }
     bool areCablesVisible() const noexcept       { return isBubblegumModeActive() || cableForceVisible_; }
     bool isOffscreenForceVisible() const noexcept { return offscreenForceVisible_; }

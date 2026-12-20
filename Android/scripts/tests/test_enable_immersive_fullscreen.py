@@ -15,7 +15,7 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 class ImmersiveManifestTests(unittest.TestCase):
     def run_patch(self, bundle, manifest_package=None, extra_activity_first=False,
                   launcher_exported=None, decoy_launcher_only_first=False, rerun=False, duplicate_launcher=False, split_launcher_filters=False, launcher_name="com.rmsl.juce.JuceActivity", duplicate_target_activity=False,
-                  champagne=False, bubblegum=False):
+                  champagne=False, bubblegum=False, ref_name=None, expect_fx=False):
         with tempfile.TemporaryDirectory() as temporary:
             core = Path(temporary) / "DAW_Core"
             generated = core / "Builds" / "AndroidFull"
@@ -72,9 +72,9 @@ class ImmersiveManifestTests(unittest.TestCase):
             ET.ElementTree(root).write(manifest, encoding="utf-8")
             original_manifest = manifest.read_bytes()
             env = os.environ.copy()
-            if champagne or bubblegum:
-                env["GITHUB_REF_NAME"] = ("feature/android-port-bubblegum-glass" if bubblegum
-                                          else "feature/android-port-mixer-studio-v2")
+            if champagne or bubblegum or ref_name:
+                env["GITHUB_REF_NAME"] = ref_name or ("feature/android-port-bubblegum-glass" if bubblegum
+                                                     else "feature/android-port-mixer-studio-v2")
                 gradle = generated / "app/build.gradle"
                 gradle.write_text("android {}\n", encoding="utf-8")
 
@@ -124,6 +124,15 @@ class ImmersiveManifestTests(unittest.TestCase):
                     self.assertEqual(second.returncode, 0, second.stderr)
                     self.assertEqual(manifest.read_bytes(), first_manifest)
                     self.assertEqual(java.read_bytes(), first_java)
+                if ref_name:
+                    config = gradle.read_text(encoding="utf-8")
+                    if expect_fx:
+                        self.assertEqual(patched.get(f"{{{ANDROID_NS}}}label"), "APEX FX")
+                        self.assertIn('applicationIdSuffix ".fxhologram"', config)
+                        self.assertEqual(config.count("applicationIdSuffix"), 1)
+                    else:
+                        self.assertIsNone(patched.get(f"{{{ANDROID_NS}}}label"))
+                        self.assertNotIn("applicationIdSuffix", config)
                 if bubblegum:
                     self.assertEqual(patched.get(f"{{{ANDROID_NS}}}label"), "APEX Bubblegum")
                     config = gradle.read_text(encoding="utf-8")
@@ -142,6 +151,16 @@ class ImmersiveManifestTests(unittest.TestCase):
                 self.assertFalse(java.exists(),
                                  "Rejected manifests must not create an Activity")
             return run
+
+    def test_fx_preview_uses_isolated_id_only_on_its_fulltest_export(self):
+        branch = "feature/android-port-fx-hologram"
+        for ref, bundle, expect_fx in (
+                (branch, "com.xziel.apex.fulltest", True),
+                (branch, "com.xziel.apex.mobileportrait", False),
+                ("main", "com.xziel.apex.fulltest", False)):
+            with self.subTest(ref=ref, bundle=bundle):
+                run = self.run_patch(bundle, rerun=True, ref_name=ref, expect_fx=expect_fx)
+                self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_bubblegum_preview_coexists_with_champagne(self):
         run = self.run_patch("com.xziel.apex.fulltest", rerun=True, bubblegum=True)

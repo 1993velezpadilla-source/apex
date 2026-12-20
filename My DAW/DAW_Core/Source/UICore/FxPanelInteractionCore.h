@@ -46,7 +46,33 @@ inline Bounds fit(Bounds panel, Bounds area)
     return panel;
 }
 
-enum class Target { Body, Handle, Mix, Bypass, Remove, None };
+// The eye is a fixed-size grab target, independent of the number of
+// plug-ins. Use the same inset and travel both ways, including the ends.
+struct EyeRail
+{
+    EyeRail(int viewHeight, int contentHeight) noexcept
+        : height(std::max(0, viewHeight)), inset(std::min(height/3, 16)),
+          travel(height - inset * 2), limit(std::max(0, contentHeight - height)) {}
+
+    bool scrollable() const noexcept { return limit > 0 && travel > 0; }
+
+    float thumb(int scroll) const noexcept
+    {
+        if (!scrollable()) return float(height) * 0.5f;
+        return float(inset) + float(std::clamp(scroll, 0, limit)) * float(travel) / float(limit);
+    }
+
+    int scrollFor(float y) const noexcept
+    {
+        if (!scrollable()) return 0;
+        const auto fraction = std::clamp((y - float(inset)) / float(travel), 0.f, 1.f);
+        return int(std::lround(fraction * float(limit)));
+    }
+
+    int height, inset, travel, limit;
+};
+
+enum class Target { Body, Handle, Mix, Bypass, Menu, None };
 
 // One layout for the painter, mouse and touch. Only the name opens the
 // editor. The gap and the curved right edge are deliberately inert.
@@ -54,15 +80,18 @@ struct RowLayout
 {
     explicit RowLayout(int w) : width(std::max(0,w))
     {
-        const int pad = width >= 236 ? 12 : 8;
+        const int pad = 8;
         const int size = std::clamp((width-72)/3,0,44);
-        bypassStart = std::min(18,width);
+        bypassStart = std::min(width >= 232 ? 28 : 18, width);
         bypassEnd = bypassStart + size;
-        removeEnd = std::max(bypassEnd,width-pad);
-        removeStart = removeEnd-size;
-        mixEnd = removeStart-4;
-        mixStart = mixEnd-size;
+        menuEnd = std::max(bypassEnd,width-pad);
+        menuStart = menuEnd-size;
+        mixEnd = menuStart-4;
+        // Share the dry/wet hit zone with its readout. Stack the
+        // percentage below the knob when there is little room for text.
+        mixStart = mixEnd-size-(sideBySide() ? 18 : 0);
     }
+    bool sideBySide() const noexcept { return width >= 232; }
     Target hit(int x) const noexcept
     {
         if (x<0 || x>=width) return Target::None;
@@ -70,10 +99,10 @@ struct RowLayout
         if (x<bypassEnd) return Target::Bypass;
         if (x<mixStart) return Target::Body;
         if (x<mixEnd) return Target::Mix;
-        if (x>=removeStart && x<removeEnd) return Target::Remove;
+        if (x>=menuStart && x<menuEnd) return Target::Menu;
         return Target::None;
     }
-    int width, bypassStart, bypassEnd, mixStart, mixEnd, removeStart, removeEnd;
+    int width, bypassStart, bypassEnd, mixStart, mixEnd, menuStart, menuEnd;
 };
 enum class Motion { Pending, Scroll, Reorder, Mix };
 

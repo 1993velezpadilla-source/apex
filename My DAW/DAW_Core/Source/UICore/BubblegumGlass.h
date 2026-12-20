@@ -150,22 +150,32 @@ inline void bubble(G& g,float x,float y,float r,float gain,bool active)
     glow(g,x+r*.34f,y+r*.75f,r*.34f,Ink(active?0xc6ff46ba:0x30babccc));
     g.setColour(Ink(active?0xfbffffff:0x74ffffff));
     g.fillEllipse(x-r*.59f,y-r*.73f,r*.25f,r*.115f);
+    // Centre every layer on the glass rim. Filled sectors keep the end
+    // radial even when the gain is only a fraction above silence.
     const float angle = angleForGain(gain);
+    const float halfWidth = juce::jmin(1.275f, r*.075f);
     if (angle>startAngle)
     {
-        juce::Path arc;
-        arc.addCentredArc(x,y,r-.65f,r-.65f,0.f,startAngle,angle,true);
-        if (active)
+        const auto band = [&](float half, Ink colour)
         {
-            g.setColour(hue.withAlpha(.18f)); g.strokePath(arc,juce::PathStrokeType(5.5f));
-        }
-        g.setColour(hue);g.strokePath(arc,juce::PathStrokeType(2.55f));
-        g.setColour(Ink(active?0xffccffff:0xffd3d6df));g.strokePath(arc,juce::PathStrokeType(.82f));
+            juce::Path arc;
+            arc.addPieSegment(disc(x,y,r+half),startAngle,angle,(r-half)/(r+half));
+            g.setColour(colour);
+            g.fillPath(arc);
+        };
+        if (active) band(halfWidth*2.15f,hue.withAlpha(.18f));
+        band(halfWidth,hue);
+        band(halfWidth*.32f,Ink(active?0xffccffff:0xffd3d6df));
     }
-    // The end of the gain arc and the mechanical index use the very same angle.
-    const Point index(std::sin(angle),-std::cos(angle)), centre(x,y);
+    // Taper the index to the exact endpoint so its width cannot mask the arc.
+    const Point centre(x,y);
+    const auto tip = centre.getPointOnCircumference(r,angle);
+    const auto base = centre.getPointOnCircumference(r*.61f,angle);
+    const float width = halfWidth*1.22f;
+    juce::Path pointer;
+    pointer.addArrow({base,tip},width,width,halfWidth);
     g.setColour(Ink(active?0xffffffff:0xffe6e6e9));
-    g.drawLine(juce::Line<float>(centre+index*(r*.61f),centre+index*r),1.55f);
+    g.fillPath(pointer);
     if (!active)
     {
         g.setColour(Ink(0xffffc614));

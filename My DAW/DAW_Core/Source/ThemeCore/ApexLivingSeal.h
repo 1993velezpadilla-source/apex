@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "Theme.h"
+#include "../UICore/FxHologram.h"
 
 namespace DAW
 {
@@ -188,7 +189,7 @@ namespace DAW
                 return;
             }
             hasGazeTarget_ = true;
-            const auto c = eyeLocal_.getBounds().getCentre();
+            const auto c = eyeLocal_.getCentre();
             auto v = localPos - c;
             const float len = v.getDistanceFromOrigin();
             const float maxR = getMaxGazeRadius();
@@ -199,7 +200,7 @@ namespace DAW
 
         float getMaxGazeRadius() const noexcept
         {
-            return juce::jmax (1.5f, eyeLocal_.getBounds().getWidth() * 0.055f);
+            return juce::jmax (1.5f, eyeLocal_.getWidth() * 0.055f);
         }
 
         juce::Point<float> getGazeOffset() const noexcept { return gazeCurrent_; }
@@ -270,7 +271,7 @@ namespace DAW
                 return {};
 
             if (p == Part::Eye)
-                return eyeLocal_.getBounds();
+                return eyeLocal_;
 
             return fit_;
         }
@@ -322,13 +323,21 @@ namespace DAW
                 }
             }
 
+            // The projector is anchored to the original seed and nexus.
+            const float ignition = getPartProgress (Part::Seed) * prom;
+            if (ignition > 0.f)
+            {
+                const auto top = seedAnchor_ + (nexusAnchor_ - seedAnchor_) * ignition;
+                fxglass::beam (g, top, seedAnchor_, tt);
+            }
+
             // 3. Seed / base — violet core the structure grows from
             {
                 const float p = reducedMotion_ ? 1.0f : getPartProgress (Part::Seed);
                 if (p > 0.0f)
                 {
                     const float s = 0.4f + 0.6f * p;
-                    g.setColour (a.color.violet.withAlpha (0.85f * p * prom));
+                    g.setColour (a.color.violet.withAlpha (0.12f * p * prom));
                     g.fillPath (seedLocal_, juce::AffineTransform::scale (
                         s, s, seedAnchor_.x, seedAnchor_.y));
                 }
@@ -411,85 +420,24 @@ namespace DAW
                 }
             }
 
-            // 8. Transformation nexus — the eye integrated into the forge
+            // The original nexus remains at the intersection of the runes.
+            const float ignite = getPartProgress (Part::Nexus);
+            if (ignite > 0.f)
             {
-                const float p = reducedMotion_ ? 1.0f : getPartProgress (Part::Nexus);
-                if (p > 0.0f)
+                auto eye = eyeLocal_;
+                const float scale = .18f + .82f * ignite;
+                float openness = .10f + .90f * getPartProgress (Part::Eye);
+                if (getPhase() == Phase::Idle && !reducedMotion_)
                 {
-                    float scale = 0.6f + 0.4f * p;
-                    if (getPhase() == Phase::Idle)
-                        scale = 1.0f + 0.035f * std::sin (juce::MathConstants<float>::twoPi * tt / 5.6f);
-                    g.setGradientFill (nexusGradient_);
-                    g.setOpacity (prom);
-                    g.fillPath (nexusLocal_, juce::AffineTransform::scale (
-                        scale, scale, nexusAnchor_.x, nexusAnchor_.y));
-                    g.setOpacity (1.0f);
+                    const float c = std::fmod (tt, 6.8f) / 6.8f;
+                    if (c > .910f && c < .965f)
+                        openness -= .90f * std::sin ((c - .910f) / .055f * juce::MathConstants<float>::pi);
                 }
-            }
-
-            // 9. The living eye — dark, narrow pupil, real lids, rare blink
-            {
-                const float openP = reducedMotion_ ? 1.0f : getPartProgress (Part::Eye);
-                if (openP > 0.0f)
-                {
-                    juce::Graphics::ScopedSaveState eyeSave (g);
-                    g.reduceClipRegion (eyeLocal_);
-                    g.setOpacity (prom); // watermark: the eye stays a dark subtle shape
-
-                    // Cursor-following gaze — tiny, premium, smoothed.
-                    const auto gaze = gazeCurrent_;
-
-                    // Iris — pink core fading to deep wine rim, subtle parallax
-                    {
-                        auto iris = irisGradient_;
-                        iris.point1 += gaze * 0.45f;
-                        iris.point2 += gaze * 0.45f;
-                        g.setGradientFill (iris);
-                        g.setOpacity (prom);
-                        g.fillPath (eyeLocal_);
-                    }
-
-                    // Pupil — narrow, subtle breathing, follows the cursor;
-                    // falls back to a tiny periodic shift when no cursor is present.
-                    float pupilScaleX = 1.0f;
-                    auto pupilGaze = gaze;
-                    if (getPhase() == Phase::Idle)
-                    {
-                        const float ph = std::fmod (tt, 9.0f) / 9.0f;
-                        pupilScaleX = 1.0f - 0.22f * juce::jmax (0.0f, std::sin (ph * juce::MathConstants<float>::twoPi)) * (ph > 0.4f && ph < 0.65f ? 1.0f : 0.0f);
-                        if (! hasGazeTarget_)
-                        {
-                            const float gph = std::fmod (tt, 12.0f) / 12.0f;
-                            if (gph > 0.64f && gph < 0.76f)
-                                pupilGaze = { 1.8f * fitScale_, 0.0f };
-                        }
-                    }
-                    const auto pb = pupilLocal_.getBounds();
-                    g.setGradientFill (pupilGradient_);
-                    g.setOpacity (prom);
-                    g.fillPath (pupilLocal_, juce::AffineTransform::translation (pupilGaze.x, pupilGaze.y)
-                        .followedBy (juce::AffineTransform::scale (
-                            pupilScaleX, 1.0f, pb.getCentreX() + pupilGaze.x, pb.getCentreY())));
-
-                    // Eyelids — dark panels closing over the almond
-                    float lidClose = 1.0f - openP;
-                    if (getPhase() == Phase::Idle)
-                    {
-                        const float c = std::fmod (tt, 6.8f) / 6.8f; // blink at ~93%
-                        if (c > 0.910f && c < 0.965f)
-                            lidClose = std::sin ((c - 0.910f) / 0.055f * juce::MathConstants<float>::pi);
-                    }
-                    if (lidClose > 0.001f)
-                    {
-                        const float lidH = (eyeLocal_.getBounds().getHeight() * 0.5f + 2.0f) * lidClose;
-                        auto eb = eyeLocal_.getBounds();
-                        g.setColour (lidColour_);
-                        g.fillRect (eb.getX() - 1.0f, eb.getY() - 1.0f,
-                                    eb.getWidth() + 2.0f, lidH + 1.0f);
-                        g.fillRect (eb.getX() - 1.0f, eb.getBottom() - lidH,
-                                    eb.getWidth() + 2.0f, lidH + 1.0f);
-                    }
-                }
+                eye = eye.withSizeKeepingCentre (eye.getWidth() * scale,
+                                               eye.getHeight() * scale * openness);
+                if (prom < 1.f) g.beginTransparencyLayer (prom);
+                fxglass::eye (g, eye, tt, gazeCurrent_);
+                if (prom < 1.f) g.endTransparencyLayer();
             }
 
             // 10. Runic flicker — faint intensity variation on three nodes
@@ -657,48 +605,10 @@ namespace DAW
             apexLocal_.applyTransform (fitTransform_);
             apexAnchor_ = tp (256, 105);
 
-            // ── Nexus: transformation octagon holding the eye ──────────────────
-            nexusLocal_.clear();
-            addOctagon (nexusLocal_, 256.0f, 315.0f, 40.0f);
-            nexusLocal_.applyTransform (fitTransform_);
-            nexusGradient_ = transformGradient (juce::ColourGradient (
-                juce::Colour (0xFFBE72F5), 256.0f, 275.0f,
-                juce::Colour (0xFF4E2492), 256.0f, 355.0f, false));
-            nexusGradient_.addColour (0.5, juce::Colour (0xFF8443D6));
+            // Keep the eyelids between the upper and lower rune branches.
             nexusAnchor_ = tp (256, 315);
-
-            // ── Eye: exact approved almond (HTML eyeClip path) ─────────────────
-            eyeLocal_.clear();
-            eyeLocal_.startNewSubPath (218, 315);
-            eyeLocal_.cubicTo (238, 292, 274, 292, 294, 315);
-            eyeLocal_.cubicTo (274, 338, 238, 338, 218, 315);
-            eyeLocal_.closeSubPath();
-            eyeLocal_.applyTransform (fitTransform_);
-
-            irisGradient_ = juce::ColourGradient (
-                juce::Colour (0xFFFFB3D2), 0.0f, 0.0f,
-                juce::Colour (0xFF170A18), 0.0f, 1.0f, true);
-            {
-                const auto eb = eyeLocal_.getBounds();
-                irisGradient_ = juce::ColourGradient (
-                    juce::Colour (0xFFFFB3D2), eb.getCentreX() - 8.0f * fitScale_, eb.getCentreY() - 9.0f * fitScale_,
-                    juce::Colour (0xFF170A18), eb.getCentreX(), eb.getCentreY(), true);
-                irisGradient_.addColour (0.16, juce::Colour (0xFFF04896));
-                irisGradient_.addColour (0.38, juce::Colour (0xFFC81C6E));
-                irisGradient_.addColour (0.60, juce::Colour (0xFF7A1454));
-                irisGradient_.addColour (0.82, juce::Colour (0xFF3A1030));
-            }
-
-            pupilLocal_.clear();
-            pupilLocal_.addEllipse (252.5f, 305.5f, 7.0f, 19.0f);
-            pupilLocal_.applyTransform (fitTransform_);
-            {
-                const auto pb = pupilLocal_.getBounds();
-                pupilGradient_ = juce::ColourGradient (
-                    juce::Colour (0xFF02030A), pb.getCentreX(), pb.getY(),
-                    juce::Colour (0xFF0A0414), pb.getCentreX(), pb.getBottom(), false);
-            }
-            lidColour_ = juce::Colour (0xFF0B0F19);
+            eyeLocal_ = juce::Rectangle<float> (134.f, 267.f, 244.f, 96.f)
+                            .transformedBy (fitTransform_);
 
             // ── Flow lines: restrained diagonal signal strokes ────────────────
             flowLocal_.clear();
@@ -840,15 +750,15 @@ namespace DAW
         juce::Image ambientCache_;
 
         juce::Path spineLocal_, seedLocal_, fehuLocal_, algizLocal_, tiwazLocal_;
-        juce::Path apexLocal_, nexusLocal_, eyeLocal_, pupilLocal_;
+        juce::Path apexLocal_;
+        juce::Rectangle<float> eyeLocal_;
         std::vector<juce::Path> flowLocal_;
         juce::Point<float> runeNodes_[3], motes_[3];
         juce::Point<float> seedAnchor_, fehuAnchor_, algizAnchor_, tiwazAnchor_, apexAnchor_, nexusAnchor_;
         float energyX_ = 0.0f, energyTop_ = 0.0f, energyBottom_ = 0.0f;
 
         juce::ColourGradient spineGradient_, fehuGradient_, algizGradient_;
-        juce::ColourGradient tiwazGradient_, nexusGradient_, irisGradient_, pupilGradient_;
-        juce::Colour lidColour_;
+        juce::ColourGradient tiwazGradient_;
         std::vector<DustDot> dustLocal_;
     };
 
