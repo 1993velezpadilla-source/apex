@@ -3833,7 +3833,14 @@ MainComponent::MainComponent()
         // MixerPanel::rebuildStrips() is the content-width authority.  Only
         // update the height here; never replace the Master-aware width with a
         // normal-strip-only estimate.
+        // Keep the PC chassis tip in the visible region above the scrollbar,
+        // matching the floating Mixer's layout, even after a channel is added.
+       #if JUCE_ANDROID || JUCE_IOS
         mixerPanel_->setSize(mixerPanel_->getWidth(), mixerArea.getHeight());
+       #else
+        mixerPanel_->setSize(mixerPanel_->getWidth(),
+                             juce::jmax(1, mixerArea.getHeight() - mixerViewport_.getScrollBarThickness()));
+       #endif
         if (trackListW_ > 0 && trackListWindow_ && trackListWindow_->isVisible()
             && !trackListWindow_->isMaximized())
             trackListWindow_->setBounds(b.removeFromLeft(trackListW_));
@@ -10583,7 +10590,14 @@ void MainComponent::resized()
 
         mixerViewport_.setBounds(mixerArea);
         // MixerPanel::rebuildStrips() owns the Master-aware content width.
+        // Keep the PC chassis tip in the visible region above the scrollbar,
+        // matching the floating Mixer's layout, even after a channel is added.
+       #if JUCE_ANDROID || JUCE_IOS
         mixerPanel_->setSize(mixerPanel_->getWidth(), mixerArea.getHeight());
+       #else
+        mixerPanel_->setSize(mixerPanel_->getWidth(),
+                             juce::jmax(1, mixerArea.getHeight() - mixerViewport_.getScrollBarThickness()));
+       #endif
     }
 
     // Dedicated PLAYLISTS work area occupies real workspace height instead

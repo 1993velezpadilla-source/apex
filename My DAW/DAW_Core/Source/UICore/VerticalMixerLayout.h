@@ -8,22 +8,33 @@ namespace DAW
 struct VerticalMixerLayout
 {
     static constexpr int channelWidth = 96, masterWidth = 136;
-    int title, switches, pan, extra, footer, laneTop, laneBottom;
+    int crown, title, switches, pan, extra, footer, laneTop, laneBottom;
     int meterWidth, meterX, railX, capWidth, capHeight, scaleX;
 
     VerticalMixerLayout(int width, int height, bool master)
     {
-        title = std::clamp(height / 9, 19, 28);
+        crown = height >= 300 ? std::clamp(height / 10, 26, 54) : 0;
+        title = std::clamp(height / 9, 19, 28) + crown;
         switches = std::clamp(height / 8, 17, 34);
         pan = std::clamp(height / 4, 28, 62);
         extra = height >= 245 ? std::clamp((height - 80) / 8, 20, 30) : 0;
         footer = std::clamp(height / 10, 17, 27);
         laneTop = title + switches + pan + extra + footer + 2;
-        laneBottom = height - 5;
+        // The last 9% contains the bevel and the cable terminal at 97.9%.
+        // Keep the fader, meter, and all dB markings above that metalwork.
+        laneBottom = std::max(0, height - std::max(12, (height * 9 + 99) / 100));
+        if (laneBottom - laneTop < 13)
+        {
+            const int compact = std::max(0, laneBottom - 15);
+            title = switches = footer = compact / 5;
+            pan = compact - title - switches - footer;
+            laneTop = std::min(laneBottom, compact + 2);
+        }
         meterWidth = master ? std::clamp(width / 6, 16, 34) : std::clamp(width / 8, 8, 19);
         meterX = width - meterWidth - 6;
-        capWidth = std::clamp((meterX - 8) / 2, 20, master ? 56 : 42);
-        capHeight = std::clamp((laneBottom - laneTop) / 4, 12, master ? 24 : 20);
+        capHeight = std::clamp((laneBottom - laneTop) / 4, 12, master ? 52 : 44);
+        capHeight = std::min(capHeight, std::max(0, laneBottom - laneTop - 1));
+        capWidth = std::clamp((capHeight * 52 + 44) / 89, 16, std::max(16, (meterX - 8) / 2));
         railX = 6 + capWidth / 2 + std::max(0, meterX - capWidth - 44) / 2;
         scaleX = railX + (capWidth + 1) / 2 + 3;
     }

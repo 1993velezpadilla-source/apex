@@ -1,4 +1,5 @@
 #pragma once
+#include <limits>
 #include <JuceHeader.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -65,16 +66,14 @@ namespace bubblegum
             float timeSeconds,
             float dt,
             RenderStats* outStats = nullptr,
-            bool snapMotionNow = false);
+            bool snapMotionNow = false,
+            float laneLimit = std::numeric_limits<float>::max());
 
     private:
         struct CableCacheKey
         {
             juce::int64 edgeId = 0;
-            int qSrcX = 0, qSrcY = 0;
-            int qCtrlAX = 0, qCtrlAY = 0;
-            int qCtrlBX = 0, qCtrlBY = 0;
-            int qDstX = 0, qDstY = 0;
+            juce::Point<float> source, controlA, controlB, destination;
             int qThickness = 0;
             int qSendLevel = 0;
             int styleVersion = 0;
@@ -87,10 +86,8 @@ namespace bubblegum
             bool operator==(const CableCacheKey& op) const noexcept
             {
                 return edgeId == op.edgeId
-                    && qSrcX == op.qSrcX && qSrcY == op.qSrcY
-                    && qCtrlAX == op.qCtrlAX && qCtrlAY == op.qCtrlAY
-                    && qCtrlBX == op.qCtrlBX && qCtrlBY == op.qCtrlBY
-                    && qDstX == op.qDstX && qDstY == op.qDstY
+                    && source == op.source && destination == op.destination
+                    && controlA == op.controlA && controlB == op.controlB
                     && qThickness == op.qThickness
                     && qSendLevel == op.qSendLevel
                     && styleVersion == op.styleVersion

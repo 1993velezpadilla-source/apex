@@ -93,15 +93,11 @@ namespace bubblegum
         auto q = [](float v) noexcept { return (int)std::round(v); };
 
         CableCacheKey key;
-        key.edgeId = q(frame.key.sendId);
-        key.qSrcX = q(frame.source.x);
-        key.qSrcY = q(frame.source.y);
-        key.qCtrlAX = q(frame.controlA.x);
-        key.qCtrlAY = q(frame.controlA.y);
-        key.qCtrlBX = q(frame.controlB.x);
-        key.qCtrlBY = q(frame.controlB.y);
-        key.qDstX = q(frame.destination.x);
-        key.qDstY = q(frame.destination.y);
+        key.edgeId = frame.key.sendId;
+        key.source = frame.source;
+        key.controlA = frame.controlA;
+        key.controlB = frame.controlB;
+        key.destination = frame.destination;
         key.qThickness = q(frame.thickness);
         key.qSendLevel = q(juce::jlimit(0.0f, 1.0f, frame.sendLevel01) * 1000.0f);
         key.styleVersion = styleVersion_;
@@ -164,7 +160,8 @@ namespace bubblegum
         float timeSeconds,
         float dt,
         RenderStats* outStats,
-        bool snapMotionNow)
+        bool snapMotionNow,
+        float laneLimit)
     {
         RenderStats stats;
         stats.submitted = (int)snapshots.size();
@@ -244,6 +241,11 @@ namespace bubblegum
 for (const auto& snapshot : stable)
         {
             auto frame = makeResolvedFrame(snapshot, 0.0f, 0.0f);
+            // At the bottom of a docked or maximized mixer there may be
+            // little room for sag. Limit the curve, never its fixed ends.
+            const auto bottom = juce::jmax(laneLimit, frame.source.y, frame.destination.y);
+            frame.controlA.y = juce::jmin(frame.controlA.y, bottom);
+            frame.controlB.y = juce::jmin(frame.controlB.y, bottom);
 
             const auto& baseStyle = styleCore.getStyle();
 

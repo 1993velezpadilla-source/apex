@@ -107,6 +107,12 @@ private:
             notifyGeometryChanged();
     }
 
+    void componentBroughtToFront(juce::Component& component) override
+    {
+        if (isObserved(&component))
+            notifyGeometryChanged();
+    }
+
     void componentParentHierarchyChanged(juce::Component& component) override
     {
         if (!isObserved(&component))

@@ -26,10 +26,13 @@
 #include "ApexRadialContextMenu.h"
 #include "BeatMakingFeaturePolicy.h"
 #include "InputTrimFloatingPanel.h"
+#include "MixerHardware.h"
+#include "MixerHardwareRow.h"
 #include "ApexPresentationClock.h"
 #include "MixerUiFeaturePolicy.h"
 #include "MobilePanelGeometry.h"
 #include "VerticalMixerLayout.h"
+#include "MixerCableGeometry.h"
 #include "../TrackCore/TrackReorderCore.h"
 #include "../AnalogVuMeterCore/CompactVuNeedle.h"
 #include "../Bubblegum/BubblegumV2System.h"
@@ -607,8 +610,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     {
         if (quickMix_)
         {
-            repaint(faderTrackBounds_.expanded(12.f, 2.f).toNearestInt());
-            repaint(quickBounds(mobile::quickMixRow(getWidth(), getHeight()).value));
+            repaint(faderTrackBounds_.expanded(22.f, 5.f).toNearestInt());
+            repaint(quickBounds(mobile::hardwareRow(getWidth(), getHeight()).value));
             return;
         }
         const auto ft = faderTrackBounds_;
@@ -663,7 +666,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         {
             paintChildHierarchyAccent(g, stripBounds);
         }
-        else
+        else if (useLegacyMixerSkin() || verticalLayout().crown == 0)
         {
             g.setColour(track_.getColor());
             g.fillRoundedRectangle(7.f, 3.f, (float)verticalWidth() - 14.f, 3.f, 1.5f);
@@ -724,6 +727,13 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         paintFader(g);
     }
 
+    // The same local vertex drives the visible V, Send and Sidechain.
+    juce::Point<float> getCableTip() const noexcept
+    {
+        const auto tip = MixerCableGeometry::tip((float) verticalWidth(), (float) getHeight());
+        return { tip.x, tip.y };
+    }
+
     void paintOverChildren(juce::Graphics& g) override
     {
         if (selectionVisual_.isSelected() && !quickSendModeActive_)
@@ -731,6 +741,23 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             g.setColour(Theme::getInstance().apex.color.magentaBright);
             g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f), 8.f, quickMix_ ? 2.5f : 2.f);
         }
+       #if !JUCE_ANDROID && !JUCE_IOS
+        if (!quickMix_)
+        {
+            const auto tip = getCableTip();
+            const float wing = 0.24f * (float) verticalWidth();
+            const float y = 0.945f * (float) getHeight();
+            const auto colour = track_.isMaster() ? juce::Colour(0xffff168d) : track_.getColor();
+            juce::Path trim;
+            trim.startNewSubPath(tip.x - wing, y);
+            trim.lineTo(tip);
+            trim.lineTo(tip.x + wing, y);
+            g.setColour(colour.withAlpha(0.18f));
+            g.strokePath(trim, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved));
+            g.setColour(colour.brighter(0.35f));
+            g.strokePath(trim, juce::PathStrokeType(1.25f, juce::PathStrokeType::curved));
+        }
+       #endif
         // Master draws the scale in paintMasterMode.
         if (quickMix_ || track_.isMaster()) return;
 
@@ -750,12 +777,14 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         }
         if (quickMix_)
         {
-            const auto row = mobile::quickMixRow(getWidth(), getHeight());
+            const auto row = mobile::hardwareRow(getWidth(), getHeight());
             muteBtn_.setBounds(quickBounds(row.mute));
             soloBtn_.setBounds(quickBounds(row.solo));
             panKnob_.setBounds(quickBounds(row.pan));
             meter_.setBounds(quickBounds(row.meter));
             quickMenu_.setBounds(quickBounds(row.menu));
+            armBtn_.setBounds(track_.isMaster() ? juce::Rectangle<int>() : quickBounds(row.arm));
+            clipIndicator_.compact = !row.fitted;
             clipIndicator_.setEnabledForStrip(true);
             if (clipIndicator_.getParentComponent() == nullptr) addAndMakeVisible(clipIndicator_);
             clipIndicator_.setBounds(quickBounds(row.clip));
@@ -772,7 +801,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
         const auto layout = verticalLayout();
         auto b = getLocalBounds().withWidth(verticalWidth()).reduced(4, 0);
-        auto title = b.removeFromTop(layout.title).withTrimmedTop(5);
+        auto title = b.removeFromTop(layout.title).withTrimmedTop(layout.crown + 5);
         label_.setFont(label_.getFont().withHeight(juce::jlimit(11.f, 15.f, (float)title.getHeight() - 2.f)));
         label_.setMinimumHorizontalScale(0.8f);
         folderToggleBtn_.setBounds(isFolderBus_ ? title.removeFromLeft(16) : juce::Rectangle<int>());
@@ -784,14 +813,27 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         pianoBtn_.setInterceptsMouseClicks(showPiano, false);
         pianoBtn_.setVisible(showPiano);
         pianoBtn_.setBounds(showPiano ? row.removeFromLeft(row.getWidth() / 4) : juce::Rectangle<int>());
+        if (!showPiano)
+            verticalMenu_.setBounds(row.removeFromRight(row.getWidth() / 4));
         muteBtn_.setBounds(row.removeFromLeft(row.getWidth() / 3));
         soloBtn_.setBounds(row.removeFromLeft(row.getWidth() / 2));
         armBtn_.setBounds(row);
 
         auto pan = b.removeFromTop(layout.pan);
-        panKnob_.setBounds(pan.removeFromLeft(juce::jmin(layout.pan, pan.getWidth() / 2)));
-        autoModeBtn_.setBounds(pan.removeFromTop(pan.getHeight() / 2));
-        verticalMenu_.setBounds(pan);
+        if (showPiano)
+        {
+            panKnob_.setBounds(pan.removeFromLeft(pan.getWidth() / 2));
+            autoModeBtn_.setBounds(pan.removeFromTop(pan.getHeight() / 2));
+            verticalMenu_.setBounds(pan);
+        }
+        else
+        {
+            // Retain the automation control on the face of the strip.
+            autoModeBtn_.setBounds(pan.removeFromRight(juce::jmax(26, pan.getWidth() / 3))
+                                       .withSizeKeepingCentre(juce::jmax(26, (verticalWidth()-8) / 3),
+                                                              juce::jmin(26, layout.pan)));
+            panKnob_.setBounds(pan);
+        }
 
         // Short strips use the same track menu as portrait. At desktop height
         // also keep the secondary actions one click away.
@@ -1299,18 +1341,35 @@ private:
 
     void paintQuickMix(juce::Graphics& g)
     {
-        const auto row = mobile::quickMixRow(getWidth(), getHeight());
+        const auto row = mobile::hardwareRow(getWidth(), getHeight());
         g.fillAll(juce::Colour(0xff09090f));
         const auto card = getLocalBounds().toFloat().reduced(2);
         const auto pink = juce::Colour(0xffff168d);
         const auto accent = track_.isMaster() ? pink : track_.getColor();
-        g.setColour(selectionVisual_.isSelected() && !quickSendModeActive_
-            ? juce::Colour(0xff361629) : juce::Colour(0xff101019));
-        g.fillRoundedRectangle(card, 8);
-        g.setColour(track_.isMaster() || selectionVisual_.isSelected() ? pink : juce::Colour(0xff484654));
-        g.drawRoundedRectangle(card, 8, 1);
-        g.setColour(accent);
-        g.fillRoundedRectangle(card.withWidth(5), 2);
+        if (row.fitted)
+        {
+            const auto panel = getLocalBounds().toFloat();
+            hardware::image(g, hardware::horizontalPlate(), panel);
+            g.drawImage(hardware::eye(), quickBounds(row.eye).toFloat(), juce::RectanglePlacement::centred);
+            const float w = panel.getWidth(), h = panel.getHeight();
+            for (float side : {0.f, 1.f})
+            {
+                const float dx = side == 0.f ? 1.f : -1.f;
+                const auto a = side * w + dx * .017f * w, b = side * w + dx * .060f * w;
+                hardware::light(g, accent, {b, .06f*h, a, .32f*h}, 1.25f);
+                hardware::light(g, accent, {b, .94f*h, a, .68f*h}, 1.25f);
+            }
+        }
+        else
+        {
+            g.setColour(selectionVisual_.isSelected() && !quickSendModeActive_
+                ? juce::Colour(0xff361629) : juce::Colour(0xff101019));
+            g.fillRoundedRectangle(card, 8);
+            g.setColour(track_.isMaster() || selectionVisual_.isSelected() ? pink : juce::Colour(0xff484654));
+            g.drawRoundedRectangle(card, 8, 1);
+            g.setColour(accent);
+            g.fillRoundedRectangle(card.withWidth(5), 2);
+        }
         g.setColour(juce::Colours::white);
         g.setFont(juce::Font(16.0f, juce::Font::bold));
         auto name = quickBounds(row.name);
@@ -1325,12 +1384,16 @@ private:
                              name, juce::Justification::centredLeft, 1);
         const auto db = FaderRangeCore::gainToDb(track_.getVolume());
         const auto value = quickBounds(row.value);
-        g.setColour(juce::Colour(0xff84818e));
-        g.drawRoundedRectangle(value.toFloat(), 4, 1);
+        if (!row.fitted)
+        {
+            g.setColour(juce::Colour(0xff84818e));
+            g.drawRoundedRectangle(value.toFloat(), 4, 1);
+        }
         g.setColour(juce::Colours::white);
         g.setFont(13.0f);
-        g.drawText(db <= faderRange_.getMinDb() ? juce::String("-inf dB") : juce::String(db, 1) + " dB",
-                   value, juce::Justification::centred);
+        if (!row.fitted || !meter_.isClipLatched())
+            g.drawFittedText(db <= faderRange_.getMinDb() ? juce::String("-inf dB") : juce::String(db, 1) + " dB",
+                             value, juce::Justification::centred, 1);
         g.setColour(juce::Colour(0xffceccd6));
         g.setFont(juce::Font(10.0f, juce::Font::bold));
         g.drawFittedText("PAN", quickBounds(row.panLabel), juce::Justification::centred, 1);
@@ -1341,8 +1404,8 @@ private:
         g.fillRoundedRectangle(rail, 2);
         g.setColour(pink);
         g.fillRoundedRectangle(rail.withWidth(rail.getWidth() * norm), 2);
+        hardware::fader(g, getFaderThumbBounds(), true, draggingFader_);
         g.setColour(juce::Colours::white);
-        g.fillRoundedRectangle(getFaderThumbBounds(), 3.f);
         g.setFont(9.0f);
         int previousRight = -1;
         for (const int tick : {-48, -36, -24, -18, -12, -6, -3, 0, 3, 6, 12})
@@ -1450,6 +1513,15 @@ private:
             auto& t = Theme::getInstance();
             auto b  = getLocalBounds().reduced(1).toFloat();
 
+            if (auto* s = findParentComponentOfClass<MixerStrip>();
+                s && (this == &s->muteBtn_ || this == &s->soloBtn_ || this == &s->armBtn_
+                      || this == &s->verticalMenu_))
+            {
+                if (s->quickMix_ && s->getWidth() >= 320)
+                    b = b.withSizeKeepingCentre(b.getWidth() * .79f, b.getHeight() * .62f);
+                hardware::key(g, b, label, active, activeCol, this == &s->armBtn_, isMouseOver());
+                return;
+            }
             const float fontHeight = juce::jlimit(7.5f, 12.f, b.getHeight() * 0.58f);
             if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && !strip->quickMix_)
             {
@@ -1613,72 +1685,8 @@ private:
                 return;
             }
 
-            auto outer = juce::Rectangle<float>(c.x - r, c.y - r, r * 2.f, r * 2.f);
-            auto& a = Theme::getInstance().apex;
-
-            // ── APEX trim knob: dark body, thin luminous ring, cyan pointer ──
-            g.setColour(juce::Colours::black.withAlpha(0.65f));
-            g.fillEllipse(outer.expanded(1.5f).translated(0.f, 2.f));
-
-            // Restrained collar
-            {
-                juce::ColourGradient ring(
-                    a.color.borderSoftB, c.x, outer.getY(),
-                    a.color.panelA,      c.x, outer.getBottom(), false);
-                ring.addColour(0.42, a.color.panelC);
-                g.setGradientFill(ring);
-                g.fillEllipse(outer.expanded(1.0f));
-            }
-
-            // Body: deep navy glass
-            {
-                juce::ColourGradient body(
-                    a.color.panelC,     c.x, outer.getY(),
-                    a.color.deepestA,   c.x, outer.getBottom(), false);
-                body.addColour(0.55, a.color.panelA);
-                g.setGradientFill(body);
-                g.fillEllipse(outer);
-            }
-
-            g.setColour(a.color.textPrimary.withAlpha(0.14f));
-            g.drawEllipse(outer.reduced(2.5f), 0.8f);
-
-            const float angle = value * juce::MathConstants<float>::pi * 0.75f;
-            // Thin luminous pan arc (cyan = signal precision)
-            {
-                juce::Path arc;
-                arc.addCentredArc(c.x, c.y, r - 1.2f, r - 1.2f, 0.0f,
-                                  0.0f, angle, true);
-                g.setColour(a.color.cyan.withAlpha(0.75f));
-                g.strokePath(arc, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved,
-                                                       juce::PathStrokeType::rounded));
-            }
-
-            // Pointer with cyan tip
-            {
-                float pr = juce::jmax(2.0f, r - 4.5f);
-                float lx = c.x + pr * std::sin(angle);
-                float ly = c.y - pr * std::cos(angle);
-                // Soft glow behind tip
-                g.setColour(a.color.cyan.withAlpha(0.22f));
-                g.fillEllipse(lx - 3.f, ly - 3.f, 6.f, 6.f);
-                // Bright cyan tip
-                g.setColour(a.color.cyan.withAlpha(0.95f));
-                g.fillEllipse(lx - 1.6f, ly - 1.6f, 3.2f, 3.2f);
-                // Pointer line
-                g.setColour(a.color.textPrimary.withAlpha(0.72f));
-                g.drawLine(c.x, c.y, lx, ly, 1.4f);
-            }
-
-            // "PAN" label
-            if (externalLabel) return;
-            const bool adjusted = std::abs(value) > 0.005f;
-            const auto legend = adjusted
-                ? juce::String(value < 0.f ? "L " : "R ") + juce::String(juce::roundToInt(100.f * std::abs(value)))
-                : juce::String("PAN");
-            g.setColour(juce::Colours::white.withAlpha(0.82f));
-            g.setFont(juce::Font(juce::jlimit(7.f, 10.f, r * 0.46f)));
-            g.drawFittedText(legend, getLocalBounds().reduced(1, 2), juce::Justification::centredBottom, 1);
+            if (externalLabel) hardware::dial(g, b, value);
+            else hardware::pan(g, b, value);
         }
 
         void mouseDown(const juce::MouseEvent& e) override
@@ -2020,7 +2028,18 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     SmallButton  trackLensBtn_ { "TL", juce::Colour(0xFFE84393) };
     bool quickMix_ = false;
     bool quickVerticalDrag_ = false;
-    juce::TextButton quickMenu_ { juce::String::fromUTF8("•••") };
+    struct QuickMenuButton final : juce::TextButton
+    {
+        QuickMenuButton() : TextButton(juce::String::fromUTF8("•••")) {}
+        void paintButton(juce::Graphics& g, bool over, bool down) override
+        {
+            auto b = getLocalBounds().reduced(1).toFloat();
+            if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->getWidth() >= 320)
+                b = b.withSizeKeepingCentre(b.getWidth() * .79f, b.getHeight() * .62f);
+            hardware::key(g, b, getButtonText(), down, juce::Colour(0xffff168d), false, over);
+        }
+    };
+    QuickMenuButton quickMenu_;
     LevelMeter   meter_;
     MixerClipIndicator clipIndicator_;
     CompactVuNeedle vu_;
@@ -2246,7 +2265,9 @@ private:
         if (quickMix_)
         {
             // The visible cap is smaller; mouseDown retains its 48x48 touch target.
-            return { ft.getX() + ft.getWidth() * norm - 8.f, ft.getCentreY() - 10.f, 16.f, 20.f };
+            const float w = juce::jlimit(16.f, 38.f, .069f * (float)getWidth());
+            const float h = juce::jmin(ft.getHeight(), w * (42.f / 69.f));
+            return { ft.getX() + ft.getWidth() * norm - .5f*w, ft.getCentreY() - .5f*h, w, h };
         }
         const auto l = verticalLayout();
         return {ft.getX(), l.yForLevel(norm) - l.capHeight * 0.5f,
@@ -2258,7 +2279,11 @@ private:
         if (!isFolderBus_)
             return {};
 
-        return getLocalBounds().toFloat().reduced(1.0f).withHeight(18.0f);
+        const auto layout = verticalLayout();
+        const auto cap = getLocalBounds().withWidth(verticalWidth()).toFloat().reduced(1.f);
+        // The folder tab belongs in the title row beside the disclosure arrow.
+        return cap.withY((float)layout.crown + 1.f)
+                  .withHeight((float)juce::jmin(22, layout.title - layout.crown - 1));
     }
 
     void updateTrackLabelPresentation()
@@ -2643,6 +2668,12 @@ private:
         juce::Graphics ig(cachedPremiumBase_);
         const juce::Rectangle<float> b(0.0f, 0.0f, (float)w, (float)h);
         const bool selected = key.selected;
+        const auto layout = verticalLayout();
+        if (h >= 110)
+        {
+            hardware::frame(ig, w, h, layout.crown, getHeight() - layout.laneBottom, selected);
+            return;
+        }
         const auto body = b.reduced(0.6f);
         juce::ColourGradient base(
             juce::Colour(selected ? 0xff45142d : 0xff232329), 0.f, 0.f,
@@ -2659,6 +2690,7 @@ private:
         if (bounds.isEmpty())
             return;
 
+        bounds = getLocalBounds().withWidth(verticalWidth()).toFloat();
         PremiumBaseKey key;
         key.width    = (int) std::ceil(bounds.getWidth());
         key.height   = (int) std::ceil(bounds.getHeight());
@@ -2672,6 +2704,14 @@ private:
                           (int) std::round(bounds.getX()),
                           (int) std::round(bounds.getY()),
                           false);
+            const auto crown = verticalLayout().crown;
+            if (crown > 0)
+            {
+                const auto accent = track_.isMaster() ? juce::Colour(0xffff168d) : track_.getColor();
+                const float w = bounds.getWidth(), h = (float)crown;
+                hardware::light(g, accent, {.36f*w, 2.f, .069f*w, h*.9f}, 1.f);
+                hardware::light(g, accent, {.64f*w, 2.f, .931f*w, h*.9f}, 1.f);
+            }
         }
     }
 
@@ -3107,21 +3147,7 @@ inputBtn_.onClick = [this]
         g.setColour(pink);
         g.fillRoundedRectangle(rail.withTop(cap.getCentreY()), 3.f);
 
-        // Brushed aluminium cap with a dark waist and a fine centre line.
-        g.setColour(juce::Colours::black.withAlpha(0.56f));
-        g.fillRoundedRectangle(cap.translated(0.f, 1.7f).expanded(1.f), 4.f);
-        juce::ColourGradient metal(juce::Colour(0xfff7f7fa), 0.f, cap.getY(),
-                                   juce::Colour(0xff878892), 0.f, cap.getBottom(), false);
-        metal.addColour(0.18, juce::Colour(0xffbfc0c5));
-        metal.addColour(0.42, juce::Colour(0xff65656c));
-        metal.addColour(0.56, juce::Colour(0xff45454d));
-        metal.addColour(0.82, juce::Colour(0xffededf0));
-        g.setGradientFill(metal);
-        g.fillRoundedRectangle(cap, 3.f);
-        g.setColour(draggingFader_ ? pink : juce::Colour(0xffdadae0));
-        g.drawRoundedRectangle(cap, 3.f, draggingFader_ ? 1.5f : 0.65f);
-        g.setColour(juce::Colours::white);
-        g.drawLine(cap.getX() + 2.f, cap.getCentreY(), cap.getRight() - 2.f, cap.getCentreY(), 1.f);
+        hardware::fader(g, cap, false, draggingFader_);
 
         auto chip = readoutBounds_.toFloat().reduced(0.5f);
         g.setColour(juce::Colour(0xff09090d));
@@ -3227,11 +3253,12 @@ inputBtn_.onClick = [this]
         paintPremiumStripBase(g, bounds, selectionVisual_.isSelected());
         const auto l = verticalLayout();
         g.setColour(juce::Colour(0xffff168d));
-        g.fillRoundedRectangle(7.f, 3.f, (float)getWidth() - 14.f, 3.f, 1.5f);
+        if (l.crown == 0)
+            g.fillRoundedRectangle(7.f, 3.f, (float)getWidth() - 14.f, 3.f, 1.5f);
         g.setFont(juce::Font(juce::jlimit(11.f, 15.f, (float)l.title - 7.f), juce::Font::bold));
         g.setColour(juce::Colour(0xfffafafc));
-        g.drawFittedText("MASTER", 4, 5, getWidth() - (utilityBtn_.isVisible() ? 44 : 8),
-                         l.title - 5, juce::Justification::centred, 1);
+        g.drawFittedText("MASTER", 4, 5 + l.crown, getWidth() - (utilityBtn_.isVisible() ? 44 : 8),
+                         l.title - l.crown - 5, juce::Justification::centred, 1);
         if (l.extra > 0)
         {
             g.setColour(juce::Colour(0xffff9ac9));

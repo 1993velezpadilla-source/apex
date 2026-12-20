@@ -8,6 +8,7 @@
 #include "../BubblegumCable/BubblegumCableOsDragFadeCore.h"
 #include "../Bubblegum/BubblegumCableRenderCore.h"
 #include "ApexPresentationClock.h"
+#include "BubblegumOverlayGeometryObserver.h"
 
 namespace DAW {
 
@@ -20,9 +21,8 @@ class MixerStrip;
  * Full-screen transparent overlay that renders Bubblegum liquid routing cables
  * in a zone BELOW the mixer, so cables hang naturally outside the mixer bounds.
  *
- * Lives as a sibling of the mixer viewport in MainComponent — not clipped to
- * the mixer interior. Coordinate conversion uses localPointToGlobal so it works
- * correctly for both docked and floating mixer layouts.
+ * Lives in MainComponent, outside the viewport clip. Float transforms from
+ * each strip put both cable types directly on the painted chassis vertices.
  */
 class BubblegumCableOverlayComponent : public juce::Component,
                                        public RoutingGraph::Listener,
@@ -63,6 +63,7 @@ public:
         juce::ignoreUnused(x, y);
         return false; // No invisible cable regions intercept Android touches.
        #endif
+        if (!snapshotCacheValid_ || !shouldRender()) return false;
         // Only intercept clicks that land on a cable endpoint anchor; every
         // other pixel passes through to the mixer below.
         const float px = (float) x, py = (float) y;
@@ -84,7 +85,6 @@ public:
        #if JUCE_ANDROID
         return; // Cable visuals are disabled; routing state is unaffected.
        #endif
-        snapMotionUntilSec_ = 0.0;
         forceTopologyRefreshFrames_ = 0;
         snapshotCacheValid_ = false;
         compositeFrameDirty_ = true;
@@ -144,6 +144,8 @@ public:
 private:
     void handlePresentationVisibilityChange();
     void requestPresentationUpdates();
+    void updateMixerStacking();
+    BubblegumOverlayGeometryObserver geometryObserver_;
 
     BubblegumV2System* bgV2_       = nullptr;
     MixerPanel*        mixerPanel_ = nullptr;
@@ -188,7 +190,6 @@ private:
    #endif
     double visualTime_      = 0.0;
     double freezeUntilSec_  = 0.0;
-    double snapMotionUntilSec_ = 0.0;
     BubblegumCableOsDragFadeCore osDragFade_;
 
     // Liquid stream pipeline

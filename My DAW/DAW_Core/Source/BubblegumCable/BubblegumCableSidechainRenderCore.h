@@ -280,7 +280,19 @@ public:
                                                      juce::PathStrokeType::curved,
                                                      juce::PathStrokeType::rounded));
         }
-        // SC badge anchor removed — hidden under the mixer scrollbar.
+        // The moving links fade out near both ends. Keep a short fixed
+        // connector into each V so a pulse can never leave a visible gap.
+        const auto endLength = juce::jmin(linkSpacing * 1.5f, totalLength * .5f);
+        for (const bool source : { true, false })
+        {
+            const auto anchor = source ? juce::Point<float>{ sx, sy } : juce::Point<float>{ tx, ty };
+            const auto end = sampleAtArcLength(samples, source ? endLength : totalLength - endLength);
+            g.setColour(colourBright.withAlpha(baseAlpha * .7f));
+            g.drawLine({ anchor, end.point }, juce::jmax(1.f, thicknessMultiplier));
+            const float r = juce::jlimit(2.f, 4.f, 2.f * thicknessMultiplier);
+            g.setColour(colourBright.withAlpha(baseAlpha));
+            g.fillEllipse(anchor.x - r, anchor.y - r, 2.f * r, 2.f * r);
+        }
     }
 
 private:
