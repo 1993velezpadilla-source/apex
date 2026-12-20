@@ -1,39 +1,70 @@
 #pragma once
 
 namespace DAW {
-// One finger owns either an active level or scrolling for its whole gesture.
-// A level touch is claimed immediately; elapsed press time is irrelevant.
-class SendTouchGesture {
+// A single owner for mouse, stylus or touch. A knob reserves the drag on
+// press, but only vertical intent opens a level/undo gesture. Moving away
+// and returning to the origin can never turn a drag back into a tap.
+class SendTouchGesture
+{
 public:
     enum class Release { Ignore, Level, Tap, None };
-    bool begin(int finger,int x,int y,bool activeLevel) noexcept
+
+    bool begin(int finger, int x, int y, bool existingKnob, bool touch = true) noexcept
     {
-        if(finger_>=0){cancelled_=true;return false;}
-        finger_=finger;startX_=x;startY_=y;level_=activeLevel;moved_=cancelled_=false;return true;
+        if (active())
+        {
+            cancelled_ = true;
+            return false;
+        }
+        finger_ = finger;
+        startX_ = x;
+        startY_ = y;
+        level_ = existingKnob;
+        threshold_ = touch ? (level_ ? 5 : 7) : 3;
+        moved_ = cancelled_ = adjusting_ = false;
+        return true;
     }
-    bool move(int finger,int x,int y) noexcept
+
+    bool move(int finger, int x, int y) noexcept
     {
-        if(finger!=finger_||cancelled_)return false;
-        markMoved(x,y);return true;
+        if (finger != finger_ || !active() || cancelled_) return false;
+        markMoved(x, y);
+        return true;
     }
-    Release release(int finger,int x,int y) noexcept
+
+    Release release(int finger, int x, int y) noexcept
     {
-        if(finger!=finger_)return Release::Ignore;
-        markMoved(x,y);
-        const auto result=level_?Release::Level:!cancelled_&&!moved_?Release::Tap:Release::None;
-        finger_=-1;return result;
+        if (finger != finger_ || !active()) return Release::Ignore;
+        markMoved(x, y);
+        finger_ = -1;
+        if (level_) return Release::Level;
+        return cancelled_ || moved_ ? Release::None : Release::Tap;
     }
-    bool level() const noexcept {return level_;}
-    bool moved() const noexcept {return moved_;}
-    bool cancelled() const noexcept {return cancelled_;}
-    int deltaY(int y) const noexcept {return y-startY_;}
+
+    bool mayActivate(Release releaseType, bool platformDrag) const noexcept
+    {
+        return (releaseType == Release::Level || releaseType == Release::Tap)
+            && !moved_ && !cancelled_ && !platformDrag;
+    }
+
+    bool active() const noexcept { return finger_ >= 0; }
+    bool level() const noexcept { return level_; }
+    bool moved() const noexcept { return moved_; }
+    bool cancelled() const noexcept { return cancelled_; }
+    bool adjusting() const noexcept { return adjusting_ && !cancelled_; }
+    int deltaY(int y) const noexcept { return y - startY_; }
+
 private:
-    void markMoved(int x,int y) noexcept
+    void markMoved(int x, int y) noexcept
     {
-        const long long dx=x-startX_,dy=y-startY_,threshold=level_?3:7;
-        moved_|=dx*dx+dy*dy>=threshold*threshold;
+        if (moved_) return;
+        const auto dx = double(x) - startX_, dy = double(y) - startY_;
+        if (dx * dx + dy * dy < threshold_ * threshold_) return;
+        moved_ = true;
+        adjusting_ = level_ && dy * dy >= dx * dx;
     }
-    int finger_=-1,startX_=0,startY_=0;
-    bool level_=false,moved_=false,cancelled_=false;
+
+    int finger_ = -1, startX_ = 0, startY_ = 0, threshold_ = 0;
+    bool level_ = false, moved_ = false, adjusting_ = false, cancelled_ = false;
 };
 }

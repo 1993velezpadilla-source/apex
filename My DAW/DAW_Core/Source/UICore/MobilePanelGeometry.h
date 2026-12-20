@@ -681,7 +681,8 @@ constexpr PhoneMixerToolbarLayout phoneMixerToolbarLayout(int zoneW, int zoneH) 
 
 constexpr PanelBounds fitBubblegumSends(int viewportW, int viewportH,
                                        int anchorX, int anchorY, bool phone,
-                                       int reservedTop = 0, int reservedBottom = 0) noexcept
+                                       int reservedTop = 0, int reservedBottom = 0,
+                                       int desktopWidth = 260) noexcept
 {
     if (viewportW <= 0 || viewportH <= 0)
         return { 0, 0, 0, 0 };
@@ -693,7 +694,7 @@ constexpr PanelBounds fitBubblegumSends(int viewportW, int viewportH,
     const int margin = minInt(8, minInt(viewportW, viewportH) / 4);
     const int availableW = maxInt(0, viewportW - 2 * margin);
     const int availableH = maxInt(0, viewportH - top - bottom - 2 * margin);
-    const int w = minInt(phone ? 306 : 260, availableW);
+    const int w = minInt(phone ? 306 : desktopWidth, availableW);
     const int h = minInt(phone ? 420 : 380, availableH);
     if (w <= 0 || h <= 0)
         return { 0, 0, 0, 0 };

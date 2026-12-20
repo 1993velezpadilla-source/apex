@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "BubblegumOrbMotionCore.h"
+#include "BubblegumOrbGlass.h"
 #include "BubblegumOrbDripCore.h"
 #include "BubblegumOrbAudioEnvelopeCore.h"
 #include "BubblegumOrbAudioReactiveCore.h"
@@ -34,92 +35,30 @@ public:
     {
         setSize(kOrbSize + 16, kOrbSize + 16); // extra space for glow
         setAlwaysOnTop(true);
-        startTimerHz(60);
+        setName("Bubblegum Sends");
     }
 
     void setBubblegumSystem(BubblegumV2System* sys) { bgV2_ = sys; }
 
     // ── Component overrides ──────────────────────────────────────────────
 
+    void visibilityChanged() override
+    {
+        if (isVisible()) startTimerHz(60);
+        else             stopTimer();
+    }
+
     void paint(juce::Graphics& g) override
     {
-        auto bounds = getLocalBounds().toFloat();
-        float cx = bounds.getCentreX();
-        float cy = bounds.getCentreY();
-        float baseR = (float)kOrbSize * 0.5f;
-
-        bool active = bgV2_ && bgV2_->isActive();
-        float scale = motion_.getScale() + reactiveScale_;
-        float r = baseR * scale;
-
-        // ── Outer glow / aura ────────────────────────────────────────
-        float outerGlow = motion_.getGlowAlpha() + reactiveOuterGlow_;
-        if (outerGlow > 0.02f)
-        {
-            juce::ColourGradient aura(
-                juce::Colour(0xFFFF7DB8).withAlpha(outerGlow),
-                cx, cy,
-                juce::Colour(0xFFFF7DB8).withAlpha(0.0f),
-                cx, cy - r * 1.6f, true);
-            g.setGradientFill(aura);
-            g.fillEllipse(cx - r * 1.5f, cy - r * 1.5f, r * 3.f, r * 3.f);
-        }
-
-        // ── Drip edge path ───────────────────────────────────────────
-        auto dripState = drip_.compute();
-        juce::Path orbPath;
-        for (int i = 0; i < BubblegumOrbDripCore::kNumPoints; ++i)
-        {
-            float angle = (float)i / (float)BubblegumOrbDripCore::kNumPoints
-                          * juce::MathConstants<float>::twoPi;
-            float dr = r + dripState.displacements[i];
-            float px = cx + std::cos(angle) * dr;
-            float py = cy + std::sin(angle) * dr;
-            if (i == 0) orbPath.startNewSubPath(px, py);
-            else        orbPath.lineTo(px, py);
-        }
-        orbPath.closeSubPath();
-
-        // ── Drop shadow ──────────────────────────────────────────────
-        g.setColour(juce::Colours::black.withAlpha(0.5f));
-        {
-            auto shadowPath = orbPath;
-            shadowPath.applyTransform(juce::AffineTransform::translation(0.f, 3.f));
-            g.fillPath(shadowPath);
-        }
-
-        // ── Gel gradient body ────────────────────────────────────────
-        juce::ColourGradient bodyGrad(
-            active ? juce::Colour(0xFFFF7DB8) : juce::Colour(0xFFE06BA0),
-            cx, cy - r * 0.6f,
-            active ? juce::Colour(0xFFC44E88) : juce::Colour(0xFF9E3A6E),
-            cx, cy + r * 0.6f, false);
-        g.setGradientFill(bodyGrad);
-        g.fillPath(orbPath);
-
-        // ── Inner light (reactive) ───────────────────────────────────
-        float innerAlpha = 0.10f + reactiveInnerLight_;
-        juce::ColourGradient innerGrad(
-            juce::Colours::white.withAlpha(innerAlpha),
-            cx, cy - r * 0.3f,
-            juce::Colours::transparentWhite,
-            cx, cy + r * 0.2f, true);
-        g.setGradientFill(innerGrad);
-        g.fillPath(orbPath);
-
-        // ── Specular highlight ───────────────────────────────────────
-        g.setColour(juce::Colours::white.withAlpha(active ? 0.30f : 0.18f));
-        g.fillEllipse(cx - r * 0.3f, cy - r * 0.65f,
-                      r * 0.55f, r * 0.35f);
-
-        // ── Rim ──────────────────────────────────────────────────────
-        g.setColour(juce::Colour(0xFFC44E88).withAlpha(active ? 0.7f : 0.4f));
-        g.strokePath(orbPath, juce::PathStrokeType(1.2f));
-
-        // ── "B" label ────────────────────────────────────────────────
-        g.setColour(juce::Colours::white.withAlpha(active ? 0.95f : 0.6f));
-        g.setFont(juce::Font(14.f, juce::Font::bold));
-        g.drawText("B", bounds, juce::Justification::centred);
+        const auto bounds = getLocalBounds().toFloat();
+        // Reserve space for the edge and hover overshoot in the desktop's
+        // 54-pixel slot as well as in the original 64-pixel component.
+        const float r = juce::jmin(kOrbSize * .5f, .41f * juce::jmin(bounds.getWidth(), bounds.getHeight()));
+        if (r <= 0.f) return;
+        orbGlass::drawOrbGlass(g, bounds.getCentre(), r * (motion_.getScale() + reactiveScale_),
+                                drip_.compute(), motion_.getGlowAlpha() + reactiveOuterGlow_,
+                                reactiveInnerLight_, bgV2_ && bgV2_->isActive(),
+                                juce::Time::getMillisecondCounterHiRes() * .001);
     }
 
     void mouseEnter(const juce::MouseEvent&) override
@@ -223,6 +162,7 @@ private:
 
     void timerCallback() override
     {
+        if (!isShowing()) return;
         constexpr float dt = 1000.f / 60.f; // ~16.6ms
 
         // Motion physics
