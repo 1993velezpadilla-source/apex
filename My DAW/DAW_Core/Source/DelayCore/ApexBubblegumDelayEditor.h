@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "../AnalysisCore/ApexResponsePreview.h"
 #include "ApexBubblegumDelayProcessor.h"
 #include "../PluginHostCore/ApexInstrumentEffectLook.h"
@@ -79,7 +80,10 @@ public:
         syncFromParameters();
         startTimerHz(20);
     }
-    ~Editor() override { stopTimer(); setLookAndFeel(nullptr); }
+    ~Editor() override {
+        for (auto& dial : knobs_) dial.finishTouch();
+        stopTimer(); setLookAndFeel(nullptr);
+    }
 
     void paint(juce::Graphics& g) override
     {
@@ -348,7 +352,7 @@ private:
     }
     Processor& processor_;
     DelayLookAndFeel skin_{APEX::SpaceUI::delayFinish};
-    std::array<juce::Slider,9> knobs_;
+    std::array<DAW::NativeParameterSlider,9> knobs_;
     std::array<bool,9> dragging_ {};
     std::array<int,9> dragTarget_ {};
     // -1 forces first construction to select a real source for the knob.

@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "../PreampCore/ApexPreampProcessor.h"
 #include "../PluginHostCore/ApexInstrumentEffectLook.h"
 #include "../UICore/ApexPresentationClock.h"
@@ -87,7 +88,10 @@ public:
         };
         setResizable(true,false);setResizeLimits(300,300,2560,1800);setSize(1080,620);sync();
     }
-    ~Editor() override {stopTimer();visual_.setActive(false);setLookAndFeel(nullptr);}
+    ~Editor() override {
+        for (auto& dial : knobs_) dial.finishTouch();
+        stopTimer();visual_.setActive(false);setLookAndFeel(nullptr);
+    }
     void choosePreset(int i){if(i<0||i>=processor_.getNumPrograms())return;for(auto* id:Processor::ids)processor_.parameters().getParameter(id)->beginChangeGesture();processor_.setCurrentProgram(i);for(auto* id:Processor::ids)processor_.parameters().getParameter(id)->endChangeGesture();sync();}
     void setCharacter(int i){if(i<0||i>2)return;auto* p=processor_.parameters().getParameter("character");p->beginChangeGesture();p->setValueNotifyingHost(p->convertTo0to1((float)i));p->endChangeGesture();sync();}
     juce::Slider* getControl(int i){return i>=0&&i<6?&knobs_[(size_t)i]:nullptr;}
@@ -133,7 +137,7 @@ private:
     void timerCallback() override {sync();}
     inline static constexpr const char* labels_[6]={"INPUT","DRIVE","TONE","LOW CUT","OUTPUT","COLOUR MIX"};
     Processor& processor_;SpaceUI::InstrumentEffectLook skin_{SpaceUI::preampFinish};Content content_{*this};Visual visual_;
-    std::array<juce::Slider,6> knobs_;std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,6> attachments_;
+    std::array<DAW::NativeParameterSlider,6> knobs_;std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,6> attachments_;
     std::array<juce::ToggleButton,3> characters_,toggles_;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,3> flagAttachments_;
     juce::TextButton previous_,preset_,next_;int headerHeight_=52;

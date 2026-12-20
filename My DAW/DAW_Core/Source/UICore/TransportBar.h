@@ -1,5 +1,6 @@
 #pragma once
 #include "ApexSelectionSheet.h"
+#include "TouchTransportSlider.h"
 #include "../StateCore/ProjectKeyName.h"
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
@@ -87,8 +88,13 @@ public:
         repaint();
     }
 
-    void mouseDown(const juce::MouseEvent&) override
+    void mouseDown(const juce::MouseEvent& e) override
     {
+        if (e.source.isTouch())
+        {
+            if (!tempoTouch_.begin(e.source.getIndex())) return;
+        }
+        else tempoTouch_.clear();
         dragStartTempo_ = transport_.getTempo();
     }
 
@@ -113,11 +119,25 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (popup_ != nullptr || !e.mouseWasDraggedSinceMouseDown()) return;
-        transport_.setTempo(dragStartTempo_ - e.getDistanceFromDragStartY() * 0.3);
+        int dy = e.getDistanceFromDragStartY();
+        if (e.source.isTouch())
+        {
+            if (tempoTouch_.direction(e.source.getIndex(), float(e.getDistanceFromDragStartX()), float(dy))
+                != TouchIntent::Phase::vertical) return;
+            dy -= juce::jlimit(-7,7,dy);
+        }
+        transport_.setTempo(dragStartTempo_ - dy * 0.3);
         repaint();
     }
 
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (tempoTouch_.owns(e.source.getIndex())) tempoTouch_.clear();
+    }
+    void visibilityChanged() override { if (!isShowing()) tempoTouch_.clear(); }
+
 private:
+    TouchIntent tempoTouch_;
     TransportController& transport_;
     juce::Component::SafePointer<juce::CallOutBox> popup_;
     double dragStartTempo_ = 120.0;
@@ -750,7 +770,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (phoneLayout_)
+        if (phoneLayout_ || e.source.isTouch())
         {
             // A swipe over the persistent Transport must not open a floating
             // panel on mouseDown. Defer all four phone launchers to mouseUp.
@@ -759,7 +779,7 @@ public:
             return;
         }
 
-        // Desktop/iPad keep their existing immediate quick-access behavior.
+        // Mouse keeps immediate quick access.
         if (fxBtnBounds_.toFloat().contains(e.position))
         {
             DBG("[TransportBar] Quick access Side Panel clicked");
@@ -776,14 +796,14 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (phoneLayout_)
+        if (phoneLayout_ || e.source.isTouch())
             phoneLauncherTap_.move(e.source.getIndex(),
                 e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (!phoneLayout_)
+        if (!phoneLayout_ && !e.source.isTouch())
             return;
 
         const int pressed = phoneLauncherTap_.pressed;
@@ -976,7 +996,7 @@ private:
         }
         void addVolume(double value, std::function<void(double)> onChange)
         {
-            auto slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::NoTextBox);
+            auto slider = std::make_unique<TouchTransportSlider>();
             slider->setLookAndFeel(&volumeLook_);
             slider->setRange(0.0, 100.0, 1.0);
             slider->setValue(value, juce::dontSendNotification);
@@ -1530,7 +1550,7 @@ private:
     bool landscapePhone_ = false;
     bool mixerFullscreen_ = false;
     juce::TextButton restoreMixer_{"Restore"};
-    juce::Slider position_;
+    TouchTransportSlider position_;
     SamplePosition dragEnd_ = 0;
     ClickStateModel* clickState_ = nullptr;
     PhoneHeader phoneHeader_;

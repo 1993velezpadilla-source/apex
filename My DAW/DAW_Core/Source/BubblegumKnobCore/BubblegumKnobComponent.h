@@ -1,6 +1,8 @@
 #pragma once
 #include <JuceHeader.h>
 #include "BubblegumKnobCore.h"
+#include "TouchParameterMotion.h"
+#include <optional>
 
 namespace DAW {
 
@@ -42,12 +44,7 @@ public:
         // Closing/rebuilding a plug-in panel mid-touch MUST end its automation
         // gesture. Otherwise the parameter can remain latched in Write/Touch
         // after the JUCE component is destroyed.
-        if (interaction_.isDragging())
-        {
-            interaction_.endDrag();
-            activePointerIndex_ = -1;
-            if (binding_.endGesture) binding_.endGesture();
-        }
+        finishDrag();
     }
 
     /** Replace the value binding. Reconfigures the scale's unity value. */
@@ -55,12 +52,7 @@ public:
     {
         // Changing the target mid-touch cannot leave the old automation
         // parameter stuck in a writing gesture.
-        if (interaction_.isDragging())
-        {
-            interaction_.endDrag();
-            activePointerIndex_ = -1;
-            if (binding_.endGesture) binding_.endGesture();
-        }
+        finishDrag();
         binding_ = std::move(b);
 
         BubblegumKnobScaleCore::Config sc;
@@ -106,45 +98,63 @@ public:
         if (! binding_.isValid() || e.mods.isRightButtonDown()) return;
         // Every knob owns a single source; simultaneous fingers may edit
         // different knobs, but a second finger must never steal THIS value.
-        if (interaction_.isDragging()) return;
-        activePointerIndex_ = e.source.getIndex();
+        if (owner_ || !isEnabled()) return;
+        owner_ = e.source;
+        if (e.source.isTouch())
+        {
+            const auto at = e.getScreenPosition().toFloat();
+            motion_.start(at.x, at.y, TouchParameterMotion::Axis::vertical);
+            return;
+        }
         interaction_.beginDrag(binding_.read(), e.getScreenY());
         if (binding_.beginGesture) binding_.beginGesture();
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (! binding_.isValid() || ! interaction_.isDragging()
-            || e.source.getIndex() != activePointerIndex_) return;
-        const float v = interaction_.computeDragValue(
-            e.getScreenY(),
-            binding_.minValue, binding_.maxValue, binding_.defaultValue,
-            e.mods.isShiftDown(), e.mods.isCtrlDown());
-        binding_.write(v);
+        if (!binding_.isValid() || !owner_ || *owner_ != e.source) return;
         juce::Component::SafePointer<BubblegumKnobComponent> safeThis(this);
-        if (onValueChanged) onValueChanged();
+        float value;
+        if (e.source.isTouch())
+        {
+            const auto at = e.getScreenPosition().toFloat();
+            const float step = motion_.move(at.x, at.y);
+            if (step == 0.f) return;
+            if (!interaction_.isDragging())
+            {
+                interaction_.beginDrag(binding_.read(),e.getScreenY());
+                if (binding_.beginGesture) binding_.beginGesture();
+                if (!safeThis || !owner_ || *owner_ != e.source) return;
+            }
+            value = binding_.read() + step * (binding_.maxValue - binding_.minValue)
+                                                     / interaction_.getConfig().pixelsPerFullRange;
+        }
+        else
+        {
+            value = interaction_.computeDragValue(
+                e.getScreenY(), binding_.minValue, binding_.maxValue, binding_.defaultValue,
+                e.mods.isShiftDown(), e.mods.isCtrlDown());
+        }
+        binding_.write(value);
+        if (safeThis && onValueChanged) onValueChanged();
         if (safeThis != nullptr) repaint();
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (! interaction_.isDragging()
-            || e.source.getIndex() != activePointerIndex_) return;
-        interaction_.endDrag();
-        activePointerIndex_ = -1;
-        if (binding_.endGesture) binding_.endGesture();
+        if (owner_ && *owner_ == e.source) finishDrag();
     }
+
+    void visibilityChanged() override { if (!isShowing()) finishDrag(); }
+    void enablementChanged() override { if (!isEnabled()) finishDrag(); }
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
         if (! binding_.isValid() || e.mods.isRightButtonDown()) return;
+        if (!isEnabled() || (owner_ && *owner_ != e.source)) return;
+        if (e.source.isTouch() && motion_.active()) return;
         // Reset is one complete automation/Undo gesture even on touch.
-        if (interaction_.isDragging())
-        {
-            interaction_.endDrag();
-            activePointerIndex_ = -1;
-            if (binding_.endGesture) binding_.endGesture();
-        }
+        finishDrag();
         juce::Component::SafePointer<BubblegumKnobComponent> safeThis(this);
         if (binding_.beginGesture) binding_.beginGesture();
         if (safeThis == nullptr) return;
@@ -158,7 +168,15 @@ public:
 private:
     BubblegumKnobValueBinding       binding_;
     BubblegumKnobInteractionCore    interaction_;
-    int activePointerIndex_ = -1; // JUCE source index, not a global shared finger
+    std::optional<juce::MouseInputSource> owner_;
+    TouchParameterMotion motion_;
+    void finishDrag()
+    {
+        owner_.reset();
+        if (!interaction_.isDragging()) return;
+        interaction_.endDrag();
+        if (binding_.endGesture) binding_.endGesture();
+    }
     BubblegumKnobScaleCore          scale_;
     BubblegumKnobHaloRenderer       halo_;
     BubblegumKnobTrackRenderer      track_;

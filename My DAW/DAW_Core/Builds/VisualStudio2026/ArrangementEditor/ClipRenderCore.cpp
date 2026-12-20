@@ -568,7 +568,7 @@ namespace ArrangementEditor
         else clearTouchBlade();
         m_touchMenuPending = false;
         m_headerTouchPending = false;
-        m_touchPanFromUnselected = false;
+        m_delegatesTouchPan = false;
         m_gainDragActive = false;
         m_activeZone = Zone::None;
         m_showTrimTooltip = false;
@@ -593,7 +593,7 @@ namespace ArrangementEditor
             return;
         }
         m_cancelledPointerEdit = false;
-        m_touchPanFromUnselected = false;
+        m_delegatesTouchPan = false;
         m_touchMenuPending = false;
         m_headerTouchPending = false;
         m_toolTapPending = m_toolTapCancelled = false;
@@ -616,7 +616,15 @@ namespace ArrangementEditor
         // see it; stop the old inertia before selection callbacks run.
         if (e.source.getType() == juce::MouseInputSource::InputSourceType::touch)
             if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
-                view->stopTouchMomentumOnClipPress();
+                if (view->stopTouchMomentumOnClipPress())
+                {
+                    // A touch that stops a moving timeline cannot also
+                    // trigger edit, mute, erase, split or selection.
+                    m_activeZone = Zone::None;
+                    m_delegatesTouchPan = true;
+                    view->beginTouchPanGesture(e, true);
+                    return;
+                }
 
         // Right-click must reach the parent context menu without selecting,
         // trimming, muting or disturbing an existing multi-selection.
@@ -682,6 +690,13 @@ namespace ArrangementEditor
                     m_toolTapEpoch = view->getTouchGestureEpoch();
                     m_toolTapMode = (int)tool;
                     m_toolTapScreen = e.getScreenPosition();
+                    if (e.source.isTouch() && tool != EditorTool::Zoom)
+                    {
+                        // Erase, split-by-tap, and multiselect stay pending
+                        // while the viewport decides between tap and swipe.
+                        m_delegatesTouchPan = true;
+                        view->beginTouchPanGesture(e);
+                    }
                     if (tool == EditorTool::Zoom)
                     {
                         m_zoomPressScale = view->getZoom().getPixelsPerSecond();
@@ -704,6 +719,11 @@ namespace ArrangementEditor
                 m_headerTouchEpoch = view->getTouchGestureEpoch();
                 m_headerTouchSource = e.source.getIndex();
                 m_activeZone = z;
+                if (e.source.isTouch())
+                {
+                    m_delegatesTouchPan = true;
+                    view->beginTouchPanGesture(e);
+                }
                 return;
             }
         }
@@ -728,27 +748,21 @@ namespace ArrangementEditor
             return;
         }
 
-        // Anti-accidental edit: a clip must be SELECTED (tapped) before a drag
-        // can move/trim/fade it. Dragging an unselected clip only selects it —
-        // this is the Logic-for-iPad style guard so a stray touch while
-        // scrolling can never displace a clip.
-        if (! m_selected)
+        // First tap selects. Dragging a finger over an unselected region
+        // must not change the track, inspector, FX panel or clip group.
+        if (!m_selected)
         {
-            // Selection publishes into the real application state; listeners
-            // may rebuild or destroy a renderer. Never read its members after
-            // that callback unless it survived.
-            juce::Component::SafePointer<ClipRenderCore> safeThis(this);
-            if (onClick) onClick(e.mods);   // selection honors Ctrl even on the first tap
-            if (safeThis == nullptr)
-                return;
-            // Selecting must not block an intended one-finger scroll. A drag
-            // on this newly selected region navigates; a second gesture can
-            // deliberately move or trim it. Mouse behaviour is unchanged.
-            m_touchPanFromUnselected =
-                e.source.getType() == juce::MouseInputSource::InputSourceType::touch;
-            // First finger tap ONLY selects, as in Logic Pro for iPad.
-            // Do not arm a menu or focus a text editor on this gesture.
-            m_activeZone = Zone::VolumeBtn;  // consumes click without editing
+            if (e.source.isTouch())
+                if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
+                {
+                    m_activeZone = Zone::None;
+                    m_delegatesTouchPan = true;
+                    view->beginTouchPanGesture(e);
+                    return;
+                }
+            m_activeZone = Zone::VolumeBtn;
+            const auto select = onClick;
+            if (select) select(e.mods);
             return;
         }
 
@@ -810,6 +824,12 @@ namespace ArrangementEditor
     void ClipRenderCore::mouseDrag(const juce::MouseEvent& e)
     {
         if (m_cancelledPointerEdit) return;
+        if (m_delegatesTouchPan)
+        {
+            if (auto* parent = getParentComponent())
+                parent->mouseDrag(e.getEventRelativeTo(parent));
+            return;
+        }
         if (m_toolTapPending)
         {
             if (m_toolTapMode == (int)EditorTool::Split && m_touchBlade.active)
@@ -868,12 +888,6 @@ namespace ArrangementEditor
         }
 
         if (m_touchMenuPending && m_activeZone != Zone::None) return;
-        if (m_touchPanFromUnselected)
-        {
-            if (auto* parent = getParentComponent())
-                parent->mouseDrag(e.getEventRelativeTo(parent));
-            return;
-        }
 
         // Free View Mode guard (global flag): a drag that began before the
         // mode was switched on must not keep moving the clip.
@@ -1091,6 +1105,27 @@ namespace ArrangementEditor
     void ClipRenderCore::mouseUp(const juce::MouseEvent& e)
     {
         if (m_cancelledPointerEdit) return;
+        if (m_delegatesTouchPan)
+        {
+            m_delegatesTouchPan = false;
+            auto* view = findParentComponentOfClass<ArrangementViewCore>();
+            const juce::Component::SafePointer<ClipRenderCore> alive(this);
+            const bool tap = view && view->finishDelegatedTouchPan(e);
+            if (!alive) return;
+            if (!tap || s_viewOnlyMode.load(std::memory_order_relaxed))
+            {
+                m_toolTapPending = m_headerTouchPending = false;
+                m_activeZone = Zone::None;
+                repaint();
+                return;
+            }
+            if (!m_toolTapPending && !m_headerTouchPending)
+            {
+                const auto select = onClick;
+                if (select && getLocalBounds().contains(e.getPosition())) select(e.mods);
+                return;
+            }
+        }
         if (m_toolTapPending)
         {
             m_toolTapPending = false;
@@ -1149,7 +1184,8 @@ namespace ArrangementEditor
             if (view && !s_viewOnlyMode.load(std::memory_order_relaxed)
                 && e.source.getIndex() == m_headerTouchSource
                 && view->getTouchGestureEpoch() == m_headerTouchEpoch
-                && !e.mouseWasDraggedSinceMouseDown() && hitTestZone(e.getPosition(), e.source.isTouch()) == zone)
+                && (e.source.isTouch() || !e.mouseWasDraggedSinceMouseDown())
+                && hitTestZone(e.getPosition(), e.source.isTouch()) == zone)
             {
                 if (zone == Zone::VolumeBtn && onVolumeButtonClicked) onVolumeButtonClicked();
                 else if (zone == Zone::MuteBtn && onMuteButtonClicked) onMuteButtonClicked();
@@ -1183,23 +1219,6 @@ namespace ArrangementEditor
         // Invalidate the completed hold ring immediately (no ghost dot).
         repaint();
 
-        if (m_touchPanFromUnselected)
-        {
-            m_touchPanFromUnselected = false;
-            m_activeZone = Zone::None;
-            const auto screen = e.getScreenPosition();
-            auto* parent = getParentComponent();
-            const auto local = parent != nullptr
-                ? e.getEventRelativeTo(parent).getPosition() : e.getPosition();
-            // The parent can rebuild clip renderers when navigation ends.
-            // Copy the callback before that possible destruction.
-            const auto openMenu = onTouchContextMenu;
-            if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
-                view->finishUnselectedClipTouchPan();
-            if (requestTouchMenu && openMenu)
-                openMenu(screen, local);
-            return;
-        }
         if (m_gainDragActive)
         {
             m_gainDragActive = false;

@@ -79,9 +79,7 @@ public:
     {
         if (phonePresentation_ == isPhone) return;
         phonePresentation_ = isPhone;
-        eyeBtnPressed_ = false;
-        closeBtnPressed_ = false;
-        phoneCloseTap_.invalidate();
+        resetHeaderPress();
         if (phonePresentation_ && fullScreenMode_)
             toggleFullScreenMode();
         updateContentSize();
@@ -257,13 +255,8 @@ public:
     void resized() override
     {
         cancelSendGesture();
-        pinPressed_ = matrixPressed_ = matrixHovered_ = false;
-        // A phone rotation/resize must cancel any in-flight Sends close tap.
-        if (phonePresentation_)
-        {
-            phoneCloseTap_.invalidate();
-            closeBtnPressed_ = false;
-        }
+        resetHeaderPress();
+        matrixHovered_ = false;
         auto b = getLocalBounds().reduced(fullScreenMode_ ? 10 : 11, 0);
         b.removeFromTop(fullScreenMode_ ? 59 : kHeaderH + 28);
         b.removeFromBottom(fullScreenMode_ ? 9 : juce::jlimit(0, 28, b.getHeight()-rowHeight()));
@@ -352,8 +345,18 @@ public:
         return {closeBtnHitBounds().getX()-38.f,12.f,38.f,38.f};
     }
 
+    void resetHeaderPress()
+    {
+        headerGesture_ = {};
+        isDragging_ = pinPressed_ = matrixPressed_ = eyeBtnPressed_ = closeBtnPressed_ = false;
+        phoneCloseTap_.invalidate();
+    }
+
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (press_.gesture.active() || headerGesture_.active()) return;
+        const auto pt = e.getScreenPosition();
+        headerGesture_.begin(e.source.getIndex(), pt.x, pt.y, false, e.source.isTouch());
         scroll_.stop();
         if (phonePresentation_)
             phoneCloseTap_.invalidate();
@@ -391,18 +394,27 @@ public:
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        const auto pt = e.getScreenPosition();
+        if (!headerGesture_.owns(e.source.getIndex(), e.source.isTouch())
+            || !headerGesture_.move(e.source.getIndex(), pt.x, pt.y)) return;
         if (phonePresentation_ && closeBtnPressed_)
             phoneCloseTap_.move(e.getDistanceFromDragStartX(),
                                 e.getDistanceFromDragStartY());
-        if (isDragging_)
+        if (isDragging_ && (!e.source.isTouch() || headerGesture_.moved()))
             dragger_.dragComponent(this, e, nullptr);
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (!headerGesture_.owns(e.source.getIndex(), e.source.isTouch())) return;
+        const auto pt = e.getScreenPosition();
+        const auto result = headerGesture_.release(e.source.getIndex(), pt.x, pt.y);
+        const bool tap = e.source.isTouch()
+            ? headerGesture_.mayActivate(result, e.mouseWasDraggedSinceMouseDown())
+            : !e.mouseWasDraggedSinceMouseDown();
         if (matrixPressed_)
         {
             matrixPressed_ = false;
-            if (matrixButtonBounds().contains(e.position) && !e.mouseWasDraggedSinceMouseDown())
+            if (matrixButtonBounds().contains(e.position) && tap)
                 toggleFullScreenMode();
             repaint();
             return;
@@ -410,7 +422,7 @@ public:
         if (pinPressed_)
         {
             pinPressed_=false;
-            if(pinBounds().contains(e.position) && !e.mouseWasDraggedSinceMouseDown())
+            if(pinBounds().contains(e.position) && tap)
                 setAlwaysOnTop(!isAlwaysOnTop());
             repaint();
             return;
@@ -418,7 +430,7 @@ public:
         if (eyeBtnPressed_)
         {
             eyeBtnPressed_ = false;
-            if (!phonePresentation_ && eyeBtnBounds().contains(e.position) && !e.mouseWasDraggedSinceMouseDown())
+            if (!phonePresentation_ && eyeBtnBounds().contains(e.position) && tap)
                 toggleFullScreenMode();
             repaint();
             return;
@@ -431,7 +443,7 @@ public:
                 ? phoneCloseTap_.release(releasedInside ? 1 : 0,
                                          e.getDistanceFromDragStartX(),
                                          e.getDistanceFromDragStartY())
-                : releasedInside;
+                : releasedInside && (!e.source.isTouch() || tap);
             if (activate)
             {
                 DBG("[BubblegumV2PanelUI] X close button clicked");
@@ -604,6 +616,7 @@ public:
 
     void contentMouseDown(const juce::MouseEvent& e)
     {
+        if (headerGesture_.active()) return;
         const bool brake = e.source.isTouch() && scroll_.active();
         scroll_.stop();
         if (!bgV2_ || e.mods.isMiddleButtonDown()) return;
@@ -679,7 +692,8 @@ public:
     {
         auto& p = press_;
         const auto screen = e.getScreenPosition();
-        if (!p.gesture.move(e.source.getIndex(), screen.x, screen.y) || p.secondary) return;
+        if (!p.gesture.owns(e.source.getIndex(), e.source.isTouch())
+            || !p.gesture.move(e.source.getIndex(), screen.x, screen.y) || p.secondary) return;
         const int dy = p.gesture.deltaY(screen.y);
         if (p.gesture.level())
         {
@@ -689,16 +703,18 @@ public:
                 cancelSendGesture();
                 return;
             }
+            const auto level = juce::jlimit(0.f, 2.f, p.initialLevel - (float)dy * 0.005f);
+            if (bgV2_->getSendLevelFromTo(p.source, p.target) == level) return;
+            const auto dirty = p.full ? fullRows_[size_t(p.row)].bounds
+                                     : juce::Rectangle<int>(0, p.row * rowHeight(), content_.getWidth(), rowHeight());
             if (!p.editing)
             {
                 p.editing = true;
                 bgV2_->beginContinuousTopologyGesture(p.label());
             }
             // Gain and bypass are independent, including on a paused send.
-            const auto level = juce::jlimit(0.f, 2.f, p.initialLevel - (float)dy * 0.005f);
-            if (bgV2_->getSendLevelFromTo(p.source, p.target) != level)
-                bgV2_->setSendLevelFrom(p.source, p.target, level);
-            content_.repaint();
+            bgV2_->setSendLevelFrom(p.source, p.target, level);
+            content_.repaint(dirty);
             return;
         }
         if (!p.gesture.moved()) return;
@@ -731,6 +747,7 @@ public:
     {
         const auto screen = e.getScreenPosition();
         auto& g = press_.gesture;
+        if (!g.owns(e.source.getIndex(), e.source.isTouch())) return;
         const auto release = g.release(e.source.getIndex(), screen.x, screen.y);
         if (release == SendTouchGesture::Release::Ignore) return;
         if (release == SendTouchGesture::Release::None)
@@ -966,6 +983,7 @@ private:
     // Scrollbar drag state
     int scrollbarDragCardIndex_ = -1;
     // Drag-to-move
+    SendTouchGesture headerGesture_;
     bool isDragging_ = false;
     juce::ComponentDragger dragger_;
 
@@ -1474,11 +1492,20 @@ private:
         {
             if (!isVisible() && fullScreenMode_) leaveMatrix();
             pulsePhase_=1.f;
+            resetHeaderPress();
             cancelSendGesture();
             releasePresentationUpdate();
         }
         else if (std::abs(animPhase_ - animTarget_) >= 0.01f)
             requestPresentationUpdate();
+    }
+
+    // The capped mobile shell interleaves these with regular ticks. Only
+    // advance the inertial viewport, not all bubble animations or routing.
+    bool wantsMeterFrames() const noexcept override { return scroll_.active(); }
+    void onMeterFrame() override
+    {
+        if (isShowing()) advanceScroll();
     }
 
     void onPresentationTick(double deltaSeconds) override

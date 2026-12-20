@@ -1,4 +1,5 @@
 #pragma once
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Bubblegum Limiter. Original JUCE implementation, visually inspired by
 // the professional limiter WORKFLOW, not FabFilter branding or proprietary art.
 // The UI never enters the realtime audio callback. All graph data comes from
@@ -267,6 +268,8 @@ public:
     }
     ~Editor() override
     {
+        for (auto* control : {&gain_,&ceiling_,&lookahead_,&attack_,&release_,&link_,&releaseLink_})
+            control->finishTouch();
         stopTimer();
         setLookAndFeel(nullptr);
     }
@@ -855,7 +858,7 @@ private:
 
     Processor& processor_;
     LimiterLookAndFeel skin_;
-    juce::Slider gain_,ceiling_,lookahead_,attack_,release_,link_,releaseLink_;
+    DAW::NativeParameterSlider gain_,ceiling_,lookahead_,attack_,release_,link_,releaseLink_;
     ::DAW::UI::ApexChoiceBox style_,detector_,audioOs_,dither_,bits_,preset_;
     juce::ToggleButton tp_,bypass_,unity_,audition_,dc_,autoRelease_;
     juce::TextButton bankA_,bankB_,copy_,resetMeter_,advanced_,previousPreset_;

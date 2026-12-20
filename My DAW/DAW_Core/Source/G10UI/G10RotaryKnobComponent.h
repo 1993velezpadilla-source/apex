@@ -1,5 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../BubblegumKnobCore/TouchParameterMotion.h"
+#include <optional>
 
 namespace APEX {
 namespace G10 {
@@ -46,7 +48,13 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
+    void visibilityChanged() override { if (! isShowing()) finishDrag(); }
+    void enablementChanged() override { if (! isEnabled()) finishDrag(); }
+
 private:
+    std::optional<juce::MouseInputSource> owner_;
+    DAW::TouchParameterMotion motion_;
+    void finishDrag();
     float angleForValue (float normalized) const noexcept;
 
     G10Parameter* param_;

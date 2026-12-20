@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "ApexEssentialProcessors.h"
 #include "../PluginHostCore/ApexInstrumentEffectLook.h"
 #include "../UICore/ApexPresentationClock.h"
@@ -46,7 +47,10 @@ public:
         setResizable(true,false);setResizeLimits(320,300,2560,1800);setSize(980,600);
         DAW::ApexPresentationClock::instance().addReceiver(this);clockRegistered=true;updateClock();sync();
     }
-    ~Editor() override { DAW::ApexPresentationClock::instance().removeReceiver(this);setLookAndFeel(nullptr); }
+    ~Editor() override {
+        for (auto& dial : dials) dial.finishTouch();
+        DAW::ApexPresentationClock::instance().removeReceiver(this);setLookAndFeel(nullptr);
+    }
     void visibilityChanged() override { updateClock(); }
     void parentHierarchyChanged() override { updateClock(); }
     juce::Slider* control(int i) noexcept { return i>=0&&i<profile(K).controls?&dials[size_t(i)]:nullptr; }
@@ -359,7 +363,7 @@ private:
     Processor<K>& processor;APEX::SpaceUI::InstrumentEffectLook skin{
         K==Kind::Wide ? APEX::SpaceUI::haloFinish : K==Kind::Flanger ? APEX::SpaceUI::fluxFinish :
         K==Kind::DeClick ? APEX::SpaceUI::clickFinish : APEX::SpaceUI::bloomFinish};
-    std::array<juce::Slider,6> dials;
+    std::array<DAW::NativeParameterSlider,6> dials;
     std::array<std::unique_ptr<AP::SliderAttachment>,6> attachments;
     juce::TextButton previous,preset,next;juce::ToggleButton bypass,option;
     std::unique_ptr<AP::ButtonAttachment> bypassAttachment,optionAttachment;

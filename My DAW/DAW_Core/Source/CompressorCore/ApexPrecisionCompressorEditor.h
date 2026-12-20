@@ -1,4 +1,5 @@
 #pragma once
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Precision C. Original JUCE hierarchy informed by published dynamics
 // workflows (NOT FabFilter artwork/source). Real host controls, true DSP
 // input/output history, and signed downward/upward gain-action metering.
@@ -512,6 +513,10 @@ public:
 
     ~Editor() override
     {
+        for (auto& dial : knobs_) dial.finishTouch();
+        for (auto& dial : minis_) dial.finishTouch();
+        for (auto& dial : utilities_) dial.finishTouch();
+        eqQ_.finishTouch();
         stopTimer();
         endEqGesture();
         if(qGesture_>=0) processor_.getC3Parameter(qGesture_).endChangeGesture();
@@ -1324,11 +1329,11 @@ private:
     double lastSampleRate_=0;
     Snapshot paintState_{};
     int qGesture_=-1;
-    juce::Slider eqQ_;
+    DAW::NativeParameterSlider eqQ_;
     DAW::UI::ApexChoiceBox domain_;
-    std::array<juce::Slider,8> knobs_{};
-    std::array<juce::Slider,3> minis_{};
-    std::array<juce::Slider,4> utilities_{};
+    std::array<DAW::NativeParameterSlider,8> knobs_{};
+    std::array<DAW::NativeParameterSlider,3> minis_{};
+    std::array<DAW::NativeParameterSlider,4> utilities_{};
     std::array<juce::TextButton,4> toggles_{};
     juce::TextButton detailsToggle_,scToggle_,aB_,copy_,undo_,redo_,charPrePost_;
     DAW::UI::ApexChoiceBox style_,character_,preset_,triggerSource_,lookahead_,oversampling_,cleanTiming_,vocalCurve_;

@@ -46,6 +46,7 @@ void ApexTunePianoGridComponent::setMidiRange (int lowMidi, int highMidi, float 
 {
     if (highMidi <= lowMidi) return;
     if (lowMidi == lowMidi_ && highMidi == highMidi_ && offset == rowOffset_) return;
+    if (highMidi-lowMidi+1 != panRows_) cancelPan();
     rowOffset_ = offset;
     lowMidi_  = lowMidi;
     highMidi_ = highMidi;
@@ -88,23 +89,62 @@ float ApexTunePianoGridComponent::yToMidi (float y) const noexcept
 // -----------------------------------------------------------------------------
 void ApexTunePianoGridComponent::mouseDown(const juce::MouseEvent& e)
 {
-    panSource_=e.source.getIndex();
-    panLow_=lowMidi_+rowOffset_;
-    panRows_=highMidi_-lowMidi_+1;
+    beginPan(e.source.getIndex(), e.source.isTouch());
 }
 
 void ApexTunePianoGridComponent::mouseDrag(const juce::MouseEvent& e)
 {
-    if (panSource_!=e.source.getIndex() || !onPan || getHeight()<=0
-        || panRows_!=highMidi_-lowMidi_+1 || panRows_>128) return;
-    const float dy=e.position.y-e.getMouseDownPosition().y;
-    const float bottom=panLow_+dy*panRows_/getHeight();
-    if (bottom!=lowMidi_+rowOffset_) onPan(bottom,panRows_);
+    dragPan(e.source.getIndex(), e.source.isTouch(), e.position.y - e.mouseDownPosition.y);
 }
 
 void ApexTunePianoGridComponent::mouseUp(const juce::MouseEvent& e)
 {
-    if (panSource_==e.source.getIndex()) panSource_=-1;
+    endPan(e.source.getIndex(), e.source.isTouch());
+}
+
+void ApexTunePianoGridComponent::beginPan(int source, bool touch)
+{
+    if (panSource_ >= 0 && (source != panSource_ || touch != panTouch_)) return;
+    glide_.stop();
+    panSource_ = source;
+    panTouch_ = touch;
+    panMoved_ = false;
+    panLow_ = lowMidi_ + rowOffset_;
+    panRows_ = highMidi_ - lowMidi_ + 1;
+    if (touch) glide_.y.begin(0., glide_.now());
+}
+
+void ApexTunePianoGridComponent::dragPan(int source, bool touch, float dy)
+{
+    if (panSource_ != source || panTouch_ != touch || !onPan || getHeight() <= 0
+        || panRows_ != highMidi_-lowMidi_+1 || panRows_ > 128) return;
+    if (touch && !panMoved_ && std::abs(dy) <= 4.f) return;
+    panMoved_ = true;
+    const float bottom = juce::jlimit(0.f, float(128-panRows_), panLow_ + dy * panRows_ / getHeight());
+    if (touch) glide_.y.sample((bottom-panLow_) * getHeight() / panRows_, glide_.now());
+    if (bottom != lowMidi_+rowOffset_) onPan(bottom, panRows_);
+}
+
+void ApexTunePianoGridComponent::endPan(int source, bool touch)
+{
+    if (panSource_ != source || panTouch_ != touch) return;
+    panSource_ = -1;
+    if (touch) glide_.release();
+}
+
+void ApexTunePianoGridComponent::cancelPan()
+{
+    glide_.stop();
+    panSource_ = -1;
+}
+
+void ApexTunePianoGridComponent::continuePan(double now)
+{
+    if (!onPan || getHeight() <= 0 || panRows_ != highMidi_-lowMidi_+1) return cancelPan();
+    const double scale = double(getHeight()) / panRows_;
+    const double current = (double(lowMidi_) + rowOffset_ - panLow_) * scale;
+    const double next = glide_.y.advance(current, -panLow_*scale, (128.-panRows_-panLow_)*scale, now);
+    if (next != current) onPan(float(panLow_ + next / scale), panRows_);
 }
 
 void ApexTunePianoGridComponent::paint (juce::Graphics& g)
@@ -177,8 +217,7 @@ void ApexTunePianoGridComponent::paint (juce::Graphics& g)
 // -----------------------------------------------------------------------------
 void ApexTunePianoGridComponent::resized()
 {
-    if (getWidth() <= 0 || getHeight() <= 0) return;
-    // Nothing to lay out -- painting handles everything.
+    cancelPan();
 }
 
 }} // namespace apex::vocaltune

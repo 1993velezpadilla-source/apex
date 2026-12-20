@@ -1,4 +1,5 @@
 #pragma once
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Opto 2A â€” tactile rack editor, drawn entirely in JUCE (no embedded
 // Teletronix/UA artwork). Inspired by classic LA-2A hardware control layout.
 // User supplied a photograph as the visual reference. Brand and graphics are
@@ -147,6 +148,9 @@ public:
 
     ~OptoEditor() override
     {
+        gain_.finishTouch();
+        peak_.finishTouch();
+        meterMode_.finishTouch();
         stopTimer();
         setLookAndFeel(nullptr);
     }
@@ -534,7 +538,7 @@ private:
 
     OptoProcessor& processor_;
     OptoRackLookAndFeel lookAndFeel_;
-    juce::Slider gain_,peak_,meterMode_;
+    DAW::NativeParameterSlider gain_,peak_,meterMode_;
     juce::Label valueReadout_;
     juce::Slider* activeValueControl_ = nullptr; // GUI/message thread only
     double valueReadoutHideAtMs_ = 0.0;

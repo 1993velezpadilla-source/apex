@@ -156,6 +156,10 @@ void G10RotaryKnobComponent::mouseExit (const juce::MouseEvent&)
 
 void G10RotaryKnobComponent::mouseDown (const juce::MouseEvent& e)
 {
+    if (owner_ || ! isEnabled()) return;
+    owner_ = e.source;
+    const auto start = e.getScreenPosition().toFloat();
+    motion_.start(start.x, start.y, DAW::TouchParameterMotion::Axis::vertical);
     if (e.getNumberOfClicks() > 1)
     {
         dragging_ = false;
@@ -170,11 +174,14 @@ void G10RotaryKnobComponent::mouseDown (const juce::MouseEvent& e)
 
 void G10RotaryKnobComponent::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! dragging_ || param_ == nullptr)
+    if (! dragging_ || param_ == nullptr || ! owner_ || *owner_ != e.source)
         return;
 
-    if (std::abs (e.getPosition().y - lastDragY_) < 2)
-        return; // no movement -> no edit
+    const auto point = e.getScreenPosition().toFloat();
+    const float step = e.source.isTouch() ? motion_.move(point.x, point.y)
+                                          : (float) (lastDragY_ - e.getPosition().y);
+    if (e.source.isTouch() ? step == 0.f : std::abs(step) < 2.f)
+        return;
 
     // Proper host gesture semantics: begin once, notify during the drag.
     if (! gestureActive_)
@@ -183,14 +190,21 @@ void G10RotaryKnobComponent::mouseDrag (const juce::MouseEvent& e)
         gestureActive_ = true;
     }
 
-    const float delta = (float) (lastDragY_ - e.getPosition().y) * 0.004f; // ~250px for full range
+    const float delta = step * 0.004f; // ~250px for full range
     param_->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, param_->getValue() + delta));
     lastDragY_ = e.getPosition().y;
     refreshFromParameter();
 }
 
-void G10RotaryKnobComponent::mouseUp (const juce::MouseEvent&)
+void G10RotaryKnobComponent::mouseUp (const juce::MouseEvent& e)
 {
+    if (owner_ && *owner_ == e.source) finishDrag();
+}
+
+void G10RotaryKnobComponent::finishDrag()
+{
+    if (! owner_) return;
+    owner_.reset();
     if (gestureActive_)
     {
         param_->endChangeGesture();
@@ -200,8 +214,10 @@ void G10RotaryKnobComponent::mouseUp (const juce::MouseEvent&)
     repaint();
 }
 
-void G10RotaryKnobComponent::mouseDoubleClick (const juce::MouseEvent&)
+void G10RotaryKnobComponent::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if ((owner_ && *owner_ != e.source) || ! isEnabled()) return;
+    if (e.source.isTouch() && motion_.active()) return;
     if (param_ == nullptr)
         return;
 
@@ -222,7 +238,7 @@ void G10RotaryKnobComponent::mouseDoubleClick (const juce::MouseEvent&)
 void G10RotaryKnobComponent::mouseWheelMove (const juce::MouseEvent& e,
                                              const juce::MouseWheelDetails& wheel)
 {
-    if (param_ == nullptr || gestureActive_ || e.mods.isAnyMouseButtonDown())
+    if (param_ == nullptr || gestureActive_ || owner_ || e.mods.isAnyMouseButtonDown())
         return;
 
     const float oldValue = param_->getValue();

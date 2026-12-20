@@ -19,6 +19,7 @@ public:
         finger_ = finger;
         startX_ = x;
         startY_ = y;
+        touch_ = touch;
         level_ = existingKnob;
         threshold_ = touch ? (level_ ? 5 : 7) : 3;
         moved_ = cancelled_ = adjusting_ = false;
@@ -48,6 +49,10 @@ public:
     }
 
     bool active() const noexcept { return finger_ >= 0; }
+    bool owns(int finger, bool touch) const noexcept
+    {
+        return active() && finger_ == finger && touch_ == touch;
+    }
     bool level() const noexcept { return level_; }
     bool moved() const noexcept { return moved_; }
     bool cancelled() const noexcept { return cancelled_; }
@@ -65,6 +70,6 @@ private:
     }
 
     int finger_ = -1, startX_ = 0, startY_ = 0, threshold_ = 0;
-    bool level_ = false, moved_ = false, adjusting_ = false, cancelled_ = false;
+    bool touch_ = false, level_ = false, moved_ = false, adjusting_ = false, cancelled_ = false;
 };
 }

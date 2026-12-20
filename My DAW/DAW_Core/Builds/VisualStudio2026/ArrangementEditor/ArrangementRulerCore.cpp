@@ -329,7 +329,14 @@ namespace ArrangementEditor
 
     void ArrangementRulerCore::mouseDown(const juce::MouseEvent& e)
     {
-        glide.stop();
+        const bool rulerMoving = stopCoasting();
+        const bool timelineMoving = onBrakeTimeline && onBrakeTimeline();
+        const bool brake = e.source.isTouch() && (rulerMoving || timelineMoving);
+        if (e.source.isTouch() && onBeginPinch && onBeginPinch())
+        {
+            cancelForPinch();
+            return;
+        }
         if (m_pointer >= 0 || (e.source.isTouch()
             && juce::Desktop::getInstance().getNumDraggingMouseSources() > 1))
         {
@@ -346,6 +353,7 @@ namespace ArrangementEditor
             m_rangeRipple.begin(e, rangeHoldMs, rangeHoldSlop);
         m_pointer = e.source.getIndex();
         m_cancelled = m_dragging = false;
+        m_brakeTouch = brake;
         m_savedStart = m_loopStart;
         m_savedEnd = m_loopEnd;
         m_dragStart = e.getPosition();
@@ -417,7 +425,7 @@ namespace ArrangementEditor
         cancelRangeHold();
         m_pointer = -1;
         const bool commit = !m_cancelled && m_editLoop && m_dragging && m_loopEnd > m_loopStart;
-        const bool seek = !m_cancelled && !m_dragging;
+        const bool seek = !m_brakeTouch && !m_cancelled && !m_dragging;
         if (!m_cancelled && !m_editLoop && m_dragging && e.source.isTouch())
             glide.release();
         else

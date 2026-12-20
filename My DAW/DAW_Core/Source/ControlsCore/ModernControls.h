@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../ThemeCore/Theme.h"
+#include "../UICore/TouchIntent.h"
 #include "../ThemeCore/ApexPrimitives.h"
 
 namespace DAW {
@@ -381,10 +382,38 @@ public:
 
     void mouseEnter(const juce::MouseEvent&) override { isHovered_ = true;  repaint(); }
     void mouseExit (const juce::MouseEvent&) override { isHovered_ = false; isPressed_ = false; repaint(); }
-    void mouseDown (const juce::MouseEvent&) override { isPressed_ = true;  repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.source.isTouch())
+        {
+            touchStart_ = e.getScreenPosition();
+            isPressed_ = touch_.begin(e.source.getIndex());
+        }
+        else { touch_.clear(); isPressed_ = true; }
+        repaint();
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (!e.source.isTouch()) return;
+        const auto d = (e.getScreenPosition() - touchStart_).toFloat();
+        touch_.travel(e.source.getIndex(), d.x, d.y);
+        if (isPressed_ && touch_.phase == TouchIntent::Phase::cancelled)
+        {
+            isPressed_ = false;
+            repaint();
+        }
+    }
+    void visibilityChanged() override
+    {
+        if (!isShowing()) { touch_.clear(); isPressed_ = false; }
+    }
     void mouseUp   (const juce::MouseEvent& e) override
     {
-        const bool trigger = isEnabled() && (!flatPhoneStyle_ || (isPressed_ && getLocalBounds().contains(e.getPosition()) && !e.mouseWasDraggedSinceMouseDown()));
+        const auto d = (e.getScreenPosition() - touchStart_).toFloat();
+        const bool valid = e.source.isTouch() ? touch_.tap(e.source.getIndex(), d.x, d.y)
+                                             : !e.mouseWasDraggedSinceMouseDown();
+        const bool trigger = isEnabled() && ((!flatPhoneStyle_ && !e.source.isTouch())
+            || (isPressed_ && valid && getLocalBounds().contains(e.getPosition())));
         isPressed_ = false;
         repaint();
         if (trigger && onClick) onClick();
@@ -401,6 +430,8 @@ private:
     bool isPressed_      = false;
     bool identityAccent_ = false;
     bool flatPhoneStyle_ = false;
+    TouchIntent touch_;
+    juce::Point<int> touchStart_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TransportButton)
 };

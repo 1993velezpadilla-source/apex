@@ -21,6 +21,7 @@
 #include "ArrangementToolbarCore.h"
 #include "../../../Source/UICore/MobilePanelGeometry.h"
 #include "ArrangementRulerCore.h"
+#include "TimelineTouchPan.h"
 #include "ClipRenderCore.h"
 #include "RubberBandSelectCore.h"
 #include "ArrangementDebugLogCore.h"
@@ -302,12 +303,13 @@ namespace ArrangementEditor
         // ClipRenderCore owns taps on audio regions. Cancel previous inertial
         // scrolling immediately on DOWN, before selection listeners rebuild
         // renderers; a stationary selection must never fling the timeline.
-        void stopTouchMomentumOnClipPress() noexcept;
+        bool stopTouchMomentumOnClipPress() noexcept;
         bool beginClipPinch();
         void claimBlade(ClipRenderCore* owner);
         void preserveMenuSelection() { m_pendingExclusiveOnRelease.reset(); }
         void deleteSelectedRegions();
-        void finishUnselectedClipTouchPan() noexcept;
+        void beginTouchPanGesture(const juce::MouseEvent&, bool brakeOnly = false);
+        bool finishDelegatedTouchPan(const juce::MouseEvent&);
         ArrangementToolbarCore& getToolbar() { return m_toolbar; }
         void setCompactPhoneHeader(bool compact, bool landscape=false);
         bool isCompactPhoneHeader() const noexcept { return m_compactPhoneHeader; }
@@ -567,8 +569,6 @@ namespace ArrangementEditor
 
         // ── Empty-space gesture state: 1-finger drag = scroll, hold = marquee ──
         juce::Point<int> m_gestureDownPos;
-        int  m_gestureStartViewX = 0;
-        int  m_gestureStartViewY = 0;
         bool m_holdFired = false;      // held still long enough → marquee armed
         bool m_gestureMoved = false;   // moved past the threshold → it is a drag
         bool m_marqueePending = false; // empty-space press waiting for the hold
@@ -579,7 +579,6 @@ namespace ArrangementEditor
         // on a nearly still finger, which made slow pans shake.
         juce::Point<float> m_smoothedTouchPos;
         bool m_smoothedTouchValid = false;
-        bool m_skipSlop = false;   // finger landed on a running glide → respond at once
 
         // ── Long-press gesture (hold = right click, hold+drag = marquee) ──
         ::apex::HoldRipple m_menuRipple;
@@ -595,13 +594,13 @@ namespace ArrangementEditor
         // ── Touch pan inertia (iOS-style momentum) ──
         bool m_touchNavigationArmed = false;
         double m_previousTouchFrame = 0.0;
-        juce::Point<int> m_touchPanDownScreenPos;
-        juce::Point<int> m_lastTouchPanPos;
-        double m_touchPanVelocityX = 0.0; // pixels per nominal 60 Hz frame
-        double m_touchPanVelocityY = 0.0;
+        TimelineTouchPan m_pan;
+        int m_panFinger = -1;
+        int m_pinchFingerA = -1, m_pinchFingerB = -1;
+        void sampleTouchPan(juce::Viewport&, juce::Point<int> screen);
         bool applyTouchPanInertia(double frames);
         void stopTouchNavigation() noexcept;
-        void endTouchPanGesture();
+        void endTouchPanGesture(const juce::MouseEvent* release = nullptr);
 
         std::unique_ptr<ClipPropertiesWindowCore> m_propertiesWindow;
 

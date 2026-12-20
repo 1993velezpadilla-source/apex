@@ -146,7 +146,7 @@ inline void dialLabel(juce::Graphics& g,const juce::Slider& s,const juce::String
     text(g,name,s.getBounds().withHeight(16).translated(0,-17),10,muted(),juce::Justification::centred);
 }
 // Display and hit areas follow the live host. No scale-to-fit reference canvas.
-template<size_t N> void layoutDials(std::array<juce::Slider,N>& knobs,juce::Rectangle<int> area,
+template<size_t N, typename SliderType> void layoutDials(std::array<SliderType,N>& knobs,juce::Rectangle<int> area,
                                     int columns,const std::array<int,N>& order)
 {
     const int rows=(int(N)+columns-1)/columns;

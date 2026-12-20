@@ -17,6 +17,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "../UICore/TouchGlide.h"
 
 namespace apex { namespace vocaltune {
 
@@ -55,6 +56,16 @@ public:
     void resized() override;
 
 private:
+    friend class VocalTuneInteractionTests;
+    friend class ApexTuneTrackView;
+    void beginPan(int source, bool touch);
+    void dragPan(int source, bool touch, float dy);
+    void endPan(int source, bool touch);
+    void cancelPan();
+    void continuePan(double now);
+    void visibilityChanged() override { if (!isShowing()) cancelPan(); }
+    DAW::TouchGlide glide_ { *this, [this](double now) { continuePan(now); } };
+    bool panTouch_ = false, panMoved_ = false;
     int panSource_=-1, panRows_=0;
     float panLow_=0.f, rowOffset_=0.f;
     int tonic_ = -1;

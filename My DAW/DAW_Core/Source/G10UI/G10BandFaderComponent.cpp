@@ -181,6 +181,10 @@ void G10BandFaderComponent::mouseDown (const juce::MouseEvent& e)
 {
     // JUCE sends mouseDown before mouseDoubleClick on the second click. Do not
     // arm a drag for that click; the dedicated reset handler owns the edit.
+    if (owner_ || ! isEnabled()) return;
+    owner_ = e.source;
+    const auto start = e.getScreenPosition().toFloat();
+    motion_.start(start.x, start.y, DAW::TouchParameterMotion::Axis::vertical);
     if (e.getNumberOfClicks() > 1)
     {
         dragging_ = false;
@@ -197,12 +201,13 @@ void G10BandFaderComponent::mouseDown (const juce::MouseEvent& e)
 
 void G10BandFaderComponent::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! dragging_ || param_ == nullptr)
+    if (! dragging_ || param_ == nullptr || ! owner_ || *owner_ != e.source)
         return;
 
-    // Only edit once the pointer has actually moved, so a click that is
-    // released without movement leaves the parameter untouched.
-    if (std::abs (e.getPosition().y - lastDragY_) < 2)
+    const auto point = e.getScreenPosition().toFloat();
+    const float step = e.source.isTouch() ? motion_.move(point.x, point.y)
+                                          : (float) (lastDragY_ - e.getPosition().y);
+    if (e.source.isTouch() ? step == 0.f : std::abs(step) < 2.f)
         return;
 
     // Proper host gesture semantics: begin once, notify during the drag.
@@ -218,15 +223,22 @@ void G10BandFaderComponent::mouseDrag (const juce::MouseEvent& e)
     const float sensitivity = (kBandMaxDb - kBandMinDb) / travel
                               * (e.mods.isShiftDown() ? 0.25f : 1.0f);
     const float db = juce::jlimit (kBandMinDb, kBandMaxDb,
-        dragStartDb_ + (float) (lastDragY_ - e.getPosition().y) * sensitivity);
+        dragStartDb_ + step * sensitivity);
     param_->setValueNotifyingHost ((db - kBandMinDb) / (kBandMaxDb - kBandMinDb));
     dragStartDb_ = db;
     lastDragY_ = e.getPosition().y;
     refreshFromParameter();
 }
 
-void G10BandFaderComponent::mouseUp (const juce::MouseEvent&)
+void G10BandFaderComponent::mouseUp (const juce::MouseEvent& e)
 {
+    if (owner_ && *owner_ == e.source) finishDrag();
+}
+
+void G10BandFaderComponent::finishDrag()
+{
+    if (! owner_) return;
+    owner_.reset();
     if (gestureActive_)
     {
         param_->endChangeGesture();
@@ -236,8 +248,10 @@ void G10BandFaderComponent::mouseUp (const juce::MouseEvent&)
     refreshFromParameter();
 }
 
-void G10BandFaderComponent::mouseDoubleClick (const juce::MouseEvent&)
+void G10BandFaderComponent::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if ((owner_ && *owner_ != e.source) || ! isEnabled()) return;
+    if (e.source.isTouch() && motion_.active()) return;
     if (param_ == nullptr)
         return;
 
@@ -267,7 +281,7 @@ void G10BandFaderComponent::mouseDoubleClick (const juce::MouseEvent&)
 void G10BandFaderComponent::mouseWheelMove (const juce::MouseEvent& e,
                                             const juce::MouseWheelDetails& wheel)
 {
-    if (param_ == nullptr || gestureActive_ || e.mods.isAnyMouseButtonDown())
+    if (param_ == nullptr || gestureActive_ || owner_ || e.mods.isAnyMouseButtonDown())
         return;
 
     const float oldValue = param_->getValue();

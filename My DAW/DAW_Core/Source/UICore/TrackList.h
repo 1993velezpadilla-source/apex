@@ -338,6 +338,19 @@ public:
     std::function<void()> onPresentationDemandChanged;
     std::function<bool(int)> onPhoneRowScroll;
 
+    void brakeTouch()
+    {
+        phoneRowTap_.eligible = false;
+        takeTouchTap_.gate.eligible = false;
+        if (touchRowCandidate_)
+        {
+            rowHold_.cancel();
+            touchRowCandidate_ = false;
+            touchRowScrolling_ = true;
+            dragMode_ = DragMode::None;
+        }
+    }
+
     bool isTouchScrolling() const noexcept
     {
         const auto scrolling = [](const auto& tap)
@@ -973,11 +986,12 @@ public:
         handleTrackPress(e);
     }
 
-    void handleTrackPress(const juce::MouseEvent& e)
+    void handleTrackPress(const juce::MouseEvent& e, bool confirmedButton = false)
     {
-        // Compact phone controls act only on a completed stationary tap.
-        // A swipe beginning on a button scrolls the shared timeline instead.
-        if (compactPhoneRow_ && !track_.isMaster() && ApexPointerPolicy::isDirect(e)
+        // On wide touchscreens too, a swipe over arm/solo/input is navigation.
+        // Reuse the existing stationary tap gate without delaying a mouse.
+        if (!confirmedButton && (e.source.isTouch() || (compactPhoneRow_ && !track_.isMaster()
+                && ApexPointerPolicy::isDirect(e))) && !e.mods.isPopupMenu()
             && (phoneRowTracking_ || phoneControlAt(e.position) != 0))
         {
             if (!phoneRowTracking_) phoneRowLastScreen_ = e.getScreenPosition();
@@ -1233,7 +1247,8 @@ public:
                         touchRowViewportStartY_ = viewport->getViewPositionY();
                 }
             }
-            notifySelectionForInteraction(e.mods);
+            if (!touchRowCandidate_ || !e.source.isTouch())
+                notifySelectionForInteraction(e.mods);
         }
     }
 
@@ -1390,10 +1405,14 @@ public:
             const bool activate = phoneRowTap_.release(e.source.getIndex(), control,
                 e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             phoneRowTracking_ = phoneRowTap_.activeCount > 0 || phoneRowTap_.overflowCount > 0;
-            if (activate) activatePhoneControl(control, e.mods);
+            if (activate && control >= 7) handleTrackPress(e, true);
+            else if (activate) activatePhoneControl(control, e.mods);
             return;
         }
         rowHold_.cancel();
+        const bool selectTouchRow = touchRowCandidate_ && menuPointer_ == e.source.getIndex()
+            && e.source.isTouch() && getLocalBounds().contains(e.getPosition())
+            && e.getScreenPosition().toFloat().getDistanceFrom(touchRowDownScreen_.toFloat()) <= 10.f;
         const bool showTouchMenu = touchRowCandidate_ && menuPointer_==e.source.getIndex()
             && ApexPointerPolicy::isDirect(e)
             && juce::Time::getMillisecondCounterHiRes() - touchRowDownMs_ >= 320.0
@@ -1405,6 +1424,12 @@ public:
             onReorderDrop(this);
         dragStartY_ = -1;
         dragMode_ = DragMode::None;
+        if (selectTouchRow)
+        {
+            juce::Component::SafePointer<TrackRow> guard(this);
+            notifySelectionForInteraction(e.mods);
+            if (!guard) return;
+        }
         if (showTouchMenu && !track_.isMaster())
             showContextMenu(); // exactly the native desktop right-click actions
     }
@@ -1417,6 +1442,7 @@ public:
         if (isRenamingTrack()) return;
         if (nameHitBounds_.contains(e.position))
         {
+            if (e.source.isTouch() && e.mouseWasDraggedSinceMouseDown()) return;
             startTrackRename();
         }
         else if (!track_.isMaster())
@@ -2093,10 +2119,21 @@ public:
     int phoneControlAt(juce::Point<float> p) const noexcept
     {
         if (foldedNumber_ >= 0) return getLocalBounds().toFloat().contains(p) ? 5 : 0;
-        if (phoneMenuBounds_.contains(p)) return 1;
+        if (compactPhoneRow_ && !track_.isMaster() && phoneMenuBounds_.contains(p)) return 1;
         if (muteBounds_.contains(p)) return 2;
         if (soloBounds_.contains(p)) return 3;
+        if (track_.isMaster()) return 0;
         if (armBounds_.contains(p)) return 4;
+        // IDs 5 and 6 already belong to folded rows and group selection.
+        if (monitorBounds_.contains(p)) return 7;
+        if (automationBounds_.contains(p)) return 8;
+        if (inputBounds_.contains(p)) return 9;
+        if (playlistBounds_.contains(p)) return 10;
+        if (automationTargetBounds_.contains(p)) return 11;
+        if (preFaderBounds_.contains(p)) return 12;
+        if (trimBounds_.contains(p)) return 13;
+        if (isFolderBus_ && chevronBounds_.contains(p)) return 14;
+        if (BeatMakingFeaturePolicy::kPianoRollEnabled && pianoRollBounds_.contains(p)) return 15;
         return 0;
     }
     void beginGroupRowTap(const juce::MouseEvent& e)

@@ -20,11 +20,11 @@
 namespace DAW
 {
 
-class QuickWorkflowFlatButton : public juce::Button
+class QuickWorkflowFlatButton : public UI::PickerButton
 {
 public:
     explicit QuickWorkflowFlatButton(const juce::String& text)
-        : juce::Button(text), text_(text)
+        : UI::PickerButton(text), text_(text)
     {
     }
 
@@ -51,7 +51,7 @@ public:
         g.drawRoundedRectangle(bounds.reduced(0.5f), 5.0f, 1.0f);
         g.setColour(active ? juce::Colours::white : a.color.textSecondary);
         g.setFont(Theme::getInstance().fonts.bold.withHeight(11.0f));
-        g.drawText(text_, getLocalBounds().reduced(4, 0), juce::Justification::centred);
+        g.drawFittedText(text_, getLocalBounds().reduced(3, 0), juce::Justification::centred, 2);
     }
 
 private:
@@ -108,11 +108,11 @@ private:
     bool active_ = false;
 };
 
-class QuickWorkflowColorButton final : public juce::Button
+class QuickWorkflowColorButton final : public UI::PickerButton
 {
 public:
     QuickWorkflowColorButton(QuickWorkflowCore& core, const QuickTrackRole& role)
-        : juce::Button("Color for " + juce::String(role.displayName)), core_(core), role_(role)
+        : UI::PickerButton("Color for " + juce::String(role.displayName)), core_(core), role_(role)
     {
         setTooltip("Auto Color");
     }
@@ -124,7 +124,7 @@ public:
         g.setColour(down || highlighted ? a.color.panelC : a.color.panelB);
         g.fillRoundedRectangle(bounds, 5.0f);
 
-        const auto dot = bounds.reduced(7.0f);
+        const auto dot = bounds.withSizeKeepingCentre(18.f, 18.f);
         const auto color = core_.getRoleColor(role_);
         if (color.isOpaque())
         {
@@ -263,7 +263,7 @@ public:
         g.setFont(Theme::getInstance().fonts.bold.withHeight(12.0f));
         if (!hasVariants_) {
             const auto label = variant_.isEmpty() ? juce::String(role_.displayName) : variant_;
-            g.drawFittedText(label, 42, 0, juce::jmax(1, minusButton_.getX() - 44), getHeight(),
+            g.drawFittedText(label, expandButton_.getBounds(),
                              juce::Justification::centredLeft, 2);
         }
         g.drawText(juce::String(count_), countBounds_, juce::Justification::centred);
@@ -271,18 +271,36 @@ public:
 
     void resized() override
     {
-        constexpr int h = 28;
+        if (getHeight() >= 88)
+        {
+            // Narrow phone front displays need a full label and distinct
+            // targets. Keep count controls together below the name.
+            auto box = getLocalBounds().reduced(4);
+            auto title = box.removeFromTop(38);
+            colorButton_.setBounds(title.removeFromLeft(38));
+            expandButton_.setBounds(title.withTrimmedLeft(3));
+            box.removeFromTop(4);
+            createButton_.setBounds(box.removeFromRight(juce::jmin(72, box.getWidth() / 3)));
+            box.removeFromRight(4);
+            const int button = juce::jmin(40, (box.getWidth() - 28) / 3);
+            trashButton_.setBounds(box.removeFromRight(button));
+            minusButton_.setBounds(box.removeFromLeft(button));
+            countBounds_ = box.removeFromLeft(26);
+            plusButton_.setBounds(box.removeFromLeft(button));
+            return;
+        }
+        const int h = juce::jmin(40, getHeight());
         const int y = (getHeight() - h) / 2;
-        const int right = getWidth() - 6;
-        colorButton_.setBounds(8, y, 28, h);
-
-        const int createWidth = getWidth() < 370 ? 48 : 68;
-        createButton_.setBounds(right - createWidth, y, createWidth, h);
-        trashButton_.setBounds(createButton_.getX() - 30, y, 28, h);
-        plusButton_.setBounds(trashButton_.getX() - 30, y, 28, h);
-        countBounds_ = juce::Rectangle<int>(plusButton_.getX() - 28, 0, 28, getHeight());
-        minusButton_.setBounds(countBounds_.getX() - 30, y, 28, h);
-        expandButton_.setBounds(40, 2, juce::jmax(1, minusButton_.getX()-42), getHeight()-4);
+        const int side = juce::jlimit(24, 40, (getWidth() - 176) / 4);
+        const int createWidth = getWidth() < 334 ? 50 : 64;
+        colorButton_.setBounds(4, y, side, h);
+        createButton_.setBounds(getWidth() - 4 - createWidth, y, createWidth, h);
+        trashButton_.setBounds(createButton_.getX() - side - 3, y, side, h);
+        plusButton_.setBounds(trashButton_.getX() - side - 3, y, side, h);
+        countBounds_ = juce::Rectangle<int>(plusButton_.getX() - 24, 0, 24, getHeight());
+        minusButton_.setBounds(countBounds_.getX() - side, y, side, h);
+        const int labelX = colorButton_.getRight() + 3;
+        expandButton_.setBounds(labelX, 2, juce::jmax(1, minusButton_.getX()-labelX-3), getHeight()-4);
     }
 
     void setExpanded(bool expanded) {
@@ -412,7 +430,7 @@ public:
                            juce::Justification::centredLeft);
                 y += kSectionH;
             }
-            y += kCardH + kGap;
+            y += card->getHeight() + kGap;
         }
     }
 
@@ -473,8 +491,9 @@ private:
             card->setVisible(!variant || expanded_.contains(card->getRole().roleId));
             if (!card->isVisible()) continue;
             const int indent = variant ? 7 : 0;
-            card->setBounds(kPad+indent, y, juce::jmax(1, getWidth()-2*kPad-indent), kCardH);
-            y += kCardH + kGap;
+            const int width = juce::jmax(1, getWidth()-2*kPad-indent);
+            card->setBounds(kPad+indent, y, width, width >= 200 && width < 300 ? 88 : kCardH);
+            y += card->getHeight() + kGap;
         }
         setSize(juce::jmax(1, getWidth()), juce::jmax(1, y + kPad));
     }
@@ -725,6 +744,8 @@ public:
           footerAction_("CREATE ALL")
     {
         setOpaque(true);
+        viewport_.setScrollBarsShown(true, false);
+        viewport_.setScrollBarThickness(10);
         setSize(kWidth, kHeight);
 
         addAndMakeVisible(trackTab_);
@@ -736,8 +757,8 @@ public:
         addAndMakeVisible(viewport_);
         addAndMakeVisible(footerAction_);
 
-        trackTab_.onClick = [this] { setTab(QuickWorkflowTab::QuickTrack); };
-        routeTab_.onClick = [this] { setTab(QuickWorkflowTab::QuickRoute); };
+        trackTab_.onClick = [this] { if (tab_ != QuickWorkflowTab::QuickTrack) setTab(QuickWorkflowTab::QuickTrack); };
+        routeTab_.onClick = [this] { if (tab_ != QuickWorkflowTab::QuickRoute) setTab(QuickWorkflowTab::QuickRoute); };
         sendTab_.onClick = [this]
         {
             if (kQuickSendWorkflowUiEnabled)
@@ -839,18 +860,19 @@ public:
 
     void resized() override
     {
-        closeButton_.setBounds(getWidth() - 40, 9, 30, 30);
-        const int tabY = kHeaderH + 6;
+        viewport_.touch.cancel();
+        closeButton_.setBounds(getWidth() - 48, 4, 40, 40);
+        const int tabY = kHeaderH + 2;
         const int tabW = (getWidth() - 26) / 2;
-        trackTab_.setBounds(10, tabY, tabW, 32);
-        routeTab_.setBounds(trackTab_.getRight() + 6, tabY, tabW, 32);
+        trackTab_.setBounds(10, tabY, tabW, 40);
+        routeTab_.setBounds(trackTab_.getRight() + 6, tabY, tabW, 40);
         sendTab_.setBounds({});
         sendTab_.setVisible(false);
 
         footerAction_.setVisible(true);
         footerAction_.setBounds(10, getHeight() - kFooterH + 10, getWidth() - 20, 38);
-        viewport_.setBounds(0, tabY + 40, getWidth(),
-                            juce::jmax(0, getHeight() - (tabY + 40) - kFooterH));
+        viewport_.setBounds(0, tabY + 44, getWidth(),
+                            juce::jmax(0, getHeight() - (tabY + 44) - kFooterH));
         viewport_.setViewedComponent(tab_ == QuickWorkflowTab::QuickSend
                                       ? static_cast<juce::Component*>(&sendList_)
                                       : static_cast<juce::Component*>(&roleList_), false);
@@ -861,6 +883,8 @@ public:
 private:
     void setTab(QuickWorkflowTab tab)
     {
+        viewport_.touch.cancel();
+        viewport_.setViewPosition(0, 0);
         tab_ = tab;
         trackTab_.setActive(tab_ == QuickWorkflowTab::QuickTrack);
         routeTab_.setActive(tab_ == QuickWorkflowTab::QuickRoute);
@@ -973,7 +997,7 @@ private:
     QuickWorkflowTab tab_ = QuickWorkflowTab::QuickTrack;
     QuickWorkflowRoleList roleList_;
     QuickWorkflowSendList sendList_;
-    juce::Viewport viewport_;
+    UI::PickerViewport viewport_;
     QuickWorkflowTabButton trackTab_;
     QuickWorkflowTabButton routeTab_;
     QuickWorkflowTabButton sendTab_;

@@ -33,6 +33,13 @@ namespace ArrangementEditor
         // Query transport at input time, including between presentation ticks.
         std::function<bool()> isLoopEnabled;
         void cancelForPinch();
+        bool stopCoasting()
+        {
+            const bool moving = glide.x.active();
+            glide.stop();
+            return moving;
+        }
+        std::function<bool()> onBeginPinch, onBrakeTimeline;
         std::function<void(double)> onPlayheadMoved;
         std::function<void(double, double)> onLoopRegionChanged;
 
@@ -50,6 +57,7 @@ namespace ArrangementEditor
         double m_loopAnchor = 0.0;
         double m_savedStart = -1.0, m_savedEnd = -1.0;
         bool m_editLoop = false;
+        bool m_brakeTouch = false;
         bool m_dragging = false;
         int m_scrollStart = 0;
         void coast(double now);

@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "../DeEsserCore/ApexDeEsserProcessor.h"
 #include "../PluginHostCore/ApexInstrumentEffectLook.h"
 #include "../UICore/ApexPresentationClock.h"
@@ -130,6 +131,7 @@ public:
     }
     ~Editor() override
     {
+        for (auto& dial : knobs) dial.finishTouch();
         DAW::ApexPresentationClock::instance().removeReceiver(this);
         setLookAndFeel(nullptr);
     }
@@ -239,7 +241,7 @@ private:
     Processor& processor;
     SpaceUI::InstrumentEffectLook skin{SpaceUI::sibilanceFinish};
     ReductionView reduction{skin};
-    std::array<juce::Slider, 3> knobs;
+    std::array<DAW::NativeParameterSlider, 3> knobs;
     std::array<std::unique_ptr<Attachment>, 3> attachments;
     juce::TextButton preset;
     int headerHeight = 46;

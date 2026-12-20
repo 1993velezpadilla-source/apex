@@ -1,4 +1,5 @@
 #pragma once
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX native dark editor; included at the END of ApexTuneLiveProcessor.h.
 // Uses hosted JUCE parameter gestures, preserving APEX automation Write/Read.
 // No timers, component mutations or heap work on the audio callback.
@@ -233,7 +234,11 @@ public:
         timerCallback();
     }
 
-    ~Editor() override { stopTimer(); setLookAndFeel(nullptr); }
+    ~Editor() override {
+        for (auto& dial : knobs_) dial.finishTouch();
+        reference_.finishTouch();
+        stopTimer(); setLookAndFeel(nullptr);
+    }
 
     // All coordinates are expressed in the approved 1200x750 artboard.
     // Child controls are repositioned with the same transform in resized().
@@ -705,11 +710,11 @@ private:
         Processor::kAmount, Processor::kSpeed, Processor::kHumanize, Processor::kVibratoPreserve,
         Processor::kFlexTune, Processor::kNoteStability, Processor::kMix
     }};
-    std::array<juce::Slider,kKnobParameters.size()> knobs_;
+    std::array<DAW::NativeParameterSlider,kKnobParameters.size()> knobs_;
     std::array<juce::Label,kKnobParameters.size()> knobLabels_;
     std::array<juce::TextButton,3> styles_;
     ::DAW::UI::ApexChoiceBox keys_,scales_,ranges_;
-    juce::Slider reference_;
+    DAW::NativeParameterSlider reference_;
     juce::TextButton advanced_;
     bool advancedOpen_=false;
     int heightBeforeAdvanced_=390;

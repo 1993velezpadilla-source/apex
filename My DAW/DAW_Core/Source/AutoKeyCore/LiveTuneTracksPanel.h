@@ -16,7 +16,7 @@ public:
         all.onClick = [this] { showAll = true; showNew = false; refresh(); };
         create.onClick = [this] { showNew = true; refresh(); };
         for (const auto& row : rows) {
-            auto* box = boxes.add(new juce::ToggleButton(row.name));
+            auto* box = boxes.add(new DAW::UI::PickerControl<juce::ToggleButton>(row.name));
             box->setComponentID(row.id);
             box->onClick = [this,box] {
                 if (box->getToggleState()) chosen.addIfNotAlreadyThere(box->getComponentID());
@@ -38,7 +38,6 @@ public:
         };
         roles.onCountChanged = [this] { refresh(); };
         viewport.setScrollBarsShown(true,false);
-        viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::nonHover);
         addAndMakeVisible(viewport);
         addAndMakeVisible(confirm);
         confirm.onClick = [this] {
@@ -71,7 +70,11 @@ private:
     }
     void refresh() {
         auto* view = showNew ? static_cast<juce::Component*>(&roles) : &list;
-        if (viewport.getViewedComponent()!=view) viewport.setViewedComponent(view,false);
+        if (viewport.getViewedComponent()!=view) {
+            viewport.touch.cancel();
+            viewport.setViewedComponent(view,false);
+            viewport.setViewPosition(0,0);
+        }
         choose.setToggleState(!showNew && !showAll,juce::dontSendNotification);
         all.setToggleState(!showNew && showAll,juce::dontSendNotification);
         create.setToggleState(showNew,juce::dontSendNotification);
@@ -90,7 +93,7 @@ private:
     juce::Component list;
     juce::OwnedArray<juce::ToggleButton> boxes;
     DAW::QuickWorkflowRoleList roles;
-    juce::Viewport viewport;
+    DAW::UI::PickerViewport viewport;
     Apply applyTracks;
 };
 }

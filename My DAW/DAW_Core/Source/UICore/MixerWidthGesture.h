@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <map>
 #include "MobilePanelGeometry.h"
+#include "MixerTouchIntent.h"
 
 namespace DAW {
 // Listen to channel descendants too, including the same strips reparented into portrait rows.
@@ -65,12 +66,8 @@ public:
             return;
         }
 
-        if (startDistance <= 4.0f) { beginPinch(); return; }
-        // 80 / 96 = the narrowest channel width. Keep this in sync with
-        // MixerStrip so a pinch-out always responds immediately at the limit.
-        const float next = juce::jlimit(80.f/96.f, 1.8f,
-                                         startScale * second.getDistanceFrom(first) / startDistance);
-        if (std::abs(next - scale) < 0.008f) return;
+        const float next = bankPinch.move(second.getDistanceFrom(first), scale);
+        if (next == scale) return;
         scale = next;
         if (resizeChannels) resizeChannels(scale);
         // Pin the relative point in the strip bank at the original pinch
@@ -94,8 +91,7 @@ private:
         portrait = usesPortraitRows && usesPortraitRows();
         const auto span = touches.rbegin()->second - touches.begin()->second;
         portraitPinch.begin(span.x, span.y);
-        startDistance = span.getDistanceFromOrigin();
-        startScale = scale;
+        bankPinch.begin(span.getDistanceFromOrigin(), scale);
         if (!portrait)
             if (auto* vp = pinchViewport.getComponent())
                 if (auto* bank = vp->getViewedComponent())
@@ -112,6 +108,6 @@ private:
     mobile::PortraitMixerPinch portraitPinch;
     bool pinching = false, portrait = false;
     float scale = 1.f, portraitWidthScale_ = 1.f;
-    float startDistance = 0.f, startScale = 1.f;
+    mobile::MixerBankPinch bankPinch;
 };
 }

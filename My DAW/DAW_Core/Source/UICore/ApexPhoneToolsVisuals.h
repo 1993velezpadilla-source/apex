@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <initializer_list>
 #include "MobilePanelGeometry.h"
+#include "TouchIntent.h"
 #include "FloatingGlass.h"
 #include "../ApexHoldRipple.h"
 #include "../ThemeCore/Theme.h"
@@ -190,6 +191,11 @@ public:
     std::function<void(const juce::String&, const juce::String&)> onHint;
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (e.source.isTouch())
+        {
+            startScreen_ = e.getScreenPosition();
+            if (!touch_.begin(e.source.getIndex())) { cancelPress(); return; }
+        }
         if (onHint && isEnabled() && !e.mods.isRightButtonDown()
             && toolHint(getButtonText().replace(" (Active)", "")).isNotEmpty())
         {
@@ -207,6 +213,12 @@ public:
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (e.source.isTouch())
+        {
+            const auto delta = (e.getScreenPosition()-startScreen_).toFloat();
+            touch_.travel(e.source.getIndex(), delta.x, delta.y);
+            if (touch_.phase == TouchIntent::Phase::cancelled) cancelPress();
+        }
         if (gesture_.down)
         {
             gesture_.move(e.source.getIndex(),e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
@@ -224,13 +236,22 @@ public:
             suppressClick_ = !gesture_.release(e.source.getIndex())
                           || e.getDistanceFromDragStart() > dragSlop || e.getLengthOfMousePress() >= hintMs;
         }
+        // A scrolled child can stay directly under the finger. Its local
+        // position therefore cannot distinguish a swipe from a command.
+        if (e.source.isTouch())
+        {
+            const auto delta = (e.getScreenPosition()-startScreen_).toFloat();
+            auto* vp = findParentComponentOfClass<juce::Viewport>();
+            if (!touch_.tap(e.source.getIndex(),delta.x,delta.y) || (vp && vp->isCurrentlyScrollingOnDrag()))
+                suppressClick_ = true;
+        }
         juce::Component::SafePointer<ToolButton> self(this);
         juce::TextButton::mouseUp(e);
         if (self) self->suppressClick_ = false;
     }
     void visibilityChanged() override
     {
-        if (!isShowing()) { stopTimer(); ripple_.cancel(); gesture_.reset(); suppressClick_ = false; }
+        if (!isShowing()) { stopTimer(); ripple_.cancel(); gesture_.reset(); touch_.clear(); suppressClick_ = false; }
     }
     void timerCallback() override
     {
@@ -258,6 +279,8 @@ private:
     }
     mobile::ToolHintGesture gesture_;
     bool suppressClick_ = false;
+    TouchIntent touch_;
+    juce::Point<int> startScreen_;
 public:
     void paintButton(juce::Graphics& g, bool hover, bool down) override
     {

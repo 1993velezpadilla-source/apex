@@ -72,6 +72,35 @@ struct EyeRail
     int height, inset, travel, limit;
 };
 
+// A single capture for a rack. JUCE may report a pen/mouse and a touch
+// with the same source index. A release from another input cannot finish it.
+class Contact
+{
+public:
+    bool begin(int source, bool touch) noexcept
+    {
+        if (active() || source < 0) return false;
+        source_ = source;
+        touch_ = touch;
+        return true;
+    }
+    bool active() const noexcept { return source_ >= 0; }
+    bool owns(int source, bool touch) const noexcept
+    {
+        return active() && source_ == source && touch_ == touch;
+    }
+    bool release(int source, bool touch) noexcept
+    {
+        if (!owns(source, touch)) return false;
+        clear();
+        return true;
+    }
+    void clear() noexcept { source_ = -1; }
+private:
+    int source_ = -1;
+    bool touch_ = false;
+};
+
 enum class Target { Body, Handle, Mix, Bypass, Menu, None };
 
 // One layout for the painter, mouse and touch. Only the name opens the
@@ -111,7 +140,13 @@ enum class Motion { Pending, Scroll, Reorder, Mix };
 class TouchGesture
 {
 public:
-    void begin(Target target) { target_ = target; motion_ = Motion::Pending; }
+    void begin(Target target, bool braking = false)
+    {
+        // A finger catching a moving row may launch a fresh swipe, but
+        // the wet dial and the held reorder grip must both stay untouched.
+        target_ = braking ? Target::None : target;
+        motion_ = Motion::Pending;
+    }
     Motion update(float dx, float dy, int elapsedMs)
     {
         if (motion_ != Motion::Pending)

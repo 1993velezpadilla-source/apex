@@ -32,6 +32,8 @@
 #include "ApexPresentationClock.h"
 #include "MixerUiFeaturePolicy.h"
 #include "MobilePanelGeometry.h"
+#include "MixerTouchIntent.h"
+#include "../ApexHoldRipple.h"
 #include "VerticalMixerLayout.h"
 #include "MixerCableGeometry.h"
 #include "../TrackCore/TrackReorderCore.h"
@@ -168,6 +170,7 @@ public:
             if (faderAxisLocked_ && volumeParameter_ != nullptr)
                 volumeParameter_->endGesture();
         }
+        panKnob_.finishGesture();
         vu_.clearSource();
         unregisterNativeAutomationParameters();
         if (auto* c = FaderRangeCore::getGlobalInstance())
@@ -497,7 +500,10 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     {
         if (quickMix_ == enabled) return;
         faderTaps_.clear();
+        panKnob_.finishGesture();
+        panKnob_.tapPair.clear();
         finishFaderDrag();
+        touchBodyTap_ = false;
         touchBodyScrollActive_ = false;
         touchBodyPointerIndex_ = -1;
         quickMix_ = enabled;
@@ -907,7 +913,16 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             groupTapLast_ = e.getScreenPosition();
             return;
         }
-        notifySelectionForInteraction(e.mods);
+        // Touch navigation must not silently change the active FX/Sends
+        // source simply because a swipe began on another strip.
+        if (!isTouch || target.contains(e.position))
+            notifySelectionForInteraction(e.mods);
+        else
+        {
+            touchBodyTap_ = true;
+            touchBodyOrigin_ = e.getScreenPosition();
+            touchBodyPointerIndex_ = e.source.getIndex();
+        }
         if (target.contains(e.position))
         {
             dragStartPosition_ = e.getScreenPosition();
@@ -1124,6 +1139,12 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (draggingFader_ && activeFaderPointerIndex_ != e.source.getIndex())
             return;
 
+        if (touchBodyTap_)
+        {
+            const auto d = e.getScreenPosition() - touchBodyOrigin_;
+            if (mobile::phoneTapGestureRemainsEligible(true, d.x, d.y)) return;
+            touchBodyTap_ = false;
+        }
         if (quickMix_ && touchBodyScrollActive_)
         {
             const auto now = e.getScreenPosition();
@@ -1272,6 +1293,13 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             return;
         }
 
+        const auto d = e.getScreenPosition() - touchBodyOrigin_;
+        const bool selectBody = touchBodyTap_ && e.source.isTouch() && !blockedByPinch(e)
+            && e.source.getIndex() == touchBodyPointerIndex_
+            && getLocalBounds().contains(e.getPosition())
+            && mobile::phoneTapGestureRemainsEligible(true, d.x, d.y);
+        touchBodyTap_ = false;
+
         // Guard against this strip being destroyed during the drag-end callback
         // (folder creation/reorder can trigger rebuildStrips() synchronously)
         juce::Component::SafePointer<MixerStrip> safeThis(this);
@@ -1287,6 +1315,12 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         touchBodyReorderPending_ = false;
         touchBodyScrollActive_ = false;
         touchBodyPointerIndex_ = -1;
+
+        if (selectBody)
+        {
+            notifySelectionForInteraction(e.mods);
+            return;
+        }
 
         bool reset = false;
         if (draggingFader_ && e.source.isTouch())
@@ -1485,8 +1519,84 @@ private:
             onVolumeChanged (dragStartVolumeGain_, afterGain);
     }
 
+    // Touch navigation also starts on keys and level readouts. A brake
+    // or swipe is terminal, even if the strip follows the finger exactly.
+    struct SwipeSurface : public juce::Component
+    {
+        using Intent = mobile::MixerTouchIntent;
+        Intent intent;
+        int finger = -1;
+        juce::Point<int> start, last;
+
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!e.source.isTouch()) return;
+            intent = {};
+            finger = e.source.getIndex();
+            start = last = e.getScreenPosition();
+            if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e))
+                intent.cancel();
+        }
+
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (!e.source.isTouch() || e.source.getIndex() != finger) return;
+            const auto d = e.getScreenPosition() - start;
+            intent.move(d.x, d.y, 0, false, false);
+        }
+
+        bool canTap(const juce::MouseEvent& e) const
+        {
+            if (!e.source.isTouch()) return !e.mouseWasDraggedSinceMouseDown();
+            const auto d = e.getScreenPosition() - start;
+            return finger == e.source.getIndex() && intent.cleanTap(d.x, d.y);
+        }
+    };
+
+public:
+    // The main deep listener samples only accepted navigation after the
+    // target control handled its own drag. Standalone controls still gate taps.
+    void brakeTouch()
+    {
+        touchBodyTap_ = false;
+        faderTaps_.clear();
+        faderTapCancelled_ = true;
+        groupTap_.eligible = false;
+        sendTapPointer_ = -1;
+    }
+
+    bool childNavigation(juce::Component* target, bool brake)
+    {
+        auto* child = dynamic_cast<SwipeSurface*>(target);
+        if (!child || child->getParentComponent() != this) return false;
+        if (brake)
+        {
+            child->intent.brake();
+            if (child == &panKnob_) panKnob_.hold.cancel();
+        }
+        return true;
+    }
+
+    bool scrollFromChild(const juce::MouseEvent& e)
+    {
+        auto* child = dynamic_cast<SwipeSurface*>(e.originalComponent);
+        if (!child || child->getParentComponent() != this || child->finger != e.source.getIndex()
+            || child->intent.mode != mobile::MixerTouchIntent::Mode::scroll || blockedByPinch(e)) return false;
+        const auto here = e.getScreenPosition();
+        const auto d = child->last - here;
+        child->last = here;
+        if (quickMix_)
+        {
+            if (d.y && onScrollArranger) onScrollArranger(d.y);
+        }
+        else if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+            vp->setViewPosition(vp->getViewPositionX() + d.x, vp->getViewPositionY());
+        return true;
+    }
+
+private:
     // ── Small button helper ──────────────────────────────────────────────
-    struct SmallButton : public juce::Component,
+    struct SmallButton : public SwipeSurface,
                          public juce::TooltipClient
     {
         juce::String label;
@@ -1586,6 +1696,7 @@ private:
 
         void mouseDown(const juce::MouseEvent& e) override
         {
+            SwipeSurface::mouseDown(e);
             if (e.mods.isRightButtonDown())
             {
                 if (onRightClick) onRightClick(e);
@@ -1594,7 +1705,7 @@ private:
         }
         void mouseUp(const juce::MouseEvent& e) override
         {
-            if (e.mods.isPopupMenu() || e.mouseWasDraggedSinceMouseDown()
+            if (e.mods.isPopupMenu() || !canTap(e)
                 || !getLocalBounds().contains(e.getPosition())) return;
             if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
             active = !active;
@@ -1603,7 +1714,7 @@ private:
         }
     };
 
-    struct FolderToggleButton : public juce::Component
+    struct FolderToggleButton : public SwipeSurface
     {
         float expandedAmount = 1.0f;
         std::function<void()> onClick;
@@ -1630,14 +1741,14 @@ private:
 
         void mouseUp(const juce::MouseEvent& e) override
         {
-            if (e.mouseWasDraggedSinceMouseDown() || !getLocalBounds().contains(e.getPosition())) return;
+            if (!canTap(e) || !getLocalBounds().contains(e.getPosition())) return;
             if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
             if (onClick) onClick();
         }
     };
 
-    // ── Pan knob (vertical drag) ─────────────────────────────────────────
-    struct PanKnob : public juce::Component
+    // ── Pan knob (touch uses horizontal intent, mouse/pen either axis) ─────────────────────────────────────────
+    struct PanKnob : public SwipeSurface
     {
         bool externalLabel = false;
         float value = 0.0f;  // -1..+1
@@ -1681,54 +1792,108 @@ private:
             else hardware::pan(g, b, value);
         }
 
+        mobile::FaderTapPair tapPair;
+        ::apex::HoldRipple hold;
+
         void mouseDown(const juce::MouseEvent& e) override
         {
             if (activePointer_ >= 0) return;
+            SwipeSurface::mouseDown(e);
+            if (!e.source.isTouch()) tapPair.clear();
+            else if (!externalLabel && intent.mode == Intent::Mode::pending)
+                hold.begin(e, Intent::holdMs, Intent::slop);
             activePointer_ = e.source.getIndex();
             dragStartVal_ = value;
             horizontal_ = false;
-            // Lock to the dominant axis on the first movement, for mouse
-            // and touch alike. A double click never opens a second gesture.
             panGesture_ = false;
         }
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
             if (activePointer_ != e.source.getIndex()) return;
-            if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
-            const int dx = e.getDistanceFromDragStartX();
-            const int dy = -e.getDistanceFromDragStartY();
+            auto* strip = findParentComponentOfClass<MixerStrip>();
+            if (strip && strip->blockedByPinch(e))
+            {
+                intent.cancel();
+                tapPair.clear();
+                finishGesture();
+                return;
+            }
+            int delta = 0;
+            if (e.source.isTouch())
+            {
+                const auto d = e.getScreenPosition() - start;
+                const auto decision = intent.move(d.x, d.y, e.getLengthOfMousePress(), true, externalLabel);
+                if (decision != Intent::Mode::pending)
+                {
+                    hold.cancel();
+                    tapPair.clear();
+                }
+                if (decision != Intent::Mode::pan) return;
+                delta = intent.panDelta(d.x);
+                if (!panGesture_ && delta == 0) return;
+            }
+            else
+            {
+                const int dx = e.getDistanceFromDragStartX();
+                const int dy = -e.getDistanceFromDragStartY();
+                if (!panGesture_)
+                {
+                    if (!dx && !dy) return;
+                    horizontal_ = std::abs(dx) >= std::abs(dy);
+                }
+                delta = horizontal_ ? dx : dy;
+            }
+            const float next = juce::jlimit(-1.f, 1.f, dragStartVal_ + (float)delta / 80.f);
+            if (next == value) return;
             if (!panGesture_)
             {
-                if (juce::jmax(std::abs(dx), std::abs(dy)) < (e.source.isTouch() ? 3 : 1)) return;
-                horizontal_ = std::abs(dx) >= std::abs(dy);
                 panGesture_ = true;
                 if (onGestureBegin) onGestureBegin();
             }
-            const float newVal = juce::jlimit(-1.0f, 1.0f,
-                dragStartVal_ + static_cast<float>(horizontal_ ? dx : dy) / 80.0f);
-            float old = value;
-            value = newVal;
+            const float old = value;
+            value = next;
             if (onChanged) onChanged(old, value);
             repaint();
         }
 
-        void mouseDoubleClick(const juce::MouseEvent&) override
+        void resetCentre()
         {
             if (onGestureBegin) onGestureBegin();
-            float old = value;
-            value = 0.0f;
+            const float old = value;
+            value = 0.f;
             if (onChanged) onChanged(old, value);
             if (onGestureEnd) onGestureEnd();
             repaint();
         }
 
+        void mouseDoubleClick(const juce::MouseEvent& e) override
+        {
+            // Synthesised touch doubles arrive on down, before we can
+            // distinguish the second contact from another scroll.
+            if (!e.source.isTouch() && !panGesture_) resetCentre();
+        }
+
+        void finishGesture()
+        {
+            hold.cancel();
+            activePointer_ = -1;
+            const bool end = panGesture_;
+            panGesture_ = false;
+            if (end && onGestureEnd) onGestureEnd();
+        }
+
         void mouseUp(const juce::MouseEvent& e) override
         {
             if (e.source.getIndex() != activePointer_) return;
-            activePointer_ = -1;
-            if (panGesture_ && onGestureEnd) onGestureEnd();
-            panGesture_ = false;
+            const auto pos = e.getScreenPosition();
+            auto* strip = findParentComponentOfClass<MixerStrip>();
+            const bool clean = e.source.isTouch() && !panGesture_ && canTap(e)
+                && getLocalBounds().contains(e.getPosition()) && e.getLengthOfMousePress() <= 300
+                && (!strip || !strip->blockedByPinch(e));
+            const bool reset = tapPair.release(e.eventTime.toMilliseconds(), pos.x, pos.y, clean);
+            finishGesture();
+            if (reset) resetCentre();
         }
     };
 
@@ -1933,7 +2098,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     PanKnob      panKnob_;
     // Channel and Master share the clip display. A sample peak owns
     // the readout until reset. The gain itself never changes on a tap.
-    class MixerClipIndicator final : public juce::Component,
+    class MixerClipIndicator final : public SwipeSurface,
                                      public juce::SettableTooltipClient,
                                      private juce::Timer
     {
@@ -1959,7 +2124,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
         // hardware::readout, regardless of additional vertical touch padding.
         void mouseUp(const juce::MouseEvent& e) override
         {
-            if (e.mouseWasDraggedSinceMouseDown() || !getLocalBounds().contains(e.getPosition())) return;
+            if (!canTap(e) || !getLocalBounds().contains(e.getPosition())) return;
             if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
             if (!meter_ || !meter_->isClipLatched()) return;
             if (onClear) onClear();
@@ -2013,6 +2178,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     bool  draggingFader_   = false;
     int   activeFaderPointerIndex_ = -1;
     bool  bodyDragging_    = false;
+    bool  touchBodyTap_ = false;
+    juce::Point<int> touchBodyOrigin_;
     bool  touchBodyReorderPending_ = false;
     bool  touchBodyScrollActive_ = false;
     int   touchBodyPointerIndex_ = -1;

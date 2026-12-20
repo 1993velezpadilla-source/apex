@@ -157,11 +157,14 @@ class ImmersiveManifestTests(unittest.TestCase):
         fx = "feature/android-port-fx-hologram"
         glass = "feature/android-port-floating-glass"
         pulse = "feature/android-port-pulse"
+        flow = "feature/android-port-touch-flow"
         for ref, bundle, expected in (
                 (fx, "com.xziel.apex.fulltest", (".fxhologram", "APEX FX")),
                 (glass, "com.xziel.apex.fulltest", (".floatingglass", "APEX Glass")),
                 (pulse, "com.xziel.apex.fulltest", (".pulse", "APEX Pulse")),
                 (pulse, "com.xziel.apex.mobileportrait", None),
+                (flow, "com.xziel.apex.fulltest", (".touchflow", "APEX Touch Flow")),
+                (flow, "com.xziel.apex.mobileportrait", None),
                 (fx, "com.xziel.apex.mobileportrait", None),
                 (glass, "com.xziel.apex.mobileportrait", None),
                 ("main", "com.xziel.apex.fulltest", None)):

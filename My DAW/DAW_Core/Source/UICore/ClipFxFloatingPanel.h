@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "FxPanelInteractionCore.h"
 #include "../ThemeCore/Theme.h"
 #include "../PluginHostCore/ClipRegionPluginCore.h"
 
@@ -101,6 +102,7 @@ public:
     }
 
 private:
+    fxpanel::Contact rowPress_;
     enum class Hit { None, Name, Bypass, Remove };
     Hit down_ = Hit::None;
     juce::Rectangle<int> removeArea() const { return getLocalBounds().withTrimmedRight(6).removeFromRight(44); }
@@ -113,13 +115,25 @@ private:
         return pt.x >= 18 && pt.x < bypassArea().getX() ? Hit::Name : Hit::None;
     }
 public:
-    void mouseDown(const juce::MouseEvent& e) override { down_ = target(e.position.toInt()); }
+    // When this is the Vocal Tune row the rack owns the whole viewport.
+    std::function<bool(const juce::MouseEvent&)> beginRackPress, endRackPress;
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (beginRackPress && !beginRackPress(e)) return;
+        if (beginRackPress) rowPress_.clear();
+        if (rowPress_.begin(e.source.getIndex(), e.source.isTouch()))
+            down_ = target(e.position.toInt());
+    }
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (e.getDistanceFromDragStart() >= 8) down_ = Hit::None;
+        if (rowPress_.owns(e.source.getIndex(), e.source.isTouch())
+            && e.getDistanceFromDragStart() >= 8) down_ = Hit::None;
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (!rowPress_.release(e.source.getIndex(), e.source.isTouch())) return;
+        if (endRackPress && !endRackPress(e)) return;
         const auto pressed = down_;
         down_ = Hit::None;
         if (e.getDistanceFromDragStart() >= 8 || target(e.position.toInt()) != pressed) return;
@@ -207,6 +221,8 @@ public:
     void hide()
     {
         visible_ = false;
+        closePress_.clear();
+        addBtn_.press.clear();
         animationPhase_ = 1.0f;
         startTimerHz(60);
     }
@@ -291,6 +307,13 @@ public:
     {
         grabKeyboardFocus();
 
+        if (e.source.isTouch())
+        {
+            if (closeButtonBounds().expanded(8).contains(e.position.toInt()))
+                closePress_.begin(e.source.getIndex(), true);
+            return;
+        }
+
         if (closeButtonBounds().contains(e.position.toInt()))
         {
             if (onClose)
@@ -306,8 +329,24 @@ public:
         }
     }
 
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (closePress_.owns(e.source.getIndex(), e.source.isTouch())
+            && e.getDistanceFromDragStart() >= 8) closePress_.clear();
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (closePress_.release(e.source.getIndex(), e.source.isTouch())
+            && e.getDistanceFromDragStart() < 8 && visible_
+            && closeButtonBounds().expanded(8).contains(e.position.toInt()) && onClose)
+            onClose();
+    }
+
     void resized() override
     {
+        closePress_.clear();
+        addBtn_.press.clear();
         auto area = getLocalBounds().reduced(8);
         area.removeFromTop(kHeaderHeight);
         area.removeFromTop(4);
@@ -463,7 +502,23 @@ private:
             g.drawText("ADD PLUGIN", b.reduced(4.f, 0.f), juce::Justification::centred);
         }
 
-        void mouseDown(const juce::MouseEvent&) override { if (onClick) onClick(); }
+        fxpanel::Contact press;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (e.source.isTouch()) press.begin(e.source.getIndex(), true);
+            else if (onClick) onClick();
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (press.owns(e.source.getIndex(), e.source.isTouch())
+                && e.getDistanceFromDragStart() >= 8) press.clear();
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (press.release(e.source.getIndex(), e.source.isTouch())
+                && e.getDistanceFromDragStart() < 8 && getLocalBounds().contains(e.getPosition()) && onClick)
+                onClick();
+        }
         void mouseEnter(const juce::MouseEvent&) override { repaint(); }
         void mouseExit(const juce::MouseEvent&) override { repaint(); }
     } addBtn_;
@@ -474,6 +529,7 @@ private:
     juce::OwnedArray<ClipFxPluginRow> pluginRows_;
     juce::Point<int> anchorPos_;
     bool visible_ = false;
+    fxpanel::Contact closePress_;
     bool closeButtonHot_ = false;
     float animationPhase_ = 0.0f;
     float idlePhase_ = 0.0f;

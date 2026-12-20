@@ -1,13 +1,14 @@
 #pragma once
 #include <JuceHeader.h>
 #include "NotesNavigation.h"
-#include "KineticScroll.h"
+#include "TouchGlide.h"
+#include "TouchIntent.h"
 
 namespace DAW
 {
 // JUCE's default TextEditor interprets a drag as extending the selection.
 // Defer the caret and virtual keyboard until we know the user meant to edit.
-class NotesEditor final : public juce::TextEditor, private juce::Timer
+class NotesEditor final : public juce::TextEditor
 {
 public:
     NotesEditor()
@@ -32,19 +33,35 @@ public:
             juce::TextEditor::mouseDown(e);
             return;
         }
+        if (!contact_.begin(e.source.getIndex())) { stopScrolling(); return; }
         beginTouch(e.x, e.y);
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (!e.source.isTouch() || !viewport_) return juce::TextEditor::mouseDrag(e);
-        dragTouch(e.x, e.y, e.getLengthOfMousePress());
+        if (contact_.owns(e.source.getIndex()) && contact_.phase != TouchIntent::Phase::cancelled)
+            dragTouch(e.x, e.y, e.getLengthOfMousePress());
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
         if (!e.source.isTouch() || !viewport_) return juce::TextEditor::mouseUp(e);
-        endTouch(e.x, e.y, e.getLengthOfMousePress());
+        if (!contact_.owns(e.source.getIndex())) return;
+        const bool valid = contact_.phase != TouchIntent::Phase::cancelled;
+        contact_.clear();
+        if (valid) endTouch(e.x, e.y, e.getLengthOfMousePress());
+    }
+
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        if (!e.source.isTouch() || !viewport_) juce::TextEditor::mouseDoubleClick(e);
+    }
+
+    void visibilityChanged() override
+    {
+        if (!isShowing()) { stopScrolling(); contact_.clear(); }
+        juce::TextEditor::visibilityChanged();
     }
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
@@ -61,10 +78,10 @@ public:
 
     void beginTouch(int x, int y)
     {
-        interrupted_ = scroll_.active();
-        stopTimer();
+        interrupted_ = glide_.y.active();
+        glide_.stop();
         drag_.begin(x, y, viewport_->getViewPositionY());
-        scroll_.begin(drag_.initialScroll, juce::Time::getMillisecondCounterHiRes());
+        glide_.y.begin(drag_.initialScroll, juce::Time::getMillisecondCounterHiRes());
     }
 
     void dragTouch(int x, int y, int ms)
@@ -85,7 +102,7 @@ public:
         else if (mode == Mode::scroll)
         {
             viewport_->setViewPosition(0, drag_.scrollAt(y));
-            scroll_.sample(viewport_->getViewPositionY(), juce::Time::getMillisecondCounterHiRes());
+            glide_.y.sample(viewport_->getViewPositionY(), juce::Time::getMillisecondCounterHiRes());
         }
     }
 
@@ -94,11 +111,10 @@ public:
         if (drag_.mode == Mode::pending) dragTouch(x,y,ms);
         if (drag_.mode == Mode::scroll)
         {
-            scroll_.release(juce::Time::getMillisecondCounterHiRes());
-            if (scroll_.active()) startTimerHz(60);
+            glide_.release();
             return;
         }
-        scroll_.stop();
+        glide_.stop();
         // A tap to brake the page must not place the caret or summon the keyboard.
         if (drag_.mode == Mode::pending && !interrupted_)
         {
@@ -114,26 +130,23 @@ private:
     NotesNavigation::Drag drag_;
     juce::Viewport* viewport_ = nullptr;
     int anchor_ = 0;
-    KineticScroll scroll_;
+    TouchIntent contact_;
     bool interrupted_ = false;
 
     void stopScrolling()
     {
-        scroll_.stop();
-        stopTimer();
+        glide_.stop();
+        contact_.cancel();
     }
 
-    void timerCallback() override
+    TouchGlide glide_ { *this, [this](double now)
     {
         auto* text = viewport_->getViewedComponent();
-        if (!isShowing() || !text || viewport_->getVerticalScrollBar().isMouseButtonDown())
-            return stopScrolling();
+        if (!text || viewport_->getVerticalScrollBar().isMouseButtonDown()) return glide_.stop();
         const auto limit = std::max(0, text->getHeight() - viewport_->getMaximumVisibleHeight());
-        const auto y = scroll_.advance(viewport_->getViewPositionY(), 0, limit,
-                                       juce::Time::getMillisecondCounterHiRes());
-        viewport_->setViewPosition(0, juce::roundToInt(y));
-        if (!scroll_.active()) stopTimer();
-    }
+        const int y = juce::roundToInt(glide_.y.advance(viewport_->getViewPositionY(), 0, limit, now));
+        if (viewport_->getViewPositionY() != y) viewport_->setViewPosition(0, y);
+    }};
 };
 
 class NotesRuler final : public juce::Component, private juce::Timer
@@ -153,7 +166,7 @@ public:
     void visibilityChanged() override
     {
         if (isShowing()) refresh();
-        else { stopTimer(); dragging_ = false; }
+        else { stopTimer(); dragging_ = false; finger_.clear(); }
     }
     void parentHierarchyChanged() override { visibilityChanged(); }
 
@@ -161,7 +174,7 @@ public:
     {
         if (!read) { stopTimer(); return; }
         const auto next = read();
-        if (next.recording) dragging_ = false;
+        if (next.recording) { dragging_ = false; finger_.clear(); }
         if (next.playing != state_.playing || next.recording != state_.recording)
             if (onState) onState(next.playing, next.recording);
         // The transport is read on the message thread only. A parked ruler
@@ -186,14 +199,35 @@ public:
     {
         refresh();
         if (!seek || state_.recording) return;
+        if (e.source.isTouch())
+        {
+            if (!finger_.begin(e.source.getIndex())) { dragging_=false; return; }
+            origin_ = e.getPosition();
+        }
+        else finger_.clear();
         dragging_ = true;
+        lastX_ = -1;
         duration_ = state_.extent();
+        if (!e.source.isTouch()) moveTo(e.x);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (!dragging_) return;
+        if (e.source.isTouch() && finger_.direction(e.source.getIndex(),float(e.x-origin_.x),float(e.y-origin_.y))
+                != TouchIntent::Phase::horizontal) return;
         moveTo(e.x);
     }
-    void mouseDrag(const juce::MouseEvent& e) override { if (dragging_) moveTo(e.x); }
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (dragging_ && e.x != lastX_) moveTo(e.x);
+        if (e.source.isTouch())
+        {
+            if (!finger_.owns(e.source.getIndex())) return;
+            const auto phase = finger_.direction(e.source.getIndex(),float(e.x-origin_.x),float(e.y-origin_.y));
+            finger_.clear();
+            if (dragging_ && phase == TouchIntent::Phase::pending) moveTo(origin_.x);
+            else if (dragging_ && phase == TouchIntent::Phase::horizontal && e.x != lastX_) moveTo(e.x);
+        }
+        else if (dragging_ && e.x != lastX_) moveTo(e.x);
         dragging_ = false;
     }
 
@@ -239,6 +273,8 @@ private:
         refresh();
     }
     Timeline state_;
+    TouchIntent finger_;
+    juce::Point<int> origin_;
     bool dragging_ = false;
     int lastX_ = 0;
     double duration_ = 0;

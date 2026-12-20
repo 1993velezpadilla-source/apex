@@ -587,6 +587,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        const bool braking = ApexPointerPolicy::shouldKineticPan(e) && glide_.y.active();
         glide_.stop();
         if (moveDrag_.active)
         {
@@ -627,6 +628,18 @@ public:
                     glide_.y.begin(scrollLimits().x, glide_.now());
             }
             touchTap_.begin(lane,control,e.source.getIndex());
+            if (first && braking)
+            {
+                // The press that stops moving lanes cannot promote/solo a take
+                // or begin a phrase. A fresh vertical drag may continue.
+                touchTap_.gate.eligible = false;
+                if (control == 0)
+                {
+                    touchControl_ = -1;
+                    glide_.y.begin(scrollLimits().x, glide_.now());
+                }
+                return;
+            }
             if (first && touchMoveArmedLane_.isNotEmpty())
             {
                 const bool armed=touchMoveArmedGeneration_==contextGeneration_

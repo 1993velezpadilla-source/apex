@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "../GateCore/ApexPrecisionGateProcessor.h"
 #include "../PluginHostCore/ApexInstrumentEffectLook.h"
 #include "../UICore/ApexPresentationClock.h"
@@ -160,7 +161,10 @@ public:
         setResizable(true,false);setResizeLimits(300,260,2560,1800);setSize(1080,620);
         updatePresetCaption();
     }
-    ~Editor() override {stopTimer();history_.setPresentationActive(false);setLookAndFeel(nullptr);}
+    ~Editor() override {
+        for (auto& dial : knobs_) dial.finishTouch();
+        stopTimer();history_.setPresentationActive(false);setLookAndFeel(nullptr);
+    }
     void choosePreset(int index){
         if(index<0 || index>=processor_.getNumPrograms())return;
         for(auto* id:ids_)processor_.getParameterState().getParameter(id)->beginChangeGesture();
@@ -250,7 +254,7 @@ private:
     SpaceUI::InstrumentEffectLook skin_{SpaceUI::gateFinish};
     Content content_{*this};
     History history_;
-    std::array<juce::Slider,9> knobs_;
+    std::array<DAW::NativeParameterSlider,9> knobs_;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,9> attachments_;
     juce::TextButton preset_,previous_,next_;
     int headerHeight_=52;

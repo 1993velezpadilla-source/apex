@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "PickerTouch.h"
 #include <vector>
 #include <array>
 #include <functional>
@@ -64,8 +65,8 @@ public:
         g.setColour(juce::Colour(0xff56316b));g.drawRoundedRectangle(r,14,1);
         g.setColour(juce::Colour(0xffff379c));
         g.setFont(juce::Font(juce::FontOptions(17.0f,juce::Font::bold)));
-        g.drawText(title_,surface_.reduced(16,8).removeFromTop(30),juce::Justification::centredLeft);
-        if (actionMenu_) return;
+        g.drawText(title_,surface_.reduced(16,8).removeFromTop(30).withTrimmedRight(54),juce::Justification::centredLeft);
+        if (actionMenu_ || surface_.getHeight() < 320) return;
         g.setFont(juce::Font(juce::FontOptions(11.0f)));
         g.setColour(juce::Colour(0xff969aaf));
         g.drawText(juce::String(visible_.size())+" results  /  tap to select",
@@ -78,22 +79,25 @@ public:
     }
     void resized() override
     {
+        touch_.cancel();
         const int preferredHeight = actionMenu_ ? 64 + 48 * static_cast<int>(choices_.size()) : 560;
         surface_=juce::Rectangle<int>(std::max(1,std::min(actionMenu_ ? 320 : 620,getWidth()-16)),
                                       std::max(1,std::min(preferredHeight,getHeight()-16)))
                     .withCentre(getLocalBounds().getCentre());
         auto a=surface_.reduced(12,10);
-        auto header=a.removeFromTop(actionMenu_ ? 44 : 36);close_.setBounds(header.removeFromRight(actionMenu_ ? 52 : 32));
-        if (!actionMenu_) { search_.setBounds(a.removeFromTop(34).reduced(2,2));a.removeFromTop(4); }
+        const bool compact = surface_.getHeight() < 320;
+        auto header=a.removeFromTop(actionMenu_ || !compact ? 44 : 36);
+        close_.setBounds(header.removeFromRight(actionMenu_ ? 52 : 44));
+        if (!actionMenu_) { search_.setBounds(a.removeFromTop(compact ? 36 : 44).reduced(2,1));a.removeFromTop(4); }
         if(filters_)
         {
-            auto chips=a.removeFromTop(30);const int cw=chips.getWidth()/3;
+            auto chips=a.removeFromTop(compact ? 34 : 42);const int cw=chips.getWidth()/3;
             for(int i=0;i<3;++i)filtersButtons_[i].setBounds(chips.removeFromLeft(cw).reduced(2));
             a.removeFromTop(4);
         }
-        if (!actionMenu_) a.removeFromBottom(22);
+        if (!actionMenu_ && !compact) a.removeFromBottom(22);
         list_.setBounds(a);
-        list_.setRowHeight(actionMenu_ ? 48 : 44);
+        list_.setRowHeight(actionMenu_ || !compact ? 48 : 44);
     }
 
     // QA uses this production renderer, not a screenshot painted from a mock.
@@ -142,6 +146,7 @@ private:
         search_.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff45405b));
         search_.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xffb46bea));
         search_.setFont(juce::Font(juce::FontOptions(14.0f)));
+        search_.setJustification(juce::Justification::centredLeft);
         search_.onTextChange=[this]{rebuild();};
         search_.onEscapeKey=[this]{finish(0);};
         search_.onReturnKey=[this]{activate(std::max(0,list_.getSelectedRow()));};
@@ -155,7 +160,6 @@ private:
         }
         list_.setRowSelectedOnMouseDown(false);
         list_.setModel(this);list_.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
-        list_.getViewport()->setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::nonHover);
         list_.getViewport()->setScrollBarsShown(true,false);
         list_.getViewport()->setScrollBarThickness(6);
         list_.getViewport()->getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId,juce::Colour(0xff785394));
@@ -164,6 +168,8 @@ private:
     void timerCallback() override {if(!anchor_||!anchor_->isShowing())finish(0);}
     void rebuild()
     {
+        touch_.cancel();
+        list_.getViewport()->setViewPosition(0, 0);
         visible_.clear();const auto text=search_.getText().trim();
         for(std::size_t i=0;i<choices_.size();++i)
         {
@@ -174,7 +180,8 @@ private:
         }
         for(int i=0;i<3;++i)filtersButtons_[i].setToggleState(i==filter_,juce::dontSendNotification);
         list_.updateContent();list_.deselectAllRows();
-        for(std::size_t i=0;i<visible_.size();++i)if(choices_[visible_[i]].id==selected_)list_.selectRow((int)i);
+        for(std::size_t i=0;i<visible_.size();++i)
+            if(choices_[visible_[i]].id==selected_)list_.selectRow((int)i, text.isNotEmpty());
         repaint();
     }
     int getNumRows() override{return (int)visible_.size();}
@@ -195,7 +202,21 @@ private:
         }
     }
     void listBoxItemClicked(int row,const juce::MouseEvent& e) override
-    {if(!e.mouseWasDraggedSinceMouseDown()&&e.getDistanceFromDragStart()<7)activate(row);}
+    {
+        if (e.source.isTouch())
+        {
+            if (touch_.accepts(e)) activate(row);
+            else
+            {
+                // ListBox selects a row before consulting the model. Undo a
+                // speculative selection so Return cannot open it after a swipe.
+                list_.deselectAllRows();
+                touch_.restoreAfterSuppressedClick(e);
+            }
+            return;
+        }
+        if (!e.mouseWasDraggedSinceMouseDown() && e.getDistanceFromDragStart()<7) activate(row);
+    }
     void returnKeyPressed(int row) override {activate(row);}
     void activate(int row)
     {if(row>=0&&row<(int)visible_.size()&&choices_[visible_[row]].enabled)finish(choices_[visible_[row]].id);}
@@ -216,6 +237,7 @@ private:
     juce::TextEditor search_;juce::TextButton close_;
     std::array<juce::TextButton,3> filtersButtons_;
     juce::ListBox list_;
+    PickerTouch touch_ { *list_.getViewport() };
 };
 
 // Preserve each action and its original menu ID when displaying a searchable
@@ -270,6 +292,30 @@ inline void showApexMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& 
 class ApexChoiceBox : public juce::ComboBox
 {
 public:
+    // A touch beginning over a selector may be navigating the containing
+    // settings panel. Keep the mouse, keyboard and text editing paths native.
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        touchSource_ = -1;
+        if (!e.source.isTouch() || isTextEditable()) return juce::ComboBox::mouseDown(e);
+        if (!isEnabled() || e.mods.isPopupMenu() || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1) return;
+        touchSource_ = e.source.getIndex();
+        touchDown_ = e.getScreenPosition();
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (!e.source.isTouch() || isTextEditable()) return juce::ComboBox::mouseDrag(e);
+        if (!stationary(e)) touchSource_ = -1;
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (!e.source.isTouch() || isTextEditable()) return juce::ComboBox::mouseUp(e);
+        const bool tap = stationary(e);
+        touchSource_ = -1;
+        if (tap && isEnabled() && !isPopupActive() && getLocalBounds().contains(e.getEventRelativeTo(this).getPosition()))
+            showPopup();
+    }
+
     void showPopup() override
     {
         std::vector<ApexSelectionSheet::Choice> choices;
@@ -277,7 +323,18 @@ public:
             choices.push_back({getItemId(i),getItemText(i),{},true,isItemEnabled(getItemId(i))});
         juce::Component::SafePointer<ApexChoiceBox> safe(this);
         ApexSelectionSheet::show(*this,getName().isNotEmpty()?getName().replace("C3 ","").replace("PRECISION ",""):(getTitle().isNotEmpty()?getTitle():"Select"),std::move(choices),
-            [safe](int id){if(safe)safe->setSelectedId(id,juce::sendNotificationSync);},getSelectedId());
+            [safe](int id){
+                if (safe) safe->hidePopup();
+                if (safe && id != 0) safe->setSelectedId(id, juce::sendNotificationSync);
+            },getSelectedId(),false,false,nullptr,true);
     }
+private:
+    bool stationary(const juce::MouseEvent& e) const
+    {
+        return e.source.getIndex() == touchSource_ && touchDown_.getDistanceFrom(e.getScreenPosition()) < 8
+            && juce::Desktop::getInstance().getNumDraggingMouseSources() <= 1;
+    }
+    int touchSource_ = -1;
+    juce::Point<int> touchDown_;
 };
 }

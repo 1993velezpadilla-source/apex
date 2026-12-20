@@ -1202,6 +1202,131 @@ public:
             expectEquals(undoCount,1);
         }
 
+        beginTest("A pinch or a brake over a note cannot select, audition, cut or commit an edit");
+        {
+            using Trace = ApexTunePitchTraceComponent;
+            Trace t; ApexTuneClipState take; take.notes={note};
+            take.notes.front().targetMidi = take.notes.front().detectedMidi = 60.f;
+            t.setSize(500,250+ruler); t.setClipState(&take); t.setSourceAudio(audio->data(),44100,44100);
+            t.setMidiRange(48,72);
+            const juce::Point<float> start{150.f,t.midiToY(60)};
+            auto eventAt=[&](juce::Point<float> at,int ms=0) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),at,
+                    juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&t,&t,juce::Time(1000+ms),
+                    start,juce::Time(1000),1,at!=start);
+            };
+            int edited=0,selected=0,auditions=0,menus=0,history=0;
+            t.onAudition=[&](const ApexTuneNote&,bool){++auditions;};
+            t.onNoteEdited=[&]{++edited;};
+            t.onNoteEditStarted=[&]{++history;};
+            t.onNoteSelected=[&](int){++selected;};
+            t.onNoteOptions=[&](juce::Point<int>){++menus;};
+            auto press=[&] {
+                expect(!t.touchDown(1,start));
+                t.beginTouchPress(eventAt(start));
+            };
+            auto release=[&](juce::Point<float> p,int ms) {
+                expect(!t.touchUp(1));
+                t.endPointerEdit(eventAt(p,ms),true);
+            };
+            for (auto tool : {Tool::pitch, Tool::cut, Tool::contour, Tool::drift, Tool::select})
+            {
+                t.setTool(tool);
+                press();
+                expect(t.pendingTouch_);
+                t.dragPointerEdit(eventAt(start.translated(2,2)),true);
+                expect(t.touchDown(3,start.translated(80,25)));
+                expect(!t.pendingTouch_ && t.touchUp(3) && t.touchUp(1));
+                expect(t.touchUp(3) && t.touchDrag(1,start));
+                expect(t.getSelectedNoteIndex()==-1 && !t.allowTouchDoubleClick_);
+            }
+            t.setTool(Tool::pitch);
+            press();
+            t.setSize(420,240);
+            expect(t.touchUp(1) && t.touches_.empty() && !t.pendingTouch_);
+            t.setSize(500,250+ruler);
+            t.panGlide_.y.begin(0.,0.);
+            t.panGlide_.y.sample(44.,20.);
+            t.panGlide_.y.release(20.);
+            expect(t.isGliding());
+            press();
+            expect(!t.isGliding() && t.dragMode_==Trace::DragMode::Pan);
+            t.dragPointerEdit(eventAt(start.translated(2,1)),true);
+            expect(t.lowMidi_==48 && t.rowOffset_==0.f);
+            release(start,40);
+            expect(!t.allowTouchDoubleClick_);
+            expectEquals(edited+selected+auditions+history+menus,0);
+            press(); release(start,60);
+            expect(t.allowTouchDoubleClick_ && t.getSelectedNoteIndex()==0);
+            expectEquals(auditions,1);
+            press(); release(start,580);
+            expect(!t.allowTouchDoubleClick_ && menus==1);
+            press();
+            const auto moved=start.translated(0,-20);
+            t.dragPointerEdit(eventAt(moved,100),true);
+            release(moved,140);
+            expectEquals(take.notes[0].targetMidi,62.f);
+            expectEquals(history,1);
+            expectEquals(edited,1);
+        }
+
+        beginTest("Cut drags pan on touch and never change pitch, but a tap still splits");
+        {
+            ApexTunePitchTraceComponent t; ApexTuneClipState take; take.notes={note};
+            take.notes.front().targetMidi = take.notes.front().detectedMidi = 60.f;
+            t.setSize(500,250+ruler); t.setClipState(&take); t.setSourceAudio(audio->data(),44100,44100);
+            t.setMidiRange(48,72); t.setTool(Tool::cut);
+            const juce::Point<float> start{150.f,t.midiToY(60)};
+            auto eventAt=[&](juce::Point<float> at) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),at,
+                    juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&t,&t,juce::Time(),start,juce::Time(),1,at!=start);
+            };
+            int edits=0; t.onNoteEdited=[&]{++edits;};
+            const auto moved = start.translated(0,-32);
+            t.mouseDown(eventAt(start)); t.mouseDrag(eventAt(moved)); t.mouseUp(eventAt(moved));
+            t.beginTouchPress(eventAt(start)); t.dragPointerEdit(eventAt(moved),true);
+            t.endPointerEdit(eventAt(moved),true);
+            expect(t.lowMidi_<48 && take.notes.size()==1 && edits==0 && take.notes.front().targetMidi==60.f);
+            t.cancelEditGesture(); t.setMidiRange(48,72);
+            t.beginTouchPress(eventAt(start)); t.endPointerEdit(eventAt(start),true);
+            expect(take.notes.size()==2 && edits==1);
+        }
+
+        beginTest("Piano key flicks stay aligned at fractional rows, stop at zoom and respect the first finger");
+        {
+            ApexTunePianoGridComponent keys;
+            keys.setSize(54,240);
+            keys.setMidiRange(61,62,.25f);
+            keys.onPan=[&](float bottom,int rows) {
+                const int lo=(int)std::floor(bottom);
+                keys.setMidiRange(lo,lo+rows-1,bottom-lo);
+            };
+            keys.beginPan(4,true);
+            keys.dragPan(4,true,-3);
+            expectEquals(keys.midiToY(62),90.f);
+            keys.beginPan(7,true);
+            keys.dragPan(7,true,-120);
+            keys.endPan(7,true);
+            expectEquals(keys.midiToY(62),90.f);
+            keys.dragPan(4,true,60);
+            keys.endPan(4,true);
+            expectEquals(keys.midiToY(62),150.f);
+            expect(keys.glide_.y.active());
+            keys.continuePan(DAW::TouchGlide::now()+16.);
+            expect(keys.midiToY(62)>150.f);
+            keys.setMidiRange(55,70);
+            expect(!keys.glide_.y.active());
+            keys.beginPan(1,false);
+            keys.dragPan(1,false,-50);
+            keys.endPan(1,false);
+            expect(!keys.glide_.y.active());
+            keys.beginPan(1,true);
+            keys.dragPan(1,true,-5000);
+            keys.endPan(1,true);
+            keys.continuePan(DAW::TouchGlide::now()+16.);
+            expect(keys.getLowMidi()==0 && !keys.glide_.y.active());
+        }
+
         beginTest("Box, All and Controls reflect their own state and the current selection");
         {
             ApexTuneClipState take; take.notes={note,note};

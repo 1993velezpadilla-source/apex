@@ -138,7 +138,8 @@ public:
         auto p=e.getEventRelativeTo(trace).position;
         if (!trace->getLocalBounds().contains(p.toInt())) return;
         userNavigated=true;
-        if (trace->touches_.empty() && p.y>=Trace::rulerHeight && p.y<trace->getHeight()-13)
+        if (trace->touches_.empty() && !(e.source.isTouch() && trace->isGliding())
+            && p.y>=Trace::rulerHeight && p.y<trace->getHeight()-13)
         {
             const size_t owner=ownerAt(p,e.source.isTouch());
             if (owner!=active) activate(owner,false);
@@ -532,6 +533,13 @@ private:
     }
     void activate(size_t i,bool jump)
     {
+        // A forwarded up event belongs to the original editor. Retire its
+        // pending press and glide before another take can receive that event.
+        if ((i!=active || jump) && current())
+        {
+            current()->cancelEditGesture();
+            slots[active].session->getEditor().pianoGrid_->cancelPan();
+        }
         if (i!=active && current() && traceAt(i))
         {
             auto& old=slots[active].session->getEditor();

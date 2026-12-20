@@ -233,6 +233,9 @@ private:
 
     std::map<int, juce::Point<float>> touches_;
     bool pinchActive_ = false;
+    bool pendingTouch_ = false, allowTouchDoubleClick_ = false, panMoved_ = false;
+    bool isGliding() const noexcept { return panGlide_.x.active() || panGlide_.y.active(); }
+    void beginTouchPress(const juce::MouseEvent&);
     juce::Point<float> pinchSeparation_;
     float pinchMidi_ = 0.f;
     double pinchAnchor_ = 0., pinchSpan_ = 1.;

@@ -30,12 +30,28 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        const bool braking = scroll().active();
+        const bool previousVertical = vertical_;
         cancel();
         if (!ApexPointerPolicy::shouldKineticPan(e) || e.mods.isPopupMenu()
             || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1) return;
         auto* c = e.originalComponent;
-        if (!dynamic_cast<MixerStrip*>(c) && !dynamic_cast<TrackRow*>(c)) return;
+        if (!c) return;
         vertical_ = rows_ && rows_->isParentOf(c);
+        const bool brake = braking && previousVertical == vertical_;
+        if (auto* strip = dynamic_cast<MixerStrip*>(c))
+        {
+            if (brake) strip->brakeTouch();
+        }
+        else if (auto* row = dynamic_cast<TrackRow*>(c))
+        {
+            if (brake) row->brakeTouch();
+        }
+        else
+        {
+            auto* owner = c->findParentComponentOfClass<MixerStrip>();
+            if (!owner || !owner->childNavigation(c, brake)) return;
+        }
         auto* view = viewport();
         if (!view || (!vertical_ && !view->isParentOf(c))) return;
         source_ = c;
@@ -51,8 +67,10 @@ public:
             || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1) return cancel();
         auto* strip = dynamic_cast<MixerStrip*>(e.originalComponent);
         auto* row = dynamic_cast<TrackRow*>(e.originalComponent);
-        if ((strip && strip->isTouchScrolling()) || (row && row->isTouchScrolling()))
-            scroll().sample(position(*view), glide_.now());
+        auto* parent = e.originalComponent->findParentComponentOfClass<MixerStrip>();
+        if ((strip && strip->isTouchScrolling()) || (row && row->isTouchScrolling())
+            || (parent && parent->scrollFromChild(e)))
+            if (auto* current = viewport()) scroll().sample(position(*current), glide_.now());
     }
 
     void mouseUp(const juce::MouseEvent& e) override

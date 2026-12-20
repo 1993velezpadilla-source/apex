@@ -97,10 +97,10 @@ public:
 // ===========================================================================
 // Base chip button — APEX panelB chip with hairline border.
 // ===========================================================================
-class QuickTrackChipButton : public juce::Button
+class QuickTrackChipButton : public UI::PickerButton
 {
 public:
-    explicit QuickTrackChipButton(const juce::String& name) : juce::Button(name) {}
+    explicit QuickTrackChipButton(const juce::String& name) : UI::PickerButton(name) {}
 
     void paintButton(juce::Graphics& g, bool highlighted, bool down) override
     {
@@ -160,11 +160,11 @@ private:
 // ===========================================================================
 // Role name button — tap to quick-create ONE track immediately.
 // ===========================================================================
-class QuickTrackRoleNameButton final : public juce::Button
+class QuickTrackRoleNameButton final : public UI::PickerButton
 {
 public:
     QuickTrackRoleNameButton(const QuickTrackRole& role)
-        : juce::Button("Role: " + juce::String(role.displayName)), role_(role) {}
+        : UI::PickerButton("Role: " + juce::String(role.displayName)), role_(role) {}
 
     void paintButton(juce::Graphics& g, bool highlighted, bool down) override
     {
@@ -1134,7 +1134,7 @@ private:
     QuickTrackTemplateStore& templates_;
     HeaderBar headerBar_;
     QuickTrackScrollbarLookAndFeel scrollLaf_;
-    juce::Viewport viewport_;
+    UI::PickerViewport viewport_;
     QuickTrackRoleListContent content_;
     BottomActionBar bottomBar_;
 };

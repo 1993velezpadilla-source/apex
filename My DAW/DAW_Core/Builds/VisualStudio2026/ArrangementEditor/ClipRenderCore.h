@@ -172,7 +172,7 @@ namespace ArrangementEditor
         bool isEditGestureActive() const noexcept { return m_activeZone != Zone::None; }
         // Only the FIRST drag of an unselected region is delegated to touch
         // navigation. Other presses on this renderer belong to clip editing.
-        bool isTouchPanFromUnselected() const noexcept { return m_touchPanFromUnselected; }
+        bool delegatesTouchPan() const noexcept { return m_delegatesTouchPan; }
 
         ClipGroupEditCore::Kind getActiveGroupEditKind() const noexcept
         {
@@ -218,7 +218,7 @@ namespace ArrangementEditor
         enum class Zone { None, FadeIn, FadeOut,
                           ResizeLeft, ResizeRight, VolumeBtn, MuteBtn, SoloBtn };
         Zone m_activeZone   = Zone::None; // currently being dragged
-        bool m_touchPanFromUnselected = false; // finger swipe on unselected clip navigates
+        bool m_delegatesTouchPan = false; // tap-only zones delegate a finger swipe to navigation
         bool m_touchMenuPending = false; // selected clip short-tap only
         std::uint64_t m_touchMenuGestureEpoch = 0; // multi-touch invalidates pending tap
         juce::Point<int> m_touchMenuDownScreen;

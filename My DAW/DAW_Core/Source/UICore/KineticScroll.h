@@ -32,7 +32,24 @@ public:
         const double dt = nowMs - lastMs_;
         if (dt > 120.0) return begin(offset, nowMs);
         const double delta = offset - offset_;
-        if (delta != 0.0) movedMs_ = nowMs;
+        // Lifting a finger often shifts the centroid back by one pixel.
+        // Keep the displayed offset, but don't turn a fast flick backwards
+        // on that last sample. Multiple reverse steps must still take over.
+        if (delta * velocity_ < 0.0)
+        {
+            reverse_ += std::abs(delta);
+            if (reverse_ < 3.0 && nowMs - movedMs_ < 32.0)
+            {
+                offset_ = offset;
+                lastMs_ = nowMs;
+                return;
+            }
+        }
+        if (delta != 0.0)
+        {
+            movedMs_ = nowMs;
+            reverse_ = 0.0;
+        }
         const double speed = std::clamp(delta / std::max(4.0, dt), -4.0, 4.0);
         // Blend recent samples. On reversal, follow the new direction.
         if (velocity_ * speed < 0.0 || velocity_ == 0.0)
@@ -85,7 +102,7 @@ public:
 
 private:
     double start_ = 0.0, offset_ = 0.0, velocity_ = 0.0;
-    double lastMs_ = 0.0, movedMs_ = 0.0;
+    double lastMs_ = 0.0, movedMs_ = 0.0, reverse_ = 0.0;
     bool tracking_ = false, coasting_ = false;
 };
 }

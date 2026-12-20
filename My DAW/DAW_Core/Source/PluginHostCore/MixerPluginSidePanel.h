@@ -141,6 +141,7 @@ public:
         livingSeal_.setProminence(1.0f);
         viewport_.onWheel = [this](const juce::MouseWheelDetails& wheel)
         {
+            if (swipe_.contact.active()) return;
             swipe_.stop();
             auto* viewed = viewport_.getViewedComponent();
             if (!viewed) return;
@@ -396,7 +397,7 @@ public:
 
     void resized() override
     {
-        swipe_.stop();
+        cancelPress();
         layoutHeader();
         auto body = getLocalBounds();
         body.removeFromTop(headerHeight());
@@ -419,7 +420,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        swipe_.stop();
+        if (!swipe_.begin(e, false)) return;
         bypassPressed_ = false;
         auto pt = e.position.toInt();
         draggingEye_ = false;
@@ -465,6 +466,7 @@ public:
             if (mixSliderBounds_.contains(pt))
             {
                 draggingHeaderMix_ = true;
+                headerMixMoving_ = !e.source.isTouch();
                 dragStartPos_ = e.getScreenPosition();
                 dragStartValue_ = chainMixValue_;
                 return;
@@ -475,6 +477,7 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (!swipe_.owns(e)) return;
         if (draggingEye_)
         {
             viewport_.setViewPosition(0,eyeRail().scrollFor(e.position.y - railBounds_.getY() - eyeOffset_));
@@ -501,13 +504,24 @@ public:
             return;
         }
         if (!draggingHeaderMix_ || chain_ == nullptr) return;
-        const auto delta = dragStartPos_.y - e.getScreenPosition().y;
-        const float newValue = juce::jlimit(0.0f, 1.0f, dragStartValue_ + (float)delta / 180.0f);
-        applyChainMixValue(newValue);
+        const auto delta = dragStartPos_ - e.getScreenPosition();
+        if (!headerMixMoving_)
+        {
+            if (delta.getDistanceFromOrigin() < 5.f) return;
+            if (std::abs(delta.x) > std::abs(delta.y))
+            {
+                draggingHeaderMix_ = false;
+                return;
+            }
+            headerMixMoving_ = true;
+        }
+        const float newValue = juce::jlimit(0.0f, 1.0f, dragStartValue_ + (float)delta.y / 180.0f);
+        if (newValue != chainMixValue_) applyChainMixValue(newValue);
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (!swipe_.end(e)) return;
         if (draggingEye_)
         {
             draggingEye_ = false;
@@ -538,7 +552,8 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (chain_ && mixSliderBounds_.contains(e.position.toInt()))
+        if (e.source.isTouch() && (e.mouseWasDraggedSinceMouseDown() || e.getDistanceFromDragStart() >= 5)) return;
+        if (chain_ && !swipe_.contact.active() && mixSliderBounds_.contains(e.position.toInt()))
         {
             float defaultValue = 1.0f;
             applyChainMixValue(defaultValue);
@@ -615,40 +630,59 @@ private:
         void stop()
         {
             scroll.stop();
-            finger = -1;
+            contact.clear();
             braking = dragging = false;
         }
 
+        bool begin(const juce::MouseEvent& e, bool inList)
+        {
+            if (!contact.begin(e.source.getIndex(), e.source.isTouch())) return false;
+            braking = inList && e.source.isTouch() && scroll.active();
+            dragging = false;
+            scroll.stop();
+            if (inList && e.source.isTouch())
+            {
+                startY = e.getScreenPosition().y;
+                startView = viewport.getViewPositionY();
+                scroll.begin(startView, juce::Time::getMillisecondCounterHiRes());
+            }
+            return true;
+        }
+
+        bool owns(const juce::MouseEvent& e) const noexcept
+        {
+            return contact.owns(e.source.getIndex(), e.source.isTouch());
+        }
+
+        bool end(const juce::MouseEvent& e)
+        {
+            if (!contact.release(e.source.getIndex(), e.source.isTouch())) return false;
+            if (dragging) scroll.release(juce::Time::getMillisecondCounterHiRes());
+            else scroll.stop();
+            braking = dragging = false;
+            return true;
+        }
+
+        // Slot handlers capture first. This listener picks up the gaps.
         void mouseDown(const juce::MouseEvent& e) override
         {
-            const bool interrupted = scroll.active();
-            stop();
-            if (!e.source.isTouch()) return;
-            braking = interrupted;
-            finger = e.source.getIndex();
-            startY = e.getScreenPosition().y;
-            startView = viewport.getViewPositionY();
-            scroll.begin(startView, juce::Time::getMillisecondCounterHiRes());
+            if (e.source.isTouch() && !contact.active()) begin(e, true);
         }
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
             // Row handlers get the event first. A wet/dry edit or a deliberate
             // grip reorder retains the ignore flag for the entire gesture.
-            if (finger != e.source.getIndex() || e.eventComponent->getViewportIgnoreDragFlag()) return;
+            if (!e.source.isTouch() || !owns(e) || e.eventComponent->getViewportIgnoreDragFlag()) return;
             if (!dragging && e.getDistanceFromDragStart() < 8) return;
             dragging = true;
             viewport.setViewPosition(0, startView + startY - e.getScreenPosition().y);
             scroll.sample(viewport.getViewPositionY(), juce::Time::getMillisecondCounterHiRes());
         }
 
-        void mouseUp(const juce::MouseEvent& e) override
-        {
-            if (finger != e.source.getIndex()) return;
-            finger = -1;
-            braking = dragging = false;
-            scroll.release(juce::Time::getMillisecondCounterHiRes());
-        }
+        void mouseUp(const juce::MouseEvent& e) override { end(e); }
+
+        void stopCoasting() { scroll.stop(); }
 
         void advance(int limit)
         {
@@ -658,11 +692,12 @@ private:
             viewport.setViewPosition(0, juce::roundToInt(y));
         }
 
+        fxpanel::Contact contact;
         bool braking = false;
     private:
         juce::Viewport& viewport;
         KineticScroll scroll;
-        int finger = -1, startY = 0, startView = 0;
+        int startY = 0, startView = 0;
         bool dragging = false;
     } swipe_{viewport_};
 
@@ -711,7 +746,7 @@ private:
     juce::String dragDescription_;
     int lastObservedSlotCount_ = -1;
     bool bypassPressed_ = false, lastAllBypassed_ = false;
-    bool draggingHeaderMix_ = false;
+    bool draggingHeaderMix_ = false, headerMixMoving_ = false;
     bool draggingHeader_ = false;
     bool closeHovered_ = false;
     bool detachHovered_ = false;
@@ -897,7 +932,7 @@ private:
 
     void trackReorderDrag(const juce::DragAndDropTarget::SourceDetails& details)
     {
-        swipe_.stop();
+        swipe_.stopCoasting();
         dragPointer_ = details.localPosition;
         dragDescription_ = details.description.toString();
         dragAutoScrollActive_ = true;
@@ -978,15 +1013,20 @@ private:
             onPluginEditorOpened(slot, track_->getID(), slotIndex);
     }
 
-    void rebuildSlots()
+    void cancelPress()
     {
         swipe_.stop();
         draggingEye_ = draggingHeader_ = draggingHeaderMix_ = false;
-        copied_ = false;
+        bypassPressed_ = false;
         pressedAction_ = HeaderAction::none;
+    }
+
+    void rebuildSlots()
+    {
+        cancelPress();
+        copied_ = false;
         tuneRows_.clear();
         slotWidgets_.clear();
-        bypassPressed_ = false;
         content_.removeAllChildren();
         if (addBtn_) { removeChildComponent(addBtn_); delete addBtn_; addBtn_ = nullptr; }
         cachedVisibleStates_.clear();
@@ -1027,6 +1067,7 @@ private:
         if (clips.isEmpty())
         {
             if (tuneRows_.isEmpty()) return;
+            cancelPress();
             tuneRows_.clear();
             repaint();
             layoutContent();
@@ -1039,10 +1080,18 @@ private:
             content_.addAndMakeVisible(row);
             row->name = "Vocal Tune";
             row->format = "Track";
-            row->onOpen = [this] { if (!swipe_.braking && track_ && onOpenVocalTune) onOpenVocalTune(track_->getID()); };
+            row->beginRackPress = [this](const juce::MouseEvent& e)
+            {
+                return swipe_.begin(e, true);
+            };
+            row->endRackPress = [this](const juce::MouseEvent& e)
+            {
+                const bool braking = swipe_.braking;
+                return swipe_.end(e) && !braking;
+            };
+            row->onOpen = [this] { if (track_ && onOpenVocalTune) onOpenVocalTune(track_->getID()); };
             row->onToggleBypass = [this]
             {
-                if (swipe_.braking) return;
                 const auto current = tuneClipsOnTrack();
                 bool allBypassed = !current.isEmpty();
                 for (const auto& id : current)
@@ -1055,7 +1104,6 @@ private:
             };
             row->onRemove = [this]
             {
-                if (swipe_.braking) return;
                 const auto current = tuneClipsOnTrack(true);
                 for (const auto& id : current) tuneIntegration->removeTuneSource(id,false);
                 refreshTuneRows();
@@ -1183,7 +1231,7 @@ private:
             startTimerHz(60);
         else
         {
-            swipe_.stop();
+            cancelPress();
             dragAutoScrollActive_ = false;
             reorderDropIndex_ = -1;
             isCrossTrackDrag_ = false;
@@ -1238,15 +1286,16 @@ private:
         void mouseDown(const juce::MouseEvent& e) override
         {
             auto* chain = owner_.chain_;
-            if (!chain || !chain->hasPlugin(index_)) return;
-
+            auto* slot = chain ? chain->getSlot(index_) : nullptr;
+            if (!slot || !chain->hasPlugin(index_) || !owner_.swipe_.begin(e, true)) return;
+            pressedId_ = slot->getPluginInstanceId();
             dragMode_ = DragMode::None;
             clickedForToggle_ = false;
             dragStarted_ = false;
             touchInput_ = e.source.isTouch();
             touchStartView_ = owner_.viewport_.getViewPositionY();
             dragStartPos_ = e.getScreenPosition();
-            touchGesture_.begin(targetAt(e.position.toInt()));
+            touchGesture_.begin(targetAt(e.position.toInt()), owner_.swipe_.braking);
             const auto target = touchGesture_.target();
             setViewportIgnoreDragFlag(touchInput_ && (target == fxpanel::Target::Handle || target == fxpanel::Target::Mix));
             if (touchInput_)
@@ -1269,6 +1318,7 @@ private:
 
             if (e.mods.isPopupMenu())
             {
+                owner_.swipe_.end(e);
                 showContextMenu();
                 return;
             }
@@ -1281,12 +1331,16 @@ private:
 
         void mouseUp(const juce::MouseEvent& e) override
         {
+            // Release before dispatch. Opening an editor can destroy the row
+            // before JUCE sends the matching event to the parent listener.
+            if (!owner_.swipe_.end(e)) return;
             setViewportIgnoreDragFlag(false);
+            if (!samePlugin()) return;
             const auto target = touchGesture_.target();
             if (touchInput_ || target == fxpanel::Target::Bypass || target == fxpanel::Target::Menu)
             {
                 touchInput_ = false;
-                if (owner_.swipe_.braking || !touchGesture_.canTap(targetAt(e.position.toInt()), e.getDistanceFromDragStart())
+                if (!touchGesture_.canTap(targetAt(e.position.toInt()), e.getDistanceFromDragStart())
                     || owner_.viewport_.getViewPositionY() != touchStartView_) return;
                 auto* chain = owner_.chain_;
                 if (!chain || !chain->hasPlugin(index_)) return;
@@ -1320,6 +1374,7 @@ private:
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
+            if (!owner_.swipe_.owns(e) || !samePlugin()) return;
             auto* chain = owner_.chain_;
             if (touchInput_ || touchGesture_.target() == fxpanel::Target::Bypass
                             || touchGesture_.target() == fxpanel::Target::Menu)
@@ -1336,8 +1391,12 @@ private:
                 {
                     if (chain && chain->hasPlugin(index_))
                     {
-                        chain->setSlotMix(index_, juce::jlimit(0.0f, 1.0f, dragStartMix_ + (float)delta.x / 180.0f));
-                        repaint();
+                        const auto value = juce::jlimit(0.f, 1.f, dragStartMix_ + float(delta.x) / 180.f);
+                        if (chain->getSlotMix(index_) != value)
+                        {
+                            chain->setSlotMix(index_, value);
+                            repaint();
+                        }
                     }
                     return;
                 }
@@ -1408,6 +1467,12 @@ private:
             if (!getLocalBounds().contains(point)) return fxpanel::Target::None;
             return fxpanel::RowLayout(getWidth()).hit(point.x);
         }
+        bool samePlugin() const
+        {
+            auto* slot = owner_.chain_ ? owner_.chain_->getSlot(index_) : nullptr;
+            return slot && slot->getPluginInstanceId() == pressedId_;
+        }
+        juce::String pressedId_;
         bool touchInput_ = false;
         bool dragStarted_ = false;
         int touchStartView_ = 0;
@@ -1616,8 +1681,11 @@ private:
         void mouseEnter(const juce::MouseEvent&) override { hovered_ = true;  repaint(); }
         void mouseExit (const juce::MouseEvent&) override { hovered_ = false; repaint(); }
 
+        void mouseDown(const juce::MouseEvent& e) override { owner_.swipe_.begin(e, false); }
+
         void mouseUp(const juce::MouseEvent& e) override
         {
+            if (!owner_.swipe_.end(e)) return;
             if(!e.mouseWasDraggedSinceMouseDown()&&getLocalBounds().toFloat().contains(e.position))showPluginBrowser();
         }
 

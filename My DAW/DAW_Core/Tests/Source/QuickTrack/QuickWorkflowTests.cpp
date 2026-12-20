@@ -139,6 +139,32 @@ public:
                    "Master is not a creatable workflow role");
         }
 
+        beginTest("Quick track touch targets stay separate and tapping the active tab preserves the queue");
+        {
+            Harness h;
+            QuickWorkflowPopup popup(h.workflow);
+            popup.setVisible(true);
+            for (int w : {260, 280, 310, 340, 360, 440})
+            {
+                popup.setSize(w, 340);
+                auto* card = popup.getRoleList().getCardForRoleId("intro");
+                expect(card != nullptr);
+                if (card == nullptr) continue;
+                const auto controls = card->getChildren();
+                for (auto* button : controls)
+                {
+                    expect(card->getLocalBounds().contains(button->getBounds()));
+                    expect(button->getHeight() >= 38 && button->getWidth() >= 30);
+                    for (auto* other : controls)
+                        if (button != other)
+                            expect(!button->getBounds().intersects(other->getBounds()));
+                }
+                card->setCount(3);
+                pressButton(popup.getTrackTabButton());
+                expectEquals(popup.getRoleList().totalQueued(), 3);
+            }
+        }
+
         beginTest("QuickTrackPopupExposesCanonicalBusPresets");
         {
             Harness h;

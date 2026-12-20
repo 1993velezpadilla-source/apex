@@ -695,6 +695,13 @@ namespace ArrangementEditor
         m_propertiesWindow = std::make_unique<ClipPropertiesWindowCore>();
         m_propertiesWindow->setEngineSampleRate (m_engineSampleRate);
 
+        m_ruler.onBeginPinch = [this] { return beginClipPinch(); };
+        m_ruler.onBrakeTimeline = [this]
+        {
+            if (!m_pan.coasting()) return false;
+            stopTouchNavigation();
+            return true;
+        };
         m_ruler.onLoopRegionChanged = [this](double start, double end)
         {
             if (onLoopRangeEdited) onLoopRangeEdited(start, end);
@@ -1492,6 +1499,9 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::stopTouchNavigation() noexcept
     {
+        m_pan.reset();
+        m_panFinger = -1;
+        m_touchScrollActive = m_smoothedTouchValid = m_twoFingerGestureActive = false;
         m_touchNavigationArmed = false;
         m_previousTouchFrame = 0.0;
     }
@@ -1499,13 +1509,14 @@ namespace ArrangementEditor
     bool ArrangementViewCore::applyTouchPanInertia(double frames)
     {
         auto* viewport = findParentComponentOfClass<juce::Viewport>();
-        if (viewport == nullptr)
+        if (viewport == nullptr || !isShowing() || !isEnabled())
             return false;
 
         // Sample all contacts together at display time so a hardware event
         // containing both fingers yields one coherent pinch.
         int touchCount = 0;
         int gestureAreaFingerCount = 0;
+        int firstFinger = -1, pinchFingerA = -1, pinchFingerB = -1;
         bool ownsDirectGesture = false;
         DAW::AutomationLaneComponent* editingLane = nullptr;
         juce::Point<float> firstTouch, secondTouch;
@@ -1527,17 +1538,23 @@ namespace ArrangementEditor
             auto* hit = source.getComponentUnderMouse();
             if (hit == nullptr || (hit != this && ! isParentOf(hit)))
                 continue;
-            if (! viewport->getScreenBounds().contains(source.getScreenPosition().toInt()))
-                continue;
+            // A captured pointer remains ours when the finger leaves the
+            // viewport. Crossing its boundary is neither UP nor a new pinch.
 
             // Two fingers claim navigation even if one initially landed on a
             // selected region or an edit handle. Capture *all* arrangement
             // fingers separately so the wheel/pinch is not lost when one of
             // the two is on a region; the edit is cancelled below.
             if (gestureAreaFingerCount == 0)
+            {
                 firstGestureFinger = source.getScreenPosition();
+                pinchFingerA = source.getIndex();
+            }
             else if (gestureAreaFingerCount == 1)
+            {
                 secondGestureFinger = source.getScreenPosition();
+                pinchFingerB = source.getIndex();
+            }
             ++gestureAreaFingerCount;
 
             // The pinned ruler and automation handles process their own
@@ -1558,22 +1575,21 @@ namespace ArrangementEditor
                 }
             }
 
-            // A touch captured by an interactive audio region/handle must
-            // NEVER also pan the arrangement. Newly tapped, previously
-            // unselected regions explicitly delegate their first drag to
-            // scrolling; selected regions and trim/fade handles own theirs.
+            // Only a clip which explicitly delegates a drag may pan.
+            // Selected region moves and trim/fade handles own their finger.
             auto* owningClip = dynamic_cast<ClipRenderCore*>(hit);
             for (auto* ancestor = hit->getParentComponent();
                  owningClip == nullptr && ancestor != nullptr && ancestor != this;
                  ancestor = ancestor->getParentComponent())
                 owningClip = dynamic_cast<ClipRenderCore*>(ancestor);
             if (owningClip != nullptr
-                && !owningClip->isTouchPanFromUnselected())
+                && !owningClip->delegatesTouchPan())
                 continue;
 
             if (touchCount == 0)
             {
-                firstTouch         = source.getScreenPosition();
+                firstFinger = source.getIndex();
+                firstTouch = source.getScreenPosition();
                 firstTouchDownTime = source.getLastMouseDownTime();
             }
             else if (touchCount == 1)
@@ -1587,7 +1603,7 @@ namespace ArrangementEditor
         {
             m_touchScrollActive = m_smoothedTouchValid = m_twoFingerGestureActive = false;
             m_holdActive = m_holdDragging = false;
-            m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
+            m_pan.reset();
             return false;
         }
         if (gestureAreaFingerCount >= 2)
@@ -1616,14 +1632,16 @@ namespace ArrangementEditor
             m_smoothedTouchValid = false;
             m_holdActive = false;
             m_holdDragging = false;
-            m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
+            m_pan.reset();
 
             const auto a = viewport->getLocalPoint(nullptr, firstTouch);
             const auto b = viewport->getLocalPoint(nullptr, secondTouch);
             const TimelineZoomController::Point centre{ (a.x + b.x) * 0.5, (a.y + b.y) * 0.5 };
             const TimelineZoomController::Point distance{ b.x - a.x, b.y - a.y };
-            if (!m_twoFingerGestureActive)
+            if (!m_twoFingerGestureActive || pinchFingerA != m_pinchFingerA || pinchFingerB != m_pinchFingerB)
             {
+                m_pinchFingerA = pinchFingerA;
+                m_pinchFingerB = pinchFingerB;
                 cancelOutstandingClipEdits(true);
                 m_twoFingerGestureActive = true;
                 m_zoomPinch.begin(centre, distance);
@@ -1639,44 +1657,9 @@ namespace ArrangementEditor
         // A remaining contact gets its own pan origin.
         m_twoFingerGestureActive = false;
 
-        // Fingers lifted: close the gesture HERE. mouseUp is not reliable for
-        // touch (a press that started on a clip never reaches the view), and a
-        // stale flag meant the next gesture skipped its re-anchor and jumped —
-        // the "maxed out" scroll.
-        //
-        // ONLY when touchCount == 0: running this with one finger still down
-        // reset the anchor every tick and the pan never moved at all.
+        // A completed swipe and an edit must never share a release.
         if (touchCount == 0 && m_touchScrollActive)
-        {
-            m_touchScrollActive  = false;
-            m_smoothedTouchValid = false;
-
-            // A clip renderer owns clip-long-press dispatch on its OWN
-            // mouseUp. Do not open a second wheel from the display callback,
-            // which sometimes ran before mouseUp and swallowed the menu.
-            m_holdActive   = false;
-            m_holdDragging = false;
-            // A stationary tap or a tiny digitizer jitter must NEVER enter
-            // inertial motion, even though navigation is already active.
-            const double swipeX = m_lastTouchPanPos.x - m_touchPanDownScreenPos.x;
-            const double swipeY = m_lastTouchPanPos.y - m_touchPanDownScreenPos.y;
-            if (swipeX * swipeX + swipeY * swipeY <= 24.0 * 24.0)
-                m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
-
-            // Fling thresholds, Android-style: below the minimum velocity there
-            // is no fling at all, and the release velocity is clamped so a fast
-            // flick cannot fly off. (Velocity is px per 60 Hz frame.)
-            constexpr double kMinFlingVelocity = 1.0;    // ≈ 60 px/s
-            constexpr double kMaxFlingVelocity = 120.0;  // ≈ 7200 px/s
-            if (std::abs(m_touchPanVelocityX) < kMinFlingVelocity
-                && std::abs(m_touchPanVelocityY) < kMinFlingVelocity)
-            {
-                m_touchPanVelocityX = 0.0;
-                m_touchPanVelocityY = 0.0;
-            }
-            m_touchPanVelocityX = juce::jlimit(-kMaxFlingVelocity, kMaxFlingVelocity, m_touchPanVelocityX);
-            m_touchPanVelocityY = juce::jlimit(-kMaxFlingVelocity, kMaxFlingVelocity, m_touchPanVelocityY);
-        }
+            endTouchPanGesture();
 
         if (touchCount == 1)
         {
@@ -1685,7 +1668,7 @@ namespace ArrangementEditor
             if (m_drag.pending || m_drag.active)
             {
                 m_touchScrollActive = false;
-                m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
+                m_pan.reset();
                 m_smoothedTouchValid = false;
 
                 return false;
@@ -1696,6 +1679,9 @@ namespace ArrangementEditor
             // Use one continuous filter for both axes on Android. A
             // threshold bypass can alternate a stationary frame and a jump
             // during a slow, steady drag.
+            // Invalidate the filter BEFORE reading a replacement finger.
+            if (firstFinger != m_panFinger || firstTouchDownTime != m_gestureTouchDownTime)
+                m_touchScrollActive = m_smoothedTouchValid = false;
             const auto localRaw = firstTouch; // screen-space; never shifts as the viewport pans
             if (! m_smoothedTouchValid)
             {
@@ -1715,7 +1701,7 @@ namespace ArrangementEditor
                     filterFrames = 1.0;
                 #endif
                #else
-                constexpr bool legacyHorizontalFilter = true;
+                constexpr bool legacyHorizontalFilter = false;
                #endif
                 const auto retained = static_cast<float>(std::pow(0.6, filterFrames));
                 m_smoothedTouchPos.x = legacyHorizontalFilter
@@ -1724,55 +1710,32 @@ namespace ArrangementEditor
                 m_smoothedTouchPos.y = TouchNavigationMath::smoothTouchPan(
                     m_smoothedTouchPos.y, localRaw.y, retained);
             }
-            const auto posScreen = m_smoothedTouchPos.toInt();
+            // Keep slow movements smooth, but never trail a fast finger by
+            // more than a few logical pixels. This also bounds the UP correction.
+            m_smoothedTouchPos.x = juce::jlimit(localRaw.x - 3.f, localRaw.x + 3.f, m_smoothedTouchPos.x);
+            m_smoothedTouchPos.y = juce::jlimit(localRaw.y - 3.f, localRaw.y + 3.f, m_smoothedTouchPos.y);
+            const auto posScreen = m_smoothedTouchPos.roundToInt();
             const auto local = getLocalPoint(nullptr, posScreen).toFloat();
 
-            // A new swipe is detected by the touch's OWN down time — exact, no
-            // distance threshold. (The old 250 px bound missed a re-touch close
-            // to the previous gesture, which reused the stale anchor and made
-            // the view jump near the tap.)
-            if (m_touchScrollActive
-                && firstTouchDownTime != m_gestureTouchDownTime)
+            if (!m_touchScrollActive)
             {
-                m_touchScrollActive = false;
-            }
-
-            // Was the view still gliding when this finger landed? Then the
-            // touch means "keep scrolling" and must respond immediately.
-            const bool momentumWasRunning =
-                (std::abs(m_touchPanVelocityX) > 1.0 || std::abs(m_touchPanVelocityY) > 1.0);
-
-            if (! m_touchScrollActive)
-            {
+                // After a pinch, establish a fresh origin at the remaining
+                // finger. A resumed pan can never arm a stationary hold.
                 m_touchScrollActive = true;
-                m_skipSlop          = momentumWasRunning;
-                m_gestureDownPos    = local.toInt();
-                m_touchPanDownScreenPos = posScreen;
-                m_gestureStartViewX = viewport->getViewPositionX();
-                m_gestureStartViewY = viewport->getViewPositionY();
-                m_lastTouchPanPos    = posScreen;
-                m_touchPanVelocityX  = 0.0;
-                m_touchPanVelocityY  = 0.0;
-
+                m_panFinger = firstFinger;
                 m_gestureTouchDownTime = firstTouchDownTime;
-
-                // Long-press detection starts now.
-                m_holdLocalPos = local;
-                m_holdStartMs  = juce::Time::getMillisecondCounterHiRes();
-                m_holdActive   = false;
-                m_holdDragging = false;
+                m_holdActive = m_holdDragging = false;
+                m_pan.begin({posScreen.x, posScreen.y}, {viewport->getViewPositionX(), viewport->getViewPositionY()},
+                            juce::Time::getMillisecondCounterHiRes());
                 return true;
             }
 
-            const auto pos = posScreen;
-            const bool still = std::abs(pos.x - m_touchPanDownScreenPos.x) < 10
-                            && std::abs(pos.y - m_touchPanDownScreenPos.y) < 10;
-
             // Fast touch menu: a still finger for 320 ms arms the marquee under
             // it. Release at that point = right click; move = marquee.
-            if (still && ! m_skipSlop)
+            const auto finger = localRaw.roundToInt();
+            if (!m_pan.moved({finger.x, finger.y}))
             {
-                if (! m_holdActive
+                if (m_menuFinger == firstFinger && !m_holdActive
                     && juce::Time::getMillisecondCounterHiRes() - m_holdStartMs >= 320.0)
                 {
                     m_holdActive   = true;
@@ -1783,7 +1746,6 @@ namespace ArrangementEditor
             }
 
             cancelBackgroundHold();
-            m_skipSlop = false;
 
             // Hold + drag = marquee (the hold armed it).
             if (m_holdActive && ! m_holdDragging)
@@ -1807,117 +1769,93 @@ namespace ArrangementEditor
                 return true;
             }
 
-            // A one-finger drag pinned at an edge (or moving < 1 pixel)
-            // must not notify the viewport unnecessarily. A free axis can still scroll.
-            const int beforeX = viewport->getViewPositionX();
-            const int beforeY = viewport->getViewPositionY();
-            const int nextX = TouchNavigationMath::panPosition(m_gestureStartViewX,
-                pos.x - m_touchPanDownScreenPos.x,
-                juce::jmax(0, getWidth() - viewport->getViewWidth()));
-            const int nextY = TouchNavigationMath::panPosition(m_gestureStartViewY,
-                pos.y - m_touchPanDownScreenPos.y,
-                juce::jmax(0, getHeight() - viewport->getViewHeight()));
-            if (TouchNavigationMath::touchPanChangesViewport(beforeX, beforeY, nextX, nextY))
-            {
-
-                viewport->setViewPosition(nextX, nextY);
-            }
+            sampleTouchPan(*viewport, posScreen);
            #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
             if (juce::isApexSlowPanReplayEnabled())
                 juce::recordApexTouchPanForBenchmark(localRaw, viewport->getViewPosition());
            #endif
 
-            const auto delta = pos - m_lastTouchPanPos;
-            const double retention = std::pow(0.7, frames);
-            const double weight = (1.0 - retention) / frames;
-            m_touchPanVelocityX = retention * m_touchPanVelocityX + weight * delta.x;
-            m_touchPanVelocityY = retention * m_touchPanVelocityY + weight * delta.y;
-            m_lastTouchPanPos = pos;
             return true;
         }
 
-        constexpr double decay = 0.967;
-        const double retention = std::pow(decay, frames);
-        const double distance = decay * (1.0 - retention) / (1.0 - decay);
+        const auto& desktop = juce::Desktop::getInstance();
+        if (!m_pan.coasting() || desktop.getNumDraggingMouseSources() > 0) return false;
         const auto before = viewport->getViewPosition();
-        const auto origin = m_zoom.origin({ (double)before.x, (double)before.y });
-        const double maxX = juce::jmax(0, getWidth() - viewport->getViewWidth());
-        const double maxY = juce::jmax(0, getHeight() - viewport->getViewHeight());
-        const TimelineZoomController::Point exact{
-            juce::jlimit(0.0, maxX, origin.x - distance * m_touchPanVelocityX),
-            juce::jlimit(0.0, maxY, origin.y - distance * m_touchPanVelocityY)
-        };
-        m_touchPanVelocityX *= retention;
-        m_touchPanVelocityY *= retention;
-        if (std::abs(m_touchPanVelocityX) < 0.35 && std::abs(m_touchPanVelocityY) < 0.35)
-            return false;
-
-        const juce::Point<int> requested{ juce::roundToInt(exact.x), juce::roundToInt(exact.y) };
-        if (requested != before)
-            viewport->setViewPosition(requested);
-        const auto actual = viewport->getViewPosition();
-        m_zoom.remember(exact, { (double)requested.x, (double)requested.y },
-                       { (double)actual.x, (double)actual.y });
-        if (exact.x <= 0.0 || exact.x >= maxX) m_touchPanVelocityX = 0.0;
-        if (exact.y <= 0.0 || exact.y >= maxY) m_touchPanVelocityY = 0.0;
-        return true;
+        const auto next = m_pan.advance({before.x, before.y},
+            {juce::jmax(0, getWidth() - viewport->getViewWidth()),
+             juce::jmax(0, getHeight() - viewport->getViewHeight())},
+            juce::Time::getMillisecondCounterHiRes(),
+            desktop.getMouseButtonClickCounter(), desktop.getMouseWheelMoveCounter());
+        if (TouchNavigationMath::touchPanChangesViewport(before.x, before.y, next.x, next.y))
+            viewport->setViewPosition(next.x, next.y);
+        return m_pan.coasting();
     }
 
-    void ArrangementViewCore::stopTouchMomentumOnClipPress() noexcept
+    void ArrangementViewCore::sampleTouchPan(juce::Viewport& viewport, juce::Point<int> screen)
     {
+        const auto next = m_pan.target({screen.x, screen.y},
+            {juce::jmax(0, getWidth() - viewport.getViewWidth()),
+             juce::jmax(0, getHeight() - viewport.getViewHeight())});
+        if (TouchNavigationMath::touchPanChangesViewport(viewport.getViewPositionX(), viewport.getViewPositionY(), next.x, next.y))
+            viewport.setViewPosition(next.x, next.y);
+        m_pan.sample({viewport.getViewPositionX(), viewport.getViewPositionY()}, juce::Time::getMillisecondCounterHiRes());
+    }
+
+    bool ArrangementViewCore::stopTouchMomentumOnClipPress() noexcept
+    {
+        const bool brake = m_ruler.stopCoasting() || m_pan.coasting();
         cancelBackgroundHold();
         // Stop the previous fling as soon as a region takes a new finger.
         // Simply selecting a clip must not reuse a stale viewport anchor or
         // keep moving after finger-up (the reported timeline-flying bug).
         ++m_touchGestureEpoch;
         stopTouchNavigation();
-        m_touchScrollActive = false;
-        m_smoothedTouchValid = false;
-        m_holdActive = false;
-        m_holdDragging = false;
-        m_skipSlop = false;
-        m_touchPanVelocityX = 0.0;
-        m_touchPanVelocityY = 0.0;
-
+        m_holdActive = m_holdDragging = false;
+        return brake;
     }
 
-    void ArrangementViewCore::finishUnselectedClipTouchPan() noexcept
+    void ArrangementViewCore::beginTouchPanGesture(const juce::MouseEvent& e, bool brakeOnly)
     {
-        // This touch-up is delivered to ClipRenderCore, not its parent.
-        // Close the same navigation transaction that an empty-area gesture
-        // would close, and do not leave an unowned momentum timer running.
-        if (m_touchScrollActive)
-            endTouchPanGesture();
-        else if (!m_twoFingerGestureActive)
-        {
-            m_touchPanVelocityX = 0.0;
-            m_touchPanVelocityY = 0.0;
-            stopTouchNavigation();
-        }
+        auto* viewport = findParentComponentOfClass<juce::Viewport>();
+        if (!viewport || !e.source.isTouch()) return;
+        const auto down = e.getScreenPosition();
+        m_panFinger = e.source.getIndex();
+        m_gestureTouchDownTime = e.source.getLastMouseDownTime();
+        m_smoothedTouchPos = down.toFloat();
+        m_smoothedTouchValid = m_touchScrollActive = m_touchNavigationArmed = true;
+        m_holdActive = m_holdDragging = false;
+        m_holdStartMs = juce::Time::getMillisecondCounterHiRes();
+        m_pan.begin({down.x, down.y}, {viewport->getViewPositionX(), viewport->getViewPositionY()}, m_holdStartMs, brakeOnly);
     }
 
-    void ArrangementViewCore::endTouchPanGesture()
+    bool ArrangementViewCore::finishDelegatedTouchPan(const juce::MouseEvent& e)
     {
-        m_touchScrollActive = false;
-        m_smoothedTouchValid = false;
+        if (!m_touchScrollActive || m_panFinger != e.source.getIndex())
+            return false;
+        const auto p = e.getScreenPosition();
+        const bool tap = m_pan.mayTap({p.x, p.y});
+        endTouchPanGesture(&e);
+        return tap;
+    }
 
-        // Momentum only after a REAL swipe. A tiny nudge used to fling on a
-        // spurious velocity spike, which is what made small movements jitter.
-        const double dx = (double) (m_lastTouchPanPos.x - m_touchPanDownScreenPos.x);
-        const double dy = (double) (m_lastTouchPanPos.y - m_touchPanDownScreenPos.y);
-        const bool realSwipe = std::sqrt(dx * dx + dy * dy) > 24.0;
-
-        if (realSwipe
-            && (std::abs(m_touchPanVelocityX) > 1.0 || std::abs(m_touchPanVelocityY) > 1.0))
+    void ArrangementViewCore::endTouchPanGesture(const juce::MouseEvent* release)
+    {
+        m_touchScrollActive = m_smoothedTouchValid = false;
+        m_panFinger = -1;
+        if (m_holdActive || m_holdDragging)
+            m_pan.reset();
+        else if (release != nullptr)
         {
-            m_touchNavigationArmed = true;
+            const auto p = release->getScreenPosition();
+            if (m_pan.moved({p.x, p.y}))
+                if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+                    sampleTouchPan(*viewport, p);
         }
-        else
-        {
-            m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
-            stopTouchNavigation();
-
-        }
+        m_holdActive = m_holdDragging = false;
+        const auto& desktop = juce::Desktop::getInstance();
+        m_pan.release(juce::Time::getMillisecondCounterHiRes(),
+                      desktop.getMouseButtonClickCounter(), desktop.getMouseWheelMoveCounter());
+        if (!m_pan.coasting()) stopTouchNavigation();
     }
 
     void ArrangementViewCore::applyViewOnlyMode()
@@ -3773,7 +3711,9 @@ namespace ArrangementEditor
             {
                 // A blade owns its first press, so no parent mouseDown may
                 // have started the frame clock. Invalidate both releases now.
+                stopTouchNavigation();
                 m_touchNavigationArmed = true;
+                m_ruler.cancelForPinch();
                 cancelOutstandingClipEdits(true);
                 return true;
             }
@@ -3851,10 +3791,16 @@ namespace ArrangementEditor
     void ArrangementViewCore::mouseDown(const juce::MouseEvent& e)
     {
         cancelBackgroundHold();
-        // Split may start over a clip and end up with the second contact
-        // over empty timeline. Route either order to the same pinch owner.
-        if (e.source.isTouch() && m_toolState.getActiveTool() == EditorTool::Split
-            && beginClipPinch()) return;
+        // Pinch wins immediately, even when the second finger lands in
+        // empty space and lifts before the next presentation frame.
+        if (e.source.isTouch() && beginClipPinch()) return;
+        const bool brake = m_ruler.stopCoasting() || m_pan.coasting();
+        if (m_pan.coasting()) stopTouchNavigation();
+        if (e.source.isTouch() && brake)
+        {
+            beginTouchPanGesture(e, true);
+            return;
+        }
         DBG("[ArrangementView] MouseDown with active tool: " << toolName(m_toolState.getActiveTool()));
 
         m_lastMousePos = e.getPosition();
@@ -3905,17 +3851,13 @@ namespace ArrangementEditor
         if (e.y >= stripTop && e.y < stripBottom) return;
 
         // Free View applies everywhere, not just inside the desktop toolbar.
+        if (m_viewOnlyMode && e.source.isTouch()) beginTouchPanGesture(e);
         if (m_viewOnlyMode || e.mods.isRightButtonDown()) return;
         if (e.y < m_viewportScrollY + arrangementContentTop()) return;
 
         m_gestureDownPos = e.getPosition();
         m_holdFired = false;
         m_gestureMoved = false;
-        if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
-        {
-            m_gestureStartViewX = viewport->getViewPositionX();
-            m_gestureStartViewY = viewport->getViewPositionY();
-        }
 
         if (m_automationManager != nullptr && m_engineTrackManager != nullptr && m_toolState.getActiveTool() == EditorTool::Draw)
         {
@@ -3970,7 +3912,7 @@ namespace ArrangementEditor
             && m_toolState.getActiveTool() == EditorTool::Select
             && !m_viewOnlyMode && findClipAt(e.getPosition()) == nullptr)
         {
-            m_touchNavigationArmed = true;
+            beginTouchPanGesture(e);
         }
 
         grabKeyboardFocus();
@@ -3988,7 +3930,7 @@ namespace ArrangementEditor
         case EditorTool::Select:
             handleSelectTool(e);
             if (e.source.isTouch() && !m_viewOnlyMode && !m_twoFingerGestureActive
-                && m_selection.getSelectionCount()==0 && !findClipAt(e.getPosition())
+                && !findClipAt(e.getPosition())
                 && juce::Desktop::getInstance().getNumDraggingMouseSources()<=1)
             {
                 m_menuFinger=e.source.getIndex();
@@ -4048,6 +3990,13 @@ namespace ArrangementEditor
             || !TouchNavigationMath::withinTapSlop(e.getMouseDownScreenPosition().x,
                 e.getMouseDownScreenPosition().y,e.getScreenPosition().x,e.getScreenPosition().y)))
             cancelBackgroundHold();
+        // Latch a crossing even when the finger comes back within tap
+        // slop before the next frame. Do not dispatch a second edit on UP.
+        if (e.source.isTouch() && m_touchScrollActive && m_panFinger == e.source.getIndex())
+        {
+            m_pan.moved({e.getScreenX(), e.getScreenY()});
+            return;
+        }
         // Touch navigation (pan / pinch) works in EVERY mode — Free View's
         // whole purpose is free navigation, so this must come before the
         // view-only guard below.
@@ -4069,17 +4018,7 @@ namespace ArrangementEditor
             {
                 // A simultaneous second finger cancels this pending edit;
                 // the display callback takes ownership of navigation.
-                int activeFingers = 0;
-                for (const auto& input : juce::Desktop::getInstance().getMouseSources())
-                    if (input.getType() == juce::MouseInputSource::InputSourceType::touch
-                        && input.isDragging())
-                        ++activeFingers;
-                if (activeFingers > 1)
-                {
-                    cancelClipDragForTouchNavigation();
-                    m_touchNavigationArmed = true;
-                    return;
-                }
+                if (beginClipPinch()) return;
 
                 updateClipDrag(e.getPosition());
                 return;
@@ -4141,8 +4080,20 @@ namespace ArrangementEditor
         m_lastMousePos = e.getPosition();
         m_lastMouseMods = e.mods;
 
-        const bool releaseMenu=m_menuFinger==e.source.getIndex();
+        const bool releaseMenu = e.source.isTouch() && m_menuFinger == e.source.getIndex()
+            && !m_holdDragging && !m_viewOnlyMode && m_toolState.getActiveTool() == EditorTool::Select
+            && TouchNavigationMath::withinTapSlop(e.getMouseDownScreenPosition().x,
+                e.getMouseDownScreenPosition().y, e.getScreenX(), e.getScreenY());
         cancelBackgroundHold();
+        if (releaseMenu)
+        {
+            m_selection.deselectAll();
+            m_pendingExclusiveOnRelease.reset();
+            for (auto& renderer : m_clipRenderers)
+                if (renderer) renderer->setSelected(false);
+            if (onEngineClipSelectionCleared) onEngineClipSelectionCleared();
+            repaint();
+        }
         // Background short-hold (320 ms) = native context menu.
         // No mouse emulation or destructive tool operation.
         if (e.source.getType() == juce::MouseInputSource::InputSourceType::touch
@@ -4155,11 +4106,7 @@ namespace ArrangementEditor
             && m_selection.getSelectionCount() == 0
             && findClipAt(e.getPosition()) == nullptr)
         {
-            m_touchScrollActive = false;
-            m_holdActive = false;
-            m_holdDragging = false;
-            m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
-
+            m_holdActive = m_holdDragging = false;
             stopTouchNavigation();
             showEmptyTrackContextMenu(e.getScreenPosition(), e.getPosition());
             repaint(juce::Rectangle<int>(e.x - 48, e.y - 48, 96, 96));
@@ -4167,10 +4114,10 @@ namespace ArrangementEditor
         }
 
         // Touch pan finished → start the iOS-style momentum (slow stop).
-        if (m_touchScrollActive)
+        if (e.source.isTouch() && m_touchScrollActive && m_panFinger == e.source.getIndex())
         {
             const auto oldHoldPos = m_holdLocalPos.toInt();
-            endTouchPanGesture();
+            endTouchPanGesture(&e);
             m_holdActive = false;
             m_holdDragging = false;
             // A hold ring must disappear immediately after finger-up.
@@ -4629,16 +4576,9 @@ namespace ArrangementEditor
         {
             if (e.source.getType() == juce::MouseInputSource::InputSourceType::touch)
             {
-                // Logic touch semantics: touching empty space deselects the
-                // region, exposing a clean background shortcut menu on hold.
-                m_selection.deselectAll();
+                // Resolve the tap on UP. Merely panning or beginning a
+                // two-finger zoom must preserve the current clip group.
                 m_pendingExclusiveOnRelease.reset();
-                for (auto& renderer : m_clipRenderers)
-                    if (renderer != nullptr)
-                        renderer->setSelected(false);
-                if (onEngineClipSelectionCleared)
-                    onEngineClipSelectionCleared();
-                repaint();
                 return;
             }
 
@@ -9125,9 +9065,6 @@ namespace ArrangementEditor
 
         // Taking ownership of a selected clip invalidates fling velocity
         // left over from a previous one-finger scroll.
-        m_touchScrollActive = false;
-        m_smoothedTouchValid = false;
-        m_touchPanVelocityX = m_touchPanVelocityY = 0.0;
         stopTouchNavigation();
 
 

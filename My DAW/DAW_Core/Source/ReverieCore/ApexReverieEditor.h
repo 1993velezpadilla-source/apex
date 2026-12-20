@@ -2,6 +2,7 @@
 // APEX Reverie: original APEX/Bubblegum JUCE GUI, never copied artwork.
 // Every rotary knob has an always-visible value and host automation gestures.
 #include <JuceHeader.h>
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "../AnalysisCore/ApexResponsePreview.h"
 #include <array>
 #include <algorithm>
@@ -130,7 +131,10 @@ public:
         setSize(1000,600);
         startTimerHz(20);
     }
-    ~Editor() override { stopTimer(); setLookAndFeel(nullptr); }
+    ~Editor() override {
+        for (auto& dial : knobs_) dial.finishTouch();
+        stopTimer(); setLookAndFeel(nullptr);
+    }
 
     void paint(juce::Graphics& g) override
     {
@@ -221,7 +225,7 @@ private:
     ReverieLookAndFeel look_{APEX::SpaceUI::roomFinish};
     APEX::SpaceUI::Choice mode_,era_;
     juce::ToggleButton bypass_;
-    std::array<juce::Slider,10> knobs_{};
+    std::array<DAW::NativeParameterSlider,10> knobs_{};
     std::array<juce::Label,10> labels_{};
     juce::Rectangle<int> visual_,bank_;
     std::array<bool,10> dragging_{};
