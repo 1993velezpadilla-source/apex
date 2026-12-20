@@ -1,131 +1,224 @@
 #pragma once
-#include "MixerHardwareImages.h"
+#include <juce_graphics/juce_graphics.h>
+#include "../MixerScaleCore/FaderRangeCore.h"
+#include "MixerHardwareRow.h"
+#include "VerticalMixerLayout.h"
 
 namespace DAW::hardware
 {
 using Box = juce::Rectangle<float>;
 
-inline void image(juce::Graphics& g, const juce::Image& sprite, Box b)
-{
-    g.setOpacity(1.f);
-    g.drawImage(sprite, b, juce::RectanglePlacement::stretchToFit);
-}
-
 inline void light(juce::Graphics& g, juce::Colour hue, juce::Line<float> line, float width)
 {
-    g.setColour(hue.withAlpha(0.16f));
-    g.drawLine(line, width * 3.f);
-    g.setColour(hue.withAlpha(0.38f));
-    g.drawLine(line, width * 1.8f);
+    g.setColour(hue.withAlpha(.10f));
+    g.drawLine(line, width * 2.45f);
+    g.setColour(hue.withAlpha(.24f));
+    g.drawLine(line, width * 1.55f);
     g.setColour(hue);
     g.drawLine(line, width);
 }
-
-inline void fader(juce::Graphics& g, Box b, bool horizontal, bool down)
-{
-    if (b.isEmpty()) return;
-    juce::Graphics::ScopedSaveState save(g);
-    g.setColour(juce::Colours::black.withAlpha(0.6f));
-    g.fillRoundedRectangle(b.reduced(0.8f).translated(0.f, 1.3f), 4.f);
-    image(g, horizontal ? horizontalCap() : verticalCap(), b);
-    const auto guide = horizontal
-        ? juce::Line<float>(b.getCentreX(), b.proportionOfHeight(0.13f) + b.getY(),
-                            b.getCentreX(), b.proportionOfHeight(0.87f) + b.getY())
-        : juce::Line<float>(b.getX() + b.getWidth() * .15f, b.getCentreY(),
-                            b.getRight() - b.getWidth() * .15f, b.getCentreY());
-    light(g, juce::Colour(down ? 0xffff87cf : 0xffff168d), guide, down ? 2.f : 1.4f);
 }
 
-inline void key(juce::Graphics& g, Box b, const juce::String& label, bool active,
-                juce::Colour accent, bool arm, bool hovered)
+#include "MixerMetalFrame.h"
+#include "MixerMetalControls.h"
+#include "MixerEye.h"
+
+namespace DAW::hardware
 {
-    if (b.isEmpty()) return;
-    juce::Graphics::ScopedSaveState save(g);
-    image(g, keycap(), b);
-    const auto ink = arm ? juce::Colour(0xffff3149) : accent;
-    if (active || hovered)
+inline Box rect(mobile::PanelBounds b) { return Box(float(b.x),float(b.y),float(b.width),float(b.height)); }
+inline Box keyFace(Box hit, bool horizontal)
+{
+    const float gap = juce::jlimit(.8f,3.5f,hit.getWidth()*.075f);
+    return hit.reduced(gap,juce::jmin(hit.getHeight()*.14f, horizontal ? 4.f : 2.f));
+}
+
+inline Box eyeArea(int w, int crown)
+{
+    return {.26f*w, .31f*crown, .48f*w, .58f*crown};
+}
+
+inline Box valueArea(int w, const VerticalMixerLayout& l)
+{
+    return Box(0.f,float(l.laneTop-l.footer-2),float(w),float(l.footer))
+        .withSizeKeepingCentre(juce::jlimit(48.f,132.f,.70f*w), juce::jmax(3.f, l.footer*.8f));
+}
+
+inline Box handle(Box lane, float position)
+{
+    const float width = juce::jmin(54.f, lane.getWidth()*.113f, lane.getHeight()*1.34f);
+    return lane.withSizeKeepingCentre(width, width*.725f)
+        .withCentre({lane.getX() + lane.getWidth()*position, lane.getCentreY()});
+}
+
+inline Box handle(const VerticalMixerLayout& l, float norm)
+{
+    return {l.railX-.5f*l.capWidth, l.yForLevel(norm)-.5f*l.capHeight,
+            (float)l.capWidth, (float)l.capHeight};
+}
+
+inline void readout(juce::Graphics& g, Box b, float db, bool clipped, bool dragging)
+{
+    if (b.isEmpty() || !g.clipRegionIntersects(b.getSmallestIntegerContainer())) return;
+    juce::Graphics::ScopedSaveState state(g);
+    const auto ink = juce::Colour(0xffff168d);
+    const float radius = juce::jlimit(1.5f,7.f,b.getHeight()*.19f);
+    auto bevel = juce::ColourGradient::vertical(juce::Colour(0xff85858a),juce::Colour(0xff47474a),b);
+    bevel.addColour(.45,juce::Colour(0xff303032));
+    g.setGradientFill(bevel);
+    g.fillRoundedRectangle(b,radius);
+    b = b.reduced(.78f);
+    auto glass = juce::ColourGradient::vertical(juce::Colour(0xff010102),juce::Colour(0xff101012),b);
+    glass.addColour(.65,juce::Colour(0xff080809));
+    g.setGradientFill(glass);
+    g.fillRoundedRectangle(b,radius*.86f);
+    const auto top = b.getTopLeft();
+    auto gloss = juce::ColourGradient(juce::Colour(0x37ebfaff),top,juce::Colour(0x00ebfaff),
+                                     top+juce::Point<float>(b.getWidth()*.18f,b.getHeight()*.5f),false);
+    gloss.addColour(.78,juce::Colour(0x0aebfaff));
+    g.setGradientFill(gloss);
+    g.fillRoundedRectangle(b,radius*.86f);
+    if (dragging)
     {
-        g.setColour(active ? ink.withAlpha(.36f) : juce::Colours::white.withAlpha(.09f));
-        g.fillRoundedRectangle(b.reduced(1.f), 4.f);
-        g.setColour(active ? ink : juce::Colours::white.withAlpha(.34f));
-        g.drawRoundedRectangle(b.reduced(.6f), 4.f, 1.f);
+        g.setColour(ink);
+        g.drawRoundedRectangle(b,radius*.86f,.85f);
     }
-    const float span = juce::jmin(b.getWidth(), b.getHeight());
-    if (arm)
+    if (clipped) return;
+    const auto value = db <= -95.99f ? juce::String::fromUTF8("-\xe2\x88\x9e dB") :
+                        juce::String(std::abs(db) < .05f ? 0.f : db, 1) + " dB";
+    g.setColour(juce::Colour(0xffeff5f7));
+    g.setFont(juce::Font(juce::FontOptions(juce::jlimit(8.f,24.f,juce::jmin(b.getHeight()*.82f, b.getWidth()*.259f)))));
+    g.drawFittedText(value,b.reduced(1.f,0.f).toNearestInt(),juce::Justification::centred,1,.7f);
+}
+
+inline void rail(juce::Graphics& g, Box lane, Box cap, bool horizontal, bool dragging)
+{
+    if (cap.isEmpty() || !g.clipRegionIntersects(lane.expanded(30,3).getSmallestIntegerContainer())) return;
+    juce::Graphics::ScopedSaveState state(g);
+    const float across = horizontal ? cap.getHeight() : cap.getWidth();
+    const auto pink = juce::Colour(0xffff128a);
+    const float thickness = horizontal ? juce::jlimit(1.5f,4.f,across*.16f)
+                                       : juce::jlimit(1.45f,3.8f,across*.079f);
+    const float radius = juce::jlimit(2.f,10.f,across*.29f);
+    const auto trough = horizontal ? lane.withSizeKeepingCentre(lane.getWidth()+across*.68f,across*.82f)
+                                   : lane;
+    auto edge = juce::ColourGradient::vertical(juce::Colour(0xff29292b),juce::Colour(0xff58575b),trough);
+    edge.addColour(.25,juce::Colour(0xff111113));
+    edge.addColour(.92,juce::Colour(0xff232324));
+    g.setGradientFill(edge);
+    g.fillRoundedRectangle(trough,radius);
+    auto hollow = juce::ColourGradient::horizontal(juce::Colour(0xff060606),juce::Colour(0xff080809),trough);
+    hollow.addColour(.22,juce::Colour(0xff151516));
+    hollow.addColour(.54,juce::Colour(0xff09090a));
+    hollow.addColour(.81,juce::Colour(0xff141416));
+    if (horizontal) hollow = juce::ColourGradient::vertical(juce::Colour(0xff000000),juce::Colour(0xff18181a),trough);
+    g.setGradientFill(hollow);
+    g.fillRoundedRectangle(trough.reduced(.8f),radius*.85f);
+    const auto start = horizontal ? juce::Point<float>(lane.getX(),cap.getCentreY())
+                                  : juce::Point<float>(cap.getCentreX(),lane.getBottom()-thickness);
+    const auto end = horizontal ? juce::Point<float>(lane.getRight(),cap.getCentreY())
+                                : juce::Point<float>(cap.getCentreX(),lane.getY()+thickness);
+    g.setColour(juce::Colours::black);
+    g.drawLine({start,end},thickness*1.6f);
+    light(g,pink,{start,cap.getCentre()},thickness);
+    g.setColour(pink);
+    g.fillEllipse(start.x-thickness*.5f,start.y-thickness*.5f,thickness,thickness);
+    fader(g,cap,horizontal,dragging);
+}
+
+// Number and name have separate typographic runs. Never squeeze the number
+// into the name, even if the user enters an exceptionally long track title.
+inline void title(juce::Graphics& g, Box area, const juce::String& name, int index,
+                  juce::Colour accent, bool master, bool horizontal)
+{
+    if (area.isEmpty() || !g.clipRegionIntersects(area.getSmallestIntegerContainer())) return;
+    juce::Graphics::ScopedSaveState state(g);
+    const float h = area.getHeight(), w = area.getWidth();
+    const float size = juce::jlimit(8.f, 24.f, juce::jmin(h*(horizontal ? .56f : .68f), w*.18f));
+    if (horizontal && w > 58.f)
     {
-        const float d = span * .39f;
-        const auto lamp = b.withSizeKeepingCentre(d, d);
-        g.setColour(active ? ink : juce::Colour(0xffc36c76));
-        if (active) g.fillEllipse(lamp); else g.drawEllipse(lamp, 1.5f);
+        g.setColour(juce::Colour(0xff58585b));
+        g.drawLine(area.getX(),area.getY()+h*.16f,area.getX(),area.getBottom()-h*.16f,.75f);
+        area.removeFromLeft(w*.078f);
+    }
+    if (master && horizontal && h >= 22.f && w >= 64.f)
+    {
+        auto top = area.removeFromTop(.56f*h);
+        g.setColour(juce::Colour(0xfffafafa));
+        g.setFont(juce::Font(juce::FontOptions(size,juce::Font::bold)));
+        g.drawFittedText("MASTER",top.toNearestInt(),juce::Justification::bottomLeft,1);
+        g.setColour(juce::Colour(0xffbcbcc0));
+        g.setFont(juce::Font(juce::FontOptions(size*.76f)));
+        g.drawFittedText("Stereo Out",area.toNearestInt(),juce::Justification::topLeft,1);
         return;
     }
-    g.setColour(active ? juce::Colours::white : juce::Colour(0xffeeeef5));
-    g.setFont(juce::Font(juce::jlimit(8.f, 15.f, span * .64f), juce::Font::bold));
-    g.drawFittedText(label, b.reduced(1.f).toNearestInt(), juce::Justification::centred, 1, .65f);
-}
-
-inline void dial(juce::Graphics& g, Box b, float value)
-{
-    juce::Graphics::ScopedSaveState save(g);
-    const auto centre = b.getCentre();
-    const float d = juce::jmax(1.f, juce::jmin(b.getWidth(), b.getHeight()) - 5.f);
-    const float angle = value * juce::MathConstants<float>::pi * .75f;
-    const auto cyan = juce::Colour(0xff17ecff);
-    juce::Path scale;
-    scale.addCentredArc(centre.x, centre.y, d*.5f + 1.f, d*.5f + 1.f, 0.f, -.98f, .98f, true);
-    g.setColour(cyan);
-    g.strokePath(scale, juce::PathStrokeType(1.f));
-    g.addTransform(juce::AffineTransform::rotation(angle, centre.x, centre.y));
-    image(g, panDial(), b.withSizeKeepingCentre(d, d));
-    light(g, cyan, {centre.x, centre.y - d*.43f, centre.x, centre.y - d*.16f}, 1.6f);
-}
-
-inline void pan(juce::Graphics& g, Box b, float value)
-{
-    if (b.isEmpty()) return;
-    juce::Graphics::ScopedSaveState save(g);
-    const auto t = (value + 1.f) * .5f;
-    const float h = juce::jlimit(8.f, 25.f, b.getHeight() * .48f);
-    const float w = h * .55f;
-    const float x = b.getX() + .5f * w, y = b.getY() + b.getHeight() * .48f;
-    const float dx = juce::jmax(0.f, b.getWidth() - w), drop = b.getHeight() * .15f;
-    juce::Path arc;
-    arc.startNewSubPath(x, y);
-    arc.quadraticTo(x + .5f * dx, y + 2.f * drop, x + dx, y);
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xffff168d), x, y,
-                                          juce::Colour(0xffac57ff), x + dx, y, false));
-    g.strokePath(arc, juce::PathStrokeType(1.6f));
-    const float cx = x + t * dx, cy = y + 4.f * t * (1.f - t) * drop;
-    image(g, panThumb(), {cx - .5f*w, cy - .5f*h, w, h});
-    light(g, juce::Colour(0xfff4e8ff), {cx, cy - .34f*h, cx, cy + .34f*h}, 1.f);
-    const auto text = std::abs(value) < .005f ? juce::String("PAN")
-        : juce::String(value < 0.f ? "L " : "R ") + juce::String(juce::roundToInt(100.f * std::abs(value)));
-    g.setColour(juce::Colour(0xffe2e2e8));
-    g.setFont(juce::Font(juce::jlimit(8.f, 12.f, b.getHeight() * .245f)));
-    g.drawFittedText(text, b.withHeight(.34f * b.getHeight()).toNearestInt(), juce::Justification::centred, 1);
-}
-
-// Retain the metal shoulders and rails. The centre is clear so PC utility
-// controls, folder overlays and the live dB scale can keep their own layout.
-inline void frame(juce::Graphics& g, int w, int h, int head, int foot, bool selected)
-{
-    const auto& src = verticalPlate();
-    const int sw = src.getWidth(), sh = src.getHeight();
-    const int middle = h - head - foot, rim = juce::jmax(2, w / 20);
-    if (middle <= 0 || sw < 20 || sh < 100) return;
-    g.setOpacity(1.f);
-    if (head > 0)
-        g.drawImage(src, 0, 0, w, head, 0, 0, sw, sh * 16 / 100);
-    // Clip rather than scale the foot separately. The bevel and cable tip
-    // share the same transform, even on an odd-height or partly hidden strip.
+    if (!master && index > 0 && w >= 58.f)
     {
-        juce::Graphics::ScopedSaveState save(g);
-        g.reduceClipRegion(0, h - foot, w, foot);
-        g.drawImage(src, Box(0.f, 0.f, (float)w, (float)h), juce::RectanglePlacement::stretchToFit);
+        const auto number = juce::String(index).paddedLeft('0',2);
+        auto slot = area.removeFromLeft(juce::jmin(.33f*w,size*(index>99 ? 1.83f : 1.4f)));
+        g.setColour(accent.withMultipliedBrightness(1.2f));
+        g.setFont(juce::Font(juce::FontOptions(size,juce::Font::bold|juce::Font::italic)));
+        g.drawFittedText(number,slot.toNearestInt(),juce::Justification::centredLeft,1,.62f);
+        if (!horizontal)
+        {
+            g.setColour(juce::Colour(0xff8d8d92));
+            g.drawLine(area.getX(),area.getY()+h*.22f,area.getX(),area.getBottom()-h*.22f,.7f);
+        }
+        area.removeFromLeft(size*.36f);
     }
-    g.drawImage(src, 0, head, rim, middle, 0, sh/3, sw/20, sh/3);
-    g.drawImage(src, w-rim, head, rim, middle, sw-sw/20, sh/3, sw/20, sh/3);
-    g.setColour(juce::Colour(selected ? 0xff301321 : 0xff111115));
-    g.fillRect(rim, head, w-2*rim, middle);
+    g.setColour(juce::Colour(0xfff6f6f9));
+    g.setFont(juce::Font(juce::FontOptions(size,master ? juce::Font::bold : juce::Font::plain)));
+    g.drawFittedText(master ? juce::String("MASTER") : name,area.toNearestInt(),
+                     master && !horizontal ? juce::Justification::centred : juce::Justification::centredLeft,1,.79f);
+}
+
+inline void rowScale(juce::Graphics& g, const mobile::HardwareRow& row, const FaderRangeCore& range)
+{
+    const auto ticks = rect(row.meterTicks);
+    const auto label = rect(row.panLabel);
+    g.setColour(juce::Colour(0xffdddddf));
+    if (!label.isEmpty())
+    {
+        g.setFont(juce::Font(juce::FontOptions(juce::jlimit(8.f,16.f,label.getHeight()*.94f))));
+        g.drawText("PAN",label,juce::Justification::centred,false);
+    }
+    if (ticks.getHeight() < 7) return;
+    const auto font = juce::jlimit(7.5f,15.f, juce::jmin(ticks.getWidth()*.047f,ticks.getHeight()*.89f));
+    g.setFont(juce::Font(juce::FontOptions(font)));
+    float previous = -100.f;
+    const auto unity = ticks.getX()+ticks.getWidth()*range.dbToNorm(0.f);
+    for (int tick : {-48,-24,-12,-6,-3,0,3,6,12})
+    {
+        if (tick > range.getMaxDb()) break;
+        const float x = ticks.getX()+ticks.getWidth()*range.dbToNorm((float)tick);
+        if (tick != 0 && (x-previous < 1.38f*font || std::abs(x-unity)<1.38f*font)) continue;
+        const auto text = (tick > 0 ? juce::String("+") : juce::String())+juce::String(tick);
+        g.drawText(text,ticks.withSizeKeepingCentre(font*2.2f,ticks.getHeight()).withCentre({x,ticks.getCentreY()}),
+                   juce::Justification::centred,false);
+        previous=x;
+    }
+}
+
+inline void columnScale(juce::Graphics& g, const VerticalMixerLayout& l, const FaderRangeCore& range)
+{
+    if (l.travel() < 15) return;
+    const float x = (float)(l.railX-l.capWidth/2-2);
+    const auto width = x-l.scaleX;
+    const float mark = juce::jlimit(1.4f,6.f,width*.20f);
+    const float font = juce::jlimit(7.5f,14.f,width*.49f);
+    const float unity = l.yForLevel(range.dbToNorm(0.f));
+    float previous=-100.f;
+    for (const auto& tick : range.getDisplayTicks((float)l.travel()))
+    {
+        const auto y = l.yForLevel(range.dbToNorm(tick.db));
+        const bool zero = std::abs(tick.db)<.05f;
+        g.setColour(juce::Colour(zero ? 0xffff75ba : tick.isMajor ? 0xffd0cfd5 : 0xff76747a));
+        g.drawLine(x-(tick.isMajor ? mark : .6f*mark),y,x,y,zero ? 1.24f : .78f);
+        if (!tick.isMajor || width < 11.f || (!zero && (y-previous < font+.7f || std::abs(y-unity)<font+.7f))) continue;
+        g.setFont(juce::Font(juce::FontOptions(font)));
+        g.drawFittedText(tick.db < -95.f ? juce::String::fromUTF8("-\xe2\x88\x9e") : juce::String(tick.label),
+            Box((float)l.scaleX,y-.55f*font,width-mark-.75f,1.1f*font).toNearestInt(),
+            juce::Justification::centredRight,1,.68f);
+        previous=y;
+    }
 }
 }

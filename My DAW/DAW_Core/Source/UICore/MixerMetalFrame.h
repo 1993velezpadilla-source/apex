@@ -1,0 +1,238 @@
+#pragma once
+
+#include <juce_graphics/juce_graphics.h>
+#include "MixerCableGeometry.h"
+
+namespace DAW::hardware
+{
+namespace bezel
+{
+using Point = juce::Point<float>;
+using Ink = juce::Colour;
+using Ramp = juce::ColourGradient;
+
+inline juce::Path facet(std::initializer_list<Point> corners, bool closed = true)
+{
+    juce::Path p;
+    p.preallocateSpace(static_cast<int>(corners.size()) * 3 + 1);
+    p.startNewSubPath(*corners.begin());
+    for (auto i = corners.begin() + 1; i != corners.end(); ++i)
+        p.lineTo(*i);
+    if (closed) p.closeSubPath();
+    return p;
+}
+
+inline void edge(juce::Graphics& g, const juce::Path& path, Ink ink, float width)
+{
+    g.setColour(ink);
+    g.strokePath(path, juce::PathStrokeType(width, juce::PathStrokeType::curved,
+                                          juce::PathStrokeType::rounded));
+}
+
+// A small light source behind the bevel, plus a narrow bright core. Both
+// follow the same machined edge and are stable at fractional display scales.
+inline void seam(juce::Graphics& g, const juce::Path& path, Point hot, Ink hue, float width)
+{
+    const float r = width * 14.f;
+    Ramp bloom(hue.withAlpha(.46f), hot, hue.withAlpha(0.f), hot.translated(r, 0.f), true);
+    bloom.addColour(.36, hue.withAlpha(.15f));
+    bloom.addColour(.68, hue.withAlpha(.045f));
+    g.setGradientFill(bloom);
+    g.fillRect(hot.x - r, hot.y - r, 2.f * r, 2.f * r);
+    edge(g, path, hue.withAlpha(.09f), 7.f * width);
+    edge(g, path, hue.withAlpha(.16f), 4.f * width);
+    edge(g, path, hue.withAlpha(.35f), 2.25f * width);
+    edge(g, path, hue, width);
+    edge(g, path, hue.interpolatedWith(juce::Colours::white, .62f), width * .39f);
+}
+
+inline void enamel(juce::Graphics& g, const juce::Path& face, float w, float h, float line)
+{
+    Ramp black(Ink(0xff0c0c10), 0.f, 0.f, Ink(0xff0b0b0d), w, h * .4f, false);
+    black.addColour(.22, Ink(0xff141417));
+    black.addColour(.49, Ink(0xff101012));
+    black.addColour(.85, Ink(0xff151517));
+    g.setGradientFill(black);
+    g.fillPath(face);
+    edge(g, face, Ink(0xb5000000), line * 2.7f);
+    edge(g, face, Ink(0x608c8b96), line * .66f);
+}
+
+inline void perimeter(juce::Graphics& g, const juce::Path& path, bool selected, float line)
+{
+    if (selected)
+    {
+        const Ink pink(0xffff168d);
+        edge(g, path, pink.withAlpha(.13f), line * 5.f);
+        edge(g, path, pink.withAlpha(.33f), line * 2.5f);
+        edge(g, path, pink.withAlpha(.92f), line * 1.18f);
+    }
+    else
+        edge(g, path, Ink(0x668c8c99), line * .62f);
+}
+
+inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected)
+{
+    // Keep the corner cuts at their native pitch. Only the straight rails
+    // gain length when the user expands a row or opens the arranger.
+    // The title and keys use a finite inset on wide tablets.
+    const float u = juce::jmin(w * .265f, h, 180.f);
+    const float a = .012f*u, cut = .180f*u, corner = .208f*u;
+    const float line = juce::jlimit(.86f, 2.1f, .0092f*u);
+    const auto outer = facet({{cut,a},{w-cut,a},{w-a,corner},{w-a,h-corner},
+                              {w-cut,h-a},{cut,h-a},{a,h-corner},{a,corner}});
+    Ramp steel(Ink(0xff1a191e), 0.f, 0.f, Ink(0xff242327), w, 0.f, false);
+    steel.addColour(.06, Ink(0xff78767c));
+    steel.addColour(.16, Ink(0xff2e2d31));
+    steel.addColour(.37, Ink(0xff58565a));
+    steel.addColour(.48, Ink(0xffa09d9f));
+    steel.addColour(.56, Ink(0xff434145));
+    steel.addColour(.79, Ink(0xff252428));
+    steel.addColour(.94, Ink(0xff69676c));
+    g.setGradientFill(steel);
+    g.fillPath(outer);
+
+    const float x = .061f*u, y = .041f*u, shoulder = .222f*u;
+    const float bend = .134f*u, top = .238f*u, end = .347f*u;
+    for (bool bottom : {false, true})
+    {
+        const float ridge = bottom ? h - y : a;
+        g.setGradientFill(Ramp::vertical(Ink(0x44ffffff), ridge, Ink(0x99000000), ridge + y - a));
+        g.fillRect(cut, ridge, w - 2*cut, y - a);
+        for (bool right : {false, true})
+        {
+            auto p = [=](float px, float py) { return Point(right ? w-px : px, bottom ? h-py : py); };
+            const auto wing = facet({p(cut,a), p(a,corner), p(x,end), p(bend,top), p(shoulder,y)});
+            Ramp bevel(Ink(0xff2d2b31), p(cut,a), Ink(0xff39383e), p(x,end), false);
+            bevel.addColour(.36, Ink(0xff78767b));
+            bevel.addColour(.62, Ink(bottom ? 0xff8b888e : 0xffd6d3d6));
+            bevel.addColour(.76, Ink(0xff646267));
+            g.setGradientFill(bevel);
+            g.fillPath(wing);
+            g.setColour(Ink(0x990d0b11));
+            g.fillPath(facet({p(x,end), p(bend,top), p(shoulder,y), p(.11f*u,.226f*u)}));
+            g.setColour(Ink(0x99fafaff));
+            g.drawLine({p(a,corner), p(x,end)}, line * .52f);
+            g.drawLine({p(cut,a), p(shoulder,y)}, line * .56f);
+        }
+    }
+
+    const auto face = facet({{shoulder,y},{w-shoulder,y},{w-bend,top},{w-x,end},
+                             {w-x,h-end},{w-bend,h-top},{w-shoulder,h-y},{shoulder,h-y},
+                             {bend,h-top},{x,h-end},{x,end},{bend,top}});
+    enamel(g, face, w, h, line);
+    for (bool bottom : {false, true})
+        for (bool right : {false, true})
+        {
+            auto p = [=](float px, float py) { return Point(right ? w-px : px, bottom ? h-py : py); };
+            const auto elbow = p(bend,top);
+            seam(g, facet({p(shoulder,y), elbow, p(x,end)}, false), elbow, track, line);
+        }
+    perimeter(g, outer, selected, line);
+}
+
+inline void column(juce::Graphics& g, float w, float h, float head, float foot, Ink track, bool selected)
+{
+    const auto tip = MixerCableGeometry::tip(w, h);
+    const float line = juce::jlimit(.86f, 2.4f, juce::jmin(w * .009f, h * .008f));
+    const float a = juce::jmin(.014f * w, line * 1.25f, h * .008f);
+    const float side = .054f*w;
+    const float shoulder = head > 3.f ? juce::jmin(.31f*w, .73f*head) : 0.f;
+    const float crown = juce::jmax(head, 3.f*a);
+    // On tall windows the triangular connector follows the very same
+    // projected point as the two cable types. Lengthen the flat rails first.
+    const float lift = juce::jmin(.39f*w, juce::jmax(0.f, foot - (h - tip.y)));
+    const float base = tip.y - lift, ankle = juce::jmin(.17f*w, .56f*lift);
+    const float apex = side + shoulder;
+    const auto outer = facet({{a+shoulder,a},{w-a-shoulder,a},
+                              {w-a,.73f*crown},{w-a,base+.12f*lift},
+                              {w-a-ankle,h-a},{a+ankle,h-a},
+                              {a,base+.12f*lift},{a,.73f*crown}});
+    Ramp steel = Ramp::vertical(Ink(0xff77757a), a, Ink(0xff3d3b3e), h);
+    steel.addColour(.18, Ink(0xff242327));
+    steel.addColour(.40, Ink(0xff7e7a7f));
+    steel.addColour(.43, Ink(0xffb8b4b8));
+    steel.addColour(.46, Ink(0xff6d6a6e));
+    steel.addColour(.72, Ink(0xff38363a));
+    steel.addColour(.88, Ink(0xff8a878b));
+    g.setGradientFill(steel);
+    g.fillPath(outer);
+
+    for (bool right : {false, true})
+    {
+        auto p = [=](float x, float y) { return Point(right ? w-x : x, y); };
+        if (shoulder > 0.f)
+        {
+            const auto bevel = facet({p(a+shoulder,a), p(a,.73f*crown), p(side,crown),
+                                      p(side+.32f*shoulder,.75f*crown), p(apex,2*a)});
+            Ramp shine(Ink(0xff29272d), p(a+shoulder,a), Ink(0xff514e52), p(side,crown), false);
+            shine.addColour(.12, Ink(0xff726f74));
+            shine.addColour(.29, Ink(0xff504e53));
+            shine.addColour(.59, Ink(right ? 0xffb9b6bc : 0xff88858b));
+            shine.addColour(.74, Ink(0xffdfdbdf));
+            g.setGradientFill(shine);
+            g.fillPath(bevel);
+            g.setColour(Ink(0xb20d0b11));
+            g.fillPath(facet({p(side,crown), p(side+.32f*shoulder,.75f*crown), p(apex,2*a),
+                               p(.72f*side+.32f*shoulder,.70f*crown)}));
+            g.setColour(Ink(0xaffffeff));
+            g.drawLine({p(a,.73f*crown), p(side,crown)}, line*.48f);
+            g.drawLine({p(a+shoulder,a), p(apex,2*a)}, line*.72f);
+        }
+        const auto sole = facet({p(a,base+.12f*lift), p(a+ankle,h-a), p(.5f*w,h-a),
+                                 p(.5f*w,tip.y), p(.268f*w,base+.65f*lift), p(side,base)});
+        Ramp shadow(Ink(0xff272629), p(a,base), Ink(0xff141316), p(.5f*w,h), false);
+        shadow.addColour(.35, Ink(0xff59575b));
+        shadow.addColour(.45, Ink(0xff353438));
+        g.setGradientFill(shadow);
+        g.fillPath(sole);
+        const Point hinge = p(.24f*w,base+.71f*lift);
+        g.setGradientFill(Ramp(Ink(0x5529282c), p(a,base), Ink(0xa1000000), hinge, false));
+        g.fillPath(facet({p(a,base+.12f*lift),p(a+ankle,h-a),hinge}));
+        g.setColour(Ink(0x6bbdb9c0));
+        g.drawLine({p(a+ankle,h-a),hinge}, line*.42f);
+        const auto fillet = facet({p(side,base), p(.268f*w,base+.65f*lift), p(.5f*w,tip.y),
+                                   p(.5f*w,tip.y+.51f*(h-tip.y)), p(.24f*w,base+.71f*lift),
+                                   p(a,base+.12f*lift)});
+        Ramp cut(Ink(0xffddd9de), p(a,base), Ink(0xff504d52), p(.5f*w,tip.y), false);
+        cut.addColour(.19, Ink(0xff514f54));
+        cut.addColour(.54, Ink(0xffa7a2a8));
+        g.setGradientFill(cut);
+        g.fillPath(fillet);
+        g.setColour(Ink(0x67ffffff));
+        g.drawLine({p(side,crown), p(side,base)}, line*.75f);
+    }
+    const float knee = side + .32f*shoulder;
+    const auto face = facet({{apex,2*a},{w-apex,2*a},{w-knee,.75f*crown},{w-side,crown},
+                             {w-side,base},{.732f*w,base+.65f*lift},{tip.x,tip.y},
+                             {.268f*w,base+.65f*lift},{side,base},{side,crown},{knee,.75f*crown}});
+    enamel(g, face, w, h, line);
+    if (shoulder > 0.f)
+        for (bool right : {false, true})
+        {
+            auto p = [=](float x, float y) { return Point(right ? w-x : x, y); };
+            const auto bend = p(knee,.75f*crown);
+            seam(g, facet({p(apex,2*a), bend, p(side,crown)}, false), bend, track, line);
+        }
+    // In the smallest dock the end of the V can be only a pixel from the
+    // selection outline. Always leave the track's own colour on top.
+    perimeter(g, outer, selected, line);
+    const Point joint(tip.x,tip.y);
+    seam(g, facet({{.343f*w,tip.y-.238f*lift}, joint, {.657f*w,tip.y-.238f*lift}}, false),
+         joint, track, line);
+    g.setColour(track);
+    g.drawLine(tip.x, tip.y, tip.x, h-a, line*.88f);
+}
+}
+
+inline void chassis(juce::Graphics& g, int w, int h, int head, int foot, bool horizontal,
+                    juce::Colour track, bool selected)
+{
+    if (w < 2 || h < 2) return;
+    juce::Graphics::ScopedSaveState save(g);
+    if (horizontal)
+        bezel::row(g, float(w), float(h), track.withAlpha(1.f), selected);
+    else
+        bezel::column(g, float(w), float(h), float(head), float(foot), track.withAlpha(1.f), selected);
+}
+}

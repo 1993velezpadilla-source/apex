@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <cmath>
+#include "MixerLedMeter.h"
 #include "../ThemeCore/Theme.h"
 #include "../MixerScaleCore/FaderRangeCore.h"
 
@@ -11,8 +12,8 @@ namespace DAW {
  *
  * Scale range and tick positions come from FaderRangeCore so they
  * automatically adapt when the user flips the +6/+12 format toggle.
- * Both orientations use cyan below -6 dBFS, amber up to 0 dBFS,
- * and red above 0 dBFS, independent of the selected fader range.
+ * The mixer shades cyan through green below -6 dBFS. Both skins use
+ * amber up to 0 dBFS and red above it, independent of the fader range.
  */
 class LevelMeter : public juce::Component,
                    public FaderRangeCore::Listener
@@ -34,6 +35,14 @@ public:
     void faderRangeChanged() override { scaleTicksDirty_ = true; repaint(); }
 
     void resized() override { scaleTicksDirty_ = true; }
+
+    // MixerStrip owns the scale and the tappable clip box in this layout.
+    void setMixerHardware(bool enabled)
+    {
+        if (mixerHardware_ == enabled) return;
+        mixerHardware_ = enabled;
+        repaint();
+    }
 
     void setHorizontal(bool horizontal)
     {
@@ -103,9 +112,11 @@ public:
 
     void tick()
     {
-        auto tickChannel = [](float target, float& smooth, float& peakHold, int& peakTimer)
+        auto tickChannel = [this](float target, float& smooth, float& peakHold, int& peakTimer)
         {
-            if (target > smooth)
+            if (mixerHardware_)
+                smooth = juce::jmax(target, smooth * 0.94f);
+            else if (target > smooth)
                 smooth = target;
             else
                 smooth *= 0.94f;
@@ -153,10 +164,18 @@ public:
 
         const bool clipStateChanged = clipLatched_ != lastDrawnClipLatched_;
         const bool breathChanged = (silenceFrames_ == 61); // first silent frame — start breathing
-        const bool visualChanged = std::abs(smoothLevelL_ - lastDrawnLevelL_) > 0.004f
-            || std::abs(smoothLevelR_ - lastDrawnLevelR_) > 0.004f
-            || std::abs(peakHoldL_ - lastDrawnPeakL_) > 0.004f
-            || std::abs(peakHoldR_ - lastDrawnPeakR_) > 0.004f
+        // A fixed gain delta of .004 can miss an entire phrase below -48 dBFS.
+        // At low levels compare relative changes down to the display floor.
+        const auto moved = [this](float current, float last)
+        {
+            const float threshold = mixerHardware_
+                ? juce::jlimit(.000001f, .004f, .015f * last) : .004f;
+            return std::abs(current - last) > threshold;
+        };
+        const bool visualChanged = moved(smoothLevelL_, lastDrawnLevelL_)
+            || moved(smoothLevelR_, lastDrawnLevelR_)
+            || moved(peakHoldL_, lastDrawnPeakL_)
+            || moved(peakHoldR_, lastDrawnPeakR_)
             || clipStateChanged
             || std::abs(clipOverDb_ - lastDrawnClipOverDb_) > 0.04f
             || breathChanged;
@@ -187,6 +206,23 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+        if (mixerHardware_)
+        {
+            auto* core = FaderRangeCore::getGlobalInstance();
+            const auto norm = [core](float gain)
+            {
+                if (!std::isfinite(gain) || gain <= 0.f) return 0.f;
+                return core ? core->gainToNorm(gain) : 1.f - getYForLevel(gain, {0, 0, 1, 1}, nullptr);
+            };
+            const auto warning = core ? core->dbToNorm(-6.f) : 1.f - getYForDb(-6.f, {0, 0, 1, 1}, nullptr);
+            const auto unity = core ? core->getUnityNorm() : .88f;
+            const float idle = silenceFrames_ > 60 ? .035f + .025f * std::sin(breathPhase_) : 0.f;
+            ledMeter_.paint(g, getLocalBounds().toFloat(), horizontal_,
+                            norm(smoothLevelL_), norm(smoothLevelR_),
+                            norm(peakHoldL_), norm(peakHoldR_), warning, unity, idle,
+                            .925f + .075f * std::sin(dropletPhase_));
+            return;
+        }
         if (horizontal_)
         {
             auto* range = FaderRangeCore::getGlobalInstance();
@@ -395,6 +431,8 @@ private:
 
     float targetLevelL_ = 0.0f, targetLevelR_ = 0.0f;
     bool horizontal_ = false;
+    bool mixerHardware_ = false;
+    hardware::MixerLedMeter ledMeter_;
     float smoothLevelL_ = 0.0f, smoothLevelR_ = 0.0f;
     float peakHoldL_    = 0.0f, peakHoldR_    = 0.0f;
     int   peakTimerL_   = 0,    peakTimerR_   = 0;

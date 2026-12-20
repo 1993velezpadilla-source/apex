@@ -83,8 +83,8 @@ public:
                                 + DAW::MixerPanel::kStripGap + masterWidth;
 
         beginTest("Default content width is six normal strips plus Master");
-        expectEquals(defaultWidth, 6 * 80 + 5 * 2 + 2 + masterWidth);
-        expectEquals(defaultWidth, 662);
+        expectEquals(defaultWidth, 6 * DAW::MixerPanel::kStripW + 5 * 2 + 2 + masterWidth);
+        expectEquals(defaultWidth, 758);
 
         beginTest("Default count is capped at six without limiting user resize");
         expectEquals(DAW::MixerPanel::computeDefaultVisibleContentWidth(20, masterWidth),
@@ -204,7 +204,7 @@ public:
             82, viewportWidth, masterWidth, 1000);
         expectEquals(masterX, 574);
         expectEquals(DAW::MixerPanel::computeNormalStripVisibleWidth(
-                         492, stripWidth, masterX),
+                         masterX - DAW::MixerPanel::kStripGap - stripWidth, stripWidth, masterX),
                      stripWidth);
         expectEquals(DAW::MixerPanel::computeNormalStripVisibleWidth(
                          530, stripWidth, masterX),
@@ -225,7 +225,7 @@ public:
             partialStripX, stripWidth, safeWidth, currentScrollX, 1000);
         expectEquals(clippedDecision, currentScrollX,
                      "The clipped component width would falsely report visibility");
-        expectEquals(fullWidthDecision, 120,
+        expectEquals(fullWidthDecision, 136,
                      "The full preferred width reveals the missing right portion");
         expect(partialStripX >= fullWidthDecision
                    && partialStripX + stripWidth <= fullWidthDecision + safeWidth,
@@ -237,7 +237,7 @@ public:
 
         beginTest("Selected fully visible strip does not scroll");
         expectEquals(DAW::MixerPanel::computeRevealScrollX(
-                         5 * pitch, stripWidth, safeWidth, currentScrollX, 1000),
+                         4 * pitch, stripWidth, safeWidth, currentScrollX, 1000),
                      currentScrollX,
                      "A fully visible selected strip must not cause extra scrolling");
 

@@ -53,16 +53,20 @@ namespace DAW {
 // ─── MixerStrip ──────────────────────────────────────────────────────────────
 
 // ── Cache key for paintPremiumStripBase static layers ────────────────────────
-// Only (width, height, selected) affect the output — the function reads nothing else.
+// Cache at device density. A colour change, rotation or range change must replace the old surface.
 struct PremiumBaseKey
 {
     int  width    = 0;
     int  height   = 0;
     bool selected = false;
+    bool horizontal = false;
+    float density = 1.f, maxDb = 6.f;
+    juce::Colour accent;
 
     bool operator==(const PremiumBaseKey& o) const noexcept
     {
-        return width == o.width && height == o.height && selected == o.selected;
+        return width == o.width && height == o.height && selected == o.selected
+            && horizontal == o.horizontal && density == o.density && maxDb == o.maxDb && accent == o.accent;
     }
     bool operator!=(const PremiumBaseKey& o) const noexcept { return !(*this == o); }
 };
@@ -173,7 +177,7 @@ public:
         listenersAttached_ = false;
     }
 
-    void faderRangeChanged() override { invalidateFaderScaleCache(); repaint(); }
+    void faderRangeChanged() override { repaint(); }
 
     // ===== AutomationParameter::Listener (Phase 1C) =======================
     void parameterValueChanged (apex::automation::AutomationParameter& p,
@@ -298,6 +302,7 @@ if (&p == volumeParameter_)
      *  dither, metering, phase/width). Regular strips use the panel's
      *  standard kStripW. */
     float channelWidthScale = 1.f;
+    void setChannelNumber(int number) { channelNumber_ = number; }
     std::function<bool(const juce::MouseEvent&)> suppressForPinch;
     bool blockedByPinch(const juce::MouseEvent& e) const
     { return suppressForPinch && suppressForPinch(e); }
@@ -325,7 +330,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     {
         switch (summary)
         {
-            case 0:  preFaderBtn_.label  = "—";  preFaderBtn_.active = false; break;
+            case 0:  preFaderBtn_.label  = "-";  preFaderBtn_.active = false; break;
             case 1:  preFaderBtn_.label  = "POST"; preFaderBtn_.active = false; break;
             case 2:  preFaderBtn_.label  = "PRE";  preFaderBtn_.active = true;  break;
             default: preFaderBtn_.label  = "MIX";  preFaderBtn_.active = true;  break;
@@ -486,6 +491,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         touchBodyScrollActive_ = false;
         touchBodyPointerIndex_ = -1;
         quickMix_ = enabled;
+        setOpaque(enabled);
         for (auto* child : getChildren())
             child->setBounds({});
         panKnob_.externalLabel = enabled;
@@ -615,8 +621,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     {
         if (quickMix_)
         {
-            repaint(faderTrackBounds_.expanded(22.f, 5.f).toNearestInt());
-            repaint(quickBounds(mobile::hardwareRow(getWidth(), getHeight()).value));
+            repaint(faderTrackBounds_.expanded(30.f, 5.f).toNearestInt());
+            repaint(quickBounds(mobile::hardwareRow(getWidth(), getHeight(), track_.isMaster()).value));
             return;
         }
         const auto ft = faderTrackBounds_;
@@ -657,7 +663,14 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         else
         {
             // Premium black-glass base — paints its own background, no fillAll wipe
-            paintPremiumStripBase(g, stripBounds, selected);
+            paintMetalBase(g, selected && !quickSendModeActive_);
+            const auto layout = verticalLayout();
+            if (!isFolderBus_)
+            {
+                auto title = juce::Rectangle<float>((float)layout.margin,(float)layout.crown,
+                    (float)(verticalWidth()-2*layout.margin),(float)(layout.title-layout.crown));
+                hardware::title(g, title, label_.getText(), channelNumber_, track_.getColor(), false, false);
+            }
         }
 
         // Folder bus identity system — SPINE + CAP BAR
@@ -741,37 +754,18 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     void paintOverChildren(juce::Graphics& g) override
     {
-        if (selectionVisual_.isSelected() && !quickSendModeActive_)
+        if (useLegacyMixerSkin() && selectionVisual_.isSelected() && !quickSendModeActive_)
         {
             g.setColour(Theme::getInstance().apex.color.magentaBright);
-            g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f), 8.f, quickMix_ ? 2.5f : 2.f);
+            g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f), 8.f, 2.f);
         }
-        if (!quickMix_)
-        {
-            const auto tip = getCableTip();
-            const float wing = 0.24f * (float) verticalWidth();
-            const float y = 0.945f * (float) getHeight();
-            const auto colour = track_.isMaster() ? juce::Colour(0xffff168d) : track_.getColor();
-            juce::Path trim;
-            trim.startNewSubPath(tip.x - wing, y);
-            trim.lineTo(tip);
-            trim.lineTo(tip.x + wing, y);
-            g.setColour(colour.withAlpha(0.18f));
-            g.strokePath(trim, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved));
-            g.setColour(colour.brighter(0.35f));
-            g.strokePath(trim, juce::PathStrokeType(1.25f, juce::PathStrokeType::curved));
-        }
-        // Master draws the scale in paintMasterMode.
-        if (quickMix_ || track_.isMaster()) return;
-
-        paintFaderScaleOverlay(g);
     }
 
     void resized() override
     {
         {
             auto _b = getLocalBounds();
-            if (_b.getWidth() < (quickMix_ ? 50 : 1) || _b.getHeight() < 50)
+            if (_b.getWidth() < (quickMix_ ? 160 : 1) || _b.getHeight() < (quickMix_ ? 24 : 50))
             {
                 DBG("[MixerStrip] resized() skipped - bounds too small w="
                     + juce::String(_b.getWidth()) + " h=" + juce::String(_b.getHeight()));
@@ -780,21 +774,20 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         }
         if (quickMix_)
         {
-            const auto row = mobile::hardwareRow(getWidth(), getHeight());
+            const auto row = mobile::hardwareRow(getWidth(), getHeight(), track_.isMaster());
             muteBtn_.setBounds(quickBounds(row.mute));
             soloBtn_.setBounds(quickBounds(row.solo));
             panKnob_.setBounds(quickBounds(row.pan));
             meter_.setBounds(quickBounds(row.meter));
             quickMenu_.setBounds(quickBounds(row.menu));
             armBtn_.setBounds(track_.isMaster() ? juce::Rectangle<int>() : quickBounds(row.arm));
-            clipIndicator_.compact = !row.fitted;
+            clipIndicator_.compact = false;
             clipIndicator_.setEnabledForStrip(true);
             if (clipIndicator_.getParentComponent() == nullptr) addAndMakeVisible(clipIndicator_);
             clipIndicator_.setBounds(quickBounds(row.clip));
             faderTrackBounds_ = quickBounds(row.fader).toFloat();
             return;
         }
-        invalidateFaderScaleCache();  // bounds changed — re-bake ticks at new size
         // Master mode uses its own dedicated layout path.
         if (track_.isMaster())
         {
@@ -803,50 +796,26 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         }
 
         const auto layout = verticalLayout();
-        auto b = getLocalBounds().withWidth(verticalWidth()).reduced(4, 0);
-        auto title = b.removeFromTop(layout.title).withTrimmedTop(layout.crown + 5);
-        label_.setFont(label_.getFont().withHeight(juce::jlimit(11.f, 15.f, (float)title.getHeight() - 2.f)));
-        label_.setMinimumHorizontalScale(0.8f);
+        auto b = getLocalBounds().withWidth(verticalWidth()).reduced(layout.margin, 0);
+        auto title = b.removeFromTop(layout.title).withTrimmedTop(layout.crown);
         folderToggleBtn_.setBounds(isFolderBus_ ? title.removeFromLeft(16) : juce::Rectangle<int>());
-        label_.setBounds(isFolderBus_ ? juce::Rectangle<int>() : title);
-
+        // Draw the two-part title together to keep the colour index aligned.
+        label_.setBounds({});
         auto row = b.removeFromTop(layout.switches);
-        const bool showPiano = BeatMakingFeaturePolicy::kPianoRollEnabled;
-        pianoBtn_.setEnabled(showPiano);
-        pianoBtn_.setInterceptsMouseClicks(showPiano, false);
-        pianoBtn_.setVisible(showPiano);
-        pianoBtn_.setBounds(showPiano ? row.removeFromLeft(row.getWidth() / 4) : juce::Rectangle<int>());
-        if (!showPiano)
-            verticalMenu_.setBounds(row.removeFromRight(row.getWidth() / 4));
-        muteBtn_.setBounds(row.removeFromLeft(row.getWidth() / 3));
-        soloBtn_.setBounds(row.removeFromLeft(row.getWidth() / 2));
-        armBtn_.setBounds(row);
+        muteBtn_.setBounds(row.removeFromLeft(row.getWidth()/4));
+        soloBtn_.setBounds(row.removeFromLeft(row.getWidth()/3));
+        armBtn_.setBounds(row.removeFromLeft(row.getWidth()/2));
+        verticalMenu_.setBounds(row);
+        panKnob_.setBounds(b.removeFromTop(layout.pan));
 
-        auto pan = b.removeFromTop(layout.pan);
-        if (showPiano)
-        {
-            panKnob_.setBounds(pan.removeFromLeft(pan.getWidth() / 2));
-            autoModeBtn_.setBounds(pan.removeFromTop(pan.getHeight() / 2));
-            verticalMenu_.setBounds(pan);
-        }
-        else
-        {
-            // Retain the automation control on the face of the strip.
-            autoModeBtn_.setBounds(pan.removeFromRight(juce::jmax(26, pan.getWidth() / 3))
-                                       .withSizeKeepingCentre(juce::jmax(26, (verticalWidth()-8) / 3),
-                                                              juce::jmin(26, layout.pan)));
-            panKnob_.setBounds(pan);
-        }
-
-        // Short strips use the same track menu as portrait. At desktop height
-        // also keep the secondary actions one click away.
-        auto extra = b.removeFromTop(layout.extra);
-        const bool showTools = layout.extra > 0 && extra.getWidth() >= 72;
-        if (!showTools) extra = {};
-        inputBtn_.setBounds(extra.removeFromLeft(extra.getWidth() / 5));
-        polarityBtn_.setBounds(extra.removeFromLeft(extra.getWidth() / 4));
-        trackLensBtn_.setBounds(extra.removeFromRight(extra.getWidth() / 3));
-        preFaderBtn_.setBounds(extra);
+        // Keep secondary actions in mixerToolsMenu() for both orientations.
+        // The gain and stereo level lanes take the remaining height.
+        pianoBtn_.setBounds({});
+        autoModeBtn_.setBounds({});
+        inputBtn_.setBounds({});
+        polarityBtn_.setBounds({});
+        trackLensBtn_.setBounds({});
+        preFaderBtn_.setBounds({});
         layoutVerticalFader(layout);
 
         // The strip no longer hosts a personal trim VU needle — the needle
@@ -1344,10 +1313,42 @@ private:
 
     // Reuse the clip indicator's existing UI pulse. No animation timer,
     // audio callbacks or per-frame repaint of the strip background.
-    int blinkWait_ = 0, blinkFrame_ = 0;
+    int blinkWait_ = 0, blinkFrame_ = 0, glowFrame_ = 0;
+
+    // Small local reflections over the cached bevel. Use the same bounds
+    // for invalidation and drawing so a blink never refreshes the meters.
+    template<class Visit>
+    void visitReflections(Visit visit) const
+    {
+        const float w = (float)(quickMix_ ? getWidth() : verticalWidth()), h = (float)getHeight();
+        if (w <= 0 || h <= 0) return;
+        const float radius = juce::jlimit(5.f,22.f,quickMix_ ? .16f*h : .115f*w);
+        const auto hot = [&](float x, float y)
+        {
+            visit(juce::Rectangle<float>(x-radius,y-radius,2*radius,2*radius));
+        };
+        if (quickMix_)
+        {
+            const auto u = juce::jmin(.265f*w,h,180.f);
+            for (float x : { .134f*u, w-.134f*u })
+                for (float y : { .238f*u, h-.238f*u }) hot(x,y);
+        }
+        else
+        {
+            const auto tip = MixerCableGeometry::tip(w,h);
+            hot(tip.x,tip.y);
+        }
+    }
+
     void stepHardwareEye()
     {
-        if (!listenersAttached_ || --blinkWait_ > 0) return;
+        if (!listenersAttached_) return;
+        if (selectionVisual_.isSelected() && !quickSendModeActive_)
+        {
+            glowFrame_ = (glowFrame_+1)%54;
+            visitReflections([this](juce::Rectangle<float> b) { repaint(b.getSmallestIntegerContainer()); });
+        }
+        if (--blinkWait_ > 0) return;
         if (++blinkFrame_ > 4)
         {
             blinkFrame_ = 0;
@@ -1355,7 +1356,7 @@ private:
         }
         if (quickMix_)
         {
-            const auto row = mobile::hardwareRow(getWidth(), getHeight());
+            const auto row = mobile::hardwareRow(getWidth(), getHeight(), track_.isMaster());
             if (row.fitted) repaint(quickBounds(row.eye).expanded(1));
         }
         else if (const int h = verticalLayout().crown; h > 0)
@@ -1366,88 +1367,21 @@ private:
     {
         if (area.isEmpty() || !g.clipRegionIntersects(area.getSmallestIntegerContainer())) return;
         constexpr float openness[] = { 1.f, .56f, .09f, .46f, .88f };
-        const float h = juce::jmin(area.getHeight(), area.getWidth() * .5f);
-        hardware::image(g, hardware::eye(), area.withSizeKeepingCentre(h*2.f, h*openness[blinkFrame_]));
+        hardware::apexEye(g, area, openness[blinkFrame_]);
     }
 
     void paintQuickMix(juce::Graphics& g)
     {
-        const auto row = mobile::hardwareRow(getWidth(), getHeight());
-        g.fillAll(juce::Colour(0xff09090f));
-        const auto card = getLocalBounds().toFloat().reduced(2);
-        const auto pink = juce::Colour(0xffff168d);
-        const auto accent = track_.isMaster() ? pink : track_.getColor();
-        if (row.fitted)
-        {
-            const auto panel = getLocalBounds().toFloat();
-            hardware::image(g, hardware::horizontalPlate(), panel);
-            paintHardwareEye(g, quickBounds(row.eye).toFloat());
-            const float w = panel.getWidth(), h = panel.getHeight();
-            for (float side : {0.f, 1.f})
-            {
-                const float dx = side == 0.f ? 1.f : -1.f;
-                const auto a = side * w + dx * .017f * w, b = side * w + dx * .060f * w;
-                hardware::light(g, accent, {b, .06f*h, a, .32f*h}, 1.25f);
-                hardware::light(g, accent, {b, .94f*h, a, .68f*h}, 1.25f);
-            }
-        }
-        else
-        {
-            g.setColour(selectionVisual_.isSelected() && !quickSendModeActive_
-                ? juce::Colour(0xff361629) : juce::Colour(0xff101019));
-            g.fillRoundedRectangle(card, 8);
-            g.setColour(track_.isMaster() || selectionVisual_.isSelected() ? pink : juce::Colour(0xff484654));
-            g.drawRoundedRectangle(card, 8, 1);
-            g.setColour(accent);
-            g.fillRoundedRectangle(card.withWidth(5), 2);
-        }
-        g.setColour(juce::Colours::white);
-        g.setFont(juce::Font(16.0f, juce::Font::bold));
-        auto name = quickBounds(row.name);
-        if (track_.isMaster() && name.getWidth() > 150)
-        {
-            g.drawText("MASTER", name.removeFromLeft(76), juce::Justification::centredLeft);
-            g.setFont(12.0f);
-            g.drawText("Stereo Out", name, juce::Justification::centredLeft);
-        }
-        else
-            g.drawFittedText(track_.isMaster() ? juce::String("MASTER") : track_.getName(),
-                             name, juce::Justification::centredLeft, 1);
-        const auto db = FaderRangeCore::gainToDb(track_.getVolume());
-        const auto value = quickBounds(row.value);
-        if (!row.fitted)
-        {
-            g.setColour(juce::Colour(0xff84818e));
-            g.drawRoundedRectangle(value.toFloat(), 4, 1);
-        }
-        g.setColour(juce::Colours::white);
-        g.setFont(13.0f);
-        if (!row.fitted || !meter_.isClipLatched())
-            g.drawFittedText(db <= faderRange_.getMinDb() ? juce::String("-inf dB") : juce::String(db, 1) + " dB",
-                             value, juce::Justification::centred, 1);
-        g.setColour(juce::Colour(0xffceccd6));
-        g.setFont(juce::Font(10.0f, juce::Font::bold));
-        g.drawFittedText("PAN", quickBounds(row.panLabel), juce::Justification::centred, 1);
-        const auto lane = quickBounds(row.fader).toFloat();
-        const auto rail = lane.withSizeKeepingCentre(lane.getWidth(), 5);
-        const float norm = faderRange_.dbToNorm(db);
-        g.setColour(juce::Colour(0xff30303f));
-        g.fillRoundedRectangle(rail, 2);
-        g.setColour(pink);
-        g.fillRoundedRectangle(rail.withWidth(rail.getWidth() * norm), 2);
-        hardware::fader(g, getFaderThumbBounds(), true, draggingFader_);
-        g.setColour(juce::Colours::white);
-        g.setFont(9.0f);
-        int previousRight = -1;
-        for (const int tick : {-48, -36, -24, -18, -12, -6, -3, 0, 3, 6, 12})
-        {
-            if (tick > faderRange_.getMaxDb()) break;
-            const int x = juce::roundToInt(lane.getX() + lane.getWidth() * faderRange_.dbToNorm((float)tick));
-            if (x - 8 < previousRight) continue;
-            g.drawText((tick > 0 ? juce::String("+") : juce::String()) + juce::String(tick),
-                       x - 9, row.meterTicks.y, 18, row.meterTicks.height, juce::Justification::centred);
-            previousRight = x + 8;
-        }
+        const auto row = mobile::hardwareRow(getWidth(), getHeight(), track_.isMaster());
+        g.fillAll(juce::Colour(0xff06070a));
+        if (!row.fitted) return;
+        paintMetalBase(g, selectionVisual_.isSelected() && !quickSendModeActive_);
+        paintHardwareEye(g, hardware::rect(row.eye));
+        hardware::title(g, hardware::rect(row.name), track_.getName(), channelNumber_,
+                        track_.getColor(), track_.isMaster(), true);
+        hardware::readout(g, hardware::rect(row.value), FaderRangeCore::gainToDb(track_.getVolume()),
+                          meter_.isClipLatched(), draggingFader_);
+        hardware::rail(g, faderTrackBounds_, getFaderThumbBounds(), true, draggingFader_);
     }
 
     void notifySelectionForInteraction(const juce::ModifierKeys& mods)
@@ -1546,10 +1480,9 @@ private:
 
             if (auto* s = findParentComponentOfClass<MixerStrip>();
                 s && (this == &s->muteBtn_ || this == &s->soloBtn_ || this == &s->armBtn_
-                      || this == &s->verticalMenu_))
+                      || this == &s->verticalMenu_ || this == &s->quickMenu_))
             {
-                if (s->quickMix_ && s->getWidth() >= 320)
-                    b = b.withSizeKeepingCentre(b.getWidth() * .79f, b.getHeight() * .62f);
+                b = hardware::keyFace(getLocalBounds().toFloat(),s->quickMix_);
                 hardware::key(g, b, label, active, activeCol, this == &s->armBtn_, isMouseOver());
                 return;
             }
@@ -1726,8 +1659,9 @@ private:
             activePointer_ = e.source.getIndex();
             dragStartVal_ = value;
             horizontal_ = false;
-            panGesture_ = !e.source.isTouch();
-            if (panGesture_ && onGestureBegin) onGestureBegin();
+            // Lock to the dominant axis on the first movement, for mouse
+            // and touch alike. A double click never opens a second gesture.
+            panGesture_ = false;
         }
 
         void mouseDrag(const juce::MouseEvent& e) override
@@ -1738,7 +1672,7 @@ private:
             const int dy = -e.getDistanceFromDragStartY();
             if (!panGesture_)
             {
-                if (juce::jmax(std::abs(dx), std::abs(dy)) < 3) return;
+                if (juce::jmax(std::abs(dx), std::abs(dy)) < (e.source.isTouch() ? 3 : 1)) return;
                 horizontal_ = std::abs(dx) >= std::abs(dy);
                 panGesture_ = true;
                 if (onGestureBegin) onGestureBegin();
@@ -2058,22 +1992,12 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
         float lastClipOverDb_ = 0.0f;
     };
 
-    SmallButton  verticalMenu_ { juce::String::fromUTF8("•••"), juce::Colour(0xffff168d) };
+    SmallButton  verticalMenu_ { juce::String::fromUTF8("\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2"), juce::Colour(0xffff168d) };
     SmallButton  trackLensBtn_ { "TL", juce::Colour(0xFFE84393) };
+    int channelNumber_ = 0;
     bool quickMix_ = false;
     bool quickVerticalDrag_ = false;
-    struct QuickMenuButton final : juce::TextButton
-    {
-        QuickMenuButton() : TextButton(juce::String::fromUTF8("•••")) {}
-        void paintButton(juce::Graphics& g, bool over, bool down) override
-        {
-            auto b = getLocalBounds().reduced(1).toFloat();
-            if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->getWidth() >= 320)
-                b = b.withSizeKeepingCentre(b.getWidth() * .79f, b.getHeight() * .62f);
-            hardware::key(g, b, getButtonText(), down, juce::Colour(0xffff168d), false, over);
-        }
-    };
-    QuickMenuButton quickMenu_;
+    SmallButton quickMenu_ { juce::String::fromUTF8("\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2"), juce::Colour(0xffff168d) };
     LevelMeter   meter_;
     MixerClipIndicator clipIndicator_;
     CompactVuNeedle vu_;
@@ -2264,7 +2188,8 @@ private:
 
     VerticalMixerLayout verticalLayout() const noexcept
     {
-        return {verticalWidth(), getHeight(), track_.isMaster()};
+        return {verticalWidth(), getHeight(), track_.isMaster(),
+                juce::jmax(80, juce::roundToInt(VerticalMixerLayout::channelWidth * channelWidthScale))};
     }
 
     juce::Rectangle<int> readoutBounds_;
@@ -2277,35 +2202,22 @@ private:
         meter_.setVisible(true);
         meter_.setBounds(l.meterX, l.laneTop, l.meterWidth, l.laneBottom - l.laneTop);
         const int w = verticalWidth();
-        readoutBounds_ = juce::Rectangle<int>(0, l.laneTop - l.footer - 2, w, l.footer)
-            .withSizeKeepingCentre(juce::jmin(w - 10, track_.isMaster() ? 96 : 78), l.footer - 3);
+        readoutBounds_ = hardware::valueArea(w,l).toNearestInt();
 
         // A latched peak replaces the readout until reset, away from the
         // fader travel and the M/S/R controls.
         clipIndicator_.setMeter(&meter_);
         clipIndicator_.setEnabledForStrip(true);
-        clipIndicator_.setBounds(readoutBounds_.withSizeKeepingCentre(48, juce::jmax(14, l.footer - 1)));
+        clipIndicator_.setBounds(readoutBounds_.withSizeKeepingCentre(48, juce::jmax(1, l.footer - 1)));
         if (clipIndicator_.getParentComponent() == nullptr)
             addAndMakeVisible(clipIndicator_);
     }
 
     juce::Rectangle<float> getFaderThumbBounds() const
     {
-        if (faderTrackBounds_.getHeight() <= 8.0f)
-            return {};
-
-        const auto ft = faderTrackBounds_;
-        const float norm = faderRange_.dbToNorm(FaderRangeCore::gainToDb(track_.getVolume()));
-        if (quickMix_)
-        {
-            // The visible cap is smaller; mouseDown retains its 48x48 touch target.
-            const float w = juce::jlimit(16.f, 38.f, .069f * (float)getWidth());
-            const float h = juce::jmin(ft.getHeight(), w * (42.f / 69.f));
-            return { ft.getX() + ft.getWidth() * norm - .5f*w, ft.getCentreY() - .5f*h, w, h };
-        }
-        const auto l = verticalLayout();
-        return {ft.getX(), l.yForLevel(norm) - l.capHeight * 0.5f,
-                ft.getWidth(), (float)l.capHeight};
+        if (faderTrackBounds_.isEmpty()) return {};
+        const float norm = faderRange_.gainToNorm(track_.getVolume());
+        return quickMix_ ? hardware::handle(faderTrackBounds_,norm) : hardware::handle(verticalLayout(),norm);
     }
 
     juce::Rectangle<float> getFolderCapBounds() const
@@ -2632,122 +2544,61 @@ private:
 
     }
 
-    void invalidateFaderScaleCache() const noexcept { faderScaleCacheValid_ = false; }
-
-    void ensureFaderScaleCacheBuilt() const
+    void paintMetalBase(juce::Graphics& g, bool selected)
     {
-        const int w = verticalWidth();
-        const int h = getHeight();
-        if (faderScaleCacheValid_ && cachedFaderScale_.isValid()
-            && cachedFaderScale_.getWidth() == w && cachedFaderScale_.getHeight() == h)
-            return;
-
-        cachedFaderScale_ = juce::Image(juce::Image::ARGB, juce::jmax(1, w), juce::jmax(1, h), true);
-        faderScaleCacheValid_ = true;
-
-        juce::Graphics ig(cachedFaderScale_);
-        const auto l = verticalLayout();
-        const float x = (float)l.scaleX;
-        const float available = (float)(l.meterX - l.scaleX - 2);
-        const float mark = juce::jlimit(2.f, 8.f, available * 0.21f);
-        const float fontHeight = juce::jlimit(8.5f, 12.f, available * 0.43f);
-        const auto displayTicks = faderRange_.getDisplayTicks((float)l.travel());
-        float lastLabel = -100.f;
-        const float unity = l.yForLevel(faderRange_.dbToNorm(0.f));
-        for (const auto& tick : displayTicks)
-        {
-            const float y = l.yForLevel(faderRange_.dbToNorm(tick.db));
-            const bool zero = std::abs(tick.db) < 0.1f;
-            ig.setColour(juce::Colour(zero ? 0xffff7bba : tick.isMajor ? 0xffc4c4cf : 0xff62626c));
-            ig.drawLine(x, y, x + (tick.isMajor ? mark : mark * 0.5f), y, zero ? 1.5f : 1.f);
-            if (!tick.isMajor || (!zero && (y - lastLabel < fontHeight + 1.f
-                || std::abs(y - unity) < fontHeight + 1.f))) continue;
-            ig.setFont(juce::Font(fontHeight, zero ? juce::Font::bold : juce::Font::plain));
-            ig.drawFittedText(tick.label, juce::roundToInt(x + mark + 1.f), juce::roundToInt(y - fontHeight * 0.5f),
-                              juce::roundToInt(available - mark - 1.f), juce::roundToInt(fontHeight),
-                              juce::Justification::centredLeft, 1, 0.65f);
-            lastLabel = y;
-        }
-    }
-
-    void paintFaderScaleOverlay(juce::Graphics& g)
-    {
-        if (useLegacyMixerSkin() || faderTrackBounds_.getHeight() <= 8.0f)
-            return;
-
-        ensureFaderScaleCacheBuilt();
-        if (cachedFaderScale_.isValid())
-            g.drawImageAt(cachedFaderScale_, 0, 0, false);
-
-    }
-
-    void ensurePremiumBaseCacheBuilt(juce::Rectangle<float> bounds, const PremiumBaseKey& key) const
-    {
-        const int w = (int) std::ceil(bounds.getWidth());
-        const int h = (int) std::ceil(bounds.getHeight());
+        const int w = quickMix_ ? getWidth() : verticalWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
-
-        if (premiumBaseCacheValid_
-            && cachedPremiumBase_.isValid()
-            && cachedPremiumBaseKey_ == key
-            && cachedPremiumBase_.getWidth()  == w
-            && cachedPremiumBase_.getHeight() == h)
-            return;
-
-        cachedPremiumBase_     = juce::Image(juce::Image::ARGB, w, h, true);
-        cachedPremiumBaseKey_  = key;
-        premiumBaseCacheValid_ = true;
-        ++premiumBaseBakeCount_;
-
-        juce::Graphics ig(cachedPremiumBase_);
-        const juce::Rectangle<float> b(0.0f, 0.0f, (float)w, (float)h);
-        const bool selected = key.selected;
-        const auto layout = verticalLayout();
-        if (h >= 92)
+        const auto accent = track_.isMaster() ? juce::Colour(0xffff168d) : track_.getColor();
+        const auto density = juce::jlimit(1.f,4.f,g.getInternalContext().getPhysicalPixelScaleFactor());
+        const PremiumBaseKey key {w,h,selected,quickMix_,density,faderRange_.getMaxDb(),accent};
+        const auto l = verticalLayout();
+        const auto drawStatic = [&](juce::Graphics& ig)
         {
-            hardware::frame(ig, w, h, layout.crown, getHeight() - layout.laneBottom, selected);
-            return;
-        }
-        const auto body = b.reduced(0.6f);
-        juce::ColourGradient base(
-            juce::Colour(selected ? 0xff45142d : 0xff232329), 0.f, 0.f,
-            juce::Colour(selected ? 0xff200e19 : 0xff0d0d12), 0.f, b.getHeight(), false);
-        base.addColour(0.54, juce::Colour(selected ? 0xff301121 : 0xff151519));
-        ig.setGradientFill(base);
-        ig.fillRoundedRectangle(body, 8.f);
-        ig.setColour(juce::Colour(selected ? 0xffff168d : 0xff36363e));
-        ig.drawRoundedRectangle(body, 8.f, 0.9f);
-    }
-
-    void paintPremiumStripBase(juce::Graphics& g, juce::Rectangle<float> bounds, bool selected)
-    {
-        if (bounds.isEmpty())
-            return;
-
-        bounds = getLocalBounds().withWidth(verticalWidth()).toFloat();
-        PremiumBaseKey key;
-        key.width    = (int) std::ceil(bounds.getWidth());
-        key.height   = (int) std::ceil(bounds.getHeight());
-        key.selected = selected;
-
-        ensurePremiumBaseCacheBuilt(bounds, key);
-
-        if (cachedPremiumBase_.isValid())
-        {
-            g.drawImageAt(cachedPremiumBase_,
-                          (int) std::round(bounds.getX()),
-                          (int) std::round(bounds.getY()),
-                          false);
-            const auto crown = verticalLayout().crown;
-            if (crown > 0)
+            hardware::chassis(ig,w,h,l.crown,h-l.laneBottom,quickMix_,accent,selected);
+            if (quickMix_)
+                hardware::rowScale(ig,mobile::hardwareRow(w,h,track_.isMaster()),faderRange_);
+            else
             {
-                const auto accent = track_.isMaster() ? juce::Colour(0xffff168d) : track_.getColor();
-                const float w = bounds.getWidth(), h = (float)crown;
-                paintHardwareEye(g, {w*.265f, h*.30f, w*.47f, h*.57f});
-                hardware::light(g, accent, {.36f*w, 2.f, .069f*w, h*.9f}, 1.f);
-                hardware::light(g, accent, {.64f*w, 2.f, .931f*w, h*.9f}, 1.f);
+                hardware::columnScale(ig,l,faderRange_);
+                ig.setColour(juce::Colour(0xff343438));
+                for (float y : { (float)l.crown, (float)l.title })
+                    ig.drawLine(.13f*w,y,.87f*w,y,.65f);
             }
+        };
+        const int px = (int)std::ceil(w*density), py = (int)std::ceil(h*density);
+        // Bound the cost of unusually large zoom levels. A direct draw is
+        // preferable to magnifying a lower resolution cached surface.
+        if ((juce::int64)px*py > 600000)
+        {
+            cachedPremiumBase_ = {};
+            drawStatic(g);
         }
+        else
+        {
+            if (cachedPremiumBaseKey_ != key || !cachedPremiumBase_.isValid())
+            {
+                cachedPremiumBaseKey_ = key;
+                cachedPremiumBase_ = juce::Image(juce::Image::ARGB,px,py,true,juce::SoftwareImageType{});
+                juce::Graphics ig(cachedPremiumBase_);
+                ig.addTransform(juce::AffineTransform::scale(density));
+                drawStatic(ig);
+            }
+            g.setOpacity(1.f);
+            g.drawImageTransformed(cachedPremiumBase_,juce::AffineTransform::scale(1.f/density));
+        }
+        if (selected)
+        {
+            const float level = .095f*(1.f - std::cos(juce::MathConstants<float>::twoPi*glowFrame_/54.f));
+            visitReflections([&](juce::Rectangle<float> b)
+            {
+                if (!g.clipRegionIntersects(b.getSmallestIntegerContainer())) return;
+                g.setGradientFill(juce::ColourGradient(accent.withAlpha(level), b.getCentre(),
+                    accent.withAlpha(0.f), b.getCentre().withX(b.getRight()), true));
+                g.fillRect(b);
+            });
+        }
+        if (!quickMix_ && l.crown > 0)
+            paintHardwareEye(g,hardware::eyeArea(w,l.crown));
     }
 
     void paintSimplePurpleSelection(juce::Graphics& g, juce::Rectangle<float> bounds)
@@ -2986,9 +2837,10 @@ inputBtn_.onClick = [this]
         addAndMakeVisible(folderToggleBtn_);
 
         quickMenu_.setTitle("Track menu");
-        quickMenu_.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        quickMenu_.tooltipText = "Track menu";
         quickMenu_.onClick = [this]
         {
+            quickMenu_.active = false;
             stripContextScreenPoint_ = quickMenu_.getScreenBounds().getCentre();
             notifySelectionForInteraction({});
             showQuickMixMenu();
@@ -3037,6 +2889,7 @@ inputBtn_.onClick = [this]
         addAndMakeVisible(trackLensBtn_);
 
         // Meter
+        meter_.setMixerHardware(true);
         meter_.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(meter_);
         clipIndicator_.setMeter(&meter_);
@@ -3170,34 +3023,9 @@ inputBtn_.onClick = [this]
     {
         if (faderTrackBounds_.getHeight() <= 8.f) return;
 
-        const auto l = verticalLayout();
-        const auto cap = getFaderThumbBounds();
-        const auto rail = juce::Rectangle<float>((float)l.railX - 3.f, l.yForLevel(1.f) - 3.f,
-                                                  6.f, (float)l.travel() + 6.f);
-        const auto pink = juce::Colour(0xffff168d);
-        g.setColour(juce::Colour(0xff383840));
-        g.fillRoundedRectangle(rail.expanded(1.f).translated(0.f, 1.f), 4.f);
-        g.setColour(juce::Colour(0xff060609));
-        g.fillRoundedRectangle(rail.expanded(0.5f), 3.5f);
-        g.setColour(pink);
-        g.fillRoundedRectangle(rail.withTop(cap.getCentreY()), 3.f);
-
-        hardware::fader(g, cap, false, draggingFader_);
-
-        auto chip = readoutBounds_.toFloat().reduced(0.5f);
-        g.setColour(juce::Colour(0xff09090d));
-        g.fillRoundedRectangle(chip, 4.f);
-        g.setColour(draggingFader_ ? pink : juce::Colour(0xff494951));
-        g.drawRoundedRectangle(chip, 4.f, 0.9f);
-        if (!meter_.isClipLatched())
-        {
-            const float db = FaderRangeCore::gainToDb(track_.getVolume());
-            g.setColour(juce::Colour(0xfff6f6fb));
-            g.setFont(juce::Font(juce::jlimit(10.f, 14.f, chip.getHeight() * 0.72f), juce::Font::bold));
-            g.drawFittedText(db <= faderRange_.getMinDb() + 0.1f ? juce::String("-inf dB")
-                             : juce::String(db, 1) + " dB", readoutBounds_.reduced(2, 0),
-                             juce::Justification::centred, 1);
-        }
+        hardware::rail(g, faderTrackBounds_, getFaderThumbBounds(), false, draggingFader_);
+        hardware::readout(g, readoutBounds_.toFloat(), FaderRangeCore::gainToDb(track_.getVolume()),
+                          meter_.isClipLatched(), draggingFader_);
     }
 
     void layoutMasterMode()
@@ -3260,62 +3088,35 @@ inputBtn_.onClick = [this]
         ceilingTabBtn_.setVisible(false);
         ditherTabBtn_.setVisible(false);
 
-        // ── Persistent block: mute/solo + fader+mini-meter ───────────
-        auto persistArea = b;
-
-        // Mute/Solo row at top of persistent block
-        auto muteSoloRow = persistArea.removeFromTop(persistentMuteSoloH).reduced(8, 1);
-        const int msButtonGap = 4;
-        const int msButtonW = juce::jmax(20, (muteSoloRow.getWidth() - msButtonGap) / 2);
+        // Master has no arm socket. Keep all three keys the same shape.
+        auto row = b.removeFromTop(persistentMuteSoloH).reduced(layout.margin,0);
         muteBtn_.setVisible(true);
         soloBtn_.setVisible(true);
-        muteBtn_.setBounds(muteSoloRow.removeFromLeft(msButtonW));
-        muteSoloRow.removeFromLeft(msButtonGap);
-        soloBtn_.setBounds(muteSoloRow);
+        muteBtn_.setBounds(row.removeFromLeft(row.getWidth()/3));
+        soloBtn_.setBounds(row.removeFromLeft(row.getWidth()/2));
+        verticalMenu_.setBounds(row);
         polarityBtn_.setBounds({});
         polarityBtn_.setVisible(false);
-
-        auto controls = persistArea.removeFromTop(layout.pan).reduced(8, 2);
-        const int half = controls.getHeight() / 2;
-        autoModeBtn_.setBounds(controls.removeFromTop(half));
-        verticalMenu_.setBounds(controls);
+        autoModeBtn_.setBounds({});
         layoutVerticalFader(layout);
     }
 
     void paintMasterMode(juce::Graphics& g)
     {
-        const auto bounds = getLocalBounds().toFloat().reduced(1.f);
-        paintPremiumStripBase(g, bounds, selectionVisual_.isSelected());
+        paintMetalBase(g, selectionVisual_.isSelected());
         const auto l = verticalLayout();
-        g.setColour(juce::Colour(0xffff168d));
-        if (l.crown == 0)
-            g.fillRoundedRectangle(7.f, 3.f, (float)getWidth() - 14.f, 3.f, 1.5f);
-        g.setFont(juce::Font(juce::jlimit(11.f, 15.f, (float)l.title - 7.f), juce::Font::bold));
-        g.setColour(juce::Colour(0xfffafafc));
-        g.drawFittedText("MASTER", 4, 5 + l.crown, getWidth() - (utilityBtn_.isVisible() ? 44 : 8),
-                         l.title - l.crown - 5, juce::Justification::centred, 1);
-        if (l.extra > 0)
-        {
-            g.setColour(juce::Colour(0xffff9ac9));
-            g.setFont(juce::Font(11.f, juce::Font::bold));
-            g.drawText("STEREO OUT", 0, l.title + l.switches + l.pan,
-                       getWidth(), l.extra, juce::Justification::centred);
-        }
+        hardware::title(g, {(float)l.margin, (float)l.crown,
+                            (float)(verticalWidth() - 2*l.margin - (utilityBtn_.isVisible() ? 34 : 0)),
+                            (float)(l.title-l.crown)}, {}, 0, {}, true, false);
+        g.setColour(juce::Colour(0xfff8b9d4));
+        g.setFont(juce::Font(juce::FontOptions(juce::jlimit(8.f,15.f,l.pan*.3f))));
+        g.drawFittedText("STEREO OUT",l.margin,l.title+l.switches,verticalWidth()-2*l.margin,
+                         l.pan,juce::Justification::centred,1);
         paintFader(g);
-        paintFaderScaleOverlay(g);
     }
 
-    // ── Premium base image cache ────────────────────────────────────────────
-    mutable juce::Image      cachedPremiumBase_;
-    mutable PremiumBaseKey   cachedPremiumBaseKey_;
-    mutable bool             premiumBaseCacheValid_ = false;
-    mutable int              premiumBaseBakeCount_  = 0;
-    mutable int              premiumBaseBlitCount_  = 0;
-
-    // ── Fader scale overlay cache (static ticks+labels, blit each paintOverChildren) ──
-    mutable juce::Image      cachedFaderScale_;
-    mutable bool             faderScaleCacheValid_ = false;
-
+    juce::Image cachedPremiumBase_;
+    PremiumBaseKey cachedPremiumBaseKey_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MixerStrip)
 };
@@ -5037,6 +4838,7 @@ private:
             if (!track) continue;
             if (isTrackHiddenByCollapsedFolder(*track)) continue;
             auto strip = std::make_unique<MixerStrip>(*track, faderRange_);
+            strip->setChannelNumber(i + 1);
             strip->setMeterWakeCallback([this, track]
             {
                 if (!presentationUpdateActive_ && !paused_ && !stripsInArranger

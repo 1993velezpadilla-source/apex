@@ -82,8 +82,8 @@ public:
             auto sampleFills = [](ApexTunePitchTraceComponent& t)
             {
                 juce::Image image(juce::Image::ARGB,t.getWidth(),t.getHeight(),true);
-                juce::Graphics g(image);
-                t.paintNotes(g);
+                // End the native drawing pass before sampling pixels on Direct2D.
+                { juce::Graphics g(image); t.paintNotes(g); }
                 return std::make_pair(image.getPixelAt(125,juce::roundToInt(t.midiToY(60.f))),
                                       image.getPixelAt(375,juce::roundToInt(t.midiToY(61.f))));
             };

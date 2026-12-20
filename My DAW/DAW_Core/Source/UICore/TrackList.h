@@ -208,14 +208,14 @@ public:
     {
         headerImageBufferRequested_=enabled;
         // Expanded take headers are virtual rows, not one enormous bitmap.
-        juce::Component::setBufferedToImage(enabled && playlistExtraHeight_==0);
+        juce::Component::setBufferedToImage(enabled && playlistExtraHeight_==0 && inlineMixer_==nullptr);
     }
     void setPlaylistExtraHeight(int extra)
     {
         const int safe = juce::jmax(0, extra);
         if (playlistExtraHeight_ == safe) return;
         playlistExtraHeight_ = safe;
-        juce::Component::setBufferedToImage(headerImageBufferRequested_ && safe==0);
+        juce::Component::setBufferedToImage(headerImageBufferRequested_ && safe==0 && inlineMixer_==nullptr);
         takeTouchTap_.cancel();
         resized();
         repaint();
@@ -390,6 +390,8 @@ public:
         if (inlineMixer_ != nullptr && inlineMixer_->getParentComponent() == this)
             removeChildComponent(inlineMixer_.getComponent());
         inlineMixer_ = strip;
+        // The hardware owns its density-aware cache and live meter layers.
+        setHeaderImageBuffering(headerImageBufferRequested_);
         inlineMeterTick_ = std::move(meterTick);
         if (strip != nullptr) addAndMakeVisible(strip);
         resized();
@@ -914,9 +916,7 @@ public:
         if (inlineMixer_ != nullptr)
         {
             const int height = getPrimaryHeight();
-            const int layoutHeight = juce::jmax(height, mobile::QuickMixRow::minimumHeight);
-            inlineMixer_->setTransform(juce::AffineTransform::scale(1.0f, (float)height / layoutHeight));
-            inlineMixer_->setBounds(0, 0, getWidth(), layoutHeight);
+            inlineMixer_->setBounds(0, 0, getWidth(), height);
         }
         auto bounds = getLocalBounds().toFloat().withHeight((float)getPrimaryHeight());
         if (indentLevel_ > 0 && !track_.isMaster())
@@ -1857,51 +1857,54 @@ private:
             menu.addSeparator();
         }
 
-        // Arm / Monitor toggles
+        if (!track_.isMaster())
         {
-            juce::PopupMenu::Item arm("Record Arm");
-            arm.isTicked = track_.isArmed();
-            arm.action = [safeThis] { if (safeThis) { if (safeThis->onToggleArm) safeThis->onToggleArm(safeThis->track_.getID()); else safeThis->track_.setArmed(!safeThis->track_.isArmed()); safeThis->repaint(); } };
-            menu.addItem(arm);
-        }
-        {
-            juce::PopupMenu::Item mon("Input Monitor");
-            mon.isTicked = track_.isMonitoring();
-            mon.action = [safeThis] { if (safeThis) { if (safeThis->onSetMonitoring) safeThis->onSetMonitoring(safeThis->track_.getID(), !safeThis->track_.isMonitoring()); else safeThis->track_.setMonitoring(!safeThis->track_.isMonitoring()); safeThis->repaint(); } };
-            menu.addItem(mon);
-        }
-
-        menu.addSectionHeader("Recording Mode");
-        {
-            juce::PopupMenu::Item dry("Record Dry / Pre-Fader (no effects printed)");
-            dry.isTicked = track_.getRecordMode() == TrackRecordMode::Dry;
-            dry.action = [safeThis]
+            // Arm / Monitor toggles
             {
-                if (!safeThis) return;
-                safeThis->track_.setRecordMode(TrackRecordMode::Dry);
-                safeThis->repaint();
-            };
-            menu.addItem(dry);
-        }
-        {
-            juce::PopupMenu::Item postFader("Record Wet / Post-Fader (track FX + fader printed)");
-            postFader.isTicked = track_.getRecordMode() == TrackRecordMode::PostFader;
-            postFader.action = [safeThis]
+                juce::PopupMenu::Item arm("Record Arm");
+                arm.isTicked = track_.isArmed();
+                arm.action = [safeThis] { if (safeThis) { if (safeThis->onToggleArm) safeThis->onToggleArm(safeThis->track_.getID()); else safeThis->track_.setArmed(!safeThis->track_.isArmed()); safeThis->repaint(); } };
+                menu.addItem(arm);
+            }
             {
-                if (!safeThis) return;
-                safeThis->track_.setRecordMode(TrackRecordMode::PostFader);
-                safeThis->repaint();
-            };
-            menu.addItem(postFader);
-        }
-        {
-            juce::PopupMenu::Item recordingHint(
-                "Monitor Off records dry; Auto/On prints FX. Playback runs FX again");
-            recordingHint.isEnabled = false;
-            menu.addItem(recordingHint);
-        }
+                juce::PopupMenu::Item mon("Input Monitor");
+                mon.isTicked = track_.isMonitoring();
+                mon.action = [safeThis] { if (safeThis) { if (safeThis->onSetMonitoring) safeThis->onSetMonitoring(safeThis->track_.getID(), !safeThis->track_.isMonitoring()); else safeThis->track_.setMonitoring(!safeThis->track_.isMonitoring()); safeThis->repaint(); } };
+                menu.addItem(mon);
+            }
 
-        menu.addSeparator();
+            menu.addSectionHeader("Recording Mode");
+            {
+                juce::PopupMenu::Item dry("Record Dry / Pre-Fader (no effects printed)");
+                dry.isTicked = track_.getRecordMode() == TrackRecordMode::Dry;
+                dry.action = [safeThis]
+                {
+                    if (!safeThis) return;
+                    safeThis->track_.setRecordMode(TrackRecordMode::Dry);
+                    safeThis->repaint();
+                };
+                menu.addItem(dry);
+            }
+            {
+                juce::PopupMenu::Item postFader("Record Wet / Post-Fader (track FX + fader printed)");
+                postFader.isTicked = track_.getRecordMode() == TrackRecordMode::PostFader;
+                postFader.action = [safeThis]
+                {
+                    if (!safeThis) return;
+                    safeThis->track_.setRecordMode(TrackRecordMode::PostFader);
+                    safeThis->repaint();
+                };
+                menu.addItem(postFader);
+            }
+            {
+                juce::PopupMenu::Item recordingHint(
+                    "Monitor Off records dry; Auto/On prints FX. Playback runs FX again");
+                recordingHint.isEnabled = false;
+                menu.addItem(recordingHint);
+            }
+
+            menu.addSeparator();
+        }
 
         // Mute / Solo
         {
