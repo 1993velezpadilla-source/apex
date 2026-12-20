@@ -1609,7 +1609,7 @@ public:
     }
 
     /** Called on the audio thread. Fills the output buffer. */
-    void process(const juce::AudioSourceChannelInfo& output)
+    void process(const juce::AudioSourceChannelInfo& output, bool publishMasterStrip = true)
     {
         juce::ScopedNoDenormals noDenormals;
         // Standalone engine invocation and ApplicationCore callbacks use
@@ -1877,13 +1877,10 @@ public:
             juce::jmin(1, output.buffer->getNumChannels() - 1), output.startSample, numSamples);
         masterPeakLevel_.store(juce::jmax(masterPeakL, masterPeakR), std::memory_order_relaxed);
 
-        // Feed master track meter so the MixerStrip sees real stereo levels
-        if (tracks_->hasMasterTrack())
-        {
-            auto* master = tracks_->getMasterTrack();
-            master->setPeakLevels(masterPeakL, masterPeakR);
-        }
-
+        // Standalone and mono paths have no downstream MasterBusEngine.
+        if (publishMasterStrip && tracks_->hasMasterTrack())
+            tracks_->getMasterTrack()->setPeakLevels(masterPeakL, masterPeakR,
+                                                     (float)(numSamples / sampleRate_));
     }
 
     float getMasterPeakLevel() const { return masterPeakLevel_.load(std::memory_order_relaxed); }
@@ -3930,7 +3927,7 @@ private:
         const auto applyFaderAndMeter = [&]
         {
             const auto peak = volumeRamp.applyAndMeasure(tbL, tbR, numSamples);
-            track->setPeakLevels(peak.left, peak.right);
+            track->setPeakLevels(peak.left, peak.right, (float)(numSamples / sampleRate_));
             if (trackPeakMeterManager_ != nullptr)
                 trackPeakMeterManager_->processTrackBlock(trackKey, tbL, tbR, numSamples);
         };
@@ -4225,15 +4222,19 @@ private:
             busMuteRamp = busMuteFade->generate(busMuted, numSamples);
         }
 
-        // Bus metering
-        if (busTrack)
+        if (busMuted && busMuteFade != nullptr && busMuteFade->isFullyMuted())
         {
-            float peakL = nodeBuf.getMagnitude(0, 0, numSamples) * busGain;
-            float peakR = nodeBuf.getMagnitude(juce::jmin(1, nodeBuf.getNumChannels() - 1), 0, numSamples) * busGain;
-            busTrack->setPeakLevels(peakL, peakR);
+            // No ramp runs in this state. Preserve the pre-mute meter without
+            // advancing the smoother or touching the audio that will unmute.
+            const float pan = resolveNativePanRT(*busTrack, busTrack->getPan());
+            const float angle = (juce::jlimit(-1.f, 1.f, pan) + 1.f) * .25f * juce::MathConstants<float>::pi;
+            const float peakL = nodeBuf.getMagnitude(0, 0, numSamples);
+            const float peakR = nodeBuf.getMagnitude(juce::jmin(1, nodeBuf.getNumChannels()-1), 0, numSamples);
+            busTrack->setPeakLevels(peakL * busGain * std::abs(std::cos(angle)),
+                                    peakR * busGain * std::abs(std::sin(angle)),
+                                    (float)(numSamples / sampleRate_));
+            return;
         }
-
-        if (busMuted && busMuteFade != nullptr && busMuteFade->isFullyMuted()) return;
 
         // Apply bus gain and mute fade
         auto* bufL = nodeBuf.getWritePointer(0);
@@ -4243,7 +4244,10 @@ private:
             auto& busRamp = getOrCreateVolumeRamp(busTrack->getID());
             busRamp.setTargetVolume(busGain);
             busRamp.setTargetPan(resolveNativePanRT(*busTrack, busTrack->getPan()));
-            busRamp.applyToStereoBuffer(bufL, bufR, numSamples);
+            // Same tap as audio tracks, after the actual fader/pan ramp and
+            // before the mute envelope. Target gain alone misses pan and ramps.
+            const auto peaks = busRamp.applyAndMeasure(bufL, bufR, numSamples);
+            busTrack->setPeakLevels(peaks.left, peaks.right, (float)(numSamples / sampleRate_));
 
             if (busMuteRamp != nullptr)
                 SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(bufL, bufR, busMuteRamp, numSamples);
@@ -4419,7 +4423,7 @@ private:
             volumeRamp.setTargetPan(resolveNativePanRT(*track, track->getPan()));
             const auto peak = volumeRamp.applyAndMeasure(trackBuffer_.getWritePointer(0),
                                                          trackBuffer_.getWritePointer(1), numSamples);
-            track->setPeakLevels(peak.left, peak.right);
+            track->setPeakLevels(peak.left, peak.right, (float)(numSamples / sampleRate_));
 
             auto& muteFade = getOrCreateMuteFade(track->getID());
             const float* muteRamp = muteFade.generate(!audible, numSamples);

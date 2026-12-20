@@ -38,6 +38,24 @@ constexpr int quickMixTrackWidth(int available) noexcept
     return available > 0 ? available : 0;
 }
 
+// Share the pinned TRACKS strip with the transport in the portrait mixer.
+// Reserve Quick Add first. Narrow split views shed text before the slider.
+struct QuickMixHeader
+{
+    PanelBounds title{}, position{}, add{};
+};
+constexpr QuickMixHeader quickMixHeader(int width, int height, bool editing) noexcept
+{
+    if (width <= 0 || height <= 0) return {};
+    const int h = height < 44 ? height : 44;
+    const int add = width < 44 ? width : 44;
+    const int room = width - add;
+    const int wanted = editing ? 132 : 64;
+    const int title = room < 96 ? 0 : room - 52 < wanted ? room - 52 : wanted;
+    const int slider = room - title >= 44 ? room - title : 0;
+    return {{0, 0, title, h}, {title, 0, slider, h}, {room, 0, add, h}};
+}
+
 struct QuickMixRow
 {
     static constexpr int height = 96;

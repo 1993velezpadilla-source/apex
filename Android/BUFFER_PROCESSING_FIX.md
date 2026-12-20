@@ -1,77 +1,81 @@
-# Android processing buffer and output queue
+# Audio buffers and output queues
 
-The Pixel Fold screenshots showed requests of 64, 256 and 512 being replaced
-in the Buffer selector by 192, 288 and 576 respectively. The previous SDK patch
-requested a burst-aligned output queue of at least two bursts, left callback
-size unspecified, and copied `getBufferSizeInFrames()` into JUCE's reported
-processing buffer size. That queue size is not the processing quantum.
+## Current Android contract
 
-The backend now calls Oboe's `setFramesPerDataCallback()` before opening its
-output callback stream. Oboe adapts device bursts to the selected processing
-size. The input stream remains a nonblocking read driven by the output stream.
-JUCE reads back `getFramesPerCallback()` for the processing size, and refuses
-an open that does not provide the requested callback size and sample rate.
-DeviceSessionCore also checks the active processing size before accepting the
-change; unsuccessful changes retain its existing rollback path.
+The device panel offers 32, 64, 128, 256, 512, 1024 and 2048 frames. A new
+Oboe stream defaults to 128. `apex_oboe::processingPreference` maps legacy
+positive preferences to the nearest entry, choosing the larger on a tie.
+`androidPreferredTiming` and `saveAndroidTiming` in `Source/MainComponent.cpp`
+carry the preferred size and client rate across sessions. Startup retries with
+native timing if the saved setup fails.
 
-The output queue now requests the selected size unchanged. The former APEX
-minimum of two bursts is removed. Pinned Oboe device workarounds and Android's
-native constraints remain authoritative; a driver may round or clamp the
-request. An Android-only optional `AudioIODevice::getOutputQueueSizeSamples()`
-reports the actual queue separately. The panel shows processing samples/time
-and output samples/time on separate lines, with "Android adjusted" when the
-output grant differs from the selection. The menu is restored from the actual
-processing size after Apply.
-Neither duration is a physical round-trip latency measurement. Oboe may execute
-several small callbacks in a single device burst; 64 samples does not force
-the Android scheduler or hardware to wake every 64 samples.
+Read these values separately in `AudioDevicePanelUI::captureIoSummary`:
 
-All conversion buffers are allocated during session construction, including
-space for saved processing sizes exceeding 8192. The existing callback silence,
-short-read continuity, monitoring ownership and bounded processing paths remain.
+- **Max / Auto** is the selected processing preference. The runtime can group
+  32 or 64 up to 96 under sustained pressure. **DSP cap** shows that limit.
+- **CB** is the most recent native output callback length. Android chooses its
+  cadence. APEX does not request a fixed Oboe packet. A 96-frame delivery at
+  64 normally produces 64 + 32 in the same delivery.
+- **Q** is the granted output queue. Oboe may round or clamp it. Low-latency
+  AAudio can add a bounded safety margin at startup or a live change, and
+  output protection can request another burst after repeated underruns.
+- **I/O** estimates input and output timing. Only hardware loopback can measure
+  end-to-end latency.
 
-## Verification
+The Android SDK patch is `Android/scripts/enable_oboe_low_buffer_requests.py`.
+It exposes route rates and also requests 44.1/48 kHz using Oboe conversion when
+needed. The opened client streams must agree with the requested sample rate.
+`DeviceSessionCore::commit` validates a live Oboe device, requested processing
+preference and input availability, rolling back on failure.
 
-Against pinned JUCE 8.0.12 (`29396c22c93392d6738e021b83196283d6e4d850`):
+A size-only edit can change the running AAudio queue on the control thread.
+The audio thread picks up the requested limit in `acceptBlockChange`. No graph
+resize occurs there. If the fast path fails, JUCE uses normal device setup.
+`CallbackMaxSizeEnforcer` splits native deliveries within prepared capacity.
+Only a single compatible client may opt into larger groups, capped at 512.
+For example, switching from 32 to 2048 without reopening may still produce
+512-frame slices. `MainComponent::audioDeviceAboutToStart` reserves at least
+512 for Oboe. `AudioDeviceBlockAdapterCore::forEachPreparedChunk` bounds the
+final graph calls. Short tails stay in the current delivery.
 
+## Other platforms
+
+The desktop and iOS picker intersects reported buffers with the same seven
+sizes. Rates are the reported subset of 32, 44.1, 48, 88.2, 96, 176.4 and
+192 kHz. ASIO recovery also respects nonstandard driver grants. The Windows
+standard shared WASAPI patch requests one client block plus one engine period
+when the client block exceeds that period. The separate exclusive and
+low-latency modes have different negotiation rules. See
+[the hardware probe](../My%20DAW/DAW_Core/evidence/wasapi-shared-buffer-2048-root-cause-2026-10-05.md)
+for historical output measurements.
+
+JUCE 8.0.12 on iOS 18 and later uses a suggested range of 64–4096 and returns
+the requested size after setting a preferred duration. Earlier iOS versions
+probe a range. APEX filters either list. In particular a displayed 2048
+does not establish the actual iPhone or iPad callback length.
+
+## Regression checks
+
+From the checkout root, use a disposable JUCE 8.0.12 tree at commit
+`29396c22c93392d6738e021b83196283d6e4d850`. The Android patch modifies that tree.
+
+```sh
+python3 Android/scripts/enable_oboe_low_buffer_requests.py "$JUCE"
+python3 Android/scripts/test_oboe_processing_buffers.py "$JUCE"
+for name in AudioDeviceBlockAdapterCoreTests ApexOboeInputContinuityTests; do
+  g++ -std=c++17 -O2 -Wall -Wextra -Werror "Android/Tests/$name.cpp" -o "/tmp/$name"
+  "/tmp/$name"
+done
 ```
-python3 Android/scripts/enable_oboe_low_buffer_requests.py <JUCE>
-python3 Android/scripts/test_oboe_processing_buffers.py <JUCE>
-g++ -std=c++17 -O2 -Wall -Wextra -Werror Android/Tests/ApexOboeInputContinuityTests.cpp -o <test>
-<test>
-```
 
-Host regression passed 144 cases and 14,332,823 checks using Google's actual
-`FixedBlockReader` and `FixedBlockAdapter` sources from that SDK: processing
-sizes 32–4096, device bursts including 192/288/576, PCM16/float frame widths,
-varying callback demand, sample continuity and reopening. Input-continuity
-regression passed. The runner checks all SDK edits and reapplication without
-changes. All three full-shell Android workflows run this focused check before
-building their APK.
+The 2026-12-20 Linux host run passed 2,100 running-size deliveries, 1,728
+record-to-mix deliveries, 324 duplex configurations, 64 modeled output queue
+cases and 238 native cadence cases. The 216 fixed-block adapter cases are
+additional library regression coverage. Live Oboe uses variable deliveries.
+The separate callback-adapter and input-continuity tests also passed.
 
-These results verify host-side block adaptation, not a physical Android audio
-stream. APK compilation, installation on the Pixel Fold, 64/256/512 selection
-after reopening the panel, playback/recording and route changes still need
-device validation. No physical latency or xrun improvement is claimed.
-
-## Output request follow-up — 2026-12-11
-
-`OboeStream::open` submits the requested queue size directly, once during
-control-thread stream setup. It checks the API result and logs rejection;
-the UI continues to read the actual native queue rather than assuming success.
-No queue resizing, allocation, lifecycle change or new work is added to the
-realtime callback. Import decoding, Evo 6 DSP, recording and monitoring paths
-are unchanged.
-
-The host runner compiles the actual queue-request statements extracted from
-the patched SDK against an endpoint model. It passed 36 cases / 219 checks:
-32–4096 frame requests, 48/96/192/240 frame bursts, capacity clamping, rejected
-requests, and exact forwarding without an APEX floor. With a modeled 96-frame
-burst, a request of 64 can now grant 96 instead of APEX forcing 192; requests
-128/256 can still grant 192/288 due to driver quantization. These are modeled
-outcomes, not measurements on the Pixel Fold. The fixed-block signal regression
-and input-continuity regression also pass.
-
-This does not certify an exact 128-frame native queue, a lower measured physical
-latency, or glitch-free one-burst operation on the user's phone. Those require
-the new APK on that route. No device workaround is disabled to force a number.
+For device validation, change 32 → 2048 → 64 → 128 where available, repeat
+Apply, switch output, reopen settings and repeat at 44.1 and 48 kHz. Check
+monitor gain, dim, mute, recording, XRuns and actual callbacks on each route.
+Host tests do not establish scheduling, physical latency, or glitch-free
+operation on a phone, tablet, USB interface or Windows endpoint.

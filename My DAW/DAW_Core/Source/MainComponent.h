@@ -19,6 +19,7 @@
 #include "UICore/ArrangementView.h"
 #include "UICore/MixerPanel.h"
 #include "UICore/MixerWidthGesture.h"
+#include "UICore/MixerScrollGesture.h"
 #include "UICore/MixerKeyboardRoutingCore.h"
 #include "UICore/MonitorSectionUI.h"
 #include "UICore/ControlRoomSettingsUI.h"
@@ -474,6 +475,7 @@ private:
     void setInlineMixOpen(bool open);
     void bindArrangerMixStrips();
     DAW::MixerWidthGesture mixerWidthGesture_;
+    DAW::MixerScrollGesture mixerScrollGesture_ { *this };
     bool inlineMixOpen_ = false;
     std::unique_ptr<juce::PropertiesFile> phoneMixerSettings_;
     bool phoneTrackHeadersFolded_ = false;

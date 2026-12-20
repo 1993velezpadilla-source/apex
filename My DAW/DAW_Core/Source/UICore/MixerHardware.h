@@ -194,20 +194,33 @@ inline void rowScale(juce::Graphics& g, const mobile::HardwareRow& row, const Fa
         g.setFont(juce::Font(juce::FontOptions(juce::jlimit(8.f,16.f,label.getHeight()*.94f))));
         g.drawText("PAN",label,juce::Justification::centred,false);
     }
-    if (ticks.getHeight() < 7) return;
-    const auto font = juce::jlimit(7.5f,15.f, juce::jmin(ticks.getWidth()*.047f,ticks.getHeight()*.89f));
-    g.setFont(juce::Font(juce::FontOptions(font)));
-    float previous = -100.f;
-    const auto unity = ticks.getX()+ticks.getWidth()*range.dbToNorm(0.f);
-    for (int tick : {-48,-24,-12,-6,-3,0,3,6,12})
+    if (ticks.getHeight() < 1.f) return;
+    const float mark = juce::jmin(3.f, ticks.getHeight() * .17f);
+    const auto labels = ticks.withTrimmedTop(mark);
+    const float font = juce::jlimit(7.5f,15.f, juce::jmin(ticks.getWidth()*.047f,labels.getHeight()*.94f));
+    const juce::Font type {juce::FontOptions(font)};
+    g.setFont(type);
+    // Reserve space for the two colour boundaries before optional labels.
+    // Draw a fine mark even when the text would overlap a neighbour.
+    const int candidates[] = {0,-6,6,12,-12,-24,-48,-3,3};
+    Box used[std::size(candidates)];
+    int count = 0;
+    for (int tick : candidates)
     {
-        if (tick > range.getMaxDb()) break;
+        if (tick > range.getMaxDb()) continue;
         const float x = ticks.getX()+ticks.getWidth()*range.dbToNorm((float)tick);
-        if (tick != 0 && (x-previous < 1.38f*font || std::abs(x-unity)<1.38f*font)) continue;
+        g.setColour(juce::Colour(tick == 0 ? 0xffff75ba : 0xffdddddf));
+        g.drawLine(x,ticks.getY(),x,labels.getY(),tick == 0 ? 1.25f : .85f);
+        if (ticks.getHeight() < 7.f) continue;
         const auto text = (tick > 0 ? juce::String("+") : juce::String())+juce::String(tick);
-        g.drawText(text,ticks.withSizeKeepingCentre(font*2.2f,ticks.getHeight()).withCentre({x,ticks.getCentreY()}),
-                   juce::Justification::centred,false);
-        previous=x;
+        const float w = juce::GlyphArrangement::getStringWidth(type,text) + 2.f;
+        const auto box = labels.withSizeKeepingCentre(w,labels.getHeight()).withCentre({x,labels.getCentreY()});
+        bool crowded = false;
+        for (int i=0; i<count; ++i)
+            if (used[i].intersects(box)) { crowded = true; break; }
+        if (crowded) continue;
+        g.drawText(text,box,juce::Justification::centred,false);
+        used[count++] = box.expanded(1.f,0.f);
     }
 }
 
@@ -220,10 +233,13 @@ inline void columnScale(juce::Graphics& g, const VerticalMixerLayout& l, const F
     const float font = juce::jlimit(7.5f,14.f,width*.49f);
     const float unity = l.yForLevel(range.dbToNorm(0.f));
     float previous=-100.f;
+    bool hasWarning = false, hasMaximum = false;
     for (const auto& tick : range.getDisplayTicks((float)l.travel()))
     {
         const auto y = l.yForLevel(range.dbToNorm(tick.db));
         const bool zero = std::abs(tick.db)<.05f;
+        hasWarning = hasWarning || tick.db == -6.f;
+        hasMaximum = hasMaximum || tick.db == range.getMaxDb();
         g.setColour(juce::Colour(zero ? 0xffff75ba : tick.isMajor ? 0xffd0cfd5 : 0xff76747a));
         g.drawLine(x-(tick.isMajor ? mark : .6f*mark),y,x,y,zero ? 1.24f : .78f);
         if (!tick.isMajor || width < 11.f || (!zero && (y-previous < font+.7f || std::abs(y-unity)<font+.7f))) continue;
@@ -233,5 +249,11 @@ inline void columnScale(juce::Graphics& g, const VerticalMixerLayout& l, const F
             juce::Justification::centredRight,1,.68f);
         previous=y;
     }
+    // Short channels may lack room to label -6 or the top stop. Preserve
+    // their reference lines even when the adaptive tick list omits them.
+    g.setColour(juce::Colour(0xffd0cfd5));
+    const auto notch = [&](float y) { g.drawLine(x-mark,y,x,y,.78f); };
+    if (!hasWarning) notch(l.yForLevel(range.dbToNorm(-6.f)));
+    if (!hasMaximum) notch(l.yForLevel(1.f));
 }
 }

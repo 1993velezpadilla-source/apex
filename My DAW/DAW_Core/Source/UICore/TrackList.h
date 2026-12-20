@@ -338,6 +338,14 @@ public:
     std::function<void()> onPresentationDemandChanged;
     std::function<bool(int)> onPhoneRowScroll;
 
+    bool isTouchScrolling() const noexcept
+    {
+        const auto scrolling = [](const auto& tap)
+            { return tap.activeCount == 1 && !tap.eligible && !tap.blocked; };
+        return touchRowScrolling_ || (phoneRowTracking_ && scrolling(phoneRowTap_))
+            || (takeTouchTap_.active() && scrolling(takeTouchTap_.gate));
+    }
+
     // Multi-selection context callbacks (set by TrackList)
     std::function<bool()> multipleSelectActive;
     std::function<bool(const TrackID&)> onGetIsMultiSelected;
@@ -380,7 +388,7 @@ public:
         repaint();
     }
 
-    void setInlineMixer(juce::Component* strip, std::function<void()> meterTick = {})
+    void setInlineMixer(juce::Component* strip, std::function<bool()> meterTick = {})
     {
         if (inlineMixer_.getComponent() == strip) return;
         if (inlineMixer_ != nullptr && inlineMixer_->getParentComponent() == this)
@@ -403,18 +411,17 @@ public:
                 || (!automationBounds_.isEmpty() && hasTrackAutomation())));
     }
 
+    bool tickInlineMeter()
+    {
+        return inlineMixer_ != nullptr && inlineMeterTick_ && inlineMeterTick_();
+    }
+
     /** Present this row's visual-only animation from TrackList's shared clock.
         The caller has already restricted dispatch to the visible row area. */
-    void presentationTick(double deltaSeconds)
+    bool presentationTick(double deltaSeconds)
     {
-        if (!isShowing())
-            return;
-
-        if (inlineMixer_ != nullptr && inlineMeterTick_)
-        {
-            inlineMeterTick_();
-            return;
-        }
+        if (!isShowing()) return false;
+        if (inlineMixer_ != nullptr) return tickInlineMeter();
         const float dt = (float) juce::jlimit(0.0, 0.25, deltaSeconds);
 
         const auto now = juce::Time::getMillisecondCounter();
@@ -423,7 +430,7 @@ public:
             {
                 repaint(b.getSmallestIntegerContainer());
             });
-        if (foldedNumber_ >= 0) return;
+        if (foldedNumber_ >= 0) return false;
 
         if (!automationBounds_.isEmpty() && hasTrackAutomation())
         {
@@ -440,6 +447,7 @@ public:
             repaint(masterEyeBounds_.expanded(2.f).getSmallestIntegerContainer()
                         .getIntersection(getLocalBounds()));
         }
+        return false;
     }
 
     /** Callback: a plugin was drag-dropped onto this track row from another track. */
@@ -1321,7 +1329,15 @@ public:
                 touchRowScrolling_ = true;
                 touchRowCandidate_ = false;
                 dragMode_ = DragMode::None;
-                if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+                // TrackList positions rows from the shared timeline offset.
+                // Its normal body has no parent viewport in this layout.
+                if (onPhoneRowScroll && ApexPointerPolicy::shouldKineticPan(e))
+                {
+                    const int dy = touchRowDownScreen_.y - screen.y;
+                    touchRowDownScreen_ = screen;
+                    onPhoneRowScroll(dy);
+                }
+                else if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
                     viewport->setViewPosition(viewport->getViewPositionX(),
                         juce::jlimit(0, juce::jmax(0, viewport->getViewedComponent() != nullptr
                             ? viewport->getViewedComponent()->getHeight() - viewport->getViewHeight() : 0),
@@ -2063,7 +2079,7 @@ public:
     juce::Rectangle<float> pianoRollBounds_, muteBounds_, soloBounds_, monitorBounds_, armBounds_, trimBounds_;
     juce::Rectangle<float> preFaderBounds_;
     juce::Component::SafePointer<juce::Component> inlineMixer_;
-    std::function<void()> inlineMeterTick_;
+    std::function<bool()> inlineMeterTick_;
     int foldedNumber_ = -1;
     bool compactPhoneRow_ = false;
     TrackPlaylistTouchTap takeTouchTap_;
@@ -2670,6 +2686,7 @@ public:
         TrackListHeaderBar()
         {
             addAndMakeVisible(addBtn_);
+            addChildComponent(positionSlot_);
             addChildComponent(foldButton_);
             foldButton_.setAlpha(0.f); // Drawing shares the header with the live clip-edit readout.
             foldButton_.setButtonText("Collapse track headers");
@@ -2684,6 +2701,21 @@ public:
         {
             auto& theme = Theme::getInstance();
             auto& a = theme.apex;
+            if (positionSlot_.isVisible())
+            {
+                g.fillAll(a.color.deepestA);
+                const auto label = mobile::quickMixHeader(getWidth(), getHeight(), clipEditInfo_.isNotEmpty()).title;
+                if (label.width > 0)
+                {
+                    g.setColour(a.color.textPrimary);
+                    g.setFont(theme.fonts.bold.withHeight(clipEditInfo_.isEmpty() ? 13.f : 11.f));
+                    g.drawFittedText(clipEditInfo_.isEmpty() ? "TRACKS" : clipEditInfo_,
+                        4, 0, label.width - 8, label.height, juce::Justification::centred, 2, .70f);
+                }
+                g.setColour(a.color.borderSoftA);
+                g.fillRect(0, getHeight() - 1, getWidth(), 1);
+                return;
+            }
             if (foldButton_.isVisible())
             {
                 g.fillAll(a.color.deepestA);
@@ -2739,8 +2771,29 @@ public:
             g.fillRect(0, 79, getWidth(), 1);
         }
 
+        // Only the fixed overlay hosts the borrowed slider. Track rows may
+        // move underneath it without crossing its input or paint bounds.
+        juce::Component* mixerPositionHost(bool show)
+        {
+            if (positionSlot_.isVisible() != show)
+            {
+                positionSlot_.setVisible(show);
+                resized();
+                repaint();
+            }
+            return show ? &positionSlot_ : nullptr;
+        }
+
         void resized() override
         {
+            if (positionSlot_.isVisible())
+            {
+                const auto slots = mobile::quickMixHeader(getWidth(), getHeight(), clipEditInfo_.isNotEmpty());
+                const auto p = slots.position, a = slots.add;
+                positionSlot_.setBounds(p.x, p.y, p.width, p.height);
+                addBtn_.setBounds(a.x, a.y, a.width, a.height);
+                return;
+            }
             if (foldButton_.isVisible())
             {
                 auto b = getLocalBounds();
@@ -2756,8 +2809,10 @@ public:
         {
             if (clipEditInfo_ == info)
                 return;
+            const bool labelChanged = clipEditInfo_.isEmpty() != info.isEmpty();
             clipEditInfo_ = info;
-            if (compact_) repaint();
+            if (labelChanged && positionSlot_.isVisible()) resized();
+            if (compact_ || positionSlot_.isVisible()) repaint();
             else repaint(0, 48, getWidth(), 32);
         }
 
@@ -2783,9 +2838,18 @@ public:
         std::function<void()> onQuickAdd;
         QuickAddButton addBtn_;
     private:
+        struct PositionSlot final : juce::Component
+        {
+            void resized() override
+            {
+                if (auto* slider = getChildComponent(0)) slider->setBounds(getLocalBounds());
+            }
+        } positionSlot_;
         bool compact_ = false;
         juce::String clipEditInfo_;
     };
+
+    juce::Component* mixerPositionHost(bool show) { return headerBar_.mixerPositionHost(show); }
 
     std::function<void()> onToggleHeaderWidth;
     void setHeaderFolding(bool available,bool folded)
@@ -2928,8 +2992,20 @@ public:
         updatePresentationDemand();
     }
 
+    bool wantsMeterFrames() const noexcept override { return meterFrames_; }
+
+    void onMeterFrame() override
+    {
+        if (!isShowing()) return;
+        const auto area = getLocalBounds().withTrimmedTop(arrangementHeaderHeight());
+        for (auto* row : trackRows_)
+            if (row && row->isShowing() && area.intersects(row->getBounds().withHeight(row->getPrimaryHeight())))
+                row->tickInlineMeter();
+    }
+
     void onPresentationTick(double deltaSeconds) override
     {
+        meterFrames_ = false;
         if (!isShowing())
         {
             updatePresentationDemand();
@@ -2943,7 +3019,7 @@ public:
                 || !visibleArea.intersects(row->getBounds().withHeight(row->getPrimaryHeight())))
                 continue;
 
-            row->presentationTick(deltaSeconds);
+            if (row->presentationTick(deltaSeconds)) meterFrames_ = true;
         }
 
         updatePresentationDemand();
@@ -3491,6 +3567,7 @@ private:
     bool foldedHeaders_ = false;
     bool compactPhoneHeader_ = false;
     bool landscapePhoneHeader_ = false;
+    bool meterFrames_ = false;
     TrackListHeaderBar headerBar_;   // pinned overlay with the real TRACKS "+"
     int  dragStartX_ = -1;
     bool dragHover_  = false;

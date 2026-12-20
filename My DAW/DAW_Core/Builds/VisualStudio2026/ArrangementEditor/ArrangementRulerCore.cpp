@@ -304,8 +304,21 @@ namespace ArrangementEditor
         m_rangeRipple.cancel();
     }
 
+    void ArrangementRulerCore::coast(double now)
+    {
+        auto* viewport = findParentComponentOfClass<juce::Viewport>();
+        if (!viewport || !viewport->getViewedComponent() || loopEnabled() || m_pointer >= 0)
+            return glide.stop();
+        const int width = viewport->getViewedComponent()->getWidth();
+        const int next = juce::roundToInt(glide.x.advance(viewport->getViewPositionX(), 0,
+            juce::jmax(0, width - viewport->getViewWidth()), now));
+        if (next != viewport->getViewPositionX())
+            viewport->setViewPosition(next, viewport->getViewPositionY());
+    }
+
     void ArrangementRulerCore::cancelForPinch()
     {
+        glide.stop();
         if (m_pointer < 0 || m_cancelled) return;
         cancelRangeHold();
         m_cancelled = true;
@@ -316,6 +329,7 @@ namespace ArrangementEditor
 
     void ArrangementRulerCore::mouseDown(const juce::MouseEvent& e)
     {
+        glide.stop();
         if (m_pointer >= 0 || (e.source.isTouch()
             && juce::Desktop::getInstance().getNumDraggingMouseSources() > 1))
         {
@@ -340,6 +354,7 @@ namespace ArrangementEditor
         {
             if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
                 m_scrollStart = viewport->getViewPositionX();
+            if (e.source.isTouch()) glide.x.begin(m_scrollStart, glide.now());
             return;
         }
         m_loopAnchor = juce::jmax(0.0, time);
@@ -378,8 +393,11 @@ namespace ArrangementEditor
         if (!m_editLoop)
         {
             if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+            {
                 viewport->setViewPosition(juce::jmax(0, m_scrollStart - delta.x),
                                           viewport->getViewPositionY());
+                if (e.source.isTouch()) glide.x.sample(viewport->getViewPositionX(), glide.now());
+            }
             return;
         }
         const auto current = juce::jmax(0.0, xToTime(e.x));
@@ -400,6 +418,10 @@ namespace ArrangementEditor
         m_pointer = -1;
         const bool commit = !m_cancelled && m_editLoop && m_dragging && m_loopEnd > m_loopStart;
         const bool seek = !m_cancelled && !m_dragging;
+        if (!m_cancelled && !m_editLoop && m_dragging && e.source.isTouch())
+            glide.release();
+        else
+            glide.stop();
         m_dragging = false;
         if (!commit)
         {

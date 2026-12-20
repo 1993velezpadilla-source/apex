@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "MobilePanelGeometry.h"
 #include "SendTouchGesture.h"
+#include "KineticScroll.h"
 #include "BubblegumMatrixGlass.h"
 #include "../ThemeCore/Theme.h"
 #include "../Bubblegum/BubblegumV2System.h"
@@ -353,6 +354,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        scroll_.stop();
         if (phonePresentation_)
             phoneCloseTap_.invalidate();
         if (matrixButtonBounds().contains(e.position))
@@ -545,6 +547,12 @@ public:
 
     void cancelSendGesture()
     {
+        scroll_.stop();
+        clearRoutePress();
+    }
+
+    void clearRoutePress()
+    {
         discardPendingTap();
         const bool editing = press_.editing;
         const auto* label = press_.label();
@@ -596,6 +604,8 @@ public:
 
     void contentMouseDown(const juce::MouseEvent& e)
     {
+        const bool brake = e.source.isTouch() && scroll_.active();
+        scroll_.stop();
         if (!bgV2_ || e.mods.isMiddleButtonDown()) return;
         if (press_.gesture.active())
         {
@@ -630,7 +640,9 @@ public:
         p.outerStart = viewport_.getViewPositionY();
         p.scrollStart = p.card >= 0 ? fullCards_[(size_t)p.card].scrollY : p.outerStart;
         p.row = p.full ? fullRowAt(pt) : pt.y / rowHeight();
-        if (scrollbarDragCardIndex_ < 0)
+        // A touch on a moving row brakes the list. It can start a new swipe,
+        // but must never mute, change gain or delete the route under the finger.
+        if (scrollbarDragCardIndex_ < 0 && !brake)
             p.hit = routeHit(pt, p.row, e.source.isTouch());
         if (p.hit != RouteHit::None)
         {
@@ -656,6 +668,11 @@ public:
         }
         p.gesture.begin(e.source.getIndex(), screen.x, screen.y,
                         p.hit == RouteHit::Knob && p.exists && !p.secondary, e.source.isTouch());
+        if (e.source.isTouch() && !p.secondary && !p.gesture.level() && scrollbarDragCardIndex_ < 0)
+        {
+            scrollCard_ = p.card;
+            scroll_.begin(scrollOffset(), juce::Time::getMillisecondCounterHiRes());
+        }
     }
 
     void contentMouseDrag(const juce::MouseEvent& e)
@@ -706,6 +723,8 @@ public:
         }
         else if (e.source.isTouch())
             viewport_.setViewPosition(viewport_.getViewPositionX(), p.scrollStart - dy);
+        if (e.source.isTouch() && scrollbarDragCardIndex_ < 0)
+            scroll_.sample(scrollOffset(), juce::Time::getMillisecondCounterHiRes());
     }
 
     void contentMouseUp(const juce::MouseEvent& e)
@@ -714,6 +733,13 @@ public:
         auto& g = press_.gesture;
         const auto release = g.release(e.source.getIndex(), screen.x, screen.y);
         if (release == SendTouchGesture::Release::Ignore) return;
+        if (release == SendTouchGesture::Release::None)
+        {
+            scroll_.release(juce::Time::getMillisecondCounterHiRes());
+            clearRoutePress();
+            if (scroll_.active()) requestPresentationUpdate();
+            return;
+        }
         const bool activate = g.mayActivate(release, e.mouseWasDraggedSinceMouseDown())
             && press_.hit != RouteHit::None && sameRoute()
             && routeHit(e.getPosition(), press_.row, e.source.isTouch()) == press_.hit;
@@ -812,6 +838,7 @@ public:
     void contentMouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
     {
         if (press_.gesture.active()) return;
+        scroll_.stop();
         const int cardIndex = fullScreenMode_ ? fullCardAt(e.getPosition()) : -1;
         if (cardIndex < 0 || wheel.deltaY == 0.f)
         {
@@ -895,6 +922,46 @@ private:
     bool fullCacheReady_ = false;
     int fullHoveredRow_ = -1;
     juce::Point<float> fullMousePos_ { -1000.f, -1000.f };
+
+    // One continuous distance for a Matrix swipe. The card consumes motion
+    // first, then the outer viewport gets only the distance beyond its edge.
+    KineticScroll scroll_;
+    int scrollCard_ = -1;
+
+    FullCard* scrollingCard()
+    {
+        return scrollCard_ >= 0 && scrollCard_ < int(fullCards_.size())
+            ? &fullCards_[size_t(scrollCard_)] : nullptr;
+    }
+
+    int scrollOffset()
+    {
+        const auto* card = scrollingCard();
+        return viewport_.getViewPositionY() + (card ? card->scrollY : 0);
+    }
+
+    void advanceScroll()
+    {
+        if (!scroll_.active()) return;
+        if (viewport_.getVerticalScrollBar().isMouseButtonDown()) return scroll_.stop();
+        auto* card = scrollingCard();
+        const int outer = viewport_.getViewPositionY();
+        const int maxOuter = juce::jmax(0, content_.getHeight() - viewport_.getViewHeight());
+        const auto next = scroll_.advance(scrollOffset(), 0, maxOuter + (card ? card->maxScroll : 0),
+                                          juce::Time::getMillisecondCounterHiRes());
+        const int y = juce::roundToInt(next);
+        if (card)
+        {
+            const int inner = juce::jlimit(0, card->maxScroll, y - outer);
+            if (inner != card->scrollY)
+            {
+                card->scrollY = inner;
+                layoutFullCardRows(scrollCard_);
+                content_.repaint(card->bounds.expanded(2));
+            }
+        }
+        viewport_.setViewPosition(0, y - (card ? card->scrollY : 0));
+    }
 
     // Scrollbar drag state
     int scrollbarDragCardIndex_ = -1;
@@ -1422,6 +1489,7 @@ private:
             return;
         }
 
+        advanceScroll();
         // Animation interpolation
         advanceSendPulse(float(juce::jlimit(.001,.1,deltaSeconds)));
         constexpr float speed = 0.14f;
@@ -1450,7 +1518,7 @@ private:
                 setAlpha(1.f);
                 animSettled_ = true;
             }
-            if(pulsePhase_>=1.f) releasePresentationUpdate();
+            if (pulsePhase_ >= 1.f && !scroll_.active()) releasePresentationUpdate();
         }
         else
         {

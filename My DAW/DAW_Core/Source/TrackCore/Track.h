@@ -4,6 +4,7 @@
 #include "../Automation/AutomationTypes.h"
 #include "../UtilityCore/Types.h"
 #include "TrackPolarityCore.h"
+#include "../MeteringCore/MixerPeakCore.h"
 #include "../InputMonitorCore/TrackMonitoringStateModel.h"
 #include "../InputMonitorCore/InputFxChain.h"
 #include "../InputMonitorCore/InputTrimCore.h"
@@ -225,37 +226,36 @@ public:
     }
     float getPeakLevelLeft() const  { return peakLevelLeft_.load(std::memory_order_relaxed); }
     float getPeakLevelRight() const { return peakLevelRight_.load(std::memory_order_relaxed); }
-    float getPendingPeakLevel() const noexcept
-    {
-        return juce::jmax(pendingPeakLevelLeft_.load(std::memory_order_relaxed),
-                          pendingPeakLevelRight_.load(std::memory_order_relaxed));
-    }
+    float getPendingPeakLevel() const noexcept { return mixerPeaks_.maximum(); }
     bool hasPendingPeakLevel() const noexcept { return getPendingPeakLevel() > 0.0f; }
+    bool consumePeakLevels(float& left, float& right, float& blockSeconds) noexcept
+    {
+        return mixerPeaks_.consume(left, right, blockSeconds);
+    }
     void consumePeakLevels(float& left, float& right) noexcept
     {
-        left = pendingPeakLevelLeft_.exchange(0.0f, std::memory_order_relaxed);
-        right = pendingPeakLevelRight_.exchange(0.0f, std::memory_order_relaxed);
+        float ignored = 0.f;
+        consumePeakLevels(left, right, ignored);
     }
     void  setPeakLevel(float v)
     {
         setPeakLevels(v, v);
     }
-    void setPeakLevels(float left, float right)
+    void setPeakLevels(float left, float right, float blockSeconds = 0.f) noexcept
     {
-        const float safeLeft = std::isfinite(left) && left > 0.0f ? left : 0.0f;
-        const float safeRight = std::isfinite(right) && right > 0.0f ? right : 0.0f;
+        const float safeLeft = MixerPeakWindow::safe(left);
+        const float safeRight = MixerPeakWindow::safe(right);
         peakLevelLeft_.store(safeLeft, std::memory_order_relaxed);
         peakLevelRight_.store(safeRight, std::memory_order_relaxed);
-        publishMixerPeaks(safeLeft, safeRight);
+        publishMixerPeaks(safeLeft, safeRight, blockSeconds);
     }
 
     // Feed the UI peak hold from either audible output or an armed,
     // monitor-off input. Never feed the meter-only signal into the graph.
-    void publishMixerPeaks(float safeLeft, float safeRight) noexcept
+    void publishMixerPeaks(float left, float right, float blockSeconds = 0.f) noexcept
     {
-        publishPeak(pendingPeakLevelLeft_, safeLeft);
-        publishPeak(pendingPeakLevelRight_, safeRight);
-        const float over = juce::jmax(safeLeft, safeRight);
+        mixerPeaks_.push(left, right, blockSeconds);
+        const float over = juce::jmax(MixerPeakWindow::safe(left), MixerPeakWindow::safe(right));
         if (std::isfinite(over) && over > 1.0f)
         {
             const float overDb = 20.0f * std::log10(over);
@@ -375,16 +375,6 @@ protected:
     void notifyPropertyChanged();
     
 private:
-    static void publishPeak(std::atomic<float>& destination, float value) noexcept
-    {
-        if (!std::isfinite(value) || value <= 0.0f)
-            return;
-        float previous = destination.load(std::memory_order_relaxed);
-        while (value > previous
-               && !destination.compare_exchange_weak(previous, value,
-                                                     std::memory_order_relaxed)) {}
-    }
-
     std::vector<Playlist> playlists_ { { "main", "Main" } };
     juce::String mainPlaylistId_ { "main" };
     juce::String targetPlaylistId_ { "main" };
@@ -419,8 +409,7 @@ private:
     bool isMaster_ = false;
     std::atomic<float> peakLevelLeft_{0.f};
     std::atomic<float> peakLevelRight_{0.f};
-    std::atomic<float> pendingPeakLevelLeft_{0.f};
-    std::atomic<float> pendingPeakLevelRight_{0.f};
+    MixerPeakWindow mixerPeaks_;
     std::atomic<float> clipOverDb_{0.f};
     class PluginChainCore* pluginChain_ = nullptr; // Non-owning pointer — owned by ApplicationCore
     TrackMonitoringStateModel monitoringState_;

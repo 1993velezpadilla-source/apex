@@ -3,6 +3,7 @@
 #include "../../Builds/VisualStudio2026/ArrangementEditor/TouchNavigationMath.h"
 #include "../../Builds/VisualStudio2026/ArrangementEditor/ArrangementHorizontalRingCore.h"
 #include "../../Source/UICore/BeatMakingFeaturePolicy.h"
+#include "../../Source/UICore/KineticScroll.h"
 
 // Audio-first release invariant: UI code must retain but must not expose
 // Piano Roll until the explicit future beat-making feature update.
@@ -17,8 +18,70 @@ static_assert(!DAW::BeatMakingFeaturePolicy::kPianoRollEnabled,
 using ArrangementEditor::TouchNavigationMath;
 using ArrangementEditor::ArrangementHorizontalRingCore;
 
+// Kinetic scrolling samples only positions already applied by the gesture
+// owner. Replay the same swipe through integer viewports at different rates.
+static void checkKineticScroll()
+{
+    using DAW::KineticScroll;
+    const auto flick = [](double from, double to)
+    {
+        KineticScroll scroll;
+        scroll.begin(from, 0);
+        scroll.sample((from + to) * .5, 16);
+        scroll.sample(to, 32);
+        scroll.release(36);
+        return scroll;
+    };
+    for (const double hz : {30., 60., 90., 120., 144.})
+    {
+        auto scroll = flick(100, 132);
+        double x = 132;
+        for (int tick = 1; tick < 3 * hz && scroll.active(); ++tick)
+        {
+            const double next = std::round(scroll.advance(x, 0, 1000, 36 + tick * 1000. / hz));
+            assert(next >= x && next <= 1000);
+            x = next;
+        }
+        assert(!scroll.active() && x == 369);
+    }
+    // Both hard stops, a viewport that no longer scrolls and new input.
+    auto s = flick(100, 132);
+    assert(s.advance(132, 0, 135, 52) == 135 && !s.active());
+    s = flick(36, 4);
+    assert(s.advance(4, 0, 200, 52) == 0 && !s.active());
+    s = flick(100, 132);
+    assert(s.advance(132, 0, 0, 52) == 0 && !s.active());
+    s = flick(100, 132);
+    s.begin(132, 40);
+    assert(!s.active() && s.advance(132, 0, 1000, 52) == 132);
+    s = flick(100, 132);
+    s.stop();
+    assert(!s.active() && s.advance(132, 0, 1000, 52) == 132);
+    // Jitter, stationary lift, old frame, or another navigation wins.
+    assert(!flick(100, 108).active());
+    s.begin(100, 0);
+    s.sample(128, 20);
+    s.sample(128, 90);
+    s.release(105);
+    assert(!s.active());
+    s = flick(100, 132);
+    assert(s.advance(132, 0, 1000, 400) == 132 && !s.active());
+    s = flick(100, 132);
+    assert(s.advance(250, 0, 1000, 52) == 250 && !s.active());
+    // Reversal, very long projects and fractional positions.
+    s.begin(100, 0);
+    s.sample(140, 20);
+    s.sample(125, 32);
+    s.release(35);
+    assert(s.advance(125, 0, 1000, 50) < 125);
+    const double start = 1.e10 + .375;
+    s = flick(start, start + 32);
+    assert(s.advance(start + 32, start, start + 500, 52) > start + 47);
+}
+
 int main()
 {
+    checkKineticScroll();
     // Horizontal timeline ring regression: retained pixels NEVER move to a
     // new image-memory address when X scrolls. Exercise both directions, tiny
     // touch deltas, halo crossings, big flings, and multiple full rotations.

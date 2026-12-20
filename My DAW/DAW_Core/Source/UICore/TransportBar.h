@@ -325,6 +325,24 @@ public:
         return juce::jmax((SamplePosition)1, end > 0 ? end : fallback, transport_.getPosition());
     }
 
+    // Transport retains ownership, seek callbacks and the playback timer.
+    // Moving the existing control avoids a second scrubber or transport state.
+    void setMixerPositionHost(juce::Component* host)
+    {
+        auto* target = host ? host : this;
+        if (position_.getParentComponent() == target) return;
+        dragEnd_ = 0;
+        position_.setVisible(false);
+        target->addChildComponent(position_);
+        if (host)
+        {
+            position_.setBounds(host->getLocalBounds());
+            position_.setVisible(true);
+            updateSongPosition();
+        }
+        else resized();
+    }
+
     /** Programmatically set the displayed project key (no callback fired). */
     void setProjectKeyText(const juce::String& keyText)
     {
@@ -549,7 +567,7 @@ public:
             return;
         }
         restoreMixer_.setVisible(false);
-        position_.setVisible(false);
+        if (position_.getParentComponent() == this) position_.setVisible(false);
         undoBtn_.setVisible(false);
         redoBtn_.setVisible(false);
         for (auto* btn : buttons_) if (btn) btn->setFlatPhoneStyle(false);
@@ -723,8 +741,11 @@ public:
         automArmBtn_.setBounds(b.removeFromLeft(50).reduced(0, 3));
         restoreMixer_.setVisible(mixerFullscreen_);
         if (mixerFullscreen_) restoreMixer_.setBounds(b.removeFromRight(64).reduced(1, 3));
-        position_.setBounds(b.removeFromRight(juce::jmin(260, b.getWidth())).reduced(4, 0));
-        position_.setVisible(position_.getWidth() >= 36);
+        if (position_.getParentComponent() == this)
+        {
+            position_.setBounds(b.removeFromRight(juce::jmin(260, b.getWidth())).reduced(4, 0));
+            position_.setVisible(position_.getWidth() >= 36);
+        }
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -840,13 +861,7 @@ public:
             if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible() && ++phoneToolsRefreshTick_ >= 12)
             { phoneToolsRefreshTick_ = 0; phoneToolsOverlay_->refreshLabels(); }
         }
-        if (position_.isVisible())
-        {
-            position_.setEnabled(!transport_.isRecording());
-            if (dragEnd_ == 0)
-                position_.setValue((double)transport_.getPosition() / (double)songPositionEnd(),
-                                   juce::dontSendNotification);
-        }
+        if (position_.isVisible()) updateSongPosition();
         if (playBtn_)  playBtn_->setActive(transport_.isPlaying());
         if (recBtn_)   recBtn_->setActive(transport_.isRecording());
         if (loopBtn_)  loopBtn_->setActive(transport_.isLooping());
@@ -1258,6 +1273,14 @@ private:
         projectKey_.setVisible(true);
     }
 
+    void updateSongPosition()
+    {
+        position_.setEnabled(!transport_.isRecording());
+        if (dragEnd_ == 0)
+            position_.setValue((double)transport_.getPosition() / (double)songPositionEnd(),
+                               juce::dontSendNotification);
+    }
+
     void layoutPremiumDeck()
     {
         restoreMixer_.setVisible(false);
@@ -1297,8 +1320,11 @@ private:
             place(&undoBtn_, deck.undo);
             place(&redoBtn_, deck.redo);
         }
-        position_.setBounds(rect(deck.position));
-        position_.setVisible(!position_.getBounds().isEmpty());
+        if (position_.getParentComponent() == this)
+        {
+            position_.setBounds(rect(deck.position));
+            position_.setVisible(!position_.getBounds().isEmpty());
+        }
         if (buttons_.size() >= 6)
         {
             place(buttons_[0], deck.skip);

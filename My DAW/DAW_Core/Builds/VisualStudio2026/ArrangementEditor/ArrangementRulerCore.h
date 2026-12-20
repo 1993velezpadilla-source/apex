@@ -8,6 +8,7 @@
 #include <JuceHeader.h>
 #include "ArrangementZoomCore.h"
 #include "../../../Source/ApexHoldRipple.h"
+#include "../../../Source/UICore/TouchGlide.h"
 #include <functional>
 
 namespace ArrangementEditor
@@ -23,7 +24,7 @@ namespace ArrangementEditor
         void setScrollOffsetX(int scrollOffsetX, bool boundsMovePending = false);
 
         void paint(juce::Graphics& g) override;
-        void resized() override {}
+        void resized() override { glide.stop(); }
 
         void mouseDown(const juce::MouseEvent& e) override;
         void mouseDrag(const juce::MouseEvent& e) override;
@@ -51,6 +52,8 @@ namespace ArrangementEditor
         bool m_editLoop = false;
         bool m_dragging = false;
         int m_scrollStart = 0;
+        void coast(double now);
+        DAW::TouchGlide glide { *this, [this](double now) { coast(now); } };
         bool loopEnabled() const { return isLoopEnabled && isLoopEnabled(); }
         juce::Point<int> m_dragStart;
 

@@ -1743,6 +1743,57 @@ public:
             }
         }
 
+        beginTest("A silent callback and a UI frame between large callbacks are distinct");
+        {
+            DAW::Track meterTrack("meter-gap", "Meter Gap");
+            DAW::MixerPeakEnvelope display;
+            float l = 0.f, r = 0.f, duration = 0.f;
+            meterTrack.setPeakLevels(.4f, .2f, 4096.f / 48000.f);
+            expect(meterTrack.consumePeakLevels(l,r,duration));
+            expectEquals(duration, 4096.f / 48000.f);
+            display.advance(0.f, true, l, duration);
+            for (int frame = 0; frame < 5; ++frame)
+            {
+                const bool fresh = meterTrack.consumePeakLevels(l,r,duration);
+                expect(!fresh);
+                display.advance(1.f/60.f, fresh, l, duration);
+                expectEquals(display.level, .4f);
+            }
+            meterTrack.setPeakLevels(0.f, 0.f, duration);
+            expect(meterTrack.consumePeakLevels(l,r,duration));
+            display.advance(1.f/60.f, true, l, duration);
+            expect(display.level < .4f && display.peak == .4f);
+        }
+
+        beginTest("Measuring the bus preserves every sample of the volume and pan ramp");
+        {
+            DAW::VolumeRampCore reference, measured;
+            reference.prepare(48000.,8192);
+            measured.prepare(48000.,8192);
+            for (int frames : { 32, 96, 512, 2048, 8192 })
+            {
+                const float pan = frames < 512 ? -.75f : .5f;
+                reference.setTargetPan(pan);
+                measured.setTargetPan(pan);
+                reference.setTargetVolume(.6f);
+                measured.setTargetVolume(.6f);
+                juce::AudioBuffer<float> in(2,frames);
+                for (int i=0; i<frames; ++i)
+                {
+                    in.setSample(0,i,.7f * std::sin(.13f * i));
+                    in.setSample(1,i,.4f * std::cos(.09f * i));
+                }
+                in.setSample(0,frames-1,-1.7f);
+                auto out = in;
+                reference.applyToStereoBuffer(in.getWritePointer(0), in.getWritePointer(1), frames);
+                const auto p = measured.applyAndMeasure(out.getWritePointer(0), out.getWritePointer(1), frames);
+                for (int c : { 0, 1 })
+                    expect(std::equal(in.getReadPointer(c), in.getReadPointer(c)+frames, out.getReadPointer(c)));
+                expectEquals(p.left, in.getMagnitude(0,0,frames));
+                expectEquals(p.right, in.getMagnitude(1,0,frames));
+            }
+        }
+
         beginTest("Mixer peak handoff retains the largest block until the UI consumes it");
         DAW::Track track("meter-test", "Meter Test");
         track.setPeakLevels(0.50f, 1.25f);
@@ -2338,3 +2389,70 @@ public:
     }
 };
 static MixerTrimPanelLayoutTests mixerTrimPanelLayoutTests;
+
+class MixerLedScaleTests final : public juce::UnitTest
+{
+public:
+    MixerLedScaleTests() : juce::UnitTest("mixer.led-scale.v1", "APEX.Diagnostics") {}
+
+    void runTest() override
+    {
+        beginTest("LED fill and independent peak tips follow the fader ticks in both ranges");
+        DAW::hardware::MixerLedMeter leds;
+        DAW::FaderRangeCore range;
+        const DAW::VerticalMixerLayout l(94,400,false);
+        const auto row = DAW::mobile::hardwareRow(375,98,false);
+        for (auto format : {DAW::FaderRangeCore::Range::Plus6, DAW::FaderRangeCore::Range::Plus12})
+        {
+            range.setRange(format);
+            for (bool horizontal : {false,true})
+            {
+                const int w = horizontal ? row.meter.width : l.meterWidth;
+                const int h = horizontal ? row.meter.height : l.laneBottom-l.laneTop;
+                const auto render = [&](float fill, float held)
+                {
+                    juce::Image image(juce::Image::RGB,w,h,true,juce::SoftwareImageType{});
+                    juce::Graphics g(image);
+                    // Left is current level, right is held peak only.
+                    leds.paint(g,image.getBounds().toFloat(),horizontal,fill,0.f,0.f,held,
+                               range.dbToNorm(-6.f),range.getUnityNorm(),l.travelInset());
+                    return image;
+                };
+                for (float db : {-48.f,-24.f,-12.f,-6.f,-5.75f,-3.f,-.25f,0.f,.5f,range.getMaxDb()})
+                {
+                    const auto norm = range.dbToNorm(db);
+                    const auto image = render(norm,norm);
+                    const float stop = horizontal ? row.meterTicks.x + row.meterTicks.width * norm - row.meter.x
+                                                  : l.yForLevel(norm) - l.laneTop;
+                    for (int lane : {0,1})
+                    {
+                        int tip = -1;
+                        bool red = false;
+                        const int cross = (horizontal ? h : w) * (lane*2+1) / 4;
+                        const int length = horizontal ? w : h;
+                        for (int i=0; i<length; ++i)
+                        {
+                            const auto c = horizontal ? image.getPixelAt(i,cross) : image.getPixelAt(cross,h-1-i);
+                            if (c.getBrightness() < .28f || c.getSaturation() < .25f) continue;
+                            tip = horizontal ? i+1 : h-1-i;
+                            red = red || (c.getRed() > 100 && c.getGreen() < c.getRed()/2);
+                        }
+                        expectWithinAbsoluteError(float(tip),stop,1.f,"Meter edge must agree with scale within one pixel");
+                        expect(red == (db > 0.f),"Red must begin strictly above 0 dBFS");
+                    }
+                }
+                const auto silence = render(0.f,0.f);
+                bool lit = false;
+                for (int y=0; y<h; ++y)
+                    for (int x=0; x<w; ++x)
+                    {
+                        const auto pixel = silence.getPixelAt(x,y);
+                        // Idle metal and unlit cells differ by at most four RGB codes.
+                        lit = lit || std::abs(int(pixel.getBlue()) - int(pixel.getRed())) > 5;
+                    }
+                expect(!lit,"No live or held LEDs may remain at silence");
+            }
+        }
+    }
+};
+static MixerLedScaleTests mixerLedScaleTests;

@@ -13,6 +13,7 @@
 #include "../CommandCore/GeneralCommands.h"
 #include "../UICore/SlimeSidePanel.h"
 #include "../UICore/FxRackGlass.h"
+#include "../UICore/KineticScroll.h"
 #include "PluginPickerSheet.h"
 #include "../UICore/ClipFxFloatingPanel.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
@@ -129,8 +130,10 @@ public:
     explicit MixerPluginSidePanel(PluginScannerCore& scanner)
         : scanner_(scanner)
     {
-        // Leave kinetic touch scrolling to JUCE. The eye is a separate
-        // rail outside the viewport, so it never overlays a plug-in control.
+        // One touch owner across plug-ins, Vocal Tune and the space between
+        // rows. Don't let JUCE start a second fling behind the eye rail.
+        viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+        content_.addMouseListener(&swipe_, true);
         viewport_.setScrollBarsShown(false, false, true, false);
         viewport_.setViewedComponent(&content_, false);
         viewport_.setRepaintsOnMouseActivity(false);
@@ -138,6 +141,7 @@ public:
         livingSeal_.setProminence(1.0f);
         viewport_.onWheel = [this](const juce::MouseWheelDetails& wheel)
         {
+            swipe_.stop();
             auto* viewed = viewport_.getViewedComponent();
             if (!viewed) return;
             const int contentH = viewed->getHeight();
@@ -157,6 +161,7 @@ public:
     ~MixerPluginSidePanel() override
     {
         stopTimer();
+        content_.removeMouseListener(&swipe_);
         viewport_.onViewChanged = nullptr;
         viewport_.setViewedComponent(nullptr, false);
         if (trackManager_)
@@ -391,6 +396,7 @@ public:
 
     void resized() override
     {
+        swipe_.stop();
         layoutHeader();
         auto body = getLocalBounds();
         body.removeFromTop(headerHeight());
@@ -413,6 +419,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        swipe_.stop();
         bypassPressed_ = false;
         auto pt = e.position.toInt();
         draggingEye_ = false;
@@ -600,6 +607,64 @@ private:
     PluginChainCore*  chain_ = nullptr;
     ScrollForwardingViewport viewport_;
     ContentComponent         content_;
+
+    struct RackSwipe final : juce::MouseListener
+    {
+        explicit RackSwipe(juce::Viewport& view) : viewport(view) {}
+
+        void stop()
+        {
+            scroll.stop();
+            finger = -1;
+            braking = dragging = false;
+        }
+
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            const bool interrupted = scroll.active();
+            stop();
+            if (!e.source.isTouch()) return;
+            braking = interrupted;
+            finger = e.source.getIndex();
+            startY = e.getScreenPosition().y;
+            startView = viewport.getViewPositionY();
+            scroll.begin(startView, juce::Time::getMillisecondCounterHiRes());
+        }
+
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            // Row handlers get the event first. A wet/dry edit or a deliberate
+            // grip reorder retains the ignore flag for the entire gesture.
+            if (finger != e.source.getIndex() || e.eventComponent->getViewportIgnoreDragFlag()) return;
+            if (!dragging && e.getDistanceFromDragStart() < 8) return;
+            dragging = true;
+            viewport.setViewPosition(0, startView + startY - e.getScreenPosition().y);
+            scroll.sample(viewport.getViewPositionY(), juce::Time::getMillisecondCounterHiRes());
+        }
+
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (finger != e.source.getIndex()) return;
+            finger = -1;
+            braking = dragging = false;
+            scroll.release(juce::Time::getMillisecondCounterHiRes());
+        }
+
+        void advance(int limit)
+        {
+            if (!scroll.active()) return;
+            const auto y = scroll.advance(viewport.getViewPositionY(), 0, limit,
+                                          juce::Time::getMillisecondCounterHiRes());
+            viewport.setViewPosition(0, juce::roundToInt(y));
+        }
+
+        bool braking = false;
+    private:
+        juce::Viewport& viewport;
+        KineticScroll scroll;
+        int finger = -1, startY = 0, startView = 0;
+        bool dragging = false;
+    } swipe_{viewport_};
 
     // The seal animates only when the rack is empty.
     ApexLivingSeal livingSeal_;
@@ -832,6 +897,7 @@ private:
 
     void trackReorderDrag(const juce::DragAndDropTarget::SourceDetails& details)
     {
+        swipe_.stop();
         dragPointer_ = details.localPosition;
         dragDescription_ = details.description.toString();
         dragAutoScrollActive_ = true;
@@ -914,6 +980,7 @@ private:
 
     void rebuildSlots()
     {
+        swipe_.stop();
         draggingEye_ = draggingHeader_ = draggingHeaderMix_ = false;
         copied_ = false;
         pressedAction_ = HeaderAction::none;
@@ -972,9 +1039,10 @@ private:
             content_.addAndMakeVisible(row);
             row->name = "Vocal Tune";
             row->format = "Track";
-            row->onOpen = [this] { if (track_ && onOpenVocalTune) onOpenVocalTune(track_->getID()); };
+            row->onOpen = [this] { if (!swipe_.braking && track_ && onOpenVocalTune) onOpenVocalTune(track_->getID()); };
             row->onToggleBypass = [this]
             {
+                if (swipe_.braking) return;
                 const auto current = tuneClipsOnTrack();
                 bool allBypassed = !current.isEmpty();
                 for (const auto& id : current)
@@ -987,6 +1055,7 @@ private:
             };
             row->onRemove = [this]
             {
+                if (swipe_.braking) return;
                 const auto current = tuneClipsOnTrack(true);
                 for (const auto& id : current) tuneIntegration->removeTuneSource(id,false);
                 refreshTuneRows();
@@ -1042,6 +1111,7 @@ private:
         const auto now = juce::Time::getMillisecondCounter();
         if (now - lastTuneRefresh_ >= 350) { lastTuneRefresh_ = now; refreshTuneRows(); }
         syncBypassHeader();
+        swipe_.advance(eyeRail().limit);
         advanceDragAutoScroll();
 
         // No animated background or idle repaints beneath an occupied rack.
@@ -1113,6 +1183,7 @@ private:
             startTimerHz(60);
         else
         {
+            swipe_.stop();
             dragAutoScrollActive_ = false;
             reorderDropIndex_ = -1;
             isCrossTrackDrag_ = false;
@@ -1215,7 +1286,7 @@ private:
             if (touchInput_ || target == fxpanel::Target::Bypass || target == fxpanel::Target::Menu)
             {
                 touchInput_ = false;
-                if (!touchGesture_.canTap(targetAt(e.position.toInt()), e.getDistanceFromDragStart())
+                if (owner_.swipe_.braking || !touchGesture_.canTap(targetAt(e.position.toInt()), e.getDistanceFromDragStart())
                     || owner_.viewport_.getViewPositionY() != touchStartView_) return;
                 auto* chain = owner_.chain_;
                 if (!chain || !chain->hasPlugin(index_)) return;
@@ -1258,12 +1329,7 @@ private:
                 if (motion == fxpanel::Motion::Pending) return;
                 if (motion == fxpanel::Motion::Scroll)
                 {
-                    // The normal row uses JUCE's inertial touch viewport.
-                    // Grips/Mix suppress it so their vertical swipes scroll here.
-                    const auto target = touchGesture_.target();
-                    if (target == fxpanel::Target::Handle || target == fxpanel::Target::Mix)
-                        owner_.viewport_.setViewPosition(0, juce::jlimit(0,
-                            juce::jmax(0, owner_.content_.getHeight() - owner_.viewport_.getHeight()), touchStartView_ - delta.y));
+                    setViewportIgnoreDragFlag(false);
                     return;
                 }
                 if (motion == fxpanel::Motion::Mix)

@@ -77,6 +77,25 @@ public:
                 expectEquals (sizes[i], expected[i]);
         }
 
+        beginTest ("Switching routes keeps valid timing or chooses the nearest reported alternative");
+        {
+            using DAW::DeviceCapability::timingForRouteChange;
+            const auto sizes = DAW::DeviceCapability::supportedBufferSizeLadder();
+            const juce::Array<double> rates { 44100.0, 48000.0 };
+            for (const auto size : sizes)
+                expectEquals (timingForRouteChange (size, sizes), size);
+            for (const auto rate : rates)
+                expectEquals (timingForRouteChange (rate, rates), rate);
+
+            expectEquals (timingForRouteChange (96000.0, rates), 48000.0);
+            expectEquals (timingForRouteChange (48000.0, { 44100.0 }), 44100.0);
+            expectEquals (timingForRouteChange (2048, { 128, 256 }), 256);
+            expectEquals (timingForRouteChange (32, { 128, 256 }), 128);
+            expectEquals (timingForRouteChange (96, { 64, 128 }), 64);
+            expectEquals (timingForRouteChange (44100.0, {}), 44100.0);
+            expectEquals (timingForRouteChange (192, {}), 192);
+        }
+
         beginTest ("ASIO recovery respects the application floor and the driver's reported sizes");
         {
             using DAW::DeviceCapability::chooseAsioBufferSize;

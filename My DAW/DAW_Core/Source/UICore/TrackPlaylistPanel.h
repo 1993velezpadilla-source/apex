@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "ApexRadialContextMenu.h"
 #include "ApexPointerPolicy.h"
+#include "TouchGlide.h"
 #include "TrackPlaylistInlineLayoutCore.h"
 #include "PlaylistWaveformGeometryCore.h"
 #include "../SoundEngineCore/ApexSourceReadContractCore.h"
@@ -49,6 +50,7 @@ public:
     void setInlineMode(bool inlineMode)
     {
         if (inlineMode_ == inlineMode) return;
+        glide_.stop();
         // A pending radial action belongs to the old lane layout.
         touchTap_.cancel();
         ++contextGeneration_;
@@ -86,6 +88,7 @@ public:
     void visibilityChanged() override
     {
         if (isVisible()) return;
+        glide_.stop();
         touchTap_.cancel();
         ++contextGeneration_;
         renamePlaylistId_.clear();
@@ -122,6 +125,7 @@ public:
     std::function<void(bool)> onTimelineZoom;
     std::function<void(float)> onTimelinePan;
     std::function<void(float)> onTimelineVerticalScroll;
+    std::function<juce::Point<int>()> getTimelineScrollLimits; // position, maximum
     std::function<void()> onSelectionChanged;
     std::function<bool(const TrackID&,const juce::StringArray&,const juce::String&)> onEditChecked;
     std::function<bool(const TrackID&,const juce::String&)> onCreateChecked;
@@ -194,6 +198,7 @@ public:
 
     void showForTrack(const TrackID& id, double engineRate)
     {
+        glide_.stop();
         // Invalidate delayed context actions and inline rename from the previous view.
         touchTap_.cancel();
         ++contextGeneration_;
@@ -582,6 +587,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        glide_.stop();
         if (moveDrag_.active)
         {
             if (moveDrag_.direct && ApexPointerPolicy::isDirect(e))
@@ -617,6 +623,8 @@ public:
                 touchGeneration_=contextGeneration_;
                 touchLastScreen_=e.getScreenPosition();
                 touchControl_=control;
+                if (control != 0 && ApexPointerPolicy::shouldKineticPan(e))
+                    glide_.y.begin(scrollLimits().x, glide_.now());
             }
             touchTap_.begin(lane,control,e.source.getIndex());
             if (first && touchMoveArmedLane_.isNotEmpty())
@@ -745,6 +753,7 @@ public:
                         scrollY_=juce::jlimit(0,available,scrollY_-delta);
                         repaint();
                     }
+                    glide_.y.sample(scrollLimits().x, glide_.now());
                 }
                 touchLastScreen_=now;
                 return;
@@ -808,6 +817,11 @@ public:
             const int control=touchControlAt(e,lane);
             const bool phrase=touchControl_==0 && !touchTap_.gate.blocked
                 && touchTap_.gate.sourceIndex==e.source.getIndex();
+            if (!phrase && touchControl_ != 0 && !touchTap_.gate.blocked
+                && !touchTap_.gate.eligible && touchTap_.gate.activeCount == 1
+                && touchTap_.gate.sourceIndex == e.source.getIndex()
+                && touchGeneration_ == contextGeneration_ && ApexPointerPolicy::shouldKineticPan(e))
+                glide_.release();
             const bool activate=touchTap_.release(lane,control,e.source.getIndex(),
                 e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());
             if(activate && touchGeneration_==contextGeneration_ && isVisible())
@@ -827,6 +841,7 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& w) override
     {
+        glide_.stop();
         auto* track = tracks_.getTrack(trackId_);
         if (!track) return;
         // The entire song cannot be a single fixed-width timeline: phrases
@@ -1594,6 +1609,26 @@ private:
     bool inlineMode_ = false;
     int inlineTakeHeight_ = 66;
     int scrollY_ = 0;
+    juce::Point<int> scrollLimits() const
+    {
+        if (inlineMode_) return getTimelineScrollLimits ? getTimelineScrollLimits() : juce::Point<int>();
+        if (auto* track = tracks_.getTrack(trackId_))
+            return { scrollY_, juce::jmax(0, (int)track->getPlaylists().size()*66 - (getHeight()-105)) };
+        return {};
+    }
+    TouchGlide glide_ { *this, [this](double now)
+    {
+        if (touchGeneration_ != contextGeneration_ || moveDrag_.active || selectionDragging_)
+            return glide_.stop();
+        const auto limits = scrollLimits();
+        const int next = juce::roundToInt(glide_.y.advance(limits.x, 0, limits.y, now));
+        if (next == limits.x) return;
+        if (inlineMode_)
+        {
+            if (onTimelineVerticalScroll) onTimelineVerticalScroll((limits.x - next) / 120.f);
+        }
+        else { scrollY_ = next; repaint(); }
+    } };
     juce::TextButton newButton_, duplicateButton_, closeButton_;
     juce::TextEditor renameEditor_;
     juce::String renamePlaylistId_,renameOriginalName_,renameAudition_;

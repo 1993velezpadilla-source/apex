@@ -495,9 +495,7 @@ private:
         selectComboText(backendBox_, pendingRequest_.typeName, false);
 
         repopulateDeviceLists();
-        repopulateRateAndBufferLists();
-        selectComboText(sampleRateBox_, juce::String(juce::roundToInt(pendingRequest_.sampleRate)), true);
-        selectComboText(bufferBox_, bufferChoiceLabel(pendingRequest_.typeName, pendingRequest_.bufferSize), true);
+        repopulateRateAndBufferLists(false);
 
         const bool valid = updateStatusFromValidation();
        #if JUCE_ANDROID
@@ -631,7 +629,7 @@ private:
 
     /** Fall back to a valid current size only. An external driver running
         below the minimum is reported in status, never as a custom choice. */
-    void repopulateRateAndBufferLists()
+    void repopulateRateAndBufferLists(bool routeChanged)
     {
         const auto typeName = backendBox_.getText().isNotEmpty()
             ? backendBox_.getText() : pendingRequest_.typeName;
@@ -659,30 +657,18 @@ private:
             bufferItems.add (bufferChoiceLabel(typeName, pendingRequest_.bufferSize));
         setComboItems (bufferBox_, bufferItems);
 
-        // Rebuilding a route's lists must not blank the current selections.
-        // Keep pending values if still valid, otherwise choose the nearest
-        // advertised value. Only Apply commits these choices to the engine.
-        if (DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(typeName))
+        // Clearing a ComboBox also clears its displayed choice. Restore both
+        // controls before another change can read blank text as zero. Keep
+        // the actual desktop/iOS grant on refresh, even for a custom size.
+        if (routeChanged || DevicePanelModelCore::usesAndroidOboeCapabilities(typeName))
         {
-            if (!availableRates_.isEmpty() && !availableRates_.contains(pendingRequest_.sampleRate))
-            {
-                auto nearest = availableRates_.getFirst();
-                for (const auto rate : availableRates_)
-                    if (std::abs(rate - pendingRequest_.sampleRate) < std::abs(nearest - pendingRequest_.sampleRate))
-                        nearest = rate;
-                pendingRequest_.sampleRate = nearest;
-            }
-            if (!availableBuffers_.isEmpty() && !availableBuffers_.contains(pendingRequest_.bufferSize))
-            {
-                auto nearest = availableBuffers_.getFirst();
-                for (const auto size : availableBuffers_)
-                    if (std::abs(double(size) - pendingRequest_.bufferSize) < std::abs(double(nearest) - pendingRequest_.bufferSize))
-                        nearest = size;
-                pendingRequest_.bufferSize = nearest;
-            }
-            selectComboText(sampleRateBox_, juce::String(juce::roundToInt(pendingRequest_.sampleRate)), true);
-            selectComboText(bufferBox_, bufferChoiceLabel(typeName, pendingRequest_.bufferSize), true);
+            pendingRequest_.sampleRate = DeviceCapability::timingForRouteChange(
+                pendingRequest_.sampleRate, availableRates_);
+            pendingRequest_.bufferSize = DeviceCapability::timingForRouteChange(
+                pendingRequest_.bufferSize, availableBuffers_);
         }
+        selectComboText(sampleRateBox_, juce::String(juce::roundToInt(pendingRequest_.sampleRate)), true);
+        selectComboText(bufferBox_, bufferChoiceLabel(typeName, pendingRequest_.bufferSize), true);
     }
 
     juce::String capabilityKey() const
@@ -748,7 +734,7 @@ private:
             pendingRequest_.outputDeviceName = DevicePanelModelCore::noDeviceSentinel();
 
         repopulateDeviceLists();
-        repopulateRateAndBufferLists();
+        repopulateRateAndBufferLists(true);
         updateStatusFromValidation();
     }
 
@@ -776,7 +762,7 @@ private:
         // actually changed — repopulating on every keystroke would wipe
         // text the user is typing into the editable combos.
         if (capabilityKey() != lastEnumeratedCapsKey_)
-            repopulateRateAndBufferLists();
+            repopulateRateAndBufferLists(true);
         updateStatusFromValidation();
     }
 

@@ -24,6 +24,7 @@
 #include <JuceHeader.h>
 #include <map>
 #include "../ApexHoldRipple.h"
+#include "../UICore/TouchGlide.h"
 #include "../VocalTuneCore/ApexTuneTypes.h"
 
 namespace apex { namespace vocaltune {
@@ -192,7 +193,9 @@ private:
     };
     std::vector<NoteContour> contours_;
     void paintContour(juce::Graphics&, size_t, const ApexTuneNote&);
-    void beginPan(juce::Point<float>);
+    void beginPan(juce::Point<float>, bool touch = false);
+    void continuePan(double now);
+    DAW::TouchGlide panGlide_ { *this, [this](double now) { continuePan(now); } };
     void panTo(juce::Point<float>);
     juce::Point<float> panOrigin_;
     double panStart_ = 0;

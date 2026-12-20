@@ -156,9 +156,12 @@ class ImmersiveManifestTests(unittest.TestCase):
     def test_glass_previews_are_isolated_only_on_their_own_fulltest_exports(self):
         fx = "feature/android-port-fx-hologram"
         glass = "feature/android-port-floating-glass"
+        pulse = "feature/android-port-pulse"
         for ref, bundle, expected in (
                 (fx, "com.xziel.apex.fulltest", (".fxhologram", "APEX FX")),
                 (glass, "com.xziel.apex.fulltest", (".floatingglass", "APEX Glass")),
+                (pulse, "com.xziel.apex.fulltest", (".pulse", "APEX Pulse")),
+                (pulse, "com.xziel.apex.mobileportrait", None),
                 (fx, "com.xziel.apex.mobileportrait", None),
                 (glass, "com.xziel.apex.mobileportrait", None),
                 ("main", "com.xziel.apex.fulltest", None)):

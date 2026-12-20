@@ -30,6 +30,22 @@ inline juce::Array<int> supportedBufferSizeLadder()
     return { minimumBufferSize, 64, 128, 256, 512, 1024, 2048 };
 }
 
+/** Keep timing when switching routes. With no reported choices leave the
+    pending value for normal validation. A tie keeps the first listed choice. */
+template <typename Number>
+inline Number timingForRouteChange(Number pending, const juce::Array<Number>& choices)
+{
+    if (choices.isEmpty())
+        return pending;
+
+    auto nearest = choices.getFirst();
+    for (const auto value : choices)
+        if (std::abs(static_cast<double>(value) - pending)
+              < std::abs(static_cast<double>(nearest) - pending))
+            nearest = value;
+    return nearest;
+}
+
 /** Resolve an ASIO open or recovery on the message thread. Respect the
     driver's actual sizes (including nonstandard values). Return zero only
     when an explicit capability list offers no usable size. */

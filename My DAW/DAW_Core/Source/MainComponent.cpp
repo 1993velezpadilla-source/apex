@@ -2566,6 +2566,12 @@ MainComponent::MainComponent()
         applyTimelineZoom(false, zoomIn);
         syncPlaylistTimeline();
     };
+    playlistPanel_->getTimelineScrollLimits = [this]() -> juce::Point<int>
+    {
+        if (!timelineViewport_ || !arrangement_) return {};
+        return { timelineViewport_->getViewPositionY(),
+                 juce::jmax(0, arrangement_->getHeight() - timelineViewport_->getViewHeight()) };
+    };
     playlistPanel_->onTimelineVerticalScroll = [this](float delta)
     {
         if (!timelineViewport_ || !arrangement_) return;
@@ -3591,6 +3597,8 @@ MainComponent::MainComponent()
         { return mixerWidthGesture_.suppressControl(e); };
     mixerPanel_->sizeChannels(1.f);
     addMouseListener(&mixerWidthGesture_, true);
+    mixerScrollGesture_.attach(mixerViewport_, *timelineViewport_, *trackList_);
+    addMouseListener(&mixerScrollGesture_, true);
     auto bindTrackMenus = [this]
     {
         for (auto* strip : mixerPanel_->getStrips())
@@ -7968,6 +7976,7 @@ void MainComponent::setInlineMixOpen(bool open)
     }
     if (inlineMixOpen_ == open) return;
     mixerWidthGesture_.cancel();
+    mixerScrollGesture_.cancel();
     inlineMixOpen_ = open;
     bindArrangerMixStrips();
 }
@@ -7993,7 +8002,9 @@ void MainComponent::bindArrangerMixStrips()
         strip->setQuickMix(true);
         row->setInlineMixer(strip, [weak = juce::Component::SafePointer<DAW::MixerStrip>(strip)]
         {
-            if (weak != nullptr) weak->tickMeter();
+            if (weak == nullptr) return false;
+            weak->tickMeter();
+            return weak->needsMeterPresentationTick();
         });
     }
     for (const auto& entry : strips)
@@ -8085,6 +8096,7 @@ void MainComponent::cycleMixerSelection(int direction)
 
 void MainComponent::scrollMixerViewportToTrack(const DAW::TrackID& trackId)
 {
+    mixerScrollGesture_.cancel();
     if (mixerPanel_ == nullptr)
         return;
 
@@ -9378,6 +9390,8 @@ MainComponent::~MainComponent()
     appCore_.onAutoKeyTracks = {};
     projectDocumentWorkers_.removeAllJobs(true, -1);
     removeMouseListener(&mixerWidthGesture_);
+    removeMouseListener(&mixerScrollGesture_);
+    mixerScrollGesture_.cancel();
     if (trackList_) trackList_->onRowsRebuilt = {};
     if (mixerPanel_) mixerPanel_->onStripsRebuilt = {};
    #if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
@@ -10548,6 +10562,8 @@ void MainComponent::resized()
     {
         trackList_->setCompactPhoneHeader(compactHeader, landscapeDeck);
         trackList_->setHeaderFolding(canFoldHeaders, foldedHeaders);
+        if (transportBar_)
+            transportBar_->setMixerPositionHost(trackList_->mixerPositionHost(inlineMixOpen_ && portraitMixerLayout()));
     }
     const bool immersiveMixer = (landscapeDeck || !phoneLayout) && mixerWindow_ && mixerWindow_->isVisible()
         && !mixerDocked_ && mixerWindow_->isMaximized();

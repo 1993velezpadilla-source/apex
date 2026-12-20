@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <cmath>
 #include "MixerLedMeter.h"
+#include "../MeteringCore/MixerPeakCore.h"
 #include "../ThemeCore/Theme.h"
 #include "../MixerScaleCore/FaderRangeCore.h"
 
@@ -37,9 +38,10 @@ public:
     void resized() override { scaleTicksDirty_ = true; }
 
     // MixerStrip owns the scale and the tappable clip box in this layout.
-    void setMixerHardware(bool enabled)
+    void setMixerHardware(bool enabled, const FaderRangeCore* range = nullptr)
     {
-        if (mixerHardware_ == enabled) return;
+        if (mixerHardware_ == enabled && hardwareRange_ == range) return;
+        hardwareRange_ = range;
         mixerHardware_ = enabled;
         repaint();
     }
@@ -50,11 +52,27 @@ public:
         repaint();
     }
 
+    void setVerticalTravelInset(float inset)
+    {
+        if (verticalTravelInset_ == inset) return;
+        verticalTravelInset_ = inset;
+        repaint();
+    }
+
     void setLevel(float newLevel) { setLevels(newLevel, newLevel); }
     void setLevels(float left, float right)
     {
         targetLevelL_ = left;
         targetLevelR_ = right;
+        fresh_ = true;
+        blockSeconds_ = 0.f;
+    }
+
+    void setPeakWindow(float left, float right, bool fresh, float blockSeconds) noexcept
+    {
+        setLevels(left, right);
+        fresh_ = fresh;
+        blockSeconds_ = blockSeconds;
     }
 
     /** The per-strip clip box is optional: the mixer draws its own indicator
@@ -95,10 +113,12 @@ public:
     /** True while signal or peak-hold state still needs a presentation tick. */
     bool needsAnimationTick() const noexcept
     {
+        if (mixerHardware_)
+            return (fresh_ && (targetLevelL_ > 0.f || targetLevelR_ > 0.f))
+                || smoothLevelL_ > 0.f || smoothLevelR_ > 0.f || peakHoldL_ > 0.f || peakHoldR_ > 0.f;
         return targetLevelL_ > 0.001f || targetLevelR_ > 0.001f
             || smoothLevelL_ > 0.001f || smoothLevelR_ > 0.001f
             || peakHoldL_ > 0.01f || peakHoldR_ > 0.01f
-            || peakTimerL_ > 0 || peakTimerR_ > 0
             || silenceFrames_ > 60;
     }
 
@@ -112,28 +132,38 @@ public:
 
     void tick()
     {
-        auto tickChannel = [this](float target, float& smooth, float& peakHold, int& peakTimer)
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        const float elapsed = lastTickMs_ >= 0. ? (float)((now - lastTickMs_) * .001) : 0.f;
+        lastTickMs_ = now;
+        left_.advance(elapsed, fresh_, targetLevelL_, blockSeconds_);
+        right_.advance(elapsed, fresh_, targetLevelR_, blockSeconds_);
+        smoothLevelL_ = left_.level;
+        smoothLevelR_ = right_.level;
+        peakHoldL_ = left_.peak;
+        peakHoldR_ = right_.peak;
+
+        if (mixerHardware_)
         {
-            if (mixerHardware_)
-                smooth = juce::jmax(target, smooth * 0.94f);
-            else if (target > smooth)
-                smooth = target;
-            else
-                smooth *= 0.94f;
-
-            if (smooth > peakHold)
+            // No idle pulses. Force a final dark repaint even below the floor.
+            const auto moved = [](float value, float last)
             {
-                peakHold  = smooth;
-                peakTimer = 45;
+                constexpr float warning = .50118723f; // -6 dBFS
+                return (value == 0.f) != (last == 0.f)
+                    || (value > 1.f) != (last > 1.f)
+                    || (value >= warning) != (last >= warning)
+                    || std::abs(value - last) > .005f * last;
+            };
+            if (moved(smoothLevelL_,lastDrawnLevelL_) || moved(smoothLevelR_,lastDrawnLevelR_)
+                || moved(peakHoldL_,lastDrawnPeakL_) || moved(peakHoldR_,lastDrawnPeakR_))
+            {
+                lastDrawnLevelL_ = smoothLevelL_;
+                lastDrawnLevelR_ = smoothLevelR_;
+                lastDrawnPeakL_ = peakHoldL_;
+                lastDrawnPeakR_ = peakHoldR_;
+                repaint();
             }
-            else if (peakTimer > 0)
-                --peakTimer;
-            else
-                peakHold *= 0.96f;
-        };
-
-        tickChannel(targetLevelL_, smoothLevelL_, peakHoldL_, peakTimerL_);
-        tickChannel(targetLevelR_, smoothLevelR_, peakHoldR_, peakTimerR_);
+            return;
+        }
 
         // Idle breathing: silence detection
         const bool hasSig = (smoothLevelL_ > 0.001f || smoothLevelR_ > 0.001f);
@@ -164,14 +194,7 @@ public:
 
         const bool clipStateChanged = clipLatched_ != lastDrawnClipLatched_;
         const bool breathChanged = (silenceFrames_ == 61); // first silent frame — start breathing
-        // A fixed gain delta of .004 can miss an entire phrase below -48 dBFS.
-        // At low levels compare relative changes down to the display floor.
-        const auto moved = [this](float current, float last)
-        {
-            const float threshold = mixerHardware_
-                ? juce::jlimit(.000001f, .004f, .015f * last) : .004f;
-            return std::abs(current - last) > threshold;
-        };
+        const auto moved = [](float current, float last) { return std::abs(current - last) > .004f; };
         const bool visualChanged = moved(smoothLevelL_, lastDrawnLevelL_)
             || moved(smoothLevelR_, lastDrawnLevelR_)
             || moved(peakHoldL_, lastDrawnPeakL_)
@@ -208,7 +231,7 @@ public:
     {
         if (mixerHardware_)
         {
-            auto* core = FaderRangeCore::getGlobalInstance();
+            const auto* core = hardwareRange_ ? hardwareRange_ : FaderRangeCore::getGlobalInstance();
             const auto norm = [core](float gain)
             {
                 if (!std::isfinite(gain) || gain <= 0.f) return 0.f;
@@ -216,11 +239,9 @@ public:
             };
             const auto warning = core ? core->dbToNorm(-6.f) : 1.f - getYForDb(-6.f, {0, 0, 1, 1}, nullptr);
             const auto unity = core ? core->getUnityNorm() : .88f;
-            const float idle = silenceFrames_ > 60 ? .035f + .025f * std::sin(breathPhase_) : 0.f;
             ledMeter_.paint(g, getLocalBounds().toFloat(), horizontal_,
                             norm(smoothLevelL_), norm(smoothLevelR_),
-                            norm(peakHoldL_), norm(peakHoldR_), warning, unity, idle,
-                            .925f + .075f * std::sin(dropletPhase_));
+                            norm(peakHoldL_), norm(peakHoldR_), warning, unity, verticalTravelInset_);
             return;
         }
         if (horizontal_)
@@ -432,10 +453,14 @@ private:
     float targetLevelL_ = 0.0f, targetLevelR_ = 0.0f;
     bool horizontal_ = false;
     bool mixerHardware_ = false;
+    const FaderRangeCore* hardwareRange_ = nullptr; // Owned by MixerStrip's fader-range provider.
     hardware::MixerLedMeter ledMeter_;
     float smoothLevelL_ = 0.0f, smoothLevelR_ = 0.0f;
     float peakHoldL_    = 0.0f, peakHoldR_    = 0.0f;
-    int   peakTimerL_   = 0,    peakTimerR_   = 0;
+    MixerPeakEnvelope left_, right_;
+    double lastTickMs_ = -1.;
+    float verticalTravelInset_ = 0.f, blockSeconds_ = 0.f;
+    bool fresh_ = true;
     float breathPhase_  = 0.f;
     float dropletPhase_ = 0.f;
     int   animTickCount_ = 0;  // always increments, never reset — for animation cadence

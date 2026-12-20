@@ -2072,9 +2072,12 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
                                                       preservedChannels, offset, count);
             countInFinished |= clickEngine_.processBlock(position, block.numSamples);
             markStage(CallbackStageClick);
-            audioEngine_.process(block);
+            // The master strip has one owner. Accumulating the graph output too
+            // would latch pre-insert peaks even with the Master fader down.
+            const bool processMaster = block.buffer && block.buffer->getNumChannels() >= 2;
+            audioEngine_.process(block, !processMaster);
             markStage(CallbackStageEngine);
-            if (block.buffer && block.buffer->getNumChannels() >= 2)
+            if (processMaster)
             {
                 auto* left = block.buffer->getWritePointer(0, block.startSample);
                 auto* right = block.buffer->getWritePointer(1, block.startSample);

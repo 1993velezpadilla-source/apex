@@ -51,6 +51,7 @@ struct VerticalMixerLayout
     }
 
     int travel() const { return laneBottom - laneTop - capHeight; }
-    float yForLevel(float norm) const { return laneTop + capHeight * 0.5f + (1.f - norm) * travel(); }
+    float travelInset() const { return capHeight * .5f; }
+    float yForLevel(float norm) const { return laneTop + travelInset() + (1.f - norm) * travel(); }
 };
 }

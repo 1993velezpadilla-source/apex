@@ -21,6 +21,25 @@ constexpr bool faderDoubleTapRegression()
     return !a.release(1200,50,15,true) && a.release(1450,51,15,true);
 }
 static_assert(faderDoubleTapRegression());
+constexpr bool quickMixHeaderFits()
+{
+    using namespace DAW::mobile;
+    for (int width = 0; width <= 800; ++width)
+        for (bool editing : {false, true})
+        {
+            const auto bar = quickMixHeader(width, 44, editing);
+            if (!inside(bar.title, width, 44) || !inside(bar.position, width, 44)
+                || !inside(bar.add, width, 44)) return false;
+            if (bar.title.x + bar.title.width > bar.position.x
+                || bar.position.x + bar.position.width > bar.add.x
+                || bar.add.x + bar.add.width != width) return false;
+            if (width >= 44 && (bar.add.width != 44 || bar.add.height != 44)) return false;
+            if (width >= 88 && (bar.position.width < 44 || bar.position.height != 44)) return false;
+            if (width >= 160 && bar.title.width < 44) return false;
+        }
+    return true;
+}
+static_assert(quickMixHeaderFits());
 constexpr bool quickMixControlsFit()
 {
     using namespace DAW::mobile;

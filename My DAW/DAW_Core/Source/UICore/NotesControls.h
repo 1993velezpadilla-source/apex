@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "NotesNavigation.h"
+#include "KineticScroll.h"
 
 namespace DAW
 {
@@ -24,9 +25,9 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        stopTimer();
         if (!e.source.isTouch() || !viewport_)
         {
+            stopScrolling();
             grabKeyboardFocus();
             juce::TextEditor::mouseDown(e);
             return;
@@ -46,12 +47,24 @@ public:
         endTouch(e.x, e.y, e.getLengthOfMousePress());
     }
 
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        stopScrolling();
+        juce::TextEditor::mouseWheelMove(e, wheel);
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        stopScrolling();
+        return juce::TextEditor::keyPressed(key);
+    }
+
     void beginTouch(int x, int y)
     {
+        interrupted_ = scroll_.active();
         stopTimer();
         drag_.begin(x, y, viewport_->getViewPositionY());
-        velocity_ = 0;
-        lastTime_ = juce::Time::getMillisecondCounterHiRes();
+        scroll_.begin(drag_.initialScroll, juce::Time::getMillisecondCounterHiRes());
     }
 
     void dragTouch(int x, int y, int ms)
@@ -71,12 +84,8 @@ public:
         }
         else if (mode == Mode::scroll)
         {
-            const double now = juce::Time::getMillisecondCounterHiRes();
-            const int before = viewport_->getViewPositionY();
             viewport_->setViewPosition(0, drag_.scrollAt(y));
-            const double speed = (viewport_->getViewPositionY() - before) / std::max(8.0, now-lastTime_);
-            velocity_ = std::clamp(0.4*velocity_ + 0.6*speed, -3.0, 3.0);
-            lastTime_ = now;
+            scroll_.sample(viewport_->getViewPositionY(), juce::Time::getMillisecondCounterHiRes());
         }
     }
 
@@ -85,15 +94,13 @@ public:
         if (drag_.mode == Mode::pending) dragTouch(x,y,ms);
         if (drag_.mode == Mode::scroll)
         {
-            const double now = juce::Time::getMillisecondCounterHiRes();
-            if (now - lastTime_ < 80 && std::abs(velocity_) > 0.15)
-            {
-                lastTime_ = now;
-                startTimerHz(60);
-            }
+            scroll_.release(juce::Time::getMillisecondCounterHiRes());
+            if (scroll_.active()) startTimerHz(60);
             return;
         }
-        if (drag_.mode == Mode::pending)
+        scroll_.stop();
+        // A tap to brake the page must not place the caret or summon the keyboard.
+        if (drag_.mode == Mode::pending && !interrupted_)
         {
             const int index = getTextIndexAt(x,y);
             grabKeyboardFocus();
@@ -107,18 +114,25 @@ private:
     NotesNavigation::Drag drag_;
     juce::Viewport* viewport_ = nullptr;
     int anchor_ = 0;
-    double velocity_ = 0, lastTime_ = 0;
+    KineticScroll scroll_;
+    bool interrupted_ = false;
+
+    void stopScrolling()
+    {
+        scroll_.stop();
+        stopTimer();
+    }
 
     void timerCallback() override
     {
-        if (!isShowing() || std::abs(velocity_) < 0.04) return stopTimer();
-        const double now = juce::Time::getMillisecondCounterHiRes();
-        const double dt = std::clamp(now - lastTime_, 1.0, 40.0);
-        lastTime_ = now;
-        const int before = viewport_->getViewPositionY();
-        viewport_->setViewPosition(0, before + juce::roundToInt(velocity_ * dt));
-        if (viewport_->getViewPositionY() == before) stopTimer();
-        velocity_ *= std::exp(-dt / 185.0);
+        auto* text = viewport_->getViewedComponent();
+        if (!isShowing() || !text || viewport_->getVerticalScrollBar().isMouseButtonDown())
+            return stopScrolling();
+        const auto limit = std::max(0, text->getHeight() - viewport_->getMaximumVisibleHeight());
+        const auto y = scroll_.advance(viewport_->getViewPositionY(), 0, limit,
+                                       juce::Time::getMillisecondCounterHiRes());
+        viewport_->setViewPosition(0, juce::roundToInt(y));
+        if (!scroll_.active()) stopTimer();
     }
 };
 

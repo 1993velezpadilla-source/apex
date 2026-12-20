@@ -546,6 +546,7 @@ void ApexTunePitchTraceComponent::setTimeWindow(double start, double span) noexc
 
 void ApexTunePitchTraceComponent::fitZoom(bool selection)
 {
+    panGlide_.stop();
     if (!state_ || sourceLen_<=0 || pinchActive_ || dragMode_!=DragMode::None) return;
     const int64_t first = rulerMap_.length>0 ? rulerMap_.sourceBegin : 0;
     const int64_t last = rulerMap_.length>0 ? rulerMap_.sourceEnd : sourceLen_;
@@ -591,6 +592,7 @@ void ApexTunePitchTraceComponent::zoomPitchAt(float factor,float anchor)
 
 void ApexTunePitchTraceComponent::zoomPitch(float factor)
 {
+    panGlide_.stop();
     float anchor = (lowMidi_ + highMidi_) * .5f + rowOffset_;
     if (state_ && juce::isPositiveAndBelow(selectedNoteIndex_, (int)state_->notes.size()))
     {
@@ -625,6 +627,7 @@ bool ApexTunePitchTraceComponent::touchUp(int id)
 
 void ApexTunePitchTraceComponent::beginPinch()
 {
+    panGlide_.stop();
     holdRipple_.cancel();
     holdCandidate_ = false;
     dragUndoStarted_ = false;
@@ -664,6 +667,7 @@ void ApexTunePitchTraceComponent::updatePinch()
 
 void ApexTunePitchTraceComponent::zoomTime(float factor)
 {
+    panGlide_.stop();
     const double previous = viewEndFrac_ - viewStartFrac_;
     double anchor = (viewStartFrac_ + viewEndFrac_) * .5;
     if (sourceLen_ > 0 && state_ && juce::isPositiveAndBelow(selectedNoteIndex_, (int)state_->notes.size()))
@@ -771,6 +775,7 @@ void ApexTunePitchTraceComponent::paint (juce::Graphics& g)
 // -----------------------------------------------------------------------------
 void ApexTunePitchTraceComponent::cancelEditGesture()
 {
+    panGlide_.stop();
     holdRipple_.cancel();
     holdCandidate_ = false;
     pinchActive_ = marqueeActive_ = dragUndoStarted_ = false;
@@ -1162,8 +1167,14 @@ float ApexTunePitchTraceComponent::contourY(size_t index, int64_t sample) const
     return midiToY(n.targetMidi + n.contourOffsetAt(sample));
 }
 
-void ApexTunePitchTraceComponent::beginPan(juce::Point<float> at)
+void ApexTunePitchTraceComponent::beginPan(juce::Point<float> at, bool touch)
 {
+    if (touch)
+    {
+        const double now = panGlide_.now();
+        panGlide_.x.begin(0., now);
+        panGlide_.y.begin(0., now);
+    }
     dragMode_ = DragMode::Pan;
     panOrigin_ = at;
     panStart_ = viewStartFrac_;
@@ -1176,11 +1187,42 @@ void ApexTunePitchTraceComponent::panTo(juce::Point<float> at)
     const int rows = highMidi_ - lowMidi_ + 1;
     const auto delta = at - panOrigin_;
     setTimeWindow(panStart_ - delta.x * span / juce::jmax(1,getWidth()),span);
-    setPitchWindow(panLow_ + delta.y * rows / juce::jmax(1,getHeight()-rulerHeight), rows);
+    const auto height = juce::jmax(1, getHeight()-rulerHeight);
+    setPitchWindow(panLow_ + delta.y * rows / height, rows);
+    // Feed only applied movement. Even at deep zoom a clamped drag at a
+    // pitch/time limit cannot acquire speed in the blocked direction.
+    const double now = panGlide_.now();
+    panGlide_.x.sample((viewStartFrac_ - panStart_) * getWidth() / span, now);
+    panGlide_.y.sample(((double)lowMidi_ + rowOffset_ - panLow_) * height / rows, now);
+}
+
+void ApexTunePitchTraceComponent::continuePan(double now)
+{
+    if (!state_ || pinchActive_ || dragMode_ != DragMode::None || getWidth() <= 0 || getHeight() <= rulerHeight)
+        return panGlide_.stop();
+    const double span = viewEndFrac_ - viewStartFrac_;
+    const int rows = highMidi_ - lowMidi_ + 1;
+    if (span <= 0. || rows <= 0) return panGlide_.stop();
+    if (panGlide_.x.active())
+    {
+        const double dx = getWidth() / span;
+        const double next = panGlide_.x.advance((viewStartFrac_ - panStart_) * dx,
+            -panStart_*dx, (1. - span - panStart_)*dx, now);
+        setTimeWindow(panStart_ + next / dx, span);
+        repaint();
+    }
+    if (panGlide_.y.active())
+    {
+        const double dy = double(getHeight()-rulerHeight) / rows;
+        const double next = panGlide_.y.advance(((double)lowMidi_ + rowOffset_ - panLow_) * dy,
+            -panLow_*dy, (128. - rows - panLow_)*dy, now);
+        setPitchWindow(float(panLow_ + next / dy), rows);
+    }
 }
 
 void ApexTunePitchTraceComponent::resized()
 {
+    panGlide_.stop();
     if (getWidth() <= 0 || getHeight() <= 0) return;
     // V1: nothing to lay out -- painting handles everything.
 }
@@ -1285,6 +1327,7 @@ void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
 {
     if (state_ == nullptr) return;
 
+    panGlide_.stop();
     if (e.source.isTouch() && touchDown(e.source.getIndex(), e.position)) return;
     beginPointerEdit(e, e.source.isTouch());
 }
@@ -1328,7 +1371,7 @@ void ApexTunePitchTraceComponent::beginPointerEdit(const juce::MouseEvent& e, bo
     if (e.mods.isMiddleButtonDown() || tool_ == Tool::pan || (!boxSelection_ && tool_ != Tool::select
         && hitNote < 0 && (tool_ != Tool::contour || !insideTake(e.position.x))))
     {
-        beginPan(e.position);
+        beginPan(e.position, touch);
         return;
     }
     if (boxSelection_ || tool_ == Tool::select)
@@ -1391,13 +1434,13 @@ void ApexTunePitchTraceComponent::beginPointerEdit(const juce::MouseEvent& e, bo
             repaint();
             return;
         }
-        beginPan(e.position);
+        beginPan(e.position, touch);
         return;
     }
     if (tool_ == Tool::cut || tool_ == Tool::modulation || tool_ == Tool::drift)
     {
         const int hit = hitNote;
-        if (hit < 0) { beginPan(e.position); return; }
+        if (hit < 0) { beginPan(e.position, touch); return; }
         if (!noteIndexSelected(hit)) selectSingleNote(hit);
         if (onNoteSelected) onNoteSelected(hit);
         if (tool_ == Tool::cut)
@@ -1753,6 +1796,7 @@ void ApexTunePitchTraceComponent::endPointerEdit(const juce::MouseEvent& e, bool
     const bool held = holdCandidate_ && e.getLengthOfMousePress()>=holdMs
         && e.position.getDistanceFrom(e.mouseDownPosition)<=(touch ? (float)holdSlop : 2.f);
     holdCandidate_=false;
+    if (dragMode_ == DragMode::Pan && touch && !pinchActive_) panGlide_.release();
     if (dragMode_ == DragMode::Ruler)
     {
         if (rulerStart_ != rulerEnd_)
@@ -1862,6 +1906,7 @@ void ApexTunePitchTraceComponent::mouseWheelMove (const juce::MouseEvent& e,
                                                   const juce::MouseWheelDetails& wheel)
 {
     if (sourceLen_ <= 0 || pinchActive_ || dragMode_!=DragMode::None) return;
+    panGlide_.stop();
     if (wheel.deltaY==0.f && wheel.deltaX==0.f) return;
     if (e.mods.isCommandDown() || e.mods.isCtrlDown())
     {

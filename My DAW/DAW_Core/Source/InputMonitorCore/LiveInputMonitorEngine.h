@@ -136,7 +136,7 @@ public:
                 scratchL_.data(), scratchR_.data(), numSamples);
             const auto peaks = track->getInputMeter().processBlockWithPeaks(
                 scratchL_.data(), scratchR_.data(), numSamples);
-            track->publishMixerPeaks(peaks[0], peaks[1]);
+            track->publishMixerPeaks(peaks[0], peaks[1], (float)(numSamples / sampleRate_));
         }
     }
 

@@ -22,9 +22,8 @@ namespace DAW {
     message thread from dozens of independent timers.
 
     Active rate floor:
-        When any receiver has requested continuous updates the clock runs at
-        the display refresh rate clamped to [60, kMaxRateHz].  There is no
-        active 30 Hz presentation path.
+        Desktop uses 60–144 Hz. Android keeps the shell at 30 Hz, with
+        interleaved meter-only ticks while a visible signal is moving.
 
     Idle suppression:
         When no receiver has requested continuous updates the clock drops to
@@ -119,6 +118,9 @@ public:
             @param deltaSeconds  time since the previous tick in seconds
         */
         virtual void onPresentationTick (double deltaSeconds) = 0;
+        // Only active mixers ask for the intermediate frame on a capped shell.
+        virtual bool wantsMeterFrames() const noexcept { return false; }
+        virtual void onMeterFrame() {}
     };
 
     //==============================================================================
@@ -338,10 +340,10 @@ public:
     /** Test-only: execute one deterministic presentation tick.
         Must be called on the message thread.
     */
-    void executePresentationTickForTesting()
+    void executePresentationTickForTesting(bool metersOnly = false)
     {
         jassert (juce::MessageManager::getInstance()->isThisTheMessageThread());
-        dispatchPresentationTick (1.0 / 60.0);
+        dispatchPresentationTick (1.0 / 60.0, metersOnly);
     }
 
     /** Test-only: returns the registration ID for a registered receiver,
@@ -448,9 +450,8 @@ public:
 
     //==============================================================================
    #if JUCE_ANDROID
-    // The desktop shell has many simultaneous animated components. Cap
-    // presentation only on mobile while the initial port's ANR is investigated.
-    // No audio callback or DSP processing cadence is changed by these values.
+    // Keep expensive full-shell animations capped. Only the visible meter
+    // lanes can request the intervening frame from this same UI clock.
     static constexpr int kIdleRateHz = 5;
     static constexpr int kMinActiveRateHz = 30;
     static constexpr int kMaxRateHz = 30;
@@ -607,7 +608,8 @@ private:
     void applyRate()
     {
         const bool needContinuous = activeRequests_.load (std::memory_order_acquire) > 0;
-        const int targetHz = needContinuous ? rateHz_ : kIdleRateHz;
+        const int targetHz = !needContinuous ? kIdleRateHz
+                           : (extraMeterTicks_ && rateHz_ < 60 ? 60 : rateHz_);
 
         if (targetHz != currentTimerHz_)
         {
@@ -628,7 +630,7 @@ private:
           dispatch from recursively executing the same cycle.
         - After dispatch, tombstones are compacted.
     */
-    void dispatchPresentationTick (double deltaSeconds)
+    void dispatchPresentationTick (double deltaSeconds, bool metersOnly = false)
     {
         if (! hasActiveRequests())
             return;
@@ -647,8 +649,11 @@ private:
             // mutate the array (add/remove), but this local copy remains
             // valid for the duration of the call.
             auto* r = registrations_.getReference (i).receiver;
-            if (r != nullptr)  // skip tombstones
+            if (r == nullptr) continue;
+            if (!metersOnly)
                 r->onPresentationTick (deltaSeconds);
+            else if (registrations_.getReference(i).updateCount > 0 && r->wantsMeterFrames())
+                r->onMeterFrame();
         }
 
         // Compact tombstones left by removeReceiver during dispatch.
@@ -662,6 +667,13 @@ private:
 
         const double now = juce::Time::getMillisecondCounterHiRes();
         const double delta = (now - lastTickTime_) / 1000.0;
+        // Never defer a full frame on a busy UI thread. Keep its elapsed
+        // time intact and do not run catch-up frames after a stall.
+        if (extraMeterTicks_ && rateHz_ < 60 && delta < .025)
+        {
+            dispatchPresentationTick(delta, true);
+            return;
+        }
         lastTickTime_ = now;
 
         if (now - lastDisplayCheckTime_ >= 1000.0)
@@ -677,6 +689,17 @@ private:
         }
 
         dispatchPresentationTick (delta);
+        if (rateHz_ < 60 || extraMeterTicks_)
+        {
+            extraMeterTicks_ = false;
+            for (const auto& reg : registrations_)
+                if (rateHz_ < 60 && reg.receiver && reg.updateCount > 0 && reg.receiver->wantsMeterFrames())
+                {
+                    extraMeterTicks_ = true;
+                    break;
+                }
+            applyRate();
+        }
     }
 
     //==============================================================================
@@ -685,6 +708,7 @@ private:
     uint64_t nextRegistrationId_ = 1;          // 0 = invalid
     std::atomic<int> activeRequests_ { 0 };     // count of ACTIVE RECEIVERS
     bool isDispatching_ = false;
+    bool extraMeterTicks_ = false;
     double displayRefreshRate_ = 60.0;
     int rateHz_ = 60;
     int currentTimerHz_ = 60;

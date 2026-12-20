@@ -487,6 +487,12 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     std::function<void(int)> onScrollArranger;
 
+    bool isTouchScrolling() const noexcept
+    {
+        return touchBodyScrollActive_ || (groupTap_.activeCount == 1
+            && !groupTap_.eligible && !groupTap_.blocked);
+    }
+
     void setQuickMix(bool enabled)
     {
         if (quickMix_ == enabled) return;
@@ -514,8 +520,9 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     void tickMeter()
     {
         float peakLeft = 0.0f, peakRight = 0.0f;
-        track_.consumePeakLevels(peakLeft, peakRight);
-        meter_.setLevels(peakLeft, peakRight);
+        float blockSeconds = 0.f;
+        const bool fresh = track_.consumePeakLevels(peakLeft, peakRight, blockSeconds);
+        meter_.setPeakWindow(peakLeft, peakRight, fresh, blockSeconds);
         const auto over = track_.getClipOverDb();
         const bool wasClipped = meter_.isClipLatched();
         if (over > 0.f) meter_.setClipOverDb(over);
@@ -2200,6 +2207,7 @@ private:
             (float)l.laneTop, (float)l.capWidth, (float)(l.laneBottom - l.laneTop));
         meter_.setClipIndicatorVisible(false);
         meter_.setVisible(true);
+        meter_.setVerticalTravelInset(l.travelInset());
         meter_.setBounds(l.meterX, l.laneTop, l.meterWidth, l.laneBottom - l.laneTop);
         const int w = verticalWidth();
         readoutBounds_ = hardware::valueArea(w,l).toNearestInt();
@@ -2884,7 +2892,7 @@ inputBtn_.onClick = [this]
         addAndMakeVisible(trackLensBtn_);
 
         // Meter
-        meter_.setMixerHardware(true);
+        meter_.setMixerHardware(true, &faderRange_);
         meter_.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(meter_);
         clipIndicator_.setMeter(&meter_);
@@ -4437,8 +4445,24 @@ private:
         });
     }
 
+    bool wantsMeterFrames() const noexcept override
+    {
+        return meterFrames_ && !paused_ && !stripsInArranger;
+    }
+
+    void onMeterFrame() override
+    {
+        if (!isShowing() || paused_ || stripsInArranger) return;
+        const auto visible = viewport_ ? viewport_->getViewArea() : getLocalBounds();
+        for (auto* strip : stripPtrs_)
+            if (strip && strip->isShowing() && visible.intersects(strip->getBounds())
+                && (transportActive_ || strip->needsMeterPresentationTick()))
+                strip->tickMeter();
+    }
+
     void onPresentationTick(double deltaSeconds) override
     {
+        meterFrames_ = false;
         if (!isShowing())
         {
             updatePresentationDemand();
@@ -4462,8 +4486,11 @@ private:
             if (!inView)
                 continue;
 
-            if (transportActive_ || strip->needsMeterPresentationTick())
-                strip->tickMeter();                   // updates meter smooth levels
+            if (!stripsInArranger && !paused_ && (transportActive_ || strip->needsMeterPresentationTick()))
+            {
+                strip->tickMeter();
+                meterFrames_ = meterFrames_ || transportActive_ || strip->needsMeterPresentationTick();
+            }
 
             const bool lavaActive = strip->stepLava(dt);
 
@@ -5209,6 +5236,7 @@ strip->onQuickSendToggleRequested = [this, track](const TrackID&)
     bool    offscreenForceVisible_ = true;
     bool    allTracksFullDepth_    = false;
     bool    transportActive_       = false;
+    bool    meterFrames_           = false;
     bool    faderDragActive_       = false;
     bool    bodyDragActive_        = false;
     bool    pluginDropActive_      = false;

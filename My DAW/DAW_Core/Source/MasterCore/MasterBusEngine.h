@@ -48,6 +48,7 @@ public:
 
     void prepare(double sampleRate, int blockSize)
     {
+        sampleRate_ = sampleRate;
         inserts_.prepare(sampleRate, blockSize);
         renderSource_.prepare(2, blockSize);
         gainRamp_.prepare(sampleRate, blockSize);
@@ -216,9 +217,11 @@ private:
             state_.clipped.store(true, std::memory_order_relaxed);
 
         if (masterTrack_ != nullptr)
-            masterTrack_->setPeakLevels(meter_.getPeakL(), meter_.getPeakR());
+            masterTrack_->setPeakLevels(meter_.getPeakL(), meter_.getPeakR(),
+                                        (float)(numSamples / sampleRate_));
     }
 
+    double sampleRate_ = 44100.;
     juce::AudioBuffer<float> segmentedPre_, segmentedPost_;
     int segmentedTotal_ = 0, segmentedWritten_ = 0;
     bool segmentedFailed_ = false;

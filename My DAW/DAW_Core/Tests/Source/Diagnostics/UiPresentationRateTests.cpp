@@ -527,7 +527,10 @@ public:
             : public DAW::ApexPresentationClock::TickReceiver
         {
             DAW::LevelMeter meter;
-            int tickCount = 0;
+            int tickCount = 0, meterFrames = 0;
+            bool fast = false;
+            bool wantsMeterFrames() const noexcept override { return fast; }
+            void onMeterFrame() override { ++meterFrames; }
 
             void onPresentationTick(double) override
             {
@@ -564,7 +567,17 @@ public:
         expect(receiver.meter.needsAnimationTick(),
                "meter demand must remain eligible throughout the scroll sequence");
 
+        beginTest("Intermediate frames only reach active meters without ticking the shell");
+        const int regular = receiver.tickCount;
+        clock.executePresentationTickForTesting(true);
+        expectEquals(receiver.meterFrames, 0);
+        receiver.fast = true;
+        clock.executePresentationTickForTesting(true);
+        expectEquals(receiver.meterFrames, 1);
+        expectEquals(receiver.tickCount, regular);
         clock.releaseContinuousUpdate(&receiver);
+        clock.executePresentationTickForTesting(true);
+        expectEquals(receiver.meterFrames, 1);
         clock.removeReceiver(&receiver);
         expectEquals(clock.getActiveReceiverCountForTesting(), activeBefore,
                      "meter presentation owner cleanup must restore clock accounting");
