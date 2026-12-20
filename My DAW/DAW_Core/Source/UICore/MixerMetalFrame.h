@@ -12,6 +12,19 @@ inline float headerBevelUnit(float w, float h) noexcept
     return juce::jmin(.46f*w, .83f*h, 68.f);
 }
 
+// Layout and paint share the inner shoulder and rail dimensions. Keep
+// the control faces beyond the widest part of all four illuminated cuts.
+inline constexpr float rowShoulder = .222f;
+inline constexpr float rowRail = .029f;
+
+inline juce::Point<float> headerInsets(float w, float h) noexcept
+{
+    const float u = headerBevelUnit(w,h);
+    const float side = juce::jmax(12.f, std::ceil(rowShoulder*u + 3.f));
+    const float rail = std::ceil(juce::jmin(.92f,.05f*u) + rowRail*u + .5f);
+    return {juce::jmin(side, w*.20f), juce::jmin(rail, h*.12f)};
+}
+
 namespace bezel
 {
 using Point = juce::Point<float>;
@@ -98,7 +111,7 @@ inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, b
     g.setGradientFill(steel);
     g.fillPath(outer);
 
-    const float x = .061f*u, y = a + .029f*u, shoulder = .222f*u;
+    const float x = .061f*u, y = a + rowRail*u, shoulder = rowShoulder*u;
     const float bend = .134f*u, top = .238f*u, end = .347f*u;
     for (bool bottom : {false, true})
     {

@@ -124,11 +124,12 @@ class ImmersiveManifestTests(unittest.TestCase):
                     self.assertEqual(manifest.read_bytes(), first_manifest)
                     self.assertEqual(java.read_bytes(), first_java)
                 if champagne:
-                    self.assertEqual(patched.get(f"{{{ANDROID_NS}}}label"), "APEX Champagne")
+                    self.assertEqual(patched.get(f"{{{ANDROID_NS}}}label"), "APEX Champagne 2")
                     config = gradle.read_text(encoding="utf-8")
-                    self.assertIn('applicationIdSuffix ".champagne"', config)
+                    self.assertIn('applicationIdSuffix ".champagne2"', config)
                     self.assertEqual(config.count("applicationIdSuffix"), 1)
                     self.assertNotIn(".mixerstudio", config)
+                    self.assertNotIn('applicationIdSuffix ".champagne"', config)
             if run.returncode != 0:
                 self.assertEqual(manifest.read_bytes(), original_manifest,
                                  "Rejected manifests must not be rewritten")

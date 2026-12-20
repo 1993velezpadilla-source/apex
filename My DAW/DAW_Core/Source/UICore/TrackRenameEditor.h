@@ -19,7 +19,8 @@ public:
     static Rect boundsFor(int width, int height) noexcept
     {
         const int lane = usesWholeRow(height) ? height : height / 2;
-        const int inset = juce::jlimit(3, 12, width / 12);
+        const auto pad = hardware::headerInsets((float)width, (float)height);
+        const int inset = juce::jmin((int)pad.x, juce::jmax(width / 12, (width - 80) / 2));
         const int h = juce::jmin(width < 150 ? 72 : 40, lane - (lane >= 44 ? 4 : 2));
         return {inset, (lane - h + 1) / 2, juce::jmax(0, width - 2 * inset), juce::jmax(0, h)};
     }

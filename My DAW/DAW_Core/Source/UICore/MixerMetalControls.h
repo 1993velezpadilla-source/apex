@@ -192,6 +192,11 @@ inline void key(juce::Graphics& g, Box b, const juce::String& label, bool active
     g.drawFittedText(label, top.toNearestInt(), juce::Justification::centred, 1, .7f);
 }
 
+inline float panDialAngle(float value) noexcept
+{
+    return juce::jlimit(-1.f, 1.f, value) * (juce::MathConstants<float>::pi * .75f);
+}
+
 inline void dial(juce::Graphics& g, Box b, float value)
 {
     using namespace metal;
@@ -216,24 +221,32 @@ inline void dial(juce::Graphics& g, Box b, float value)
     g.drawImage(turnedFace(face.getWidth()*scale), face);
     g.setGradientFill(Ramp::vertical(Colour(0x70ffffff), Colour(0xaa000000), face));
     g.drawEllipse(face, juce::jmax(.5f,.012f*d));
-    // Two independent LED banks, measured from twelve o'clock outwards.
-    // Partially fill the leading segment so fine pan changes remain visible.
-    value = juce::jlimit(-1.f, 1.f, value);
-    const int segments = d >= 28.f ? 5 : 3;
-    const float step = 1.f / segments, radius = .582f*d;
-    const juce::PathStrokeType stroke(juce::jmax(.82f, .032f*d));
+    // One signed angle drives both the twelve-o'clock LED arc and the index.
+    // The last lit segment ends on the index, including at either hard stop.
+    const float sweep = panDialAngle(1.f);
+    const float angle = panDialAngle(value);
+    const float amount = std::abs(angle);
+    const int segments = d >= 28.f ? 12 : 7;
+    const float step = sweep / segments, radius = .582f*d;
+    const float stripWidth = juce::jmax(.82f, .032f*d);
+    const juce::PathStrokeType stroke(stripWidth);
     juce::Path sockets, lit;
     for (int i = 0; i < segments; ++i)
     {
-        const float first = (i + .13f)*step, span = .74f*step;
-        sockets.addCentredArc(cx,cy,radius,radius,0.f,first,first+span,true);
-        sockets.addCentredArc(cx,cy,radius,radius,0.f,-first-span,-first,true);
-        const float fraction = juce::jlimit(0.f,1.f,std::abs(value)*segments-i);
-        if (fraction > 0.f)
+        const float first = i * step;
+        const float next = i + 1 == segments ? sweep : (i + 1) * step;
+        const float gap = i + 1 == segments ? 0.f : .21f*step;
+        const float end = next - gap;
+        sockets.addCentredArc(cx,cy,radius,radius,0.f,first,end,true);
+        sockets.addCentredArc(cx,cy,radius,radius,0.f,-end,-first,true);
+        if (amount > first)
         {
-            const float end = first + span*fraction;
-            if (value > 0.f) lit.addCentredArc(cx,cy,radius,radius,0.f,first,end,true);
-            else             lit.addCentredArc(cx,cy,radius,radius,0.f,-end,-first,true);
+            // Open the separator once the next segment starts, so the
+            // illuminated edge never stalls in a dark gap as the dial turns.
+            const float separation = juce::jlimit(0.f, gap, amount - next);
+            const float tip = juce::jmin(amount, next - separation);
+            if (angle > 0.f) lit.addCentredArc(cx,cy,radius,radius,0.f,first,tip,true);
+            else             lit.addCentredArc(cx,cy,radius,radius,0.f,-tip,-first,true);
         }
     }
     g.setColour(Colour(0xff36373b));
@@ -243,7 +256,6 @@ inline void dial(juce::Graphics& g, Box b, float value)
         g.setColour(cyan);
         g.strokePath(lit, stroke);
     }
-    const float angle = value * juce::MathConstants<float>::pi * .75f;
     const auto pointer = juce::Point<float>(std::sin(angle), -std::cos(angle)) * d;
     const juce::Line<float> index(rim.getCentre()+pointer*.135f, rim.getCentre()+pointer*.484f);
     const float width = juce::jmax(1.3f,.061f*d);
@@ -251,11 +263,16 @@ inline void dial(juce::Graphics& g, Box b, float value)
     g.setColour(cyan); g.drawLine(index, width);
     if (b.getWidth() >= 34.f && d >= 13.f)
     {
-        const auto legend = rim.withSizeKeepingCentre(d*.31f, juce::jmax(9.f,d*.39f));
+        // Reserve the LED ring's full diameter, including its stroke. The
+        // legends stay in the remaining gutters when the row is resized.
+        const float inset = radius + .5f*stripWidth + juce::jmax(.8f,.025f*d);
+        const float room = juce::jmin(.29f*d, .5f*b.getWidth() - inset);
+        const auto legend = rim.withSizeKeepingCentre(room, juce::jmax(9.f,d*.39f));
+        const float offset = inset + .5f*room;
         g.setFont(juce::Font(juce::FontOptions(juce::jlimit(7.5f, 18.f, d*.313f))));
         g.setColour(Colour(0xffe4e4e9));
-        g.drawText("L",legend.translated(-.715f*d,0.f),juce::Justification::centred,false);
-        g.drawText("R",legend.translated( .715f*d,0.f),juce::Justification::centred,false);
+        g.drawFittedText("L",legend.translated(-offset,0.f).toNearestInt(),juce::Justification::centred,1,.65f);
+        g.drawFittedText("R",legend.translated( offset,0.f).toNearestInt(),juce::Justification::centred,1,.65f);
     }
 }
 

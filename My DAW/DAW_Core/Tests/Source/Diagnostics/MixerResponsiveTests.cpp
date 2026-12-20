@@ -550,6 +550,31 @@ public:
         expect(strip.getParentComponent() == &row);
         row.setInlineMixer(nullptr);
 
+        beginTest("Record, playlist and input clear the metal shoulders at different row heights");
+        row.setPlaylistExtraHeight(0);
+        for (const int width : {106, 192, 280})
+            for (const int height : {36, 55, 82, 110, 172})
+            {
+                row.setCompactPhoneRow(width == 106);
+                row.setSize(width, height);
+                juce::Image keys(juce::Image::ARGB, width, height, true, juce::SoftwareImageType{});
+                {
+                    juce::Graphics g(keys);
+                    row.paintHeaderControls(g, keys.getBounds().toFloat());
+                }
+                const int shoulder = (int)std::ceil(.222f * DAW::hardware::headerBevelUnit((float)width, (float)height));
+                bool clear = true;
+                int lowerInk = 0;
+                for (int y=0; y<height; ++y)
+                    for (int x=width/2; x<width; ++x)
+                        if (keys.getPixelAt(x,y).getAlpha() > 16)
+                        {
+                            clear = clear && x < width-shoulder;
+                            if (y >= height/2) ++lowerInk;
+                        }
+                expect(clear && lowerInk > 10, "Track controls must remain visible inside the bezel");
+            }
+
         beginTest("Only the primary selection pulses, and Quick Send keeps its own highlights");
         row.setSelected(true, false);
         expect(row.isSelected() && !row.needsPresentationTick());

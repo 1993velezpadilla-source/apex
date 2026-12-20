@@ -671,7 +671,7 @@ public:
             else if (compactPhoneRow_)
             {
                 g.setColour(track_.isMonitoring() ? a.color.activeGreen : a.color.textPrimary);
-                const auto c = phoneMenuBounds_.getCentre().translated(-1.5f, 0.f);
+                const auto c = phoneMenuBounds_.getCentre();
                 for (int i = -1; i <= 1; ++i) g.fillEllipse(c.x + i * 4.8f - 1.3f, c.y - 1.3f, 2.6f, 2.6f);
             }
             else
@@ -775,9 +775,10 @@ public:
         chevronBounds_ = {};
         if (isFolderBus_ && !master)
             chevronBounds_ = {left + 6.f + kColorStripChevronGapPx, half - 8.f, 16.f, 16.f};
-        const float nameLeft = chevronBounds_.isEmpty() ? left + 9.f : chevronBounds_.getRight() + 3.f;
+        const auto pad = hardware::headerInsets((float)getWidth(), 2.f*half);
+        const float nameLeft = juce::jmax(pad.x, chevronBounds_.isEmpty() ? left + 9.f : chevronBounds_.getRight() + 3.f);
         const float eyeW = juce::jmin(66.f, getWidth() * .34f, half * 1.65f);
-        masterEyeBounds_ = {getWidth() - eyeW - 8.f, half * .07f, eyeW, half * .88f};
+        masterEyeBounds_ = {getWidth() - eyeW - pad.x, pad.y, eyeW, (half - pad.y) * .94f};
         const float right = master ? masterEyeBounds_.getX() : compactPhoneRow_ ? phoneMenuBounds_.getX()
             : automationTargetBounds_.isEmpty() ? playlistBounds_.getX() : automationTargetBounds_.getX();
         nameHitBounds_ = {nameLeft, 0.f, juce::jmax(0.f, right - nameLeft - (compactPhoneRow_ ? 0.f : 3.f)), half};
@@ -798,12 +799,13 @@ public:
             inlineMixer_->setBounds(0, 0, getWidth(), height);
         }
         auto bounds = getLocalBounds().toFloat().withHeight((float)getPrimaryHeight());
-        if (indentLevel_ > 0 && !track_.isMaster())
-            bounds.removeFromLeft((float)(indentLevel_ * kIndentStepPx));
-        bounds.removeFromLeft(6.0f); // colour strip
-
-        // Keep buttons comfortably inside the row so they don't kiss/overlap the edge.
-        bounds = bounds.reduced(6.0f, 0.0f);
+        // The frame grows with vertical zoom, even at a fixed list width.
+        // Use one inner rectangle for both rows, including WAV and input.
+        const auto pad = hardware::headerInsets(bounds.getWidth(), bounds.getHeight());
+        const float nest = track_.isMaster() ? 0.f : (float)(indentLevel_ * kIndentStepPx);
+        bounds.removeFromLeft(juce::jmax(12.f + nest, pad.x));
+        bounds.removeFromRight(pad.x);
+        bounds = bounds.reduced(0.f, pad.y);
 
         const bool isMaster  = track_.isMaster();
         // Preserve the existing widget, but omit its geometry in audio-first APEX.
@@ -815,8 +817,9 @@ public:
         if (compactPhoneRow_ && !isMaster)
         {
             const float half = bounds.getHeight() * 0.5f;
-            const auto menuW = juce::jmin(40.f, .30f*getWidth());
-            phoneMenuBounds_ = { getWidth()-menuW, 0.f, menuW, half };
+            const float menuW = juce::jmin(40.f, .30f*getWidth());
+            const float menuX = juce::jmin(getWidth() - menuW, bounds.getRight() - 7.f - .5f*menuW);
+            phoneMenuBounds_ = {menuX, bounds.getY(), menuW, half};
             const float slot = juce::jmax(0.f, bounds.getWidth() / 3.f);
             const float top = bounds.getY() + half;
             muteBounds_ = {bounds.getX(), top, slot, half};
@@ -830,7 +833,7 @@ public:
 
         // Bottom half for buttons
         const float h = bounds.getHeight();
-        const float btnRowY  = h * 0.5f;
+        const float btnRowY  = bounds.getCentreY();
         const float btnH     = juce::jmin(24.0f, h * 0.46f);
         const float btnY     = btnRowY + (h * 0.5f - btnH) * 0.5f;
 
@@ -838,7 +841,7 @@ public:
         // share the top row. Paint and hit testing use these same rectangles.
         const float w = bounds.getWidth();
         const float chipH = juce::jmin(btnH, h * 0.46f);
-        const float chipY = (btnRowY - chipH) * 0.5f;
+        const float chipY = bounds.getY() + (h * .5f - chipH) * .5f;
         const float playlistW = juce::jmin(showTarget ? 54.f : 64.f, w * (showTarget ? .28f : .42f));
         const float targetW = juce::jmin(50.f, w * .25f);
         playlistBounds_ = automationTargetBounds_ = {};

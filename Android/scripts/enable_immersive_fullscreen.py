@@ -280,8 +280,8 @@ def main() -> int:
     # This comparison build uses an ephemeral signing key. Isolate its
     # storage so testing Apply never requires removing FullTest or Portrait.
     preview = {
-        # Build 992 already uses .mixerstudio with a different test signing key.
-        "feature/android-port-mixer-studio-v2": (".champagne", "APEX Champagne"),
+        # Builds 992 and 994 use .mixerstudio and .champagne with disposable keys.
+        "feature/android-port-mixer-studio-v2": (".champagne2", "APEX Champagne 2"),
         "feature/android-port-mixer-hardware-v1": (".mixerhardware", "APEX Mixer"),
         "feature/android-port-vocal-glide": (".vocalglide", "APEX Vocal Glide"),
         "feature/android-port-studio-touch": (".studiotouch", "APEX Studio Touch"),

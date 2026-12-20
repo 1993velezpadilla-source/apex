@@ -1656,7 +1656,7 @@ private:
                 g.setColour(t.colors.border.withAlpha(0.5f));
                 g.drawEllipse(c.x - r, c.y - r, r * 2.f, r * 2.f, 0.8f);
 
-                float angle = value * juce::MathConstants<float>::pi * 0.75f;
+                const float angle = hardware::panDialAngle(value);
                 float lx = c.x + (r - 3.f) * std::sin(angle);
                 float ly = c.y - (r - 3.f) * std::cos(angle);
                 g.setColour(juce::Colours::white);
