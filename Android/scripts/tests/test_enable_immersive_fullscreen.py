@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generated JUCE Android manifest / immersive Activity regressions."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,7 +14,8 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 
 class ImmersiveManifestTests(unittest.TestCase):
     def run_patch(self, bundle, manifest_package=None, extra_activity_first=False,
-                  launcher_exported=None, decoy_launcher_only_first=False, rerun=False, duplicate_launcher=False, split_launcher_filters=False, launcher_name="com.rmsl.juce.JuceActivity", duplicate_target_activity=False):
+                  launcher_exported=None, decoy_launcher_only_first=False, rerun=False, duplicate_launcher=False, split_launcher_filters=False, launcher_name="com.rmsl.juce.JuceActivity", duplicate_target_activity=False,
+                  champagne=False):
         with tempfile.TemporaryDirectory() as temporary:
             core = Path(temporary) / "DAW_Core"
             generated = core / "Builds" / "AndroidFull"
@@ -69,10 +71,15 @@ class ImmersiveManifestTests(unittest.TestCase):
                     f"{{{ANDROID_NS}}}name": "android.intent.category.LAUNCHER"})
             ET.ElementTree(root).write(manifest, encoding="utf-8")
             original_manifest = manifest.read_bytes()
+            env = os.environ.copy()
+            if champagne:
+                env["GITHUB_REF_NAME"] = "feature/android-port-mixer-studio-v2"
+                gradle = generated / "app/build.gradle"
+                gradle.write_text("android {}\n", encoding="utf-8")
 
             run = subprocess.run(
                 [sys.executable, str(SCRIPT), "--project", str(generated)],
-                capture_output=True, text=True, check=False)
+                capture_output=True, text=True, check=False, env=env)
             java = (generated / "app/src/main/java" /
                     bundle.replace(".", "/") / "ApexImmersiveActivity.java")
             if run.returncode == 0:
@@ -112,16 +119,26 @@ class ImmersiveManifestTests(unittest.TestCase):
                     first_java = java.read_bytes()
                     second = subprocess.run(
                         [sys.executable, str(SCRIPT), "--project", str(generated)],
-                        capture_output=True, text=True, check=False)
+                        capture_output=True, text=True, check=False, env=env)
                     self.assertEqual(second.returncode, 0, second.stderr)
                     self.assertEqual(manifest.read_bytes(), first_manifest)
                     self.assertEqual(java.read_bytes(), first_java)
+                if champagne:
+                    self.assertEqual(patched.get(f"{{{ANDROID_NS}}}label"), "APEX Champagne")
+                    config = gradle.read_text(encoding="utf-8")
+                    self.assertIn('applicationIdSuffix ".champagne"', config)
+                    self.assertEqual(config.count("applicationIdSuffix"), 1)
+                    self.assertNotIn(".mixerstudio", config)
             if run.returncode != 0:
                 self.assertEqual(manifest.read_bytes(), original_manifest,
                                  "Rejected manifests must not be rewritten")
                 self.assertFalse(java.exists(),
                                  "Rejected manifests must not create an Activity")
             return run
+
+    def test_champagne_preview_coexists_with_mixer_studio(self):
+        run = self.run_patch("com.xziel.apex.fulltest", rerun=True, champagne=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_juce8_manifest_without_package_uses_generated_project(self):
         for bundle in ("com.xziel.apex.fulltest", "com.xziel.apex.mobileportrait"):
