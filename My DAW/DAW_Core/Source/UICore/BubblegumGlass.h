@@ -27,14 +27,22 @@ inline void lens(G& g, Box bounds, bool compact)
     const float lip=compact ? juce::jmin(26.f,h*.07f) : 8.f;
     const float c=juce::jmin(36.f,w*.14f,h*.16f);
     juce::Path p;
-    p.startNewSubPath(x, y+c);
-    p.cubicTo(x,y-c*.38f, x+w*.25f,y+1.f, x+w*.53f,y+lip*.34f);
-    p.cubicTo(x+w*.86f,y+lip*.72f, x+w,y-1.f, x+w,y+c*1.2f);
-    p.cubicTo(x+w,y+h*.41f, x+w-1.f,y+h*.72f, x+w-1.f,y+h-c);
-    p.cubicTo(x+w-1.f,y+h-lip*.36f, x+w*.86f,y+h-lip*.45f, x+w*.61f,y+h-1.f);
-    p.cubicTo(x+w*.35f,y+h+2.f, x+1.f,y+h-lip*.28f, x+1.f,y+h-c);
-    p.cubicTo(x+1.f,y+h*.65f, x+4.f,y+h*.34f, x,y+c);
-    p.closeSubPath();
+    if (!compact)
+    {
+        // A fixed corner keeps the rim clear of both header controls on ultrawide displays.
+        p.addRoundedRectangle(b,juce::jmin(22.f,c));
+    }
+    else
+    {
+        p.startNewSubPath(x, y+c);
+        p.cubicTo(x,y-c*.38f, x+w*.25f,y+1.f, x+w*.53f,y+lip*.34f);
+        p.cubicTo(x+w*.86f,y+lip*.72f, x+w,y-1.f, x+w,y+c*1.2f);
+        p.cubicTo(x+w,y+h*.41f, x+w-1.f,y+h*.72f, x+w-1.f,y+h-c);
+        p.cubicTo(x+w-1.f,y+h-lip*.36f, x+w*.86f,y+h-lip*.45f, x+w*.61f,y+h-1.f);
+        p.cubicTo(x+w*.35f,y+h+2.f, x+1.f,y+h-lip*.28f, x+1.f,y+h-c);
+        p.cubicTo(x+1.f,y+h*.65f, x+4.f,y+h*.34f, x,y+c);
+        p.closeSubPath();
+    }
     juce::ColourGradient glass(Ink(0xfc381337),x,y,Ink(0xfc042338),x+w,y+h,false);
     glass.addColour(.28, Ink(0xfa120f24));
     glass.addColour(.54, Ink(0xfa0b0b18));

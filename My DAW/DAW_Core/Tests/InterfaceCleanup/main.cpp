@@ -2,6 +2,7 @@
 #include "../../Source/UICore/SongwriterNotepad.h"
 #include "../../Source/UICore/SendTouchGesture.h"
 #include "../../Source/UICore/BubblegumV2PanelUI.h"
+#include "../../Source/UICore/BubblegumMatrixLayout.h"
 #include "../../Source/LinkAudio/ConversionProgress.h"
 #include <iostream>
 #include <stdexcept>
@@ -201,6 +202,43 @@ static void notes(const juce::File& folder)
         close->onClick();require(!pad.isVisible()&&saved==text,"closing Notes lost text");
     }
 }
+static void matrixLayout()
+{
+    using namespace DAW::BubblegumMatrix;
+    using Panel = DAW::BubblegumV2PanelUI;
+    for (bool full : {false, true})
+    {
+        const int width = full ? 1280 : Panel::kPanelW;
+        const auto desktop = button(width, true, full);
+        const auto phone = button(width, false, full);
+        require(phone.w == 0 && phone.h == 0, "Matrix retained a hit target on mobile");
+        require(desktop.w > 0 && desktop.h > 0 && desktop.x >= 0 && desktop.y >= 0
+                && desktop.x + desktop.w <= width
+                && desktop.y + desktop.h <= Panel::kHeaderH,
+                "Matrix toggle clipped or missing in desktop header");
+    }
+
+    require(layout(1280, 720, 0, 0).columns == 0, "Matrix created cards without sources");
+    const auto check = [](int width, int height, int sources, int destinations)
+    {
+        const auto grid = DAW::BubblegumMatrix::layout(width, height, sources, destinations);
+        require(grid.columns > 0 && grid.columns <= sources && grid.width > 0 && grid.gap >= 0,
+                "Invalid Matrix source columns");
+        const int right = grid.left + grid.columns * grid.width + (grid.columns - 1) * grid.gap;
+        require(grid.left >= 0 && right <= width, "Matrix card extends past viewport width");
+        require(grid.top >= 0 && grid.height > 0 && grid.top + grid.height <= height
+                && grid.rows > 0 && grid.rows <= destinations
+                && grid.height >= heading + grid.rows * rowHeight + footer,
+                "Matrix visible destination rows do not fit the first card");
+        return grid;
+    };
+    check(1280, 720, 1, 1);
+    const auto wide = check(1440, 780, 32, 32);
+    const auto narrow = check(408, 500, 32, 32);
+    const auto shortView = check(408, 320, 32, 32);
+    require(narrow.columns == 1 && wide.columns > narrow.columns && shortView.rows < narrow.rows,
+            "Matrix failed to adapt source cards to parent resize");
+}
 static void gestures()
 {
     using Gesture=DAW::SendTouchGesture;using Release=Gesture::Release;
@@ -257,7 +295,7 @@ int main(int argc,char** argv)
     try{
         const auto folder=juce::File::getCurrentWorkingDirectory().getChildFile(argc>1?argv[1]:"interface-cleanup-frames");
         require(folder.createDirectory().wasOk(),"cannot create frames directory");
-        gestures();startup(folder);notes(folder);linkReading(folder);
-        std::cout<<"PASS "<<checks<<" Notes desktop/mobile lifecycle, startup actions and immediate send-touch ownership assertions\n";
+        gestures();matrixLayout();startup(folder);notes(folder);linkReading(folder);
+        std::cout<<"PASS "<<checks<<" Notes desktop/mobile lifecycle, startup actions, Matrix layout and send-touch ownership assertions\n";
     }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

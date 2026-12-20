@@ -5029,6 +5029,15 @@ MainComponent::MainComponent()
     {
         commitContinuousTopologyGesture(description);
     };
+   #if !JUCE_ANDROID && !JUCE_IOS
+    // The endpoint layer is always on top. Hide its entire subtree before
+    // closing the popup, so no child or fading proxy can cover Matrix controls.
+    bubblegumPanel_->onMatrixVisibilityChanged = [this]
+    {
+        offscreenEndpoint_.setVisible(!bubblegumPanel_->isDesktopMatrixOpen());
+        refreshBubblegumOffscreenState();
+    };
+   #endif
     bubblegumPanel_->onCloseRequested = [this]
     {
         // X button on panel ? deactivate Bubblegum system + collapse to orb
@@ -7638,8 +7647,11 @@ void MainComponent::refreshBubblegumOffscreenState()
     if (!mixerPanel_)
         return;
 
-    const bool mixerVisible = mixerDocked_ ? mixerViewport_.isVisible()
-                                           : (mixerWindow_ && mixerWindow_->isVisible());
+    const bool mixerVisible =
+       #if !JUCE_ANDROID && !JUCE_IOS
+        offscreenEndpoint_.isVisible() &&
+       #endif
+        (mixerDocked_ ? mixerViewport_.isVisible() : (mixerWindow_ && mixerWindow_->isVisible()));
 
     // Only resize when bounds have actually changed to avoid layout thrash at 60 Hz.
     if (offscreenEndpoint_.getBounds() != getLocalBounds())

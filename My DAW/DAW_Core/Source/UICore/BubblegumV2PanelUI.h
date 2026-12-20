@@ -2,7 +2,7 @@
 #include <JuceHeader.h>
 #include "MobilePanelGeometry.h"
 #include "SendTouchGesture.h"
-#include "BubblegumGlass.h"
+#include "BubblegumMatrixGlass.h"
 #include "../ThemeCore/Theme.h"
 #include "../Bubblegum/BubblegumV2System.h"
 #include "CursorThemeCore.h"
@@ -18,11 +18,16 @@ class BubblegumV2PanelUI : public juce::Component,
                            public ApexPresentationClock::TickReceiver
 {
 public:
-    static constexpr int kPanelW    = 306;   // wider to give right-side elements room
+   #if JUCE_ANDROID || JUCE_IOS
+    static constexpr bool kDesktop = false;
+   #else
+    static constexpr bool kDesktop = true;
+   #endif
+    static constexpr int kPanelW    = kDesktop ? 352 : 306;
     static constexpr int kPanelH    = 380;
     static constexpr int kHeaderH   = 52;
     static constexpr int kRowH      = 45;
-    static constexpr int kFullRowH  = 48;
+    static constexpr int kFullRowH  = BubblegumMatrix::rowHeight;
     static constexpr float kCloseBtnSize = 30.f;
 
     /** Callback: panel's X button was clicked — MainComponent closes Bubblegum. */
@@ -33,6 +38,19 @@ public:
      *  track — the master row then shows the same selection language as a
      *  regular selected track. */
     std::function<bool()> onIsMasterSelected;
+
+    std::function<void()> onMatrixVisibilityChanged;
+
+    bool isDesktopMatrixOpen() const noexcept
+    {
+        return kDesktop && fullScreenMode_ && isVisible() && !phonePresentation_;
+    }
+
+    juce::Rectangle<float> matrixButtonBounds() const noexcept
+    {
+        const auto r = BubblegumMatrix::button(getWidth(), kDesktop && !phonePresentation_, fullScreenMode_);
+        return { float(r.x), float(r.y), float(r.w), float(r.h) };
+    }
 
     BubblegumV2PanelUI()
     {
@@ -86,6 +104,7 @@ public:
     void bind(BubblegumV2System* sys, TrackManager* tracks)
     {
         cancelSendGesture();
+        fullCacheReady_ = false;
         bgV2_   = sys;
         tracks_ = tracks;
         DBG("[BubblegumV2PanelUI] bound bgV2=" + juce::String(sys != nullptr ? "OK" : "NULL")
@@ -96,7 +115,7 @@ public:
     void showNear(juce::Point<int> anchorCentre)
     {
         cancelSendGesture();
-        fullScreenMode_ = false;
+        if (fullScreenMode_) leaveMatrix();
         if (auto* parent = getParentComponent())
         {
             // Bounds are valid even when landscape height is below 380.
@@ -147,7 +166,6 @@ public:
     void hideAnimated()
     {
         cancelSendGesture();
-        fullScreenMode_ = false;
         animTarget_ = 0.f;
         requestPresentationUpdate();
     }
@@ -159,11 +177,11 @@ public:
 
         if (fullScreenMode_)
         {
-            const int currentTrackCount = getFullTrackSignature();
+            const auto currentSignature = getFullTrackSignature();
+            masterSelected_ = onIsMasterSelected && onIsMasterSelected();
             bool rebuiltRows = false;
-            if (currentTrackCount != fullTrackCount_ || fullRows_.empty())
+            if (!fullCacheReady_ || currentSignature != fullTrackSignature_)
             {
-                fullTrackCount_ = currentTrackCount;
                 rebuildFullRows();
                 lastSendStateHash_ = 0; // force repaint after rebuild
                 rebuiltRows = true;
@@ -238,15 +256,15 @@ public:
     void resized() override
     {
         cancelSendGesture();
-        pinPressed_ = false;
+        pinPressed_ = matrixPressed_ = matrixHovered_ = false;
         // A phone rotation/resize must cancel any in-flight Sends close tap.
         if (phonePresentation_)
         {
             phoneCloseTap_.invalidate();
             closeBtnPressed_ = false;
         }
-        auto b = getLocalBounds().reduced(fullScreenMode_ ? 5 : 11, 0);
-        b.removeFromTop(fullScreenMode_ ? kHeaderH : kHeaderH + 28);
+        auto b = getLocalBounds().reduced(fullScreenMode_ ? 10 : 11, 0);
+        b.removeFromTop(fullScreenMode_ ? 59 : kHeaderH + 28);
         b.removeFromBottom(fullScreenMode_ ? 9 : juce::jlimit(0, 28, b.getHeight()-rowHeight()));
         viewport_.setBounds(b);
         updateContentSize();
@@ -277,15 +295,18 @@ public:
         g.drawLine(px,py+3.f,px,py+8.f,1.3f);
 
         const int titleLeft=juce::roundToInt(eye.getRight()+2.f);
-        const int titleRight=juce::roundToInt(pin.getX())-1;
+        const auto changeView = matrixButtonBounds();
+        matrixSwitch(g, changeView, fullScreenMode_, matrixHovered_, matrixPressed_);
+        const int titleRight=juce::roundToInt(changeView.isEmpty() ? pin.getX() : changeView.getX()-5.f)-1;
         g.setColour(juce::Colours::white);
-        g.setFont(juce::Font(juce::FontOptions(getWidth()>=292?15.f:13.f,juce::Font::bold)));
-        g.drawFittedText(fullScreenMode_?"BUBBLEGUM MATRIX":"BUBBLEGUM SENDS",
+        g.setFont(juce::Font(juce::FontOptions(fullScreenMode_ && getWidth()>480?18.f:getWidth()>=292?15.f:13.f,juce::Font::bold)));
+        g.drawFittedText(fullScreenMode_?"BUBBLEGUM MATRIX":titleRight-titleLeft<94?"SENDS":"BUBBLEGUM SENDS",
                          titleLeft,11,juce::jmax(1,titleRight-titleLeft),22,juce::Justification::centredLeft,1,.72f);
         g.setColour(Ink(0xffdfd4ed));
         g.setFont(juce::Font(juce::FontOptions(12.5f)));
         if (fullScreenMode_)
-            g.drawText("All tracks",titleLeft,31,juce::jmax(1,titleRight-titleLeft),16,juce::Justification::centredLeft);
+            g.drawText(juce::String(int(fullCards_.size())) + (fullCards_.size()==1 ? " track" : " tracks"),
+                       titleLeft,32,juce::jmax(1,titleRight-titleLeft),17,juce::Justification::centredLeft);
         else
         {
             g.drawText("Source",18,35,43,19,juce::Justification::centredLeft);
@@ -297,7 +318,7 @@ public:
             if(masterSelected_) drawCrownBadge(g,Box(float(titleRight-21),34.f,19.f,19.f));
             labels(g,Box(float(viewport_.getX()),57.f,float(content_.getWidth()),22.f));
         }
-        const float lineY=fullScreenMode_?49.f:56.f;
+        const float lineY=fullScreenMode_?55.f:56.f;
         juce::ColourGradient line(Ink(0xffff22b6),17.f,lineY,Ink(0x55159aff),float(getWidth()-17),lineY,false);
         line.addColour(.45,Ink(0xffc554ff));
         g.setGradientFill(line);g.fillRect(15.f,lineY,float(getWidth()-30),1.f);
@@ -334,6 +355,12 @@ public:
     {
         if (phonePresentation_)
             phoneCloseTap_.invalidate();
+        if (matrixButtonBounds().contains(e.position))
+        {
+            matrixPressed_ = true;
+            repaint(matrixButtonBounds().getSmallestIntegerContainer());
+            return;
+        }
         if (!phonePresentation_ && eyeBtnBounds().contains(e.position))
         {
             eyeBtnPressed_ = true;
@@ -354,7 +381,7 @@ public:
             pinPressed_=true;
             return;
         }
-        if (e.y <= kHeaderH)
+        if (!fullScreenMode_ && e.y <= kHeaderH)
         {
             isDragging_ = true;
             dragger_.startDraggingComponent(this, e);
@@ -370,6 +397,14 @@ public:
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (matrixPressed_)
+        {
+            matrixPressed_ = false;
+            if (matrixButtonBounds().contains(e.position) && !e.mouseWasDraggedSinceMouseDown())
+                toggleFullScreenMode();
+            repaint();
+            return;
+        }
         if (pinPressed_)
         {
             pinPressed_=false;
@@ -381,7 +416,7 @@ public:
         if (eyeBtnPressed_)
         {
             eyeBtnPressed_ = false;
-            if (!phonePresentation_ && eyeBtnBounds().contains(e.position))
+            if (!phonePresentation_ && eyeBtnBounds().contains(e.position) && !e.mouseWasDraggedSinceMouseDown())
                 toggleFullScreenMode();
             repaint();
             return;
@@ -415,16 +450,32 @@ public:
         // Repaint header for close button hover state
         bool overClose = closeBtnHitBounds().contains(e.position);
         bool overEye = !phonePresentation_ && eyeBtnBounds().contains(e.position);
-        if (overClose != closeBtnHovered_ || overEye != eyeBtnHovered_)
+        const bool overMatrix = matrixButtonBounds().contains(e.position);
+        if (overClose != closeBtnHovered_ || overEye != eyeBtnHovered_ || overMatrix != matrixHovered_)
         {
+            matrixHovered_ = overMatrix;
             closeBtnHovered_ = overClose;
             eyeBtnHovered_ = overEye;
             repaint(juce::Rectangle<int>(0, 0, getWidth(), kHeaderH));
         }
         setMouseCursor(DAW::CursorThemeCore::getStandard(
-            overClose || overEye || (e.y <= kHeaderH)
+            overClose || overEye || overMatrix || (!fullScreenMode_ && e.y <= kHeaderH)
                 ? juce::MouseCursor::PointingHandCursor
                 : juce::MouseCursor::NormalCursor));
+    }
+
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        if (matrixHovered_ || eyeBtnHovered_ || closeBtnHovered_)
+        {
+            matrixHovered_ = eyeBtnHovered_ = closeBtnHovered_ = false;
+            repaint(0,0,getWidth(),kHeaderH);
+        }
+    }
+
+    void parentSizeChanged() override
+    {
+        if (fullScreenMode_ && !phonePresentation_) fitMatrixToParent();
     }
 
     // ── Content mouse handling ───────────────────────────────────────────
@@ -435,7 +486,7 @@ public:
     struct RoutePress
     {
         TrackID source, target;
-        int row = -1, card = -1, scrollStart = 0;
+        int row = -1, card = -1, scrollStart = 0, outerStart = 0;
         bool full = false, master = false, exists = false, secondary = false;
         bool editing = false, secondTap = false;
         float initialLevel = 0.f;
@@ -556,10 +607,28 @@ public:
         p.full = fullScreenMode_;
         p.secondary = e.mods.isRightButtonDown();
         p.card = p.full ? fullCardAt(pt) : -1;
-        if (p.card >= 0 && fullCards_[(size_t)p.card].maxScroll <= 0)
-            p.card = -1;
-        p.scrollStart = p.card >= 0 ? fullCards_[(size_t)p.card].scrollY : viewport_.getViewPositionY();
         scrollbarDragCardIndex_ = p.full ? fullScrollbarCardAt(pt) : -1;
+        if (p.card >= 0)
+        {
+            auto& card = fullCards_[size_t(p.card)];
+            if (card.maxScroll <= 0 || (!card.rowsBounds.contains(pt) && scrollbarDragCardIndex_<0))
+                p.card = -1;
+            else if (scrollbarDragCardIndex_>=0 && !p.secondary)
+            {
+                const auto rail=cardScrollTrack(card);
+                const auto thumb=cardScrollThumb(card);
+                const float travel=rail.getHeight()-thumb.getHeight();
+                if (travel>0.f && (pt.y<thumb.getY() || pt.y>=thumb.getBottom()))
+                {
+                    const auto ratio=(float(pt.y)-rail.getY()-thumb.getHeight()*.5f)/travel;
+                    card.scrollY=juce::jlimit(0,card.maxScroll,juce::roundToInt(ratio*float(card.maxScroll)));
+                    layoutFullCardRows(p.card);
+                    content_.repaint(card.bounds);
+                }
+            }
+        }
+        p.outerStart = viewport_.getViewPositionY();
+        p.scrollStart = p.card >= 0 ? fullCards_[(size_t)p.card].scrollY : p.outerStart;
         p.row = p.full ? fullRowAt(pt) : pt.y / rowHeight();
         if (scrollbarDragCardIndex_ < 0)
             p.hit = routeHit(pt, p.row, e.source.isTouch());
@@ -622,13 +691,16 @@ public:
             int delta = -dy;
             if (scrollbarDragCardIndex_ >= 0)
             {
-                const float height = (float)card.rowsBounds.getHeight() - 8.f;
-                const float thumb = juce::jmax(18.f, height * (float)card.visibleRows / (float)juce::jmax(1, card.rowCount));
-                if (height <= thumb) return;
-                delta = juce::roundToInt((float)dy * (float)card.maxScroll / (height - thumb));
+                const float travel=cardScrollTrack(card).getHeight()-cardScrollThumb(card).getHeight();
+                if (travel<=0.f) return;
+                delta=juce::roundToInt(float(dy)*float(card.maxScroll)/travel);
             }
             else if (!e.source.isTouch()) return;
-            card.scrollY = juce::jlimit(0, card.maxScroll, p.scrollStart + delta);
+            const int proposed=p.scrollStart+delta;
+            card.scrollY=juce::jlimit(0,card.maxScroll,proposed);
+            if (scrollbarDragCardIndex_<0)
+                viewport_.setViewPosition(0,p.outerStart+proposed-card.scrollY);
+            fullHoveredRow_=-1;
             layoutFullCardRows(p.card);
             content_.repaint(card.bounds.expanded(2));
         }
@@ -702,8 +774,14 @@ public:
         if (fullScreenMode_)
         {
             fullMousePos_ = e.getPosition().toFloat();
-            fullHoveredRow_ = fullRowAt(e.getPosition());
-            content_.repaint();
+            const auto over=fullRowAt(e.getPosition());
+            if (over != fullHoveredRow_)
+            {
+                if (fullHoveredRow_>=0 && fullHoveredRow_<int(fullRows_.size()))
+                    content_.repaint(fullRows_[size_t(fullHoveredRow_)].bounds);
+                fullHoveredRow_=over;
+                if (over>=0) content_.repaint(fullRows_[size_t(over)].bounds);
+            }
             return;
         }
 
@@ -735,17 +813,25 @@ public:
     {
         if (press_.gesture.active()) return;
         const int cardIndex = fullScreenMode_ ? fullCardAt(e.getPosition()) : -1;
-        if (cardIndex < 0 || fullCards_[(size_t)cardIndex].maxScroll <= 0 || wheel.deltaY == 0.f)
+        if (cardIndex < 0 || wheel.deltaY == 0.f)
         {
             viewport_.mouseWheelMove(e.getEventRelativeTo(&viewport_), wheel);
             return;
         }
 
-        auto& card = fullCards_[(size_t)cardIndex];
-
+        auto& card = fullCards_[size_t(cardIndex)];
         const int delta = juce::roundToInt(-wheel.deltaY * 120.0f);
-        const int fallbackDelta = wheel.deltaY < 0.0f ? 36 : -36;
-        card.scrollY = juce::jlimit(0, card.maxScroll, card.scrollY + (delta != 0 ? delta : fallbackDelta));
+        const int step = delta != 0 ? delta : (wheel.deltaY < 0.f ? 1 : -1);
+        const auto next = juce::jlimit(0, card.maxScroll, card.scrollY + step);
+        if (next == card.scrollY || (!card.rowsBounds.contains(e.getPosition())
+                                      && fullScrollbarCardAt(e.getPosition()) < 0))
+        {
+            fullHoveredRow_=-1;
+            viewport_.mouseWheelMove(e.getEventRelativeTo(&viewport_), wheel);
+            content_.repaint(card.bounds);
+            return;
+        }
+        card.scrollY = next;
         layoutFullCardRows(cardIndex);
         fullHoveredRow_ = fullRowAt(e.getPosition());
         content_.repaint(card.bounds.expanded(2));
@@ -759,7 +845,6 @@ private:
     {
         TrackID sourceId;
         TrackID targetId;
-        juce::String sourceName;
         juce::String targetName;
         bool targetIsMaster = false;
         int number = 0;
@@ -774,6 +859,8 @@ private:
     {
         TrackID sourceId;
         juce::String sourceName;
+        juce::Colour accent;
+        int number = 0;
         juce::Rectangle<int> bounds;
         int firstRow = 0;
         int rowCount = 0;
@@ -800,12 +887,12 @@ private:
     int phoneSafeBottom_ = 0;
     bool fullScreenMode_ = false;
     juce::Rectangle<int> compactBoundsBeforeFull_;
-    TrackID compactSourceBeforeFull_;
+    int compactScrollBeforeFull_ = 0;
     std::vector<FullRow> fullRows_;
     std::vector<FullCard> fullCards_;
-    std::vector<std::pair<TrackID, int>> pendingFullCardScroll_;
     int fullContentH_ = 0;
-    int fullTrackCount_ = -1;
+    std::uint64_t fullTrackSignature_ = 0;
+    bool fullCacheReady_ = false;
     int fullHoveredRow_ = -1;
     juce::Point<float> fullMousePos_ { -1000.f, -1000.f };
 
@@ -816,6 +903,7 @@ private:
     juce::ComponentDragger dragger_;
 
     // Close button state
+    bool matrixPressed_ = false, matrixHovered_ = false;
     bool pinPressed_ = false;
     bool closeBtnPressed_ = false;
     mobile::PhoneChromeTapState phoneCloseTap_;
@@ -834,10 +922,11 @@ private:
         if (!bgV2_) return 0;
         if (fullScreenMode_)
         {
-            std::size_t h = std::hash<int>{}((int)fullRows_.size());
+            std::size_t h = std::hash<int>{}((int)fullRows_.size()) ^ std::size_t(masterSelected_);
+            const auto visible = viewport_.getViewArea();
             for (const auto& rowInfo : fullRows_)
             {
-                if (!rowInfo.visible)
+                if (!rowInfo.visible || !visible.intersects(rowInfo.bounds))
                     continue;
 
                 const bool hasSend  = bgV2_->hasSendFromTo(rowInfo.sourceId, rowInfo.targetId);
@@ -847,8 +936,8 @@ private:
                 const bool scActive = hasSC && bgV2_->isSidechainActiveFromTo(rowInfo.sourceId, rowInfo.targetId);
                 const int levelQ    = (int)(level * 1000.f);
 
-                std::size_t row = std::hash<std::string>{}(rowInfo.sourceId.toStdString());
-                row ^= std::hash<std::string>{}(rowInfo.targetId.toStdString()) + 0x9e3779b9 + (row << 6) + (row >> 2);
+                std::size_t row = size_t(rowInfo.sourceId.hashCode64());
+                row ^= size_t(rowInfo.targetId.hashCode64()) + 0x9e3779b9 + (row << 6) + (row >> 2);
                 row ^= std::hash<int>{}((int)hasSend | ((int)active << 1) | ((int)hasSC << 2) | ((int)scActive << 3));
                 row ^= std::hash<int>{}(levelQ);
                 h ^= row + 0x9e3779b9 + (h << 6) + (h >> 2);
@@ -899,168 +988,144 @@ private:
     bool isNearTrash(juce::Point<float> pt,int row,int w) const noexcept
     { return controlHit(pt,smallRow(row,w),RouteHit::Remove); }
 
-    void toggleFullScreenMode()
+    void fitMatrixToParent()
+    {
+        if (auto* parent = getParentComponent())
+        {
+            const auto area = parent->getLocalBounds();
+            const int inset = juce::jlimit(0, 14, juce::jmin(area.getWidth(), area.getHeight()) / 50);
+            setBounds(area.reduced(inset));
+        }
+    }
+
+    void leaveMatrix()
     {
         cancelSendGesture();
-        if (phonePresentation_ && !fullScreenMode_)
-            return; // protect even future programmatic entry points
-        if (!fullScreenMode_)
+        fullScreenMode_ = false;
+        fullRows_.clear();
+        fullCards_.clear();
+        fullCacheReady_ = false;
+        fullHoveredRow_ = -1;
+        lastSendStateHash_ = 0;
+        // The Matrix never changes the selected track. Use the current live
+        // selection even when the project was edited while the grid was open.
+        if (bgV2_) bgV2_->refreshTargets();
+        auto restore = compactBoundsBeforeFull_;
+        if (auto* parent = getParentComponent())
         {
-            compactBoundsBeforeFull_ = getBounds();
-            compactSourceBeforeFull_ = bgV2_ ? bgV2_->sourceSync.getSourceTrackId() : TrackID();
-            fullScreenMode_ = true;
-            fullTrackCount_ = getFullTrackSignature();
-            rebuildFullRows();
-            if (auto* parent = getParentComponent())
-                setBounds(parent->getLocalBounds().reduced(18));
-            resized();
-            toFront(true);
+            auto area = parent->getLocalBounds();
+            restore = restore.constrainedWithin(area);
         }
-        else
-        {
-            fullScreenMode_ = false;
-            fullRows_.clear();
-            fullCards_.clear();
-            if (bgV2_ && compactSourceBeforeFull_.isNotEmpty())
-                bgV2_->onTrackSelected(compactSourceBeforeFull_);
-            if (!compactBoundsBeforeFull_.isEmpty())
-                setBounds(compactBoundsBeforeFull_);
-            refresh();
-        }
+        if (!restore.isEmpty()) setBounds(restore);
+        resized();
+        sourceId_ = {};
+        sourceName_ = {};
+        targets_.clear();
+        refresh();
+        viewport_.setViewPosition(0,compactScrollBeforeFull_);
+        if (onMatrixVisibilityChanged) onMatrixVisibilityChanged();
         repaint();
+    }
+
+    void toggleFullScreenMode()
+    {
+        if (fullScreenMode_) { leaveMatrix(); return; }
+       #if JUCE_ANDROID
+        return;
+       #else
+        if (phonePresentation_) return;
+        cancelSendGesture();
+        compactBoundsBeforeFull_ = getBounds();
+        compactScrollBeforeFull_ = viewport_.getViewPositionY();
+        fullScreenMode_ = true;
+        masterSelected_ = onIsMasterSelected && onIsMasterSelected();
+        fullCacheReady_ = false;
+        fullHoveredRow_ = -1;
+        lastSendStateHash_ = 0;
+        fitMatrixToParent();
+        resized();
+        viewport_.setViewPosition(0,0);
+        toFront(true);
+        if (onMatrixVisibilityChanged) onMatrixVisibilityChanged();
+        repaint();
+       #endif
     }
 
     void rebuildFullRows()
     {
         cancelSendGesture();
-        std::vector<std::pair<TrackID, int>> previousScroll;
-        for (const auto& card : fullCards_)
-            previousScroll.push_back({ card.sourceId, card.scrollY });
-
-        fullRows_.clear();
+        fullHoveredRow_ = -1;
+        auto preceding = std::move(fullCards_);
         fullCards_.clear();
+        fullRows_.clear();
         fullContentH_ = 0;
+        fullCacheReady_ = tracks_ != nullptr;
         if (!tracks_) return;
-
-        std::vector<Track*> sources;
-        sources.reserve((size_t)tracks_->getNumTracks());
-        for (int i = 0; i < tracks_->getNumTracks(); ++i)
-            if (auto* source = tracks_->getTrack(i))
-                sources.push_back(source);
-
-        auto addTargetRows = [this](Track& source)
+        fullTrackSignature_ = getFullTrackSignature();
+        const int count = tracks_->getNumTracks();
+        fullCards_.reserve(size_t(count));
+        auto* master = tracks_->getMasterTrack();
+        for (int i = 0; i < count; ++i)
         {
-            if (auto* master = tracks_->getMasterTrack())
+            auto* source = tracks_->getTrack(i);
+            if (!source) continue;
+            FullCard card;
+            card.sourceId = source->getID();
+            card.sourceName = source->getName();
+            card.number = i + 1;
+            card.accent = source->getColor();
+            for (const auto& old : preceding)
+                if (old.sourceId == card.sourceId) { card.scrollY = old.scrollY; break; }
+
+            card.firstRow = int(fullRows_.size());
+            const auto append = [&](Track* target, int number)
             {
-                if (master->getID() != source.getID())
-                    fullRows_.push_back({ source.getID(), master->getID(), source.getName(), master->getName(), true, 0, master->getColor() });
-            }
-
-            for (int targetIndex = 0; targetIndex < tracks_->getNumTracks(); ++targetIndex)
-            {
-                auto* target = tracks_->getTrack(targetIndex);
-                if (target && target->getID() != source.getID())
-                    fullRows_.push_back({ source.getID(), target->getID(), source.getName(), target->getName(), false, targetIndex+1, target->getColor() });
-            }
-        };
-
-        for (auto* source : sources)
-            if (source)
-                addTargetRows(*source);
-
-        fullTrackCount_ = getFullTrackSignature();
-        pendingFullCardScroll_ = std::move(previousScroll);
+                if (!target || target->getID() == card.sourceId) return;
+                fullRows_.push_back({card.sourceId, target->getID(), target->getName(),
+                                     number == 0, number, target->getColor()});
+            };
+            append(master,0);
+            for (int target = 0; target < count; ++target)
+                append(tracks_->getTrack(target), target + 1);
+            card.rowCount = int(fullRows_.size()) - card.firstRow;
+            fullCards_.push_back(std::move(card));
+        }
     }
 
     void rebuildFullLayout(int width)
     {
-        const int currentTrackCount = getFullTrackSignature();
-        if (fullRows_.empty() || currentTrackCount != fullTrackCount_)
+        if (!fullCacheReady_ || getFullTrackSignature() != fullTrackSignature_)
+            rebuildFullRows();
+        fullContentH_ = 0;
+        if (fullCards_.empty()) return;
+        const auto grid = BubblegumMatrix::layout(width,viewport_.getHeight(),
+                                                 int(fullCards_.size()),fullCards_.front().rowCount);
+        if (grid.columns < 1) return;
+        for (int i=0; i<int(fullCards_.size()); ++i)
         {
-            fullTrackCount_ = currentTrackCount;
-            rebuildFullRows(); // saves scrollY into pendingFullCardScroll_
+            auto& card=fullCards_[size_t(i)];
+            const int x=grid.left+(i%grid.columns)*(grid.width+grid.gap);
+            const int y=grid.top+(i/grid.columns)*(grid.height+grid.gap);
+            card.bounds={x,y,grid.width,grid.height};
+            card.visibleRows=juce::jmin(card.rowCount,grid.rows);
+            card.rowsBounds={x+BubblegumMatrix::inset, y+BubblegumMatrix::heading,
+                             juce::jmax(1,grid.width-BubblegumMatrix::inset-BubblegumMatrix::rail-5),
+                             card.visibleRows*kFullRowH};
+            card.maxScroll=(card.rowCount-card.visibleRows)*kFullRowH;
+            card.scrollY=juce::jlimit(0,card.maxScroll,card.scrollY);
+            layoutFullCardRows(i);
+            fullContentH_=card.bounds.getBottom()+grid.top;
         }
-        else
-        {
-            // Track count unchanged — preserve current scroll before clearing
-            pendingFullCardScroll_.clear();
-            for (const auto& card : fullCards_)
-                pendingFullCardScroll_.push_back({ card.sourceId, card.scrollY });
-        }
-
-        fullCards_.clear();
-        if (fullRows_.empty())
-        {
-            fullContentH_ = 0;
-            return;
-        }
-
-        const int visibleRows = getVisibleRowsPerFullCard();
-        const int cardW = juce::jlimit(184, 286, width-32);
-        const int gapX = 16;
-        const int gapY = 16;
-        const int headerH = 40;
-        const int rowH = kFullRowH;
-        const int inX = 16;
-        int currentX = inX;
-        int currentY = 16;
-        int maxH = 0;
-
-        int i = 0;
-        while (i < (int)fullRows_.size())
-        {
-            TrackID currentSource = fullRows_[(size_t)i].sourceId;
-            int startRow = i;
-            while (i < (int)fullRows_.size() && fullRows_[(size_t)i].sourceId == currentSource)
-                i++;
-            int rowCount = i - startRow;
-            int shownRows = juce::jmin(rowCount, visibleRows);
-            int cardH = headerH + shownRows * rowH + 12;
-
-            if (currentX + cardW > width - 16 && currentX > inX)
-            {
-                currentX = inX;
-                currentY += maxH + gapY;
-                maxH = 0;
-            }
-
-            FullCard card;
-            card.sourceId = currentSource;
-            card.sourceName = fullRows_[(size_t)startRow].sourceName;
-            card.bounds = { currentX, currentY, cardW, cardH };
-            card.firstRow = startRow;
-            card.rowCount = rowCount;
-            card.visibleRows = shownRows;
-            card.rowsBounds = { currentX, currentY + headerH, cardW, shownRows * rowH };
-            card.maxScroll = juce::jmax(0, rowCount * rowH - shownRows * rowH);
-            int preservedScroll = 0;
-            for (const auto& storedScroll : pendingFullCardScroll_)
-            {
-                if (storedScroll.first == currentSource)
-                {
-                    preservedScroll = storedScroll.second;
-                    break;
-                }
-            }
-            card.scrollY = juce::jlimit(0, card.maxScroll, preservedScroll);
-            fullCards_.push_back(card);
-
-            layoutFullCardRows((int)fullCards_.size() - 1);
-
-            currentX += cardW + gapX;
-            maxH = juce::jmax(maxH, cardH);
-        }
-
-        pendingFullCardScroll_.clear();
-        fullContentH_ = currentY + maxH + gapY + 16;
     }
 
     int fullRowAt(juce::Point<int> pt) const noexcept
     {
-        for (int i = 0; i < (int)fullRows_.size(); ++i)
-            if (fullRows_[(size_t)i].visible && fullRows_[(size_t)i].bounds.contains(pt))
-                return i;
-        return -1;
+        const auto ci = fullCardAt(pt);
+        if (ci < 0) return -1;
+        const auto& card = fullCards_[size_t(ci)];
+        if (!card.rowsBounds.contains(pt)) return -1;
+        const int row = (pt.y - card.rowsBounds.getY() + card.scrollY) / kFullRowH;
+        return row >= 0 && row < card.rowCount ? card.firstRow + row : -1;
     }
 
     int fullCardAt(juce::Point<int> pt) const noexcept
@@ -1071,23 +1136,24 @@ private:
         return -1;
     }
 
-    int getVisibleRowsPerFullCard() const noexcept
+    std::uint64_t getFullTrackSignature() const noexcept
     {
-        const int totalTracks = tracks_ ? tracks_->getNumTracks() : 0;
-        if (totalTracks <= 9)  return 9;
-        if (totalTracks <= 12) return 8;
-        if (totalTracks <= 16) return 7;
-        return 6;
-    }
-
-    int getFullTrackSignature() const noexcept
-    {
-        if (!tracks_)
-            return 0;
-
-        int signature = tracks_->getNumTracks() * 31;
-        if (tracks_->hasMasterTrack())
-            signature += 1;
+        if (!tracks_) return 0;
+        // Order, identity and display metadata matter even at a fixed count.
+        std::uint64_t signature = std::uint64_t(tracks_->getNumTracks()) + 1;
+        const auto combine = [&](std::uint64_t value)
+        {
+            signature ^= value + 0x9e3779b97f4a7c15ULL + (signature << 6) + (signature >> 2);
+        };
+        const auto add = [&](Track* t)
+        {
+            if (!t) { combine(0); return; }
+            combine(std::uint64_t(t->getID().hashCode64()));
+            combine(std::uint64_t(t->getName().hashCode64()));
+            combine(t->getColor().getARGB());
+        };
+        add(tracks_->getMasterTrack());
+        for (int i=0; i<tracks_->getNumTracks(); ++i) add(tracks_->getTrack(i));
         return signature;
     }
 
@@ -1107,9 +1173,9 @@ private:
             const int y = visibleTop + localRow * rowH - card.scrollY;
             auto& row = fullRows_[(size_t)r];
             row.cardIndex = cardIndex;
-            row.rawBounds = { card.bounds.getX(), y, card.bounds.getWidth(), rowH };
+            row.rawBounds = { card.rowsBounds.getX(), y, card.rowsBounds.getWidth(), rowH };
             row.bounds = row.rawBounds.getIntersection(card.rowsBounds);
-            row.visible = row.bounds.getHeight() >= rowH / 2 && y >= visibleTop - rowH && y < visibleBottom;
+            row.visible = !row.bounds.isEmpty() && y < visibleBottom;
         }
     }
 
@@ -1127,53 +1193,69 @@ private:
     }
 
 
+    static juce::Rectangle<float> cardScrollTrack(const FullCard& card)
+    {
+        return card.rowsBounds.toFloat().reduced(0.f,4.f)
+                   .withX(float(card.rowsBounds.getRight()+4)).withWidth(4.f);
+    }
+
+    static juce::Rectangle<float> cardScrollThumb(const FullCard& card)
+    {
+        const auto rail=cardScrollTrack(card);
+        if (card.maxScroll<=0) return rail;
+        const float h=juce::jmax(18.f,rail.getHeight()*float(card.visibleRows)/float(card.rowCount));
+        return rail.withHeight(h).translated(0.f,(rail.getHeight()-h)*float(card.scrollY)/float(card.maxScroll));
+    }
+
     void paintFullScreenContent(juce::Graphics& g, int width)
     {
         if (!bgV2_ || !tracks_) return;
-        if (fullRows_.empty() || fullCards_.empty())
-            rebuildFullLayout(width);
-
+        const auto clip = g.getClipBounds();
+        if (fullCards_.empty())
+        {
+            g.setColour(juce::Colour(0xffe8dfff));
+            g.setFont(juce::Font(juce::FontOptions(17.f)));
+            g.drawText("Add a track to start routing",0,0,width,viewport_.getHeight(),juce::Justification::centred);
+            return;
+        }
         for (const auto& card : fullCards_)
         {
-            if(!g.getClipBounds().intersects(card.bounds)) continue;
-            const auto box=card.bounds.toFloat();
-            g.setColour(juce::Colour(0xf9111023)); g.fillRoundedRectangle(box,10.f);
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xcaee42ca),box.getTopLeft(),
-                                                  juce::Colour(0xc32ce7ff),box.getBottomRight(),false));
-            g.drawRoundedRectangle(box,10.f,1.f);
-            g.setColour(juce::Colours::white); g.setFont(juce::Font(juce::FontOptions(13.f,juce::Font::bold)));
-            g.drawText("SOURCE   "+card.sourceName,box.reduced(10.f,0.f).withHeight(23.f),juce::Justification::centredLeft);
-            BubblegumGlass::labels(g,box.withTrimmedRight(12.f).withTrimmedTop(22.f).withHeight(17.f));
-            if(card.maxScroll>0)
+            if (!clip.intersects(card.bounds)) continue;
+            BubblegumGlass::matrixSource(g,card.bounds.toFloat(),card.rowsBounds.toFloat(),
+                                          card.number,card.sourceName,card.accent);
+            if (card.maxScroll>0)
+                BubblegumGlass::scrollbar(g,cardScrollTrack(card),cardScrollThumb(card));
+            if (!card.rowCount)
             {
-                auto track=card.rowsBounds.toFloat().reduced(0.f,4.f).withLeft(box.getRight()-8.f).withWidth(4.f);
-                const float thumbH=juce::jmax(18.f,track.getHeight()*float(card.visibleRows)/float(card.rowCount));
-                auto thumb=track.withHeight(thumbH).translated(0.f,(track.getHeight()-thumbH)*float(card.scrollY)/float(card.maxScroll));
-                BubblegumGlass::scrollbar(g,track,thumb);
+                g.setColour(juce::Colour(0xffdfd4ed));
+                g.drawText("No destinations",card.rowsBounds.withHeight(kFullRowH),juce::Justification::centred);
+                continue;
             }
-        }
-        for(int i=0;i<int(fullRows_.size());++i)
-        {
-            const auto& entry=fullRows_[size_t(i)];
-            if (!entry.visible || !g.getClipBounds().intersects(entry.bounds)) continue;
-            juce::Graphics::ScopedSaveState saved(g);
-            g.reduceClipRegion(entry.bounds);
-            const auto& src=entry.sourceId;
-            const auto& dst=entry.targetId;
-            const bool exists=bgV2_->hasSendFromTo(src,dst);
-            const bool animate=pulsePhase_<1.f && pulseSource_==src && pulseTarget_==dst;
-            BubblegumGlass::row(g,entry.rawBounds.toFloat().withTrimmedRight(12.f),entry.targetName,entry.number,entry.tint,
-                {exists,exists && bgV2_->isSendActiveFromTo(src,dst),bgV2_->isSidechainActiveFromTo(src,dst),
-                 isLevelDragging(i,true),fullHoveredRow_==i,entry.targetIsMaster && masterSelected_,
-                 exists?bgV2_->getSendLevelFromTo(src,dst):0.f,animate?pulsePhase_:1.f,pulseCreating_});
+            const int first=card.firstRow+card.scrollY/kFullRowH;
+            const int end=juce::jmin(card.firstRow+card.rowCount,first+card.visibleRows+1);
+            for(int i=first;i<end;++i)
+            {
+                const auto& entry=fullRows_[size_t(i)];
+                if (!entry.visible || !clip.intersects(entry.bounds)) continue;
+                juce::Graphics::ScopedSaveState saved(g);
+                g.reduceClipRegion(entry.bounds);
+                const auto& src=entry.sourceId;
+                const auto& dst=entry.targetId;
+                const bool exists=bgV2_->hasSendFromTo(src,dst);
+                const bool animate=pulsePhase_<1.f && pulseSource_==src && pulseTarget_==dst;
+                BubblegumGlass::row(g,entry.rawBounds.toFloat(),entry.targetName,entry.number,entry.tint,
+                    {exists,exists && bgV2_->isSendActiveFromTo(src,dst),bgV2_->isSidechainActiveFromTo(src,dst),
+                     isLevelDragging(i,true),fullHoveredRow_==i,entry.targetIsMaster && masterSelected_,
+                     exists?bgV2_->getSendLevelFromTo(src,dst):0.f,animate?pulsePhase_:1.f,pulseCreating_});
+            }
         }
     }
 
     bool isFullSCHit(juce::Point<int> pt,int row,int) const noexcept
-    { return controlHit(pt.toFloat(),fullRows_[size_t(row)].bounds.toFloat().withTrimmedRight(12.f),RouteHit::Sidechain); }
+    { return controlHit(pt.toFloat(),fullRows_[size_t(row)].bounds.toFloat(),RouteHit::Sidechain); }
 
     bool isFullKnobHit(juce::Point<int> pt,int row,int,bool = false) const noexcept
-    { return controlHit(pt.toFloat(),fullRows_[size_t(row)].bounds.toFloat().withTrimmedRight(12.f),RouteHit::Knob); }
+    { return controlHit(pt.toFloat(),fullRows_[size_t(row)].bounds.toFloat(),RouteHit::Knob); }
 
     int fullScrollbarCardAt(juce::Point<int> pt) const noexcept
     {
@@ -1181,16 +1263,15 @@ private:
         {
             const auto& card = fullCards_[(size_t)ci];
             if (card.maxScroll <= 0) continue;
-            auto track = card.rowsBounds.toFloat().withTrimmedTop(4.f).withTrimmedBottom(4.f)
-                             .withLeft((float)card.bounds.getRight() - 8.f).withWidth(10.f); // wider hit zone
-            if (track.contains((float)pt.x, (float)pt.y))
+            const auto track = cardScrollTrack(card).expanded(4.f,4.f);
+            if (track.contains(pt.toFloat()))
                 return ci;
         }
         return -1;
     }
 
     bool isFullTrashHit(juce::Point<float> pt,int row,int) const noexcept
-    { return controlHit(pt,fullRows_[size_t(row)].bounds.toFloat().withTrimmedRight(12.f),RouteHit::Remove); }
+    { return controlHit(pt,fullRows_[size_t(row)].bounds.toFloat(),RouteHit::Remove); }
 
     juce::Rectangle<float> closeBtnHitBounds() const
     {
@@ -1324,6 +1405,7 @@ private:
     {
         if (!isShowing())
         {
+            if (!isVisible() && fullScreenMode_) leaveMatrix();
             pulsePhase_=1.f;
             cancelSendGesture();
             releasePresentationUpdate();

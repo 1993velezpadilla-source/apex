@@ -37,6 +37,7 @@
 #include "../../../Source/Bubblegum/BubblegumSendStateCore.h"
 #include "../../../Source/Bubblegum/BubblegumSidechainStateCore.h"
 #include "../../../Source/Bubblegum/BubblegumSendLevelCore.h"
+#include "../../../Source/Bubblegum/BubblegumV2System.h"
 #include "../../../Source/UICore/BubblegumSendGeometry.h"
 #include "../../../Source/UICore/SendTouchGesture.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
@@ -1224,6 +1225,67 @@ public:
             sends.deleteSend(h.graph, from, to);
             expect(!sends.sendExists(h.graph, from, to));
             expect(sc.isSidechainActive(h.graph, from, to));
+        }
+
+        beginTest("Bubblegum Matrix edits only the explicit source and destination");
+        {
+            juce::ScopedJuceInitialiser_GUI gui;
+            EngineHarness h(48000.0);
+            // Identical names catch accidental lookup by label or selected track.
+            const auto a = h.addTrack("Voice")->getID();
+            const auto b = h.addTrack("Voice")->getID();
+            const auto c = h.addTrack("Voice")->getID();
+            const auto room = h.addTrack("Room")->getID();
+            const auto delay = h.addTrack("Delay")->getID();
+            BubblegumV2System matrix;
+            matrix.init(h.graph, h.tracks);
+            matrix.open(a);
+            for (const auto& src : { a, b, c })
+            {
+                matrix.handleTargetTapFrom(src, room);
+                matrix.handleSidechainTapFrom(src, room);
+            }
+            matrix.handleTargetTapFrom(b, delay);
+            matrix.beginContinuousTopologyGesture("Adjust Send Level");
+            matrix.setSendLevelFrom(a, room, 0.25f);
+            matrix.setSendLevelFrom(b, room, 0.50f);
+            matrix.setSendLevelFrom(c, room, 0.75f);
+            matrix.setSendLevelFrom(b, delay, 1.50f);
+            matrix.commitContinuousTopologyGesture("Adjust Send Level");
+            const auto checkNeighbours = [&]
+            {
+                expectEquals(matrix.sourceSync.getSourceTrackId(), a);
+                expect(matrix.isSendActiveFromTo(a, room) && matrix.isSidechainActiveFromTo(a, room));
+                expect(matrix.isSendActiveFromTo(c, room) && matrix.isSidechainActiveFromTo(c, room));
+                expect(matrix.isSendActiveFromTo(b, delay) && !matrix.hasSidechainFromTo(b, delay));
+                expectEquals(matrix.getSendLevelFromTo(a, room), 0.25f);
+                expectEquals(matrix.getSendLevelFromTo(c, room), 0.75f);
+                expectEquals(matrix.getSendLevelFromTo(b, delay), 1.50f);
+            };
+
+            matrix.toggleSendActiveFrom(b, room);
+            expect(!matrix.isSendActiveFromTo(b, room));
+            expectEquals(matrix.getSendLevelFromTo(b, room), 0.50f);
+            expect(matrix.isSidechainActiveFromTo(b, room));
+            checkNeighbours();
+
+            matrix.beginContinuousTopologyGesture("Reset Send Level");
+            matrix.setSendLevelFrom(b, room, 1.0f);
+            matrix.commitContinuousTopologyGesture("Reset Send Level");
+            expectEquals(matrix.getSendLevelFromTo(b, room), 1.0f);
+            expect(!matrix.isSendActiveFromTo(b, room));
+            matrix.removeSidechainFrom(b, room);
+            expect(!matrix.hasSidechainFromTo(b, room));
+            expect(matrix.hasSendFromTo(b, room) && !matrix.isSendActiveFromTo(b, room));
+            checkNeighbours();
+
+            matrix.handleSidechainTapFrom(b, room);
+            matrix.removeSendFrom(b, room);
+            expect(!matrix.hasSendFromTo(b, room));
+            expect(matrix.isSidechainActiveFromTo(b, room));
+            checkNeighbours();
+            matrix.releaseProjectSendAutomationBindings();
+            matrix.close();
         }
 
         beginTest("BusHasNoHardwareInput");
