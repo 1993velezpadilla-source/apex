@@ -27,7 +27,7 @@ constexpr HardwareRow hardwareRow(int w, int h) noexcept
     r.eye = box(65, 19, 184, 82);
     r.name = box(195, 10, 438, 86);
     r.value = box(449, 23, 650, 78);
-    r.clip = r.value; // peak hold temporarily owns the readout, as in portrait's vertical counterpart
+    r.clip = box(449, 5, 650, 95); // full reset target over the dB display, clear of ARM and the meter
     r.mute = box(660, 5, 732, 95);
     r.solo = box(732, 5, 804, 95);
     r.arm  = box(804, 5, 875, 95);

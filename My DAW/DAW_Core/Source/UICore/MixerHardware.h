@@ -127,9 +127,5 @@ inline void frame(juce::Graphics& g, int w, int h, int head, int foot, bool sele
     g.drawImage(src, w-rim, head, rim, middle, sw-sw/20, sh/3, sw/20, sh/3);
     g.setColour(juce::Colour(selected ? 0xff301321 : 0xff111115));
     g.fillRect(rim, head, w-2*rim, middle);
-    if (head <= 0) return;
-    const float eyeH = juce::jmin((float)w * .22f, (float)head * .59f);
-    image(g, eye(), Box(0.f, head * .30f, (float)w, (float)head * .57f)
-                        .withSizeKeepingCentre(2.f*eyeH, eyeH));
 }
 }

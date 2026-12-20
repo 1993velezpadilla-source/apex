@@ -113,6 +113,14 @@ private:
             notifyGeometryChanged();
     }
 
+    void componentChildrenChanged(juce::Component& component) override
+    {
+        // toFront(false) reorders siblings without a focus callback. Ignore
+        // internal strip reorders and changes inside the viewport.
+        if (viewport_ != nullptr && component.isParentOf(viewport_) && isObserved(&component))
+            notifyGeometryChanged();
+    }
+
     void componentParentHierarchyChanged(juce::Component& component) override
     {
         if (!isObserved(&component))

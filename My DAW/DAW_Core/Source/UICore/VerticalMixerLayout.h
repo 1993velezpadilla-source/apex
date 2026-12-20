@@ -13,10 +13,14 @@ struct VerticalMixerLayout
 
     VerticalMixerLayout(int width, int height, bool master)
     {
-        crown = height >= 300 ? std::clamp(height / 10, 26, 54) : 0;
+        // The 320px floating window and 276px dock both have less than
+        // 300px left for a strip after title, frame and scrollbar insets.
+        crown = height >= 200 ? std::min(height / 10, 54) : 0;
         title = std::clamp(height / 9, 19, 28) + crown;
         switches = std::clamp(height / 8, 17, 34);
         pan = std::clamp(height / 4, 28, 62);
+        if (crown > 0 && height < 325)
+            pan = 32 + std::max(0, height - 250) * 2 / 5;
         extra = height >= 245 ? std::clamp((height - 80) / 8, 20, 30) : 0;
         footer = std::clamp(height / 10, 17, 27);
         laneTop = title + switches + pan + extra + footer + 2;

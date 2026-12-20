@@ -131,6 +131,7 @@ public:
             ? savedModes.getMode (volumeParameter_->getID())
             : savedModes.getGlobalDefaultMode();
 
+        blinkWait_ = 32 + (int)((unsigned)track_.getID().hashCode() % 97u);
         initChildren();
         // initChildren only wires components; its button starts labelled OFF.
         // Synchronise its visible state immediately, without waiting for an
@@ -506,8 +507,12 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         float peakLeft = 0.0f, peakRight = 0.0f;
         track_.consumePeakLevels(peakLeft, peakRight);
         meter_.setLevels(peakLeft, peakRight);
-        if (track_.isClipLatched())
-            meter_.setClipOverDb(track_.getClipOverDb());
+        const auto over = track_.getClipOverDb();
+        const bool wasClipped = meter_.isClipLatched();
+        if (over > 0.f) meter_.setClipOverDb(over);
+        else if (wasClipped) meter_.clearClip();
+        if (wasClipped != meter_.isClipLatched())
+            repaint(clipIndicator_.getBounds().expanded(30, 4));
         meter_.tick();
         if (vu_.isVisible())
             vu_.tick();
@@ -741,7 +746,6 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             g.setColour(Theme::getInstance().apex.color.magentaBright);
             g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f), 8.f, quickMix_ ? 2.5f : 2.f);
         }
-       #if !JUCE_ANDROID && !JUCE_IOS
         if (!quickMix_)
         {
             const auto tip = getCableTip();
@@ -757,7 +761,6 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             g.setColour(colour.brighter(0.35f));
             g.strokePath(trim, juce::PathStrokeType(1.25f, juce::PathStrokeType::curved));
         }
-       #endif
         // Master draws the scale in paintMasterMode.
         if (quickMix_ || track_.isMaster()) return;
 
@@ -1339,6 +1342,34 @@ private:
         return { b.x, b.y, b.width, b.height };
     }
 
+    // Reuse the clip indicator's existing UI pulse. No animation timer,
+    // audio callbacks or per-frame repaint of the strip background.
+    int blinkWait_ = 0, blinkFrame_ = 0;
+    void stepHardwareEye()
+    {
+        if (!listenersAttached_ || --blinkWait_ > 0) return;
+        if (++blinkFrame_ > 4)
+        {
+            blinkFrame_ = 0;
+            blinkWait_ = 84 + (int)((unsigned)track_.getID().hashCode() % 71u);
+        }
+        if (quickMix_)
+        {
+            const auto row = mobile::hardwareRow(getWidth(), getHeight());
+            if (row.fitted) repaint(quickBounds(row.eye).expanded(1));
+        }
+        else if (const int h = verticalLayout().crown; h > 0)
+            repaint(0, 0, verticalWidth(), h);
+    }
+
+    void paintHardwareEye(juce::Graphics& g, juce::Rectangle<float> area)
+    {
+        if (area.isEmpty() || !g.clipRegionIntersects(area.getSmallestIntegerContainer())) return;
+        constexpr float openness[] = { 1.f, .56f, .09f, .46f, .88f };
+        const float h = juce::jmin(area.getHeight(), area.getWidth() * .5f);
+        hardware::image(g, hardware::eye(), area.withSizeKeepingCentre(h*2.f, h*openness[blinkFrame_]));
+    }
+
     void paintQuickMix(juce::Graphics& g)
     {
         const auto row = mobile::hardwareRow(getWidth(), getHeight());
@@ -1350,7 +1381,7 @@ private:
         {
             const auto panel = getLocalBounds().toFloat();
             hardware::image(g, hardware::horizontalPlate(), panel);
-            g.drawImage(hardware::eye(), quickBounds(row.eye).toFloat(), juce::RectanglePlacement::centred);
+            paintHardwareEye(g, quickBounds(row.eye).toFloat());
             const float w = panel.getWidth(), h = panel.getHeight();
             for (float side : {0.f, 1.f})
             {
@@ -1938,10 +1969,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     SmallButton  autoModeBtn_ { "OFF", juce::Colour(0xFF00BFFF) };
     FolderToggleButton folderToggleBtn_;
     PanKnob      panKnob_;
-    // Clip indicator drawn above the TL button on regular strips (the meter
-    // lane is only 6 px wide, too narrow for a readable clip box). Polls the
-    // meter's latch and repaints on change; clicking clears the latch until
-    // the track clips again.
+    // Channel and Master share the clip display. A sample peak owns
+    // the readout until reset. The gain itself never changes on a tap.
     class MixerClipIndicator final : public juce::Component,
                                      public juce::SettableTooltipClient,
                                      private juce::Timer
@@ -1970,27 +1999,28 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
             if (meter_ == nullptr || ! meter_->isClipLatched())
                 return;
 
-            const auto b = compact
-                ? getLocalBounds().toFloat().reduced(3.0f, 5.0f).withHeight(21.0f)
-                : getLocalBounds().toFloat();
-            g.setColour(juce::Colour(0xFFFF3B30));
-            g.fillRoundedRectangle(b, 2.0f);
-            g.setColour(juce::Colours::black.withAlpha(0.25f));
-            g.drawRoundedRectangle(b.reduced(0.5f), 2.0f, 1.0f);
+            auto b = getLocalBounds().toFloat();
+            if (compact) b = b.reduced(3.f, 2.f);
+            b = b.withSizeKeepingCentre(b.getWidth(), juce::jmin(23.f, b.getHeight()));
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xfffd3049), 0.f, b.getY(),
+                                                    juce::Colour(0xffa4001d), 0.f, b.getBottom(), false));
+            g.fillRoundedRectangle(b, 3.f);
+            g.setColour(juce::Colour(0xffff7780));
+            g.drawRoundedRectangle(b.reduced(.5f), 3.f, 1.f);
             g.setColour(juce::Colours::white);
-            g.setFont(juce::Font(10.0f, juce::Font::bold));
-            g.drawText("+" + juce::String(meter_->getClipOverDb(), 1),
-                       b, juce::Justification::centred);
+            g.setFont(juce::Font(juce::jlimit(9.f, 14.f, b.getHeight()*.65f), juce::Font::bold));
+            g.drawFittedText("CLIP +" + juce::String(meter_->getClipOverDb(), 1),
+                             b.reduced(1.f, 0.f).toNearestInt(), juce::Justification::centred, 1, .57f);
         }
 
         void mouseUp(const juce::MouseEvent& e) override
         {
             if (e.mouseWasDraggedSinceMouseDown() || !getLocalBounds().contains(e.getPosition())) return;
             if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
-            if (onClear)
-                onClear();
-            else if (meter_ != nullptr)
-                meter_->clearClip();
+            if (!meter_ || !meter_->isClipLatched()) return;
+            if (onClear) onClear();
+            else meter_->clearClip();
+            if (auto* parent = getParentComponent()) parent->repaint(getBounds().expanded(30, 4));
             repaint();
         }
 
@@ -2000,8 +2030,12 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
             // A stopped transport may have released the shared presentation
             // clock before the first mic block. Wake it from this existing UI
             // timer, never from the audio callback.
-            if (isShowing() && wakeMeters)
-                wakeMeters();
+            if (isShowing())
+            {
+                if (auto* strip = dynamic_cast<MixerStrip*>(getParentComponent()))
+                    strip->stepHardwareEye();
+                if (wakeMeters) wakeMeters();
+            }
             const bool latched = meter_ != nullptr && meter_->isClipLatched();
             const float overDb = latched ? meter_->getClipOverDb() : 0.0f;
             if (latched != lastLatched_ || std::abs(overDb - lastClipOverDb_) > 0.04f)
@@ -2250,7 +2284,7 @@ private:
         // fader travel and the M/S/R controls.
         clipIndicator_.setMeter(&meter_);
         clipIndicator_.setEnabledForStrip(true);
-        clipIndicator_.setBounds(readoutBounds_.withSizeKeepingCentre(48, 14));
+        clipIndicator_.setBounds(readoutBounds_.withSizeKeepingCentre(48, juce::jmax(14, l.footer - 1)));
         if (clipIndicator_.getParentComponent() == nullptr)
             addAndMakeVisible(clipIndicator_);
     }
@@ -2669,7 +2703,7 @@ private:
         const juce::Rectangle<float> b(0.0f, 0.0f, (float)w, (float)h);
         const bool selected = key.selected;
         const auto layout = verticalLayout();
-        if (h >= 110)
+        if (h >= 92)
         {
             hardware::frame(ig, w, h, layout.crown, getHeight() - layout.laneBottom, selected);
             return;
@@ -2709,6 +2743,7 @@ private:
             {
                 const auto accent = track_.isMaster() ? juce::Colour(0xffff168d) : track_.getColor();
                 const float w = bounds.getWidth(), h = (float)crown;
+                paintHardwareEye(g, {w*.265f, h*.30f, w*.47f, h*.57f});
                 hardware::light(g, accent, {.36f*w, 2.f, .069f*w, h*.9f}, 1.f);
                 hardware::light(g, accent, {.64f*w, 2.f, .931f*w, h*.9f}, 1.f);
             }
@@ -3007,7 +3042,7 @@ inputBtn_.onClick = [this]
         clipIndicator_.setMeter(&meter_);
         clipIndicator_.onClear = [safeStrip = juce::Component::SafePointer<MixerStrip>(this)]
         {
-            if (safeStrip == nullptr)
+            if (safeStrip == nullptr || !safeStrip->listenersAttached_)
                 return;
             safeStrip->track_.clearClipPeak();
             safeStrip->meter_.clearClip();
@@ -3683,8 +3718,10 @@ public:
             const int depth = getTrackDepth(strip->getTrack());
             const bool isChildTrack = depth > 0 && !strip->getTrack().isMaster();
             const int childInsetX = isChildTrack ? juce::jmin(14, 8 + depth * 2) : 0;
-            const int childTopInset = isChildTrack ? juce::jmin(14, 8 + depth * 2) : 0;
-            const int childBottomLift = isChildTrack ? juce::jmin(18, 10 + depth * 3) : 0;
+            // Trim decoration before it can push a child's V below a short dock.
+            const int spare = juce::jmax(0, getHeight() - 108);
+            const int childTopInset = isChildTrack ? juce::jmin(spare / 2, 14, 8 + depth * 2) : 0;
+            const int childBottomLift = isChildTrack ? juce::jmin(spare - childTopInset, 18, 10 + depth * 3) : 0;
             const int stripW = strip->getPreferredWidth();
             const int fullW = juce::jmax(0, stripW - childInsetX - (isChildTrack ? 4 : 0));
             const int actualX = x + childInsetX;
@@ -3695,7 +3732,7 @@ public:
             strip->setBounds(actualX,
                              childTopInset,
                              visibleW,
-                             juce::jmax(108, getHeight() - childTopInset - childBottomLift));
+                             getHeight() - childTopInset - childBottomLift);
             x += stripW + kStripGap;
         }
     }
@@ -3741,7 +3778,7 @@ public:
             return;
         }
         const int masterW = getMasterStripWidth();
-        int masterH = juce::jmax(108, getHeight());
+        const int masterH = getHeight();
         int panelW = getWidth();
         if (widthBeforeMaster_ > 0 && panelW != widthBeforeMaster_ + masterW)
         {

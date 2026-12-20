@@ -16,6 +16,9 @@ int main()
             assert(row.name.y + row.name.height <= row.pan.y);
             assert(row.name.x + row.name.width <= row.value.x);
             assert(row.value.x + row.value.width <= row.mute.x);
+            assert(row.clip.x == row.value.x && row.clip.width == row.value.width);
+            assert(row.clip.height >= 24 && row.clip.y + row.clip.height <= row.meter.y);
+            assert(row.clip.y <= row.value.y && row.clip.y + row.clip.height >= row.value.y + row.value.height);
             assert(row.mute.x + row.mute.width == row.solo.x);
             assert(row.solo.x + row.solo.width == row.arm.x);
             assert(row.arm.x + row.arm.width == row.menu.x);
@@ -35,6 +38,13 @@ int main()
                 const VerticalMixerLayout strip(w, h, master);
                 assert(strip.laneBottom * 100 <= 91 * h);
                 assert(strip.travel() > 0);
+                if (h >= 200 && h < 300)
+                {
+                    assert(strip.crown >= 20);
+                    assert(strip.title - strip.crown >= 19);
+                    assert(strip.pan >= 32);
+                    assert(strip.travel() >= 40);
+                }
                 assert(strip.yForLevel(0.f) + strip.capHeight * .5f == strip.laneBottom);
                 assert(strip.yForLevel(1.f) - strip.capHeight * .5f == strip.laneTop);
                 assert(strip.scaleX < strip.meterX);

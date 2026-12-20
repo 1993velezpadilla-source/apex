@@ -1790,6 +1790,50 @@ public:
         };
         checkClipBox(normalStrip, "normal track");
         checkClipBox(masterStrip, "Master");
+
+        beginTest("Clip reset in both hardware layouts preserves gain and the adjacent strip");
+        auto testClipTap = [this](DAW::MixerStrip& strip, DAW::Track& owner, DAW::Track& other)
+        {
+            auto* box = strip.findChildWithID("mixer.clip-indicator");
+            expect(box != nullptr && box->isVisible());
+            if (!box) return;
+            auto* input = juce::Desktop::getInstance().getMouseSource(0);
+            expect(input != nullptr);
+            if (!input) return;
+            const auto gain = owner.getVolume();
+            other.setPeakLevels(1.1f, 0.f);
+            owner.setPeakLevels(.2f, 1.5f);
+            strip.tickMeter();
+            const auto p = box->getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            auto tap = [=](bool dragged) {
+                box->mouseUp(juce::MouseEvent(*input, p, juce::ModifierKeys::leftButtonModifier,
+                    1.f, 0.f, 0.f, 0.f, 0.f, box, box, now, p, now, 1, dragged));
+            };
+            tap(true);
+            expect(owner.isClipLatched());
+            tap(false);
+            strip.tickMeter();
+            expect(!owner.isClipLatched() && other.isClipLatched());
+            expect(owner.getVolume() == gain);
+            owner.setPeakLevels(1.25f, 0.f);
+            strip.tickMeter();
+            expect(owner.isClipLatched());
+            tap(false);
+            other.clearClipPeak();
+        };
+        for (const bool portrait : {false, true})
+        {
+            normalStrip.setQuickMix(portrait);
+            masterStrip.setQuickMix(portrait);
+            if (portrait)
+            {
+                normalStrip.setSize(392, 96);
+                masterStrip.setSize(392, 96);
+            }
+            testClipTap(normalStrip, normalTrack, masterTrack);
+            testClipTap(masterStrip, masterTrack, normalTrack);
+        }
         DAW::FaderRangeCore::setGlobalInstance(previousGlobalRange);
 
         beginTest("Trim input peak and VU detector keep distinct calibrated units");

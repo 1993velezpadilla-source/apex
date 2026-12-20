@@ -1,6 +1,7 @@
 #include "BubblegumCableOverlayComponent.h"
 #include "MixerPanel.h"
 #include "MixerOverlayStackingCore.h"
+#include "../Bubblegum/BubblegumFolderProjectionCore.h"
 
 #include <unordered_map>
 
@@ -390,7 +391,10 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
     for (auto* strip : strips)
         if (strip && strip->isVisible() && strip->getTrack().isMaster())
         {
-            channelRightX = juce::jlimit(vpLeftX, vpRightX, getLocalPoint(strip, juce::Point<float>{}).x);
+            // Use the same divider as computeNormalStripVisibleWidth. Map
+            // the gap before projection so zoom also scales the cutoff.
+            const juce::Point<float> safeEdge { -(float) MixerPanel::kStripGap, 0.f };
+            channelRightX = juce::jlimit(vpLeftX, vpRightX, getLocalPoint(strip, safeEdge).x);
             break;
         }
 
@@ -412,23 +416,12 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
 
     auto resolveStrip = [&](const TrackID& destId) -> MixerStrip*
     {
-        if (!folderCore)
-        {
-            auto it = stripByTrack.find(destId);
-            return it != stripByTrack.end() ? it->second : nullptr;
-        }
-
-        auto ancestors = folderCore->getAncestorChain(destId);
-        for (int i = (int)ancestors.size() - 1; i >= 0; --i)
-        {
-            if (collapsed.count(ancestors[(size_t)i]))
-            {
-                auto it = stripByTrack.find(ancestors[(size_t)i]);
-                return it != stripByTrack.end() ? it->second : nullptr;
-            }
-        }
-
-        auto it = stripByTrack.find(destId);
+        const auto visible = BubblegumFolderProjectionCore::resolveVisibleRepresentative(
+            destId, folderCore, collapsed, [&](const TrackID& id) {
+                auto it = stripByTrack.find(id);
+                return it != stripByTrack.end() && it->second->isVisible();
+            });
+        auto it = stripByTrack.find(visible);
         return it != stripByTrack.end() ? it->second : nullptr;
     };
 
