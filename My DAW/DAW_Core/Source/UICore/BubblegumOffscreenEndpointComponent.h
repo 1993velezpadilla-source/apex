@@ -282,6 +282,25 @@ public:
         repaint();
     }
 
+    // Share the actual button footprints with the gain controls. A hidden
+    // navigation socket costs no space, especially on a cover display.
+    juce::Rectangle<float> freeDialLane() const
+    {
+        auto lane = externalLane_;
+        if (lane.isEmpty() || !mixerVisible_) return lane;
+        const auto exclude = [&lane](int side, juce::Rectangle<float> button)
+        {
+            if (button.isEmpty()) return;
+            if (side < 0) lane.removeFromLeft(juce::jmax(0.f,button.getRight()-lane.getX()));
+            else lane.setRight(juce::jmin(lane.getRight(), button.getX()));
+        };
+        exclude(sourceSide_, sourceHitBounds());
+        for (const auto& group : offscreenGroups_)
+            exclude(group.direction == BubblegumOffscreenDetectionCore::Direction::Left ? -1 : 1,
+                    getEndpointBounds(group.direction));
+        return lane;
+    }
+
     // A source is a return address, never a send target or a bypass control.
     void setOffscreenSource(const TrackID& id, int side)
     {

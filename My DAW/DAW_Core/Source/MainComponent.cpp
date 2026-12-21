@@ -7870,6 +7870,7 @@ void MainComponent::refreshBubblegumOffscreenState()
     if (!offscreenActive)
     {
         offscreenEndpoint_.setOffscreenSource({}, 0);
+        cableOverlay_.setDialLane(lane.toFloat());
         offscreenRefreshCache_.active = false;
         offscreenRefreshCache_.effectiveSource = {};
         offscreenRefreshCache_.graphVersion = 0;
@@ -8041,6 +8042,7 @@ void MainComponent::refreshBubblegumOffscreenState()
         sendIds,
         sidechainIds,
         sidechainActiveStates);
+    cableOverlay_.setDialLane(offscreenEndpoint_.freeDialLane());
 }
 
 int MainComponent::phoneChromeBottom() const

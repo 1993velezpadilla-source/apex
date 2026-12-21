@@ -99,6 +99,11 @@ BubblegumCableOverlayComponent::~BubblegumCableOverlayComponent()
 
 void BubblegumCableOverlayComponent::unbind() noexcept
 {
+    finishPress();
+    hoveredDial_.reset();
+    lastTap_.reset();
+    cableAnchors_.clear();
+    sidechainLight_ = 0.f;
     if (presentationUpdateActive_)
     {
         ApexPresentationClock::instance().releaseContinuousUpdate(this);
@@ -128,6 +133,7 @@ void BubblegumCableOverlayComponent::unbind() noexcept
 
 void BubblegumCableOverlayComponent::bind(BubblegumV2System* bgV2, MixerPanel* mixer, juce::Viewport* viewport)
 {
+    finishPress();
     bgV2_        = bgV2;
     mixerPanel_  = mixer;
     viewport_    = viewport;
@@ -213,14 +219,15 @@ void BubblegumCableOverlayComponent::handlePresentationVisibilityChange()
             presentationReceiverRegistered_ = false;
         }
         if (bgV2_) bgV2_->setSidechainCablesVisible(false);
-        pendingTouchAnchor_.reset();
-        pendingTouchSource_ = -1;
-        draggingWetDry_ = false;
-        cableAnchors_.clear();
         cachedSnapshots_.clear();
         lastMobileDamageBounds_ = {};
         lastMobilePresentationMs_ = 0.0;
        #endif
+        finishPress();
+        hoveredDial_.reset();
+        lastTap_.reset();
+        sidechainLight_ = 0.f;
+        cableAnchors_.clear();
         wasRendering_ = false;
         snapshotCacheValid_ = false;
         compositeFrameDirty_ = true;
@@ -310,6 +317,13 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
         onTick();
 
     const bool nowRendering = shouldRender();
+    if (pressed_ && !routeValid(*pressed_)) finishPress();
+    if (pressed_ && snapshotCacheValid_
+        && std::none_of(cableAnchors_.begin(), cableAnchors_.end(),
+                        [this](const auto& a) { return pressed_->sameRoute(a); }))
+        finishPress();
+    if (nowRendering && snapshotCacheValid_) updateChainLight(deltaSeconds);
+    else if (!nowRendering) sidechainLight_ = 0.f;
 
     // ── Repaint gate ────────────────────────────────────────────────────────
     // Only call repaint() when there is something visible to paint AND at
@@ -320,17 +334,16 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
 
     // Condition B: real work to do
     //   B1. snapshot is stale (topology/layout changed) → must re-bake composite
-    //   B2. sidechain animation is ticking (bgV2 tick advances cable state)
+    //   B2. moving highlights use small independent damage regions
     //   B3. one final repaint when transitioning from rendering→hidden to clear the frame
     const bool snapshotStale         = nowRendering && !snapshotCacheValid_;
-    const bool sidechainAnimating    = nowRendering && bgV2_ && bgV2_->hasSidechainCablesActive();
     const bool clearFrame            = (!nowRendering && wasRendering_);
     const bool forceRefresh          = nowRendering && forceTopologyRefreshFrames_ > 0;
 
-    // Mark composite dirty whenever snapshot changes or sidechain is animating
+    // The blue receiver light is drawn after the static composite.
     if (nowRendering && (!wasRendering_ || snapshotStale))
         updateMixerStacking();
-    if (snapshotStale || sidechainAnimating || forceRefresh || (nowRendering && !wasRendering_))
+    if (snapshotStale || forceRefresh || (nowRendering && !wasRendering_))
     {
         if (forceRefresh)
         {
@@ -673,6 +686,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
                 .expanded(14.f).getSmallestIntegerContainer().getIntersection(getLocalBounds());
             pulseDamage_ = pulseDamage_.isEmpty() ? r : pulseDamage_.getUnion(r);
         }
+        if (cachedSourceId_ != sourceId) sidechainLight_ = 0.f;
         cachedSourceId_ = sourceId;
         cachedLayoutHash_ = layoutHash;
         cachedTopologyHash_ = topologyHash;
@@ -688,26 +702,6 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
                 if (conn && conn->type == ConnectionType::Sidechain)
                     liveIds.add(conn->id);
             bgV2_->pruneSidechainCableStates(liveIds);
-        }
-    }
-
-    // Feed sidechain trigger levels from source track peak meters so the
-    // chain-ellipse pulse fires in sync with actual signal activity.
-    if (bgV2_->routingGraph && bgV2_->trackManager)
-    {
-        for (auto* conn : bgV2_->routingGraph->getAllConnections())
-        {
-            if (!conn || conn->type != ConnectionType::Sidechain)
-                continue;
-            auto* srcNode = bgV2_->routingGraph->getNode(conn->sourceNodeId);
-            if (!srcNode)
-                continue;
-            auto* srcTrack = bgV2_->trackManager->getTrack(srcNode->trackId);
-            if (!srcTrack) continue;
-            // Use the peak level as the trigger signal (0..1 linear)
-            const float peakLin = juce::jmax(srcTrack->getPeakLevelLeft(),
-                                              srcTrack->getPeakLevelRight());
-            bgV2_->feedSidechainTriggerLevel(conn->id, peakLin);
         }
     }
 
@@ -795,7 +789,36 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             CableAnchorHit dstHit = srcHit;
             dstHit.point = s.endpoints.destination;
             dstHit.isDestination = true;
-            if (!projected(dstHit.point)) cableAnchors_.push_back(dstHit);
+            dstHit.tip = dstHit.point;
+            dstHit.gain = s.sendLevel01 * 2.f;
+            dstHit.active = !s.bypassed && s.state == bubblegum::SendVisualState::ExistsActive;
+            // Multiple hidden children may share one folder badge. Never
+            // present any one of them as the gain of the parent.
+            if (!projected(dstHit.point) && stripByTrack.count(dstHit.destTrack) != 0)
+                cableAnchors_.push_back(dstHit);
+        }
+
+        std::sort(cableAnchors_.begin(), cableAnchors_.end(),
+            [](const CableAnchorHit& a, const CableAnchorHit& b)
+            {
+                if (a.dial() != b.dial()) return a.dial();
+                return a.point.x > b.point.x;
+            });
+        const auto freeLane = external ? dialLane_.getIntersection(routingLane_)
+            : juce::Rectangle<float>(vpLeftX, routingNodeY, vpRightX - vpLeftX, laneBottomY - routingNodeY);
+        MixerSendDial::Lane available {freeLane.getX(), freeLane.getRight(), freeLane.getY(), freeLane.getHeight()};
+        for (auto& a : cableAnchors_)
+        {
+            if (!a.dial()) continue;
+            const auto position = available.place(a.tip.x, a.tip.y);
+            a.point = { position.x, position.y };
+            a.radius = position.radius;
+            if (a.radius <= 0.f) continue;
+            // One hardwired stem between the real jack and its local trim.
+            offG.setColour(juce::Colour(0xd00a0816));
+            offG.drawLine(a.tip.x, a.tip.y + 4.f, a.point.x, a.point.y, 3.6f);
+            offG.setColour(juce::Colour(a.active ? 0xffd3abff : 0xff777089));
+            offG.drawLine(a.tip.x, a.tip.y + 4.f, a.point.x, a.point.y, 1.35f);
         }
 
         // ── Sidechain cables ──────────────────────────────────────────────────
@@ -845,6 +868,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
                 CableAnchorHit dstScHit = srcScHit;
                 dstScHit.point = juce::Point<float>(scCable.target.x, scCable.target.y);
                 dstScHit.isDestination = true;
+                dstScHit.active = isActive;
                 if (!projected(dstScHit.point)) cableAnchors_.push_back(dstScHit);
             }
 
@@ -978,92 +1002,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
                 MixerRoutingArt::sendPulse(g, s.endpoints.source, s.endpoints.destination,
                     laneBottomY, tint(s), thickness, pulseSeconds_, dragOpacity);
 
-    if (draggingWetDry_)
-    {
-
-        // Find the active snapshot for the dragged source→dest pair.
-        for (const auto& s : cachedSnapshots_)
-        {
-            if (!s.visible) continue;
-            if (s.key.sourceTrack != wetDrySrc_ || s.key.destinationTrack != wetDryDest_)
-                continue;
-
-            const auto dest = s.endpoints.destination;
-            const float level = bgV2_ ? bgV2_->getSendLevelFromTo(wetDrySrc_, wetDryDest_)
-                                      : s.sendLevel01;
-
-            juce::String label;
-            if (level <= 0.005f)
-                label = "-inf";
-            else if (level <= 0.95f)
-                label = juce::String(juce::roundToInt(level * 100.0f)) + "%";
-            else
-                label = juce::String(level * 100.0f, 1) + "%";
-
-            // Bright selection ring around the active anchor ball.
-            g.setColour(juce::Colour(0xFFFF4FA3));
-            g.drawEllipse(dest.x - 9.f, dest.y - 9.f, 18.f, 18.f, 2.f);
-            g.setColour(juce::Colour(0xFFFF4FA3).withAlpha(0.25f));
-            g.fillEllipse(dest.x - 12.f, dest.y - 12.f, 24.f, 24.f);
-
-            // Enlarged live label below the anchor.
-            const float lw = 40.f, lh = 14.f;
-            const float lx = dest.x - lw * 0.5f;
-            const float ly = juce::jmin((float) getHeight() - lh, juce::jmax(dest.y + 16.f, routingNodeY));
-            g.setColour(juce::Colour(0xF0101018));
-            g.fillRoundedRectangle(lx, ly, lw, lh, 4.f);
-            g.setColour(juce::Colour(0xFFFF4FA3));
-            g.drawRoundedRectangle(lx, ly, lw, lh, 4.f, 0.9f);
-            g.setColour(juce::Colours::white);
-            g.setFont(juce::Font(9.0f, juce::Font::bold));
-            g.drawText(label, juce::Rectangle<float>(lx, ly, lw, lh),
-                       juce::Justification::centred, false);
-            break;
-        }
-    }
-
-    // ── Dry/wet value labels at destination cable anchors ──────────────────
-    // Each send cable's destination anchor doubles as the wet/dry knob.
-    // The tiny label below the anchor ball shows the current send level
-    // (0%–200%) — the UI equivalent of the send panel's knob readout.
-    // (Skipped while a drag is active — the enlarged live label above replaces it.)
-    // NOTE: sendLevel01 is gain*0.5 (0..1 for the render pipeline), so it is
-    // scaled back by 2.0 to display the same gain-based value the drag readout
-    // shows — otherwise the label jumps (e.g. 50% → 100%) the moment a drag
-    // starts.
-    if (!cachedSnapshots_.empty() && !draggingWetDry_)
-    {
-        auto& a = Theme::getInstance().apex;
-        g.setFont(juce::Font(8.0f, juce::Font::bold));
-        for (const auto& s : cachedSnapshots_)
-        {
-            if (!s.visible || s.bypassed || projected(s.endpoints.destination)) continue;
-            const float level = s.sendLevel01 * 2.0f;
-            juce::String label;
-            if (level <= 0.005f)
-                label = "-inf";
-            else if (level <= 0.95f)
-                label = juce::String(juce::roundToInt(level * 100.0f)) + "%";
-            else
-                label = juce::String(level * 100.0f, 1) + "%";
-
-            const auto dest = s.endpoints.destination;
-            const float lx = dest.x - 16.f;
-            const float lw = 32.f;
-            const float lh = 12.f;
-            const float ly = juce::jmin(laneLimit - lh, juce::jmax(dest.y + 14.f,
-                external ? routingLane_.getY() + 2.f : routingNodeY));
-
-            g.setColour(juce::Colour(0xF0101018));
-            g.fillRoundedRectangle(lx, ly, lw, lh, 4.f);
-            g.setColour(juce::Colour(0x60FF4FA3));
-            g.drawRoundedRectangle(lx, ly, lw, lh, 4.f, 0.6f);
-            g.setColour(juce::Colours::white.withAlpha(0.92f));
-            g.drawText(label,
-                       juce::Rectangle<float>(lx, ly, lw, lh),
-                       juce::Justification::centred, false);
-        }
-    }
+    paintTerminals(g);
 
     // ── Tooltip overlay ───────────────────────────────────────────────────
     if (hoveredTooltip_.isNotEmpty())
@@ -1112,6 +1051,20 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
 
 void BubblegumCableOverlayComponent::mouseMove(const juce::MouseEvent& e)
 {
+    const auto* a = anchorAt(e.position);
+    if (a && a->dial())
+    {
+        if (!hoveredDial_ || !hoveredDial_->sameRoute(*a))
+        {
+            hoveredDial_ = *a;
+            repaint();
+        }
+    }
+    else if (hoveredDial_)
+    {
+        hoveredDial_.reset();
+        repaint();
+    }
     juce::String newTip;
     juce::Point<int> newPos = e.getPosition();
 
@@ -1139,137 +1092,238 @@ void BubblegumCableOverlayComponent::mouseMove(const juce::MouseEvent& e)
 
 void BubblegumCableOverlayComponent::mouseExit(const juce::MouseEvent&)
 {
-    if (hoveredTooltip_.isNotEmpty())
+    if (hoveredDial_ || hoveredTooltip_.isNotEmpty())
     {
+        hoveredDial_.reset();
         hoveredTooltip_.clear();
         repaint();
     }
 }
 
-static bool isMobileCableTouch(const juce::MouseEvent& event)
+void BubblegumCableOverlayComponent::updateChainLight(double deltaSeconds)
 {
-   #if JUCE_ANDROID || JUCE_IOS
-    return event.source.isTouch();
-   #else
-    juce::ignoreUnused(event);
-    return false;
+    if (!bgV2_ || !bgV2_->trackManager) return;
+    const auto lit = [](const CableAnchorHit& a)
+    {
+        return a.isSidechain && a.isDestination && a.active;
+    };
+    if (std::none_of(cableAnchors_.begin(), cableAnchors_.end(), lit))
+    {
+        sidechainLight_ = 0.f;
+        return;
+    }
+
+    // Source meter activity is a visual cue, not a measurement of the
+    // receiving compressor's gain reduction. Never access the audio buffers.
+    float peak = 0.f;
+    if (!bgV2_->sidechainCable.reducedMotion)
+        if (auto* track = bgV2_->trackManager->getTrack(cachedSourceId_))
+            peak = juce::jmax(track->getPeakLevelLeft(), track->getPeakLevelRight());
+    const float target = peak > .001f ? std::sqrt(juce::jmin(1.f, peak * 2.f)) : 0.f;
+    float next = juce::jmax(target, sidechainLight_ * std::exp(-9.f * (float)deltaSeconds));
+    if (next < .01f || bgV2_->sidechainCable.reducedMotion) next = 0.f;
+    if (std::abs(next - sidechainLight_) < .005f) return;
+    sidechainLight_ = next;
+    for (const auto& a : cableAnchors_)
+        if (lit(a))
+            repaint(juce::roundToInt(a.point.x)-15, juce::roundToInt(a.point.y)-15, 30, 30);
+}
+
+void BubblegumCableOverlayComponent::paintTerminals(juce::Graphics& g)
+{
+    const auto area = routingLane_.isEmpty() ? getLocalBounds().toFloat() : dialLane_;
+    const CableAnchorHit* focus = nullptr;
+    const auto readout = [&](const CableAnchorHit& a, bool highlight)
+    {
+        const float gain = a.gain;
+        const float db = MixerSendDial::decibels(gain);
+        const auto percent = juce::String(100.f * gain, 1) + "%";
+        const auto volume = gain <= 0.f ? juce::String::fromUTF8("-\xe2\x88\x9e dB")
+            : (db > 0.f ? juce::String("+") : juce::String()) + juce::String(db, 1) + " dB";
+        const float w = highlight ? 126.f : 98.f;
+        const float h = highlight ? 22.f : 16.f;
+        const float y = a.point.y + a.radius + (highlight ? 7.f : 3.f);
+        auto rect = juce::Rectangle<float>(a.point.x - .5f*w, y, w, h);
+        if (!highlight)
+        {
+            if (a.radius == 0.f || !area.contains(rect)) return;
+            for (const auto& b : cableAnchors_)
+                if (&a != &b && b.dial() && std::abs(a.point.x-b.point.x) < w + 2.f)
+                    return;
+        }
+        else
+        {
+            const auto limits = routingLane_.isEmpty() ? getLocalBounds().toFloat() : routingLane_;
+            if (rect.getBottom() > limits.getBottom())
+                rect.setY(a.tip.y - h - 10.f);
+            rect = rect.constrainedWithin(getLocalBounds().toFloat().reduced(1.f));
+        }
+        g.setColour(juce::Colour(0xf10f0c20));
+        g.fillRoundedRectangle(rect, 5.f);
+        g.setColour(juce::Colour(highlight ? 0xffc498ff : 0x86624d89));
+        g.drawRoundedRectangle(rect, 5.f, .9f);
+        g.setFont(juce::Font(highlight ? 12.f : 9.f, juce::Font::bold));
+        const auto left = rect.removeFromLeft(w * .49f);
+        g.setColour(juce::Colour(a.active ? 0xfff6f3ff : 0xffb1aec3));
+        g.drawText(percent, left, juce::Justification::centred, false);
+        g.setColour(juce::Colour(0x88665386));
+        g.drawVerticalLine(juce::roundToInt(rect.getX()), rect.getY()+4.f, rect.getBottom()-4.f);
+        g.setColour(juce::Colour(a.active ? 0xffd7b6ff : 0xffb1aec3));
+        g.drawText(volume, rect, juce::Justification::centred, false);
+    };
+
+    for (const auto& a : cableAnchors_)
+    {
+        if (!a.isDestination) continue;
+        if (a.isSidechain)
+        {
+            if (a.active && sidechainLight_ > 0.f && !bgV2_->sidechainCable.reducedMotion)
+            {
+                MixerRoutingArt::disc(g, a.point, 12.f, juce::Colour(0xff12aaff).withAlpha(.24f * sidechainLight_));
+                MixerRoutingArt::disc(g, a.point, 7.f, juce::Colour(0xff48c8ff).withAlpha(.52f * sidechainLight_));
+                MixerRoutingArt::disc(g, a.point, 3.f, juce::Colour(0xffe7feff).withAlpha(sidechainLight_));
+            }
+            continue;
+        }
+        const auto& selected = pressed_ ? pressed_ : hoveredDial_;
+        const bool highlight = selected && selected->sameRoute(a);
+        if (a.radius > 0.f)
+            MixerRoutingArt::sendDial(g, a.point, a.radius + (highlight ? 2.f : 0.f),
+                                      a.gain, !a.active, highlight);
+        if (highlight) focus = &a;
+        else if (a.radius > 0.f && area.getHeight() >= 54.f) readout(a, false);
+    }
+    if (focus) readout(*focus, true);
+}
+
+const BubblegumCableOverlayComponent::CableAnchorHit*
+BubblegumCableOverlayComponent::anchorAt(juce::Point<float> position) const noexcept
+{
+    for (const auto& a : cableAnchors_)
+    {
+        if (a.radius > 0.f && !routingLane_.isEmpty() && !dialLane_.contains(position)) continue;
+        if (a.contains(position)) return &a;
+    }
+    return nullptr;
+}
+
+bool BubblegumCableOverlayComponent::routeValid(const CableAnchorHit& a) const
+{
+    if (!shouldRender()) return false;
+    auto source = bgV2_->sourceSync.getSourceTrackId();
+    if (source.isEmpty()) source = mixerPanel_->getSelectedTrackId();
+    return a.sourceTrack == source && (a.isSidechain
+        ? bgV2_->hasSidechainFromTo(source, a.destTrack)
+        : bgV2_->hasSendFromTo(source, a.destTrack));
+}
+
+void BubblegumCableOverlayComponent::finishPress()
+{
+    const bool edited = draggingWetDry_;
+    const bool hadPress = pressed_.has_value();
+    pressed_.reset();
+    gesture_ = {};
+    secondary_ = draggingWetDry_ = false;
+    if (hadPress) repaint();
+   #if JUCE_WINDOWS
+    if (edited && unboundedMouse_)
+    {
+        unboundedMouse_->enableUnboundedMouseMovement(false);
+        unboundedMouse_.reset();
+    }
    #endif
+    if (edited && bgV2_) bgV2_->commitContinuousTopologyGesture("Adjust Send Level");
 }
 
 void BubblegumCableOverlayComponent::mouseDown(const juce::MouseEvent& e)
 {
-    if (bgV2_ == nullptr)
-        return;
-
-    // A finger may be beginning a scroll: do not mutate routing at contact.
-    if (isMobileCableTouch(e) && pendingTouchSource_ >= 0)
+    if (pressed_)
     {
-        pendingTouchAnchor_.reset();
-        draggingWetDry_ = false;
+        finishPress();
+        lastTap_.reset();
         return;
     }
-    // Find the cable endpoint anchor under the cursor.
-    const juce::Point<float> pos = e.position.toFloat();
-    for (const auto& anchor : cableAnchors_)
-    {
-        if (anchor.point.getDistanceFrom(pos) > 12.f)
-            continue;
-
-        if (anchor.sourceTrack.isEmpty() || anchor.destTrack.isEmpty())
-            continue;
-
-        if (isMobileCableTouch(e))
-        {
-            pendingTouchSource_ = e.source.getIndex();
-            pendingTouchAnchor_ = anchor;
-            wetDryStartY_ = e.getScreenPosition().y;
-            wetDryStartLevel_ = bgV2_->getSendLevelFromTo(anchor.sourceTrack, anchor.destTrack);
-            return;
-        }
-
-        FORENSIC_LOG("[CABLE OVERLAY CLICK] "
-            << (anchor.isSidechain ? "sidechain" : "send")
-            << " src=" << anchor.sourceTrack << " dst=" << anchor.destTrack);
-
-        // Destination anchor of a send cable doubles as the wet/dry knob:
-        //   - right-click toggles Active/Bypassed (moved here from left-click)
-        //   - left-click hold + drag adjusts the send level (wet/dry)
-        // The source anchor keeps the original left-click toggle behaviour.
-        if (anchor.isDestination && !anchor.isSidechain)
-        {
-            if (e.mods.isRightButtonDown())
-            {
-                bgV2_->toggleSendActiveFrom(anchor.sourceTrack, anchor.destTrack);
-                requestTopologyRefresh();
-                repaint();
-                return;
-            }
-
-            draggingWetDry_ = true;
-            wetDrySrc_      = anchor.sourceTrack;
-            wetDryDest_     = anchor.destTrack;
-            wetDryStartLevel_ = bgV2_->getSendLevelFromTo(anchor.sourceTrack, anchor.destTrack);
-            wetDryStartY_     = e.getScreenPosition().y;
-            return;
-        }
-
-        if (anchor.isSidechain)
-            bgV2_->toggleSidechainActiveFrom(anchor.sourceTrack, anchor.destTrack);
-        else
-            bgV2_->toggleSendActiveFrom(anchor.sourceTrack, anchor.destTrack);
-
-        requestTopologyRefresh();
-        repaint();
-        return;
-    }
+    const auto* hit = anchorAt(e.position);
+    if (!hit || !routeValid(*hit)) return;
+    const auto pos = e.getScreenPosition();
+    secondary_ = e.mods.isPopupMenu();
+    gesture_.begin(e.source.getIndex(), pos.x, pos.y, hit->dial() && !secondary_, e.source.isTouch());
+    pressed_ = *hit;
+    if (hit->dial())
+        initialGain_ = bgV2_->getSendLevelFromTo(hit->sourceTrack, hit->destTrack);
+    repaint();
 }
 
 void BubblegumCableOverlayComponent::mouseDrag(const juce::MouseEvent& e)
 {
-    if (isMobileCableTouch(e))
+    const auto pos = e.getScreenPosition();
+    if (!pressed_ || !gesture_.owns(e.source.getIndex(), e.source.isTouch())
+        || !gesture_.move(e.source.getIndex(), pos.x, pos.y)) return;
+    if (gesture_.moved()) lastTap_.reset();
+    if (!gesture_.adjusting()) return;
+    const auto a = *pressed_;
+    if (!routeValid(a)) { finishPress(); return; }
+    const auto gain = MixerSendDial::gainAfterDrag(initialGain_, -(float)gesture_.deltaY(pos.y));
+    if (bgV2_->getSendLevelFromTo(a.sourceTrack, a.destTrack) == gain) return;
+    if (!draggingWetDry_)
     {
-        if (pendingTouchSource_ != e.source.getIndex() || !pendingTouchAnchor_) return;
-        if (!draggingWetDry_)
+        draggingWetDry_ = true;
+       #if JUCE_WINDOWS
+        if (e.source.isMouse())
         {
-            if (e.getDistanceFromDragStart() < 7) return;
-            const auto& a = *pendingTouchAnchor_;
-            if (!a.isDestination || a.isSidechain || std::abs(e.getDistanceFromDragStartY()) < std::abs(e.getDistanceFromDragStartX()))
-            { pendingTouchAnchor_.reset(); return; }
-            draggingWetDry_ = true;
-            wetDrySrc_ = a.sourceTrack;
-            wetDryDest_ = a.destTrack;
+            unboundedMouse_.emplace(e.source);
+            unboundedMouse_->enableUnboundedMouseMovement(true);
         }
+       #endif
+        bgV2_->beginContinuousTopologyGesture("Adjust Send Level");
     }
-    if (!draggingWetDry_ || bgV2_ == nullptr)
-        return;
-
-    // Vertical drag: up = more wet, down = more dry. Mirrors the drag
-    // convention used by the Bubblegum send panel knobs (BubblegumV2PanelUI)
-    // so both controls stay in sync through the same value authority.
-    const float dy       = wetDryStartY_ - e.getScreenPosition().y;
-    const float newLevel = juce::jlimit(0.0f, 2.0f, wetDryStartLevel_ + dy * 0.005f);
-    bgV2_->setSendLevelFrom(wetDrySrc_, wetDryDest_, newLevel);
-    requestTopologyRefresh();
-    repaint();
+    // A single authority for panel, matrix and cable, including Direct to Master.
+    // This setter broadcasts graphChanged, so a second refresh is unnecessary.
+    bgV2_->setSendLevelFrom(a.sourceTrack, a.destTrack, gain);
 }
 
 void BubblegumCableOverlayComponent::mouseUp(const juce::MouseEvent& e)
 {
-    if (isMobileCableTouch(e))
+    if (!pressed_ || !gesture_.owns(e.source.getIndex(), e.source.isTouch())) return;
+    const auto a = *pressed_;
+    const auto pos = e.getScreenPosition();
+    const auto release = gesture_.release(e.source.getIndex(), pos.x, pos.y);
+    const auto* hit = anchorAt(e.position);
+    const bool tap = gesture_.mayActivate(release, e.mouseWasDraggedSinceMouseDown())
+                  && hit && a.sameRoute(*hit);
+    const bool secondary = secondary_;
+    finishPress();
+    if (!tap || !routeValid(a)) { lastTap_.reset(); return; }
+
+    if (a.dial() && !secondary)
     {
-        if (pendingTouchSource_ != e.source.getIndex()) return;
-        const auto anchor = pendingTouchAnchor_;
-        pendingTouchAnchor_.reset();
-        pendingTouchSource_ = -1;
-        if (anchor && !draggingWetDry_ && !e.mouseWasDraggedSinceMouseDown() && bgV2_ && shouldRender()
-            && anchor->point.getDistanceFrom(e.position) <= 12.f)
+        // A tap inspects the level. Reset only on a second clean tap on
+        // this same route, never on a drag, a scroll or a different dial.
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (!lastTap_ || !a.sameRoute(*lastTap_) || lastTapTouch_ != e.source.isTouch()
+            || now - lastTapMs_ > 350.0 || a.point.getDistanceFrom(lastTap_->point) > 12.f)
         {
-            if (anchor->isSidechain) bgV2_->toggleSidechainActiveFrom(anchor->sourceTrack, anchor->destTrack);
-            else bgV2_->toggleSendActiveFrom(anchor->sourceTrack, anchor->destTrack);
-            requestTopologyRefresh();
+            lastTap_ = a;
+            lastTapMs_ = now;
+            lastTapTouch_ = e.source.isTouch();
+            return;
         }
+        lastTap_.reset();
+        if (bgV2_->getSendLevelFromTo(a.sourceTrack, a.destTrack) != 1.f)
+        {
+            bgV2_->beginContinuousTopologyGesture("Reset Send Level");
+            bgV2_->setSendLevelFrom(a.sourceTrack, a.destTrack, 1.f);
+            bgV2_->commitContinuousTopologyGesture("Reset Send Level");
+        }
+        return;
     }
-    draggingWetDry_ = false;
+
+    lastTap_.reset();
+    if (a.isSidechain)
+        bgV2_->toggleSidechainActiveFrom(a.sourceTrack, a.destTrack);
+    else
+        bgV2_->toggleSendActiveFrom(a.sourceTrack, a.destTrack);
+    requestTopologyRefresh();
 }
 
 } // namespace DAW

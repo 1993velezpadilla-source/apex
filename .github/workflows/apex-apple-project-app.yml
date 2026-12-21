@@ -2,7 +2,7 @@ name: APEX Apple project app
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/android-port-project-documents, feature/apple-project-transfer-validation, feature/android-port-adaptive-screen-20261220, feature/android-port-bubblegum-current-20261220]
+    branches: [main, feature/android-port-project-documents, feature/apple-project-transfer-validation, feature/android-port-adaptive-screen-20261220, feature/android-port-bubblegum-current-20261220, feature/android-port-bubblegum-dials-20261220]
     paths:
       - 'Apple/**'
       - 'My DAW/DAW_Core/Assets/Brand/Apex.png'

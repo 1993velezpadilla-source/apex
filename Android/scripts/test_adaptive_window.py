@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import struct
 import subprocess
 import time
@@ -35,7 +36,9 @@ def adb(*args, binary=False):
 
 
 def shell(*args):
-    return adb("shell", *args)
+    # adb joins the command for the remote shell. Preserve empty saved
+    # settings as an argument, which is different from a missing setting.
+    return adb("shell", *(shlex.quote(arg) for arg in args))
 
 
 def inspect_activity(top, width, height):

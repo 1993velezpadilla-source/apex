@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include <JuceHeader.h>
 #include <optional>
+#include "MixerSendDial.h"
+#include "SendTouchGesture.h"
 #include "../Bubblegum/BubblegumV2System.h"
 #include "../Bubblegum/BubblegumAppearanceSettings.h"
 #include "../Bubblegum/BubblegumAnchorResolver.h"
@@ -46,10 +48,7 @@ public:
 
     ~BubblegumCableOverlayComponent() override;
 
-    /** Cable-anchor click target: the small endpoint balls where cables
-     *  connect. Clicking one toggles that connection Active/Bypassed.
-     *  The DESTINATION anchor doubles as the wet/dry knob: left-drag adjusts
-     *  the send level, right-click toggles Active/Bypassed. */
+    // Only a real, visible destination owns a dial. Edge sockets navigate.
     struct CableAnchorHit
     {
         TrackID            sourceTrack;
@@ -57,6 +56,22 @@ public:
         bool               isSidechain = false;
         bool               isDestination = false;
         juce::Point<float> point;
+        juce::Point<float> tip;
+        float radius = 0.f, gain = 0.f;
+        bool active = false;
+        bool dial() const noexcept { return isDestination && !isSidechain; }
+        bool contains(juce::Point<float> p) const noexcept
+        {
+            if (radius > 0.f)
+                return std::abs(p.y - point.y) <= MixerSendDial::Lane::touch
+                    && std::abs(p.x - point.x) <= MixerSendDial::Lane::touch;
+            return point.getDistanceFrom(p) <= 12.f;
+        }
+        bool sameRoute(const CableAnchorHit& other) const noexcept
+        {
+            return sourceTrack == other.sourceTrack && destTrack == other.destTrack
+                && isSidechain == other.isSidechain && isDestination == other.isDestination;
+        }
     };
 
     bool hitTest(int x, int y) override
@@ -65,13 +80,16 @@ public:
         if (!isShowing() || !mobileRenderBounds_.contains(x, y)) return false;
        #endif
         if (!snapshotCacheValid_ || !shouldRender()) return false;
-        // Only intercept clicks that land on a cable endpoint anchor; every
-        // other pixel passes through to the mixer below.
-        const float px = (float) x, py = (float) y;
-        for (const auto& a : cableAnchors_)
-            if (a.point.getDistanceFrom(juce::Point<float>(px, py)) <= 12.f)
-                return true;
-        return false;
+        return anchorAt({ (float)x, (float)y }) != nullptr;
+    }
+
+    void setDialLane(juce::Rectangle<float> lane)
+    {
+        if (lane == dialLane_) return;
+        dialLane_ = lane;
+        snapshotCacheValid_ = false;
+        compositeFrameDirty_ = true;
+        repaint();
     }
 
     /** Called by MainComponent on scroll/mixer-move to synchronise cable anchors
@@ -114,8 +132,9 @@ public:
     {
         if (routingLane_ == bounds) return;
         routingLane_ = bounds;
-        pendingTouchAnchor_.reset();
-        pendingTouchSource_ = -1;
+        finishPress();
+        lastTap_.reset();
+        hoveredDial_.reset();
         requestTopologyRefresh();
     }
 
@@ -285,14 +304,20 @@ private:
     bool showSidechainBadges_ = true;
     float sidechainCableThickness_ = 1.5f;
 
-    // ── Wet/dry knob drag state (destination anchor) ───────────────────────
-    bool    draggingWetDry_ = false;
-    std::optional<CableAnchorHit> pendingTouchAnchor_;
-    int pendingTouchSource_ = -1;
-    TrackID wetDrySrc_;
-    TrackID wetDryDest_;
-    float   wetDryStartLevel_ = 0.f;
-    float   wetDryStartY_     = 0.f;
+    juce::Rectangle<float> dialLane_;
+    std::optional<CableAnchorHit> pressed_, hoveredDial_, lastTap_;
+    SendTouchGesture gesture_;
+   #if JUCE_WINDOWS
+    std::optional<juce::MouseInputSource> unboundedMouse_;
+   #endif
+    float initialGain_ = 1.f, sidechainLight_ = 0.f;
+    bool draggingWetDry_ = false, secondary_ = false, lastTapTouch_ = false;
+    double lastTapMs_ = 0.0;
+    const CableAnchorHit* anchorAt(juce::Point<float>) const noexcept;
+    void finishPress();
+    bool routeValid(const CableAnchorHit&) const;
+    void paintTerminals(juce::Graphics&);
+    void updateChainLight(double deltaSeconds);
 
     // ── RoutingGraph::Listener ────────────────────────────────────────────
     void connectionAdded(RoutingConnection* conn) override
@@ -320,7 +345,16 @@ private:
     {
         requestTopologyRefresh();
     }
-    void graphChanged() override { requestTopologyRefresh(); }
+    void graphChanged() override
+    {
+        if (!draggingWetDry_) { requestTopologyRefresh(); return; }
+        // A gain write already provides the new value synchronously.
+        // Do not schedule a burst of eight extra frames per pointer sample.
+        snapshotCacheValid_ = false;
+        compositeFrameDirty_ = true;
+        if (routingLane_.isEmpty()) repaint();
+        else repaint(routingLane_.expanded(70.f).getSmallestIntegerContainer());
+    }
 
     RoutingGraph* listenedRoutingGraph_ = nullptr;
     void attachRoutingGraphListener(RoutingGraph* graph)

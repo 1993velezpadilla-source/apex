@@ -10,6 +10,9 @@ on:
       - 'My DAW/DAW_Core/Source/PluginSandboxCore/**'
       - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioEngine.h'
       - 'My DAW/DAW_Core/Source/UICore/MixerPanel.h'
+      - 'My DAW/DAW_Core/Source/UICore/BubblegumCableOverlayComponent.*'
+      - 'My DAW/DAW_Core/Source/UICore/MixerRoutingArt.h'
+      - 'My DAW/DAW_Core/Source/UICore/MixerSendDial.h'
       - 'My DAW/DAW_Core/Tests/Source/Smoke/RunnerSmokeTests.cpp'
       - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
   pull_request:
@@ -22,6 +25,9 @@ on:
       - 'My DAW/DAW_Core/Source/PluginSandboxCore/**'
       - 'My DAW/DAW_Core/Source/AudioEngineCore/AudioEngine.h'
       - 'My DAW/DAW_Core/Source/UICore/MixerPanel.h'
+      - 'My DAW/DAW_Core/Source/UICore/BubblegumCableOverlayComponent.*'
+      - 'My DAW/DAW_Core/Source/UICore/MixerRoutingArt.h'
+      - 'My DAW/DAW_Core/Source/UICore/MixerSendDial.h'
       - 'My DAW/DAW_Core/Tests/Source/Smoke/RunnerSmokeTests.cpp'
       - 'My DAW/DAW_Core/Tests/Source/QuickTrack/TrackCreationInputTests.cpp'
   workflow_dispatch:
