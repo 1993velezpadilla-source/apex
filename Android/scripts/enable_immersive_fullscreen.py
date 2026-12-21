@@ -56,6 +56,7 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
         super.onConfigurationChanged(newConfig);
         // A fold or a density change can move a cutout without changing the
         // logical window size. JUCE owns the inset listener and safe area.
+        if (hasWindowFocus()) applyApexImmersiveMode();
         getWindow().getDecorView().requestApplyInsets();
     }
 
@@ -298,6 +299,7 @@ def main() -> int:
     # This comparison build uses an ephemeral signing key. Isolate its
     # storage so testing Apply never requires removing FullTest or Portrait.
     preview = {
+        "feature/android-port-universal-genesis-tuner-20261221": (".apexunified", "APEX Unified"),
         "feature/ios-magenta-universal-20261221": (".magentauniversal", "APEX Universal"),
         "feature/android-port-bubblegum-dials-20261220": (".apexdials", "APEX Dials"),
         "feature/android-port-bubblegum-side-tabs-20261220": (".sidetabs", "APEX Side Tabs"),

@@ -104,13 +104,13 @@ static void checkToolbarWidths()
     std::printf("PASS: %d pinned toolbar layouts and 11 Tracks fold/reopen sequences.\n", cases);
 }
 
-static void checkLandscapeEdges()
+static void checkWindowEdges()
 {
     int cases=0;
     const auto test=[&](int w,int h,int left,int top,int right,int bottom)
     {
         const PanelBounds inner{left,top,w-left-right,h-top-bottom};
-        const auto e=landscapeEdges(w,h,inner);
+        const auto e=windowEdges(w,h,inner);
         const PanelBounds parts[]{inner,e.top,e.bottom,e.left,e.right};
         int total=0;
         for(int i=0;i<5;++i)
@@ -141,20 +141,42 @@ static void checkLandscapeEdges()
                 for(int top:{0,32})
                     for(int bottom:{0,21})
                         test(w,320,left,top,right,bottom);
-    const auto empty=[](LandscapeEdges e)
+    const auto empty=[](WindowEdges e)
     {
         for (auto b:{e.top,e.bottom,e.left,e.right}) CHECK(b.width*b.height==0);
     };
-    empty(landscapeEdges(390,844,{0,59,390,751}));
-    empty(landscapeEdges(844,390,{0,40,390,750}));
-    empty(landscapeEdges(844,390,{}));
-    empty(landscapeEdges(0,0,{}));
-    std::printf("PASS: %d landscape edge partitions without overlap or gaps.\n",cases);
+    test(390,844,0,59,0,34);
+    test(810,1080,0,24,0,21);
+    test(822,822,14,6,4,20);
+    for (int w : {270,320,393,411,480,536,688,768,834,1024,1194,1366})
+        for (int h : {260,320,384,412,540,781,852,1120,1366})
+            for (int left : {0,12,42,64})
+                for (int top : {0,20,59})
+                    for (int right : {0,47,64})
+                        for (int bottom : {0,21,34,50})
+                        {
+                            const auto frame = mobileContentFrame(w,h,left,top,right,bottom);
+                            CHECK(inside(frame,w,h));
+                            CHECK(frame.y==top && frame.y+frame.height==h);
+                            CHECK(frame.x==(w>h ? 0 : left));
+                            CHECK(frame.x + frame.width == w-right);
+                            const int internalLeft = left-frame.x;
+                            CHECK(frame.width-internalLeft == w-left-right);
+                            CHECK(frame.height-bottom == h-top-bottom);
+                            test(w,h,frame.x,frame.y,right,0);
+                        }
+    CHECK(mobileContentFrame(0,0,0,0,0,0).width == 0);
+    CHECK(mobileContentFrame(320,590,220,0,101,0).width == 320);
+    CHECK(mobileContentFrame(320,590,0,560,0,30).height == 590);
+    empty(windowEdges(844,390,{0,40,390,750}));
+    empty(windowEdges(844,390,{}));
+    empty(windowEdges(0,0,{}));
+    std::printf("PASS: %d mobile edge partitions without overlap or gaps.\n",cases);
 }
 
 int main()
 {
-    checkLandscapeEdges();
+    checkWindowEdges();
     checkToolbarWidths();
     int panels=0;
     for(int w=264;w<=1400;++w)

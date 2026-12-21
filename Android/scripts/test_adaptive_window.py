@@ -130,6 +130,45 @@ def observe(name, width, height, previous):
     raise RuntimeError(f"{name}: no focused {width}x{height} APEX surface. {last}")
 
 
+def check_surface(name, image, width, height, density):
+    # A resized native peer alone does not show whether the live DAW filled
+    # its safe margins. Check straight edge segments, allowing a camera
+    # cutout and one pixel of logical/physical rounding.
+    pixels = subprocess.run([
+        "ffmpeg", "-v", "error", "-i", "pipe:0", "-frames:v", "1",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+        input=image, stdout=subprocess.PIPE, timeout=15, check=True).stdout
+    if len(pixels) != width * height * 3:
+        raise RuntimeError(f"{name}: unexpected screencap dimensions")
+
+    def peak(x, y):
+        idx = (y * width + x) * 3
+        return max(pixels[idx:idx+3])
+
+    def coverage(length, sample):
+        steps = range(length // 8, length * 7 // 8, 2)
+        return round(100 * sum(sample(i) >= 5 for i in steps) / len(steps))
+
+    edges = dict(top=coverage(width, lambda x: peak(x, 1)),
+                 bottom=coverage(width, lambda x: peak(x, height - 2)),
+                 left=coverage(height, lambda y: peak(1, y)),
+                 right=coverage(height, lambda y: peak(width - 2, y)))
+    if min(edges.values()) < 70:
+        raise RuntimeError(f"{name}: blank screen edge, coverage (%) {edges}")
+    report = dict(display_px=[width, height], density_dpi=density, edge_coverage_pct=edges)
+    if width > height and name.endswith("arranger"):
+        # Distinguish the real metal chassis of the first track from a
+        # painted lane extension. Skip the toolbar and stay above the notch.
+        scale = density / 160
+        rows = range(round(92 * scale), min(round(155 * scale), height // 2))
+        first = next((x for x in range(round(120 * scale))
+                      if sum(peak(x, y) > 45 for y in rows) >= 2), None)
+        if first is None or first > 4 * scale:
+            raise RuntimeError(f"{name}: first track frame is inset by {first} px")
+        report["track_frame_left_px"] = first
+    return report
+
+
 def toolbar_markers(image, width, density):
     # These two profiles have one 44dp menu row. Read only the 44dp tool
     # strip. ffmpeg is already installed by both Android runtime jobs.
@@ -254,11 +293,17 @@ def main():
         # The last step is back on the fixed 720 x 1500 cover profile.
         # Tap the visible close button, then Mixer in the bottom-left deck.
         # Keep these captures separate from the six welcome-panel probes.
+        surfaces = {}
+
         def capture(name, width, height):
             time.sleep(1.25)
             _, peer = observe(name, width, height, identity)
             print(f"CAPTURE {name}: same live activity, JUCE peer {peer}", flush=True)
-            return (EVIDENCE / f"adaptive-{name}.png").read_bytes()
+            image = (EVIDENCE / f"adaptive-{name}.png").read_bytes()
+            density = int(shell("wm", "density").rsplit(":", 1)[-1])
+            surfaces[name] = check_surface(name, image, width, height, density)
+            (EVIDENCE / "adaptive-surfaces.json").write_text(json.dumps(surfaces, indent=2))
+            return image
 
         shell("input", "tap", "652", "394")
         cover = capture("cover-arranger", 720, 1500)
@@ -309,10 +354,24 @@ def main():
         shell("wm", "user-rotation", "lock", "1")
         open_phone = capture("phone-landscape-arranger", 1536, 792)
         exercise_tracks("phone-landscape", 1536, 792, 320, open_phone)
+        # Equal pixel dimensions with the camera on the other side. Then
+        # resize the live arranger through an unfold and return to the cover.
+        shell("wm", "user-rotation", "lock", "3")
+        reverse = capture("phone-reverse-arranger", 1536, 792)
+        check_landscape_toolbar("phone-reverse", reverse, 1536, 320)
+        shell("wm", "size", "1200x1600")
+        capture("unfolded-landscape-arranger", 1600, 1200)
+        shell("wm", "user-rotation", "lock", "0")
+        capture("unfolded-portrait-arranger", 1200, 1600)
+        shell("wm", "size", "660x1200")
+        capture("narrow-arranger", 660, 1200)
+        shell("wm", "size", "720x1500")
+        capture("cover-return-arranger", 720, 1500)
         events = adb("logcat", "-b", "events", "-d", "-s", "am_anr:I", "am_crash:I")
         if PACKAGE in events:
             raise RuntimeError("APEX ANR or crash in the Android events log")
-    print("PASS: one live APEX activity across six startup sizes, painted landscape edges and Tracks toggles on tablet and phone")
+    print("PASS: one live APEX activity across six startup sizes, four painted edges, "
+          "Tracks on tablet and phone, reverse landscape, unfold and return")
 
 
 if __name__ == "__main__":

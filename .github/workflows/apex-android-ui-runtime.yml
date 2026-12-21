@@ -8,6 +8,7 @@ on:
       - "feature/android-port-bubblegum-dials-20261220"
       - "feature/android-port-bubblegum-side-tabs-20261220"
       - "feature/ios-magenta-universal-20261221"
+      - "feature/android-port-universal-genesis-tuner-20261221"
       - "feature/mobile-portrait-zoom-rewrite"
       - "feature/mobile-portrait-frame-cache"
       - "feature/android-port-project-documents"
@@ -49,12 +50,12 @@ jobs:
       run: ${{ steps.lookup.outputs.run }}
     steps:
       - uses: actions/checkout@v4
-        if: github.ref_name == 'feature/android-port-project-documents' || github.ref_name == 'feature/ios-magenta-universal-20261221'
+        if: github.ref_name == 'feature/android-port-project-documents' || (github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221')
         with:
           fetch-depth: 20
       - name: Reuse the same native APK for test-driver changes
         id: lookup
-        if: github.ref_name == 'feature/android-port-project-documents' || github.ref_name == 'feature/ios-magenta-universal-20261221'
+        if: github.ref_name == 'feature/android-port-project-documents' || (github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -114,7 +115,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: python3 Android/scripts/${{ github.ref_name == 'feature/ios-magenta-universal-20261221' && 'test_adaptive_window.py' || 'test_project_cold_open.py' }} --apk "$(find tested-apk -name '*.apk' -print -quit)"
+          script: python3 Android/scripts/${{ (github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221') && 'test_adaptive_window.py' || 'test_project_cold_open.py' }} --apk "$(find tested-apk -name '*.apk' -print -quit)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -389,7 +390,7 @@ jobs:
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           # The action launches each script line in a separate shell.
-          script: python3 Android/scripts/${{ github.ref_name == 'feature/android-port-project-documents' && 'test_project_cold_open.py' || (github.ref_name == 'feature/android-port-adaptive-screen-20261220' || github.ref_name == 'feature/android-port-bubblegum-dials-20261220' || github.ref_name == 'feature/android-port-bubblegum-side-tabs-20261220' || github.ref_name == 'feature/ios-magenta-universal-20261221') && 'test_adaptive_window.py' || 'run_ui_runtime_benchmark.py' }} --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
+          script: python3 Android/scripts/${{ github.ref_name == 'feature/android-port-project-documents' && 'test_project_cold_open.py' || (github.ref_name == 'feature/android-port-adaptive-screen-20261220' || github.ref_name == 'feature/android-port-bubblegum-dials-20261220' || github.ref_name == 'feature/android-port-bubblegum-side-tabs-20261220' || (github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221')) && 'test_adaptive_window.py' || 'run_ui_runtime_benchmark.py' }} --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
 
       - name: Upload actual runtime metrics and screen captures
         if: always()

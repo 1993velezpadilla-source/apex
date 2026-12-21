@@ -4,17 +4,30 @@
 
 namespace DAW::mobile
 {
+// Keep the menu clear of the camera. Transport owns the lower edge and
+// Tracks owns the leading edge in landscape. The remaining interactive
+// area is derived inside MainComponent from the same native safe insets.
+constexpr PanelBounds mobileContentFrame(int w, int h, int left, int top, int right, int bottom) noexcept
+{
+    if (w <= 0 || h <= 0) return {};
+    if (left < 0 || top < 0 || right < 0 || bottom < 0 ||
+        left >= w || right >= w - left || top >= h || bottom >= h - top)
+        return {0,0,w,h};
+    const int x = w > h ? 0 : left;
+    return {x,top,w-x-right,h-top};
+}
+
 // Decorative only. Partition the area OUTSIDE the actual mounted child.
 // The camera may switch sides without a size change. Never guess the inset
 // from a device name, orientation, aspect ratio or keyboard dimensions.
-struct LandscapeEdges
+struct WindowEdges
 {
     PanelBounds top{}, bottom{}, left{}, right{};
 };
 
-constexpr LandscapeEdges landscapeEdges(int w, int h, PanelBounds content) noexcept
+constexpr WindowEdges windowEdges(int w, int h, PanelBounds content) noexcept
 {
-    if (w <= h || h <= 0 || content.x < 0 || content.y < 0 ||
+    if (w <= 0 || h <= 0 || content.x < 0 || content.y < 0 ||
         content.width <= 0 || content.height <= 0 ||
         content.x > w - content.width || content.y > h - content.height) return {};
     const int r = content.x + content.width, b = content.y + content.height;

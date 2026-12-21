@@ -301,7 +301,7 @@ public:
 
         // Mirror the paint() layout: frame inset, then the 6 px color strip,
         // then the 96 px name strip that acts as the folder-drop target.
-        bounds.removeFromLeft(kColorStripFrameInsetPx);
+        bounds.removeFromLeft(colourRailStart());
         bounds.removeFromLeft(6.0f);
         auto nameBounds = bounds.removeFromLeft(96.0f);
         return nameBounds.reduced(2.0f, juce::jmax(6.0f, nameBounds.getHeight() * 0.18f));
@@ -377,6 +377,25 @@ public:
     {
         contextScreenPoint_ = anchor.getScreenBounds().getCentre();
         showContextMenu(&anchor);
+    }
+
+    // The chassis spans the entire row. The camera clearance applies only to
+    // the controls inside it and is shared by paint, hit testing and rename.
+    void setLeadingSafeInset(int inset)
+    {
+        if (leadingSafeInset_ == inset) return;
+        leadingSafeInset_ = inset;
+        phoneRowTap_.invalidate();
+        phoneRowTracking_ = false;
+        rowHold_.cancel();
+        touchRowCandidate_ = touchRowScrolling_ = false;
+        resized();
+        repaint();
+    }
+
+    bool hitTest(int x, int y) override
+    {
+        return x >= leadingSafeInset_ && juce::Component::hitTest(x,y);
     }
 
     void setFoldedTrackNumber(int number)
@@ -524,7 +543,8 @@ public:
                     g.setColour(selected ? champagne::gold() : a.color.textPrimary);
                     g.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
                     g.drawFittedText(master ? juce::String("M") : juce::String(foldedNumber_),
-                                     lane.reduced(4,0), juce::Justification::centred, 1);
+                                     lane.withTrimmedLeft(leadingSafeInset_).reduced(4,0),
+                                     juce::Justification::centred, 1);
                 }
                 else
                     paintHeaderControls(g, lane.toFloat());
@@ -744,9 +764,12 @@ public:
                 g.drawHorizontalLine(y + takeHeight - 1, 0.f, (float)getWidth());
                 g.setFont(juce::Font(12.f, juce::Font::bold));
                 g.setColour(juce::Colours::white);
-                g.drawFittedText(lane.name, 18,
+                // Folded rows dispatch selection only, not take actions.
+                if (leadingSafeInset_ > 0 && foldedNumber_ >= 0) continue;
+                const int takeLeft = juce::jmax(18, leadingSafeInset_ + 8);
+                g.drawFittedText(lane.name, takeLeft,
                     y + juce::jmax(3, takeHeight / 10),
-                    juce::jmax(0, getWidth() - (takeHeight>=54?53:109)),
+                    juce::jmax(0, getWidth() - takeLeft - (takeHeight>=54?35:91)),
                     juce::jmin(23, takeHeight / 2),
                     juce::Justification::centredLeft, 1);
                 g.setColour(target ? juce::Colour(0xffb985ff)
@@ -754,8 +777,8 @@ public:
                 g.setFont(juce::Font(10.f));
                 if (takeHeight >= 54)
                     g.drawText(target ? "COMP TARGET" : "TAKE",
-                        18, y + takeHeight - 26,
-                        juce::jmax(0, getWidth() - 70), 18,
+                        takeLeft, y + takeHeight - 26,
+                        juce::jmax(0, getWidth() - takeLeft - (leadingSafeInset_ > 0 ? 85 : 52)), 18,
                         juce::Justification::centredLeft);
                 const auto menuRect = takeMenuBounds(y,takeHeight);
                 g.setColour(a.color.textSecondary);
@@ -791,14 +814,14 @@ public:
     {
         const bool master = track_.isMaster();
         const float half = .5f * getPrimaryHeight();
-        const float left = kColorStripFrameInsetPx + (master ? 0.f : (float)(indentLevel_ * kIndentStepPx));
+        const float left = colourRailStart() + (master ? 0.f : (float)(indentLevel_ * kIndentStepPx));
         colorStripBounds_ = {left, 0.f, 6.f, 2.f * half};
         chevronBounds_ = {};
         if (isFolderBus_ && !master)
             chevronBounds_ = {left + 6.f + kColorStripChevronGapPx, half - 8.f, 16.f, 16.f};
         const auto pad = hardware::headerInsets((float)getWidth(), 2.f*half);
         const float nameLeft = juce::jmax(pad.x, chevronBounds_.isEmpty() ? left + 9.f : chevronBounds_.getRight() + 3.f);
-        const float eyeW = juce::jmin(66.f, getWidth() * .34f, half * 1.65f);
+        const float eyeW = juce::jmin(66.f, juce::jmax(0, getWidth() - leadingSafeInset_) * .34f, half * 1.65f);
         masterEyeBounds_ = {getWidth() - eyeW - pad.x, pad.y, eyeW, (half - pad.y) * .94f};
         const float right = master ? masterEyeBounds_.getX() : compactPhoneRow_ ? phoneMenuBounds_.getX()
             : automationTargetBounds_.isEmpty() ? playlistBounds_.getX() : automationTargetBounds_.getX();
@@ -824,7 +847,9 @@ public:
         // Use one inner rectangle for both rows, including WAV and input.
         const auto pad = hardware::headerInsets(bounds.getWidth(), bounds.getHeight());
         const float nest = track_.isMaster() ? 0.f : (float)(indentLevel_ * kIndentStepPx);
-        bounds.removeFromLeft(juce::jmax(12.f + nest, pad.x));
+        // The shoulder of the metal frame and camera occupy the same side.
+        // Reserve the larger margin once. Keep 6pt for colour and 2pt of gap.
+        bounds.removeFromLeft(juce::jmax(colourRailStart() + 8.f + nest, pad.x));
         bounds.removeFromRight(pad.x);
         bounds = bounds.reduced(0.f, pad.y);
 
@@ -1170,12 +1195,12 @@ public:
             {
                 TrackRow* self = this;
                 TrackColorPalette::showWithCallback(track_, *this,
-                    getScreenBounds().withWidth(8),
+                    colourAnchor(),
                     [self](juce::Colour c) { if (self->onColorChanged) self->onColorChanged(self, c); });
             }
             else
             {
-                TrackColorPalette::show(track_, *this, getScreenBounds().withWidth(8));
+                TrackColorPalette::show(track_, *this, colourAnchor());
             }
             return;
         }
@@ -1493,7 +1518,16 @@ private:
     void layoutTrackRename()
     {
         if (rename_)
-            rename_->setBounds(TrackRenameEditor::boundsFor(getWidth(), getPrimaryHeight()));
+        {
+            const int left = juce::jmin(getWidth(), leadingSafeInset_);
+            rename_->setBounds(TrackRenameEditor::boundsFor(getWidth() - left, getPrimaryHeight())
+                                .translated(left, 0));
+        }
+    }
+
+    juce::Rectangle<int> colourAnchor() const
+    {
+        return getScreenBounds().withTrimmedLeft(leadingSafeInset_).withWidth(8);
     }
 
     void startTrackRename()
@@ -1784,7 +1818,7 @@ private:
         // Color (single track)
         {
             juce::PopupMenu::Item c("Change Color...");
-            c.action = [safeThis] { if (safeThis) TrackColorPalette::show(safeThis->track_, *safeThis, safeThis->getScreenBounds().withWidth(8)); };
+            c.action = [safeThis] { if (safeThis) TrackColorPalette::show(safeThis->track_, *safeThis, safeThis->colourAnchor()); };
             menu.addItem(c);
         }
 
@@ -2070,6 +2104,11 @@ public:
     /** Left inset reserved for the (thickened) DAW window frame so the color
      *  palette strip and the folder chevron are never covered by it. */
     static constexpr float kColorStripFrameInsetPx = 4.0f;
+    int leadingSafeInset_ = 0;
+    float colourRailStart() const noexcept
+    {
+        return juce::jmax(kColorStripFrameInsetPx, (float)leadingSafeInset_);
+    }
     /** Gap between the color palette strip and the folder chevron. */
     static constexpr float kColorStripChevronGapPx = 5.0f;
     int  indentLevel_   = 0;
@@ -2118,6 +2157,7 @@ public:
     juce::Rectangle<float> phoneMenuBounds_;
     int phoneControlAt(juce::Point<float> p) const noexcept
     {
+        if (leadingSafeInset_ > 0 && p.x < leadingSafeInset_) return 0;
         if (foldedNumber_ >= 0) return getLocalBounds().toFloat().contains(p) ? 5 : 0;
         if (compactPhoneRow_ && !track_.isMaster() && phoneMenuBounds_.contains(p)) return 1;
         if (muteBounds_.contains(p)) return 2;
@@ -2833,7 +2873,7 @@ public:
             }
             if (foldButton_.isVisible())
             {
-                auto b = getLocalBounds();
+                auto b = getLocalBounds().withTrimmedLeft(juce::jmin(getWidth(), leadingSafeInset_));
                 addBtn_.setBounds(folded_ ? juce::Rectangle<int>() : b.removeFromRight(juce::jmin(44,b.getWidth()/2)));
                 foldButton_.setBounds(b);
                 return;
@@ -2870,6 +2910,7 @@ public:
             resized();
             repaint();
         }
+        int leadingSafeInset_ = 0;
         bool folded_ = false;
         juce::TextButton foldButton_;
         std::function<void()> onQuickAdd;
@@ -2887,6 +2928,16 @@ public:
     };
 
     juce::Component* mixerPositionHost(bool show) { return headerBar_.mixerPositionHost(show); }
+
+    void setLeadingSafeInset(int inset)
+    {
+        inset = juce::jmax(0, inset);
+        if (headerBar_.leadingSafeInset_ == inset) return;
+        headerBar_.leadingSafeInset_ = inset;
+        headerBar_.resized();
+        headerBar_.repaint();
+        for (auto* row : trackRows_) row->setLeadingSafeInset(inset);
+    }
 
     std::function<void()> onToggleHeaderWidth;
     void setHeaderFolding(bool available,bool folded)
@@ -3253,7 +3304,7 @@ public:
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
         // Double-click in empty list space (below the last track row) adds a new track.
-        if (e.y <= arrangementHeaderHeight()) return; // ignore header/ruler
+        if (e.x < headerBar_.leadingSafeInset_ || e.y <= arrangementHeaderHeight()) return; // ignore camera/header/ruler
         if (trackRows_.size() > 0)
         {
             auto bottom = trackRows_.getLast()->getBottom();
@@ -4246,6 +4297,7 @@ private:
     // Re-apply Quick Send mode state after the rebuild.
     for (auto* row : trackRows_)
     {
+        row->setLeadingSafeInset(headerBar_.leadingSafeInset_);
         row->setHeaderImageBuffering(heightZoomPaint_.isBuffering());
         row->setQuickSendSource(quickSendModeActive_ && row->getTrackID() == quickSendSourceId_);
         row->setQuickSendModeActive(quickSendModeActive_);

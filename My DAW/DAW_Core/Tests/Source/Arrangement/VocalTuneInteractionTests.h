@@ -229,6 +229,55 @@ public:
         ApexSibilantDetectorCore::markOverlappingNotes(syllables, {});
         expect(!syllables[1].sibilantProtected);
 
+        beginTest("A return to unity keeps pitch and formant audio continuous");
+        for (const int rate : {44100, 48000, 96000})
+        {
+            constexpr int hop = 256, size = 140 * hop + 21;
+            constexpr float frequency = 181.f;
+            ApexTuneAnalysis a;
+            a.numSourceSamples = size;
+            a.sampleRate = rate;
+            a.hopSamples = hop;
+            a.frames.assign((size_t)((size + hop - 1) / hop), {frequency, 1.f, true, -12.f});
+            std::vector<float> input(size);
+            for (int i = 0; i < size; ++i)
+                input[(size_t)i] = (float)(.4 * std::sin(juce::MathConstants<double>::twoPi * frequency * i / rate));
+            ApexTuneNote left, right;
+            left.detectedMidi = right.detectedMidi = hzToMidi(frequency);
+            left.targetMidi = left.detectedMidi + .76f;
+            right.targetMidi = right.detectedMidi - .6f;
+            left.startSample = 12 * hop;
+            left.endSample = 62 * hop;
+            right.endSample = 126 * hop;
+            for (int gap : {1, 16})
+            {
+                right.startSample = left.endSample + gap * hop;
+                for (bool preserve : {false, true})
+                {
+                    ApexTuneRenderCore::Params params;
+                    params.preserveFormants = preserve;
+                    const auto out = ApexTuneRenderCore::renderClipMono(input.data(), size, rate, a,
+                                                                        {left, right}, {}, params);
+                    expect(out.success && out.audio.size() == input.size());
+                    if (!out.success || out.audio.size() != input.size()) continue;
+                    if (gap == 16)
+                        expect(std::equal(input.begin() + 63 * hop, input.begin() + 76 * hop,
+                                          out.audio.begin() + 63 * hop));
+                    double difference = 0.;
+                    for (int i = 20 * hop; i < 50 * hop; ++i)
+                        difference += std::abs(out.audio[(size_t)i] - input[(size_t)i]);
+                    expect(difference > 100.);
+                    for (int boundary : {gap == 1 ? 11 : 61 + gap, 62, 126})
+                    {
+                        float peakDelta = 0.f;
+                        for (int i = (boundary - 1) * hop; i <= (boundary + 1) * hop; ++i)
+                            peakDelta = std::max(peakDelta, std::abs(out.audio[(size_t)i] - out.audio[(size_t)i - 1]));
+                        expect(peakDelta < .03f, "Unexpected jump at a tuning boundary");
+                    }
+                }
+            }
+        }
+
         beginTest("A false consonant label on a sustained vowel cannot restore the original voice");
         auto sung = note;
         sung.startSample = 0;

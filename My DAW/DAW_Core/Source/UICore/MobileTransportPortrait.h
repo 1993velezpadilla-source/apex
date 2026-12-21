@@ -78,6 +78,53 @@ constexpr PremiumPhoneDeck landscapePhoneDeck(int w, int h, bool fullscreen = fa
     return out;
 }
 
+// The transport itself reaches the physical bottom. Enlarge the lower
+// row's drawing rectangles to center the icons in that space. A transparent
+// input guard in TransportBar keeps starts in the system gesture band from
+// reaching those buttons or seeking the project. The original safe part of
+// each touch target is preserved, including both rows in fullscreen.
+constexpr PremiumPhoneDeck screenPhoneDeck(int w, int h, bool landscape, bool fullscreen,
+                                           int left, int right, int bottom) noexcept
+{
+    if (left < 0 || right < 0 || bottom < 0 || w <= left || w - left <= right || h <= bottom)
+        return {};
+    const int width = w - left - right;
+    const bool stacked = !landscape || stackedMixerTransport(width, fullscreen);
+    const int safeH = h - bottom;
+    if (safeH < (stacked ? 88 : 44)) return {};
+    auto deck = landscape ? landscapePhoneDeck(width, safeH, fullscreen)
+                          : premiumPhoneDeck(width, safeH);
+    // The largest flat transport glyph occupies a 32pt square. Clamp
+    // the offset even if a device reports a tall system navigation bar.
+    const int halfRow = safeH / (stacked ? 4 : 2);
+    const int limit = halfRow - 16 < 8 ? halfRow - 16 : 8;
+    const int shift = bottom / 2 < limit ? bottom / 2 : limit;
+    const auto extend = [=](PortraitTransportBounds& b) constexpr
+    {
+        if (b.width == 0) return;
+        b.x += left;
+        if (!stacked || b.y > 0) b.height += 2 * shift;
+    };
+    extend(deck.skip); extend(deck.play); extend(deck.stop);
+    extend(deck.record); extend(deck.loop); extend(deck.position);
+    extend(deck.mixer); extend(deck.fx); extend(deck.sends);
+    extend(deck.undo); extend(deck.redo);
+    return deck;
+}
+
+// Text and glyphs must stay above the gesture band even though the
+// background covers it. Reserve 22pt for the icon and 12pt for its label.
+constexpr PortraitTransportBounds navigationInk(PortraitTransportBounds b, int h, int bottom) noexcept
+{
+    if (b.width <= 0 || bottom < 0 || h <= bottom || b.y < 0 || b.y >= h - bottom) return {};
+    const int available = h - bottom - b.y;
+    const int safe = b.height < available ? b.height : available;
+    if (safe < 40) return {};
+    const int slack = safe - 34 - 6;
+    const int move = bottom / 2 < slack ? bottom / 2 : slack;
+    return {b.x, b.y + 3 + move, b.width, safe - 6 - move};
+}
+
 struct PortraitTransportLayout
 {
     PortraitTransportBounds transport[6]{};

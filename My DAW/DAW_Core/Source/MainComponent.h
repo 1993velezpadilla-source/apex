@@ -195,7 +195,14 @@ public:
     DAW::DAWMenuBar* getMenuBar() const noexcept { return menuBar_.get(); }
 
    #if JUCE_ANDROID || JUCE_IOS
-    void paintLandscapeEdges(juce::Graphics&, int windowWidth, int windowHeight) const;
+    void refreshMobileInsets();
+    void paintWindowEdges(juce::Graphics&, int windowWidth, int windowHeight) const;
+    bool hitTest(int x, int y) override
+    {
+        // Let the OS own gestures started in a decorative extension. JUCE
+        // keeps drags that already started on a control with that control.
+        return lastMobileWorkspace_.contains(x, y) && juce::Component::hitTest(x, y);
+    }
    #endif
 
     // While the desktop window is still hidden, check the actual laid-out
@@ -213,7 +220,7 @@ public:
     {
         if (startupPanel_ && startupPanelMayBeShown_)
         {
-            startupPanel_->setBounds(getLocalBounds());
+            startupPanel_->setBounds(mobileSafeBounds());
             startupPanel_->setVisible(true);
             startupPanel_->toFront(false);
             startupPanel_->beginEntrance();
@@ -483,6 +490,10 @@ private:
     DAW::mobile::MixerPlacement mobileMixerPlacement_;
     juce::Rectangle<int> lastMobileWorkspace_;
     int phoneChromeBottom() const;
+    int phoneBottomReserve() const;
+    juce::Rectangle<int> mobileSafeBounds() const;
+    DAW::mobile::FloatingMixerFit phoneMixerFit() const;
+    DAW::mobile::PhoneClipPropertiesFit phoneClipFit() const;
     void setInlineMixOpen(bool open);
     void bindArrangerMixStrips();
     DAW::MixerWidthGesture mixerWidthGesture_;
@@ -628,7 +639,7 @@ private:
     void sizeTimelineContent(bool updateHeight = true);
     void syncTimelineViewportPosition();
    #if JUCE_ANDROID || JUCE_IOS
-    void refreshLandscapeEdges(bool sidesOnly);
+    void refreshWindowEdges(bool sidesOnly);
    #endif
     void syncPlaylistTimeline();
 

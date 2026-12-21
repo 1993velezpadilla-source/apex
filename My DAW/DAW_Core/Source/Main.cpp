@@ -9,6 +9,9 @@
 #include "UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "MainComponent.h"
+#if JUCE_IOS
+ #import <UIKit/UIKit.h>
+#endif
 
 #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
 #include <jni.h>
@@ -1970,14 +1973,19 @@ public:
 
             setVisible (showImmediately);
 
-           #if JUCE_ANDROID
-            // setFullScreen(true) alone only fills the Android display and
-            // explicitly DOES NOT hide the OS status/navigation bars (JUCE
-            // Android windowing contract). Use JUCE's own native kiosk mode
-            // on the ACTUAL Android ComponentPeer so the OS bars hide like a
-            // game and can still be revealed transiently by an edge swipe.
-            // Do not move, scale or re-layout the APEX GUI to work around it.
+           #if JUCE_ANDROID || JUCE_IOS
+            // The peer must be mounted first. On iOS the JUCE controller
+            // derives status-bar and home-indicator visibility from kiosk
+            // mode. Keep it across rotations without forcing an iPad scene
+            // out of multitasking or touching the project clock.
             juce::Desktop::getInstance().setKioskModeComponent(this, false);
+            #if JUCE_IOS
+            if (auto* peer = getPeer())
+            {
+                auto* view = static_cast<UIView*> (peer->getNativeHandle());
+                [view.window.rootViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
+            }
+            #endif
            #endif
 
            #if JUCE_WINDOWS
@@ -1990,6 +1998,15 @@ public:
                 DAW::ActionID::ViewToggleFullScreen,
                 [this] { toggleExclusiveFullScreen(); });
         }
+
+       #if JUCE_IOS
+        ~MainWindow() override
+        {
+            auto& desktop = juce::Desktop::getInstance();
+            if (desktop.getKioskModeComponent() == this)
+                desktop.setKioskModeComponent(nullptr);
+        }
+       #endif
 
         void closeButtonPressed() override
         {
@@ -2131,9 +2148,10 @@ public:
             if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
             {
                 const auto insets = display->safeAreaInsets;
-                // A first iOS scene or a folding window may briefly be empty.
-                if (insets.getLeftAndRight() < getWidth() && insets.getTopAndBottom() < getHeight())
-                    return insets;
+                const auto frame = DAW::mobile::mobileContentFrame(getWidth(), getHeight(),
+                    insets.getLeft(), insets.getTop(), insets.getRight(), insets.getBottom());
+                return {frame.y, frame.x, getHeight() - frame.y - frame.height,
+                        getWidth() - frame.x - frame.width};
             }
             return {};
         }
@@ -2144,15 +2162,22 @@ public:
             // JUCE sends display changes here even when the peer size stays
             // fixed (e.g. the cutout swaps sides). A real resize will call
             // resized() with the new peer bounds, so avoid the old size then.
-            const auto* daw = getMainComponent();
+            auto* daw = getMainComponent();
             const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
             if (daw == nullptr || display == nullptr)
                 return;
             // Device-pixel to logical-unit rounding can differ by one.
             if (std::abs (display->userArea.getWidth() - getWidth()) <= 1
-                && std::abs (display->userArea.getHeight() - getHeight()) <= 1
-                && daw->getBounds() != mobileContentInsets().subtractedFrom (getLocalBounds()))
-                resized();
+                && std::abs (display->userArea.getHeight() - getHeight()) <= 1)
+            {
+                // Left or bottom insets can change without changing the
+                // child's bounds. Refit the internal targets in that case.
+                const auto target = mobileContentInsets().subtractedFrom (getLocalBounds());
+                if (daw->getBounds() != target)
+                    resized();
+                else
+                    daw->refreshMobileInsets();
+            }
         }
        #endif
 
@@ -2285,10 +2310,9 @@ public:
            #if JUCE_ANDROID || JUCE_IOS
             // Extend the mounted DAW's surfaces, never hit targets or the
             // movie, into the portions of the screen outside the safe area.
-            if (getWidth() > getHeight())
-                if (auto* daw = getMainComponent())
-                    if (!daw->getBounds().contains(g.getClipBounds()))
-                        daw->paintLandscapeEdges(g, getWidth(), getHeight());
+            if (auto* daw = getMainComponent())
+                if (!daw->getBounds().contains(g.getClipBounds()))
+                    daw->paintWindowEdges(g, getWidth(), getHeight());
             return;
            #endif
             // One continuous shell frame around the COMPLETE top-level client

@@ -4,6 +4,53 @@ import UIKit
 // Use real taps and device rotation. The installed JUCE app can have a
 // visible legacy UIWindow with no foreground UIWindowScene on a simulator.
 final class RotationDriver: XCTestCase {
+    // Read the actual logo, Master chassis and deck in the composited image.
+    // A solid navy fill outside the DAW can pass the painted-edge check even
+    // when the frame and controls have not moved. Negative means unobserved.
+    private func landmarks(_ image: CGImage, scale: CGFloat, space: CGColorSpace) -> [String: Int] {
+        let w = image.width, h = image.height, s = max(1, Int(scale.rounded()))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: 4 * w, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                                      | CGBitmapInfo.byteOrder32Big.rawValue) else { return [:] }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return [:] }
+        defer { withExtendedLifetime(ctx) {} }
+        func pink(_ i: Int) -> Bool {
+            pixels[i] >= 174 && pixels[i+1] < 124 && pixels[i+2] >= 66 && pixels[i+2] < 201
+        }
+        var logo = -1, steel = -1, magenta = -1, gap = -1
+        for y in 0..<min(h, 92*s) {
+            var hits = 0
+            for x in 0..<min(w, 132*s) where pink(4*(y*w+x)) { hits += 1 }
+            if hits > 5*s { logo = y; break }
+        }
+        // The first physical track starts 91 points below the logo artwork.
+        let start = min(h, max(0, logo) + 92*s)
+        for x in 0..<min(w, 120*s) {
+            var bright = 0, accent = 0
+            for y in start..<min(h, start + 75*s) {
+                let i = 4*(y*w+x)
+                if max(pixels[i], pixels[i+1], pixels[i+2]) > 40 { bright += 1 }
+                if pink(i) { accent += 1 }
+            }
+            if steel < 0 && bright >= 2*s { steel = x }
+            if magenta < 0 && accent >= s { magenta = x }
+            if steel >= 0 && magenta >= 0 { break }
+        }
+        for dy in 0..<min(h, 40*s) {
+            var hits = 0
+            for x in stride(from: 0, to: w, by: s) {
+                let i = 4*((h-1-dy)*w+x)
+                if (29...39).contains(pixels[i]) && (35...45).contains(pixels[i+1])
+                    && (51...65).contains(pixels[i+2]) { hits += 1 }
+            }
+            if hits*s*10 >= w*7 { gap = dy; break }
+        }
+        return ["logoTopPx": logo, "masterSteelXPx": steel, "masterPinkXPx": magenta,
+                "deckDividerBottomGapPx": gap, "screenScale": s]
+    }
+
     @MainActor
     func testRotateApex() throws {
         let device = XCUIDevice.shared
@@ -31,9 +78,16 @@ final class RotationDriver: XCTestCase {
         }
         func capture(_ name: String) throws {
             pause(1.0)
-            let f = app.frame
             let portrait = name.hasPrefix("portrait")
+            var f = app.frame
+            // UIKit can finish changing its status bar after the transition.
+            for _ in 0..<20 {
+                if (f.height > f.width) == portrait { break }
+                pause(0.25)
+                f = app.frame
+            }
             XCTAssertEqual(f.height > f.width, portrait, name)
+            var size = ["width": Int(f.width), "height": Int(f.height)]
             // An element screenshot can crop the physical screen to the
             // rotated app.frame before applying the orientation, losing the
             // entire right side. Capture the actual display, including insets.
@@ -55,30 +109,57 @@ final class RotationDriver: XCTestCase {
             let bytes = renderer.pngData { _ in
                 image.draw(at: .zero)
             }
+            let view = try XCTUnwrap(UIImage(data: bytes)?.cgImage)
+            let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let strip = Int((4 * format.scale).rounded())
+            if name.hasSuffix("-arranger") || name == "landscape-tracks-reopened"
+                || name == "portrait-return" {
+                let metrics = landmarks(view, scale: format.scale, space: srgb)
+                print("Full-screen geometry", name, metrics)
+                size.merge(metrics) { _, measured in measured }
+                // These screenshots include the system UI even when a legacy
+                // JUCE window does not have a scene for the in-app probe.
+                let status = app.statusBars.firstMatch
+                let shown = status.exists && status.isHittable
+                size["statusVisible"] = shown ? 1 : 0
+                XCTAssertFalse(shown, "Status bar visible in \(name)")
+                if !portrait {
+                    let steel = try XCTUnwrap(metrics["masterSteelXPx"])
+                    XCTAssertTrue(steel >= 0 && steel <= strip, "Inset Master in \(name)")
+                }
+            }
+            func painted(_ rect: CGRect, _ key: String) throws {
+                let sample = try XCTUnwrap(view.cropping(to: rect))
+                var pixels = [UInt8](repeating: 0, count: sample.width * sample.height * 4)
+                try pixels.withUnsafeMutableBytes { buf in
+                    let ctx = try XCTUnwrap(CGContext(data: buf.baseAddress,
+                        width: sample.width, height: sample.height, bitsPerComponent: 8,
+                        bytesPerRow: sample.width * 4, space: srgb,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    ctx.draw(sample, in: CGRect(origin: .zero, size: rect.size))
+                }
+                let coloured = stride(from: 0, to: pixels.count, by: 4).filter { i in
+                    max(pixels[i], pixels[i+1], pixels[i+2]) >= 5
+                }.count
+                let percent = 100 * coloured / (sample.width * sample.height)
+                size[key] = percent
+                print("Painted edge", name, key, percent)
+                XCTAssertGreaterThanOrEqual(percent, 70, "Blank edge in \(name) at \(key)")
+            }
+            // Avoid the camera, corner radii, central home indicator and
+            // system handles. Test both sides of each horizontal band.
+            for x in [view.width / 5, 4 * view.width / 5] {
+                for y in [1, view.height - 1 - strip] {
+                    try painted(CGRect(x: x - strip, y: y, width: strip * 2, height: strip),
+                                "edge-\(x)-\(y)")
+                }
+            }
             if !portrait {
-                // Sample the real composited edges in the toolbar band.
                 // Stay below the corner radius and above the camera.
-                let view = try XCTUnwrap(UIImage(data: bytes)?.cgImage)
-                let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-                let strip = Int((4 * format.scale).rounded())
                 let y = Int((60 * format.scale).rounded())
                 for x in [1, view.width - 1 - strip] {
                     let rect = CGRect(x: x, y: y, width: strip, height: strip * 4)
-                    let sample = try XCTUnwrap(view.cropping(to: rect))
-                    var pixels = [UInt8](repeating: 0, count: sample.width * sample.height * 4)
-                    try pixels.withUnsafeMutableBytes { buf in
-                        let ctx = try XCTUnwrap(CGContext(data: buf.baseAddress,
-                            width: sample.width, height: sample.height, bitsPerComponent: 8,
-                            bytesPerRow: sample.width * 4, space: srgb,
-                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-                        ctx.draw(sample, in: CGRect(origin: .zero, size: rect.size))
-                    }
-                    let coloured = stride(from: 0, to: pixels.count, by: 4).filter { i in
-                        max(pixels[i], pixels[i+1], pixels[i+2]) >= 5
-                    }.count
-                    let percent = 100 * coloured / (sample.width * sample.height)
-                    print("Painted landscape edge", name, x, percent)
-                    XCTAssertGreaterThanOrEqual(percent, 70, "Blank edge in \(name) at x=\(x)")
+                    try painted(rect, "side-\(x)")
                 }
             }
             let file = temp.appendingPathComponent(name + ".png")
@@ -87,7 +168,6 @@ final class RotationDriver: XCTestCase {
             attachment.name = name
             attachment.lifetime = .keepAlways
             add(attachment)
-            let size = ["width": Int(f.width), "height": Int(f.height)]
             let json = try JSONSerialization.data(withJSONObject: size)
             try json.write(to: temp.appendingPathComponent(name + ".json"), options: .atomic)
             print("Captured", name, f, image.size, image.scale)
@@ -124,9 +204,11 @@ final class RotationDriver: XCTestCase {
         rotate(.landscapeLeft)
         try capture("landscape-mixer")
         let lw = app.frame.width, lh = app.frame.height
-        tap(lw - inset - 156, lh - (home ? 0 : 20) - 24)
+        tap(lw - inset - 156, lh - (home ? 24 : 34))
         try capture("landscape-arranger")
-        let header = (tablet ? top : 0) + 44 + 30
+        // This point is inside both the old and full-screen header. The
+        // camera padding now belongs to Tracks even in its folded state.
+        let header: CGFloat = 80
         tap(inset + 20, header)
         try capture("landscape-tracks-collapsed")
         tap(inset + 20, header)

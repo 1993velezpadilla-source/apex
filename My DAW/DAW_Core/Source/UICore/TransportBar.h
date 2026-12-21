@@ -282,8 +282,21 @@ public:
     }
 
     // The header is a sibling of the bottom deck, never an overlay on the arranger.
-    void setPremiumPhoneHeader(juce::Component& parent, juce::Rectangle<int> bounds, bool landscape = false, bool fullscreen = false)
+    void setPremiumPhoneHeader(juce::Component& parent, juce::Rectangle<int> bounds,
+                               bool landscape = false, bool fullscreen = false,
+                               int leftInset = 0, int rightInset = 0, int bottomInset = 0)
     {
+        // These are only the insets inside this component. A safe-area
+        // parent can already have removed one or both side margins.
+        if (bounds.isEmpty()) leftInset = rightInset = bottomInset = 0;
+        if (leftInset != deckLeft_ || rightInset != deckRight_ || bottomInset != deckBottom_)
+        {
+            phoneLauncherTap_.invalidate();
+            position_.cancelTouch();
+            deckLeft_ = leftInset;
+            deckRight_ = rightInset;
+            deckBottom_ = bottomInset;
+        }
         landscapePhone_ = landscape;
         mixerFullscreen_ = fullscreen;
         const bool upperHistory = landscape && !fullscreen;
@@ -300,13 +313,14 @@ public:
             }
         if (upperHistory)
         {
-            auto slots = juce::Rectangle<int>(parent.getWidth() - mobile::historyStripWidth, bounds.getBottom(), mobile::historyStripWidth, 44);
+            auto slots = juce::Rectangle<int>(parent.getWidth() - deckRight_ - mobile::historyStripWidth, bounds.getBottom(), mobile::historyStripWidth, 44);
             undoBtn_.setBounds(slots.removeFromLeft(mobile::historyKeyWidth));
             redoBtn_.setBounds(slots);
         }
         if (bounds.isEmpty())
         {
             premiumPhone_ = false;
+            gestureBand_.setVisible(false);
             if (phoneToolsOverlay_) phoneToolsOverlay_->setVisible(false);
             if (phoneHeader_.getParentComponent())
                 phoneHeader_.getParentComponent()->removeChildComponent(&phoneHeader_);
@@ -468,6 +482,11 @@ public:
         addChildComponent(position_);
         addChildComponent(undoBtn_);
         addChildComponent(redoBtn_);
+        // No controls or commands in the gesture area. Allow the native
+        // OS gesture recognizer to handle a swipe starting at this edge.
+        gestureBand_.setAccessible(false);
+        gestureBand_.setAlwaysOnTop(true);
+        addChildComponent(gestureBand_);
         multiSelect_.onClick = [this] {
             if (!multiSelect_.allowCommand()) return;
             if (onToggleMultipleSelect) onToggleMultipleSelect();
@@ -499,9 +518,12 @@ public:
         g.setGradientFill(bg);
         g.fillRect(b);
 
-        // Hairline separator with soft border presence
-        g.setColour(a.color.borderSoftB);
-        g.fillRect(0.f, b.getBottom() - 2.f, b.getWidth(), 2.f);
+        // Keep a continuous background through the system gesture band.
+        if (!premiumPhone_ || deckBottom_ <= 0)
+        {
+            g.setColour(a.color.borderSoftB);
+            g.fillRect(0.f, b.getBottom() - 2.f, b.getWidth(), 2.f);
+        }
 
         if (!premiumPhone_) paintPosition(g, posReadoutBounds_, false);
 
@@ -524,11 +546,15 @@ public:
                 if (landscapePhone_)
                     g.fillRect(0, 0, getWidth(), 1);
                 else
-                    g.fillRect(0, getHeight() / 2, getWidth(), 1);
+                    g.fillRect(0, mobileMixerBounds_.getY(), getWidth(), 1);
                 const auto nav = [&](juce::Rectangle<int> bounds, const juce::String& name, phoneui::Glyph glyph)
                 {
                     if (bounds.isEmpty()) return;
-                    auto r = bounds.toFloat().reduced(0.f, 3.f);
+                    const auto ink = mobile::navigationInk(
+                        {bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight()},
+                        getHeight(), deckBottom_);
+                    if (ink.width <= 0) return;
+                    auto r = juce::Rectangle<int>(ink.x, ink.y, ink.width, ink.height).toFloat();
                     phoneui::drawGlyph(g, glyph, r.removeFromTop(22.f).withSizeKeepingCentre(19.f,19.f), a.color.textPrimary);
                     g.setColour(a.color.textSecondary);
                     g.setFont(juce::Font(juce::FontOptions(10.f)));
@@ -594,6 +620,7 @@ public:
             layoutPremiumDeck();
             return;
         }
+        gestureBand_.setVisible(false);
         restoreMixer_.setVisible(false);
         if (position_.getParentComponent() == this) position_.setVisible(false);
         undoBtn_.setVisible(false);
@@ -1322,7 +1349,8 @@ private:
             if (!host || phoneToolsOverlay_->getParentComponent() != host || getY() <= top)
                 phoneToolsOverlay_->setVisible(false);
             else
-                phoneToolsOverlay_->setBounds(0,top,host->getWidth(),getY()-top);
+                phoneToolsOverlay_->setBounds(deckLeft_, top,
+                    juce::jmax(0, host->getWidth() - deckLeft_ - deckRight_), getY() - top);
         }
         posReadoutBounds_ = {};
         brBtnBounds_ = {};
@@ -1330,7 +1358,10 @@ private:
         if (clickStrip_) clickStrip_->setVisible(false);
         for (auto* btn : buttons_)
             if (btn) { btn->setFlatPhoneStyle(true); btn->setVisible(false); btn->setBounds({}); }
-        const auto deck = landscapePhone_ ? mobile::landscapePhoneDeck(w, h, mixerFullscreen_) : mobile::premiumPhoneDeck(w, h);
+        const auto deck = mobile::screenPhoneDeck(w, h, landscapePhone_, mixerFullscreen_,
+                                                  deckLeft_, deckRight_, deckBottom_);
+        gestureBand_.setBounds(getLocalBounds().removeFromBottom(juce::jlimit(0, h, deckBottom_)));
+        gestureBand_.setVisible(deckBottom_ > 0);
         const auto rect = [](mobile::PortraitTransportBounds r) { return juce::Rectangle<int>(r.x, r.y, r.width, r.height); };
         const auto place = [&](TransportButton* button, mobile::PortraitTransportBounds r)
         {
@@ -1472,7 +1503,8 @@ private:
         phoneToolsOverlay_ = std::move(overlay);
         parent->addAndMakeVisible(*phoneToolsOverlay_);
         phoneToolsOverlay_->attachHintHost(*parent);
-        phoneToolsOverlay_->setBounds(0, top, parent->getWidth(), bottom - top);
+        phoneToolsOverlay_->setBounds(deckLeft_, top,
+            juce::jmax(0, parent->getWidth() - deckLeft_ - deckRight_), bottom - top);
         phoneToolsOverlay_->toFront(false);
     }
 
@@ -1557,6 +1589,8 @@ private:
     bool premiumPhone_ = false;
     bool landscapePhone_ = false;
     bool mixerFullscreen_ = false;
+    int deckLeft_ = 0, deckRight_ = 0, deckBottom_ = 0;
+    juce::Component gestureBand_;
     juce::TextButton restoreMixer_{"Restore"};
     TouchTransportSlider position_;
     SamplePosition dragEnd_ = 0;
@@ -1578,6 +1612,7 @@ private:
 
     PhoneLauncher phoneLauncherAt(juce::Point<float> p) const noexcept
     {
+        if (deckBottom_ > 0 && p.y >= getHeight() - deckBottom_) return PhoneLauncher::None;
         if (mobileMixerBounds_.toFloat().contains(p)) return PhoneLauncher::Mixer;
         if (mobileSendsBounds_.toFloat().contains(p)) return PhoneLauncher::Sends;
         if (fxBtnBounds_.toFloat().contains(p)) return PhoneLauncher::SidePanel;

@@ -116,6 +116,7 @@ class ImmersiveManifestTests(unittest.TestCase):
                 self.assertIn("WindowInsetsController", source)
                 self.assertIn("SCREEN_ORIENTATION_USER", source)
                 self.assertIn("super.onConfigurationChanged(newConfig);", source)
+                self.assertIn("if (hasWindowFocus()) applyApexImmersiveMode();", source)
                 self.assertIn("getWindow().getDecorView().requestApplyInsets();", source)
                 self.assertNotIn("setOnApplyWindowInsetsListener", source)
                 self.assertNotIn("setPadding(", source)
@@ -177,6 +178,7 @@ class ImmersiveManifestTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_glass_previews_are_isolated_only_on_their_own_fulltest_exports(self):
+        unified = "feature/android-port-universal-genesis-tuner-20261221"
         fx = "feature/android-port-fx-hologram"
         glass = "feature/android-port-floating-glass"
         pulse = "feature/android-port-pulse"
@@ -186,6 +188,8 @@ class ImmersiveManifestTests(unittest.TestCase):
         tabs = "feature/android-port-bubblegum-side-tabs-20261220"
         magenta = "feature/android-port-master-magenta-20261220"
         for ref, bundle, expected in (
+                (unified, "com.xziel.apex.fulltest", (".apexunified", "APEX Unified")),
+                (unified, "com.xziel.apex.mobileportrait", None),
                 (fx, "com.xziel.apex.fulltest", (".fxhologram", "APEX FX")),
                 (glass, "com.xziel.apex.fulltest", (".floatingglass", "APEX Glass")),
                 (pulse, "com.xziel.apex.fulltest", (".pulse", "APEX Pulse")),

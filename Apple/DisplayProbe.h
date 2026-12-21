@@ -105,6 +105,7 @@ struct ApexMobileDisplayTest : std::enable_shared_from_this<ApexMobileDisplayTes
             const auto safe = window.safeAreaInsets;
             NSDictionary* data = @{
                 @"window": @[@0, @0, @(size.width), @(size.height)],
+                @"statusHidden": @(window.windowScene.statusBarManager.statusBarHidden),
                 @"safe": @[@(safe.left), @(safe.top), @(safe.right), @(safe.bottom)],
                 @"content": box(daw.getComponent()), @"menu": box(daw->menuBar_.get()),
                 @"tracks": box(daw->trackListWindow_.get()), @"timeline": box(daw->timelineWindow_.get()),

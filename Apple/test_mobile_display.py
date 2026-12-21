@@ -84,10 +84,24 @@ def validate(stage, frame, png):
     if frame["stage"] != stage or (w < h) != name.startswith("portrait"):
         raise ValueError(f"{name} wrong orientation or stage: {frame}")
     left, top, right, bottom = frame["safe"]
-    check_frame("content", [left, top, w - left - right, h - top - bottom], frame["content"])
+    landscape = name.startswith("landscape")
+    content = frame["content"]
+    # The visual deck reaches the physical bottom. The header and floating
+    # panels stay safe. In landscape the leading camera margin is inside Tracks.
+    check_frame("content", frame["window"], content)
+    if not frame["statusHidden"]:
+        raise ValueError(f"{name} status bar still visible")
+    x, y, width, height = content
+    if (abs(x - (0 if landscape else left)) > 1 or abs(y - top) > 1
+            or abs(y + height - h) > 1 or abs(x + width - (w - right)) > 1):
+        raise ValueError(f"{name} unexpected full-screen bounds: {frame}")
+    safe = [left, top, w - left - right, h - top - bottom]
     for part in ("menu", "tracks", "transport"):
-        check_frame(part, frame["content"], frame[part])
+        check_frame(part, content, frame[part])
     menu, tracks, timeline, bar = [frame[k] for k in ("menu", "tracks", "timeline", "transport")]
+    check_frame("menu", safe, menu)
+    if abs(tracks[0] - x) > 1 or abs(bar[1] + bar[3] - h) > 1:
+        raise ValueError(f"{name} inset Tracks or transport: {frame}")
     if name == "portrait-mixer":
         # quickMixTrackWidth() gives the untouched portrait mixer the entire
         # workspace. The timeline must collapse exactly at its right edge.
@@ -115,11 +129,11 @@ def validate(stage, frame, png):
             if reserve < 84 + 36 + 4 + 36:
                 raise ValueError(f"{name} only {reserve} points after toolbar: {frame}")
     if name == "landscape-mixer":
-        check_frame("floating mixer", frame["content"], frame["mixer"])
+        check_frame("floating mixer", safe, frame["mixer"])
     elif frame["mixer"]:
         raise ValueError(f"{name} unexpected floating mixer")
     if name.endswith("-audio"):
-        check_frame("audio settings", frame["content"], frame["audio"])
+        check_frame("audio settings", safe, frame["audio"])
     elif frame["audio"]:
         raise ValueError(f"{name} unexpected audio settings")
     with png.open("rb") as handle:
@@ -137,8 +151,8 @@ def validate_tracks(frames):
         if restored[key] != before[key]:
             raise ValueError(f"{key} failed to return after reopening Tracks")
     gain = before["tracks"][2] - folded["tracks"][2]
-    if gain <= 0 or folded["tracks"][2] != 44:
-        raise ValueError(f"Tracks did not collapse to 44 points: {folded}")
+    if gain <= 0 or abs(folded["tracks"][2] - folded["safe"][0] - 44) > 1:
+        raise ValueError(f"Tracks did not retain 44 usable points: {folded}")
     for key in ("timeline", "toolbar"):
         x, y, width, height = before[key]
         new_x, new_y, new_width, new_height = folded[key]

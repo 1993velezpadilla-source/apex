@@ -870,8 +870,65 @@ bool compactStandardWidthHeightGrid()
 // remain exhaustive without exhausting the CI compiler's constexpr budget.
 constexpr bool compactWideInsetRecoverySweep();
 
+static void checkScreenDeck()
+{
+    using namespace DAW::mobile;
+    // Include the narrow portrait thresholds, the fullscreen mixer stack
+    // threshold, foldable sizes and asymmetric camera/system bar insets.
+    for (int w : {220, 240, 287, 288, 320, 335, 336, 344, 393, 430, 440, 452, 483, 484,
+                  500, 568, 640, 667, 734, 768, 832, 884, 1024, 1194, 1366})
+        for (bool landscape : {false, true})
+            for (bool full : {false, true})
+                for (int left : {0, 41, 59, 62})
+                    for (int right : {0, 59, 62})
+                        for (int bottom : {0, 1, 20, 21, 25, 34, 48, 72})
+                        {
+                            if (landscape && w < 440) continue;
+                            const bool stacked = !landscape || stackedMixerTransport(w, full);
+                            const int safeH = stacked ? 88 : 48;
+                            const int totalW = left + w + right, totalH = safeH + bottom;
+                            const auto old = landscape ? landscapePhoneDeck(w, safeH, full)
+                                                       : premiumPhoneDeck(w, safeH);
+                            const auto d = screenPhoneDeck(totalW, totalH, landscape, full, left, right, bottom);
+                            const PortraitTransportBounds before[]{old.skip, old.play, old.stop, old.record, old.loop,
+                                old.position, old.mixer, old.fx, old.sends, old.undo, old.redo};
+                            const PortraitTransportBounds now[]{d.skip, d.play, d.stop, d.record, d.loop,
+                                d.position, d.mixer, d.fx, d.sends, d.undo, d.redo};
+                            for (int i = 0; i < 11; ++i)
+                            {
+                                const auto a = before[i], b = now[i];
+                                assert(inside(b, totalW, totalH));
+                                if (!a.width) { assert(!b.width && !b.height); continue; }
+                                assert(a.x + left == b.x && a.width == b.width && a.y == b.y);
+                                assert(b.x >= left && b.x + b.width <= totalW - right);
+                                assert(b.height >= a.height && b.y + a.height <= safeH);
+                                assert(b.width >= 44 && a.height >= 44);
+                                if (!bottom || (stacked && b.y == 0)) assert(b.height == a.height);
+                                if (bottom >= 2 && (!stacked || b.y > 0)) assert(b.height > a.height);
+                                assert(b.y + b.height / 2 + 16 <= safeH);
+                                for (int j = 0; j < i; ++j)
+                                    if (now[j].width) assert(separated(now[j], b));
+                            }
+                            for (auto b : {d.mixer, d.fx, d.sends})
+                            {
+                                const auto ink = navigationInk(b, totalH, bottom);
+                                assert(inside(ink, totalW, safeH) && ink.height >= 34);
+                                assert(ink.x == b.x && ink.width == b.width && ink.y >= b.y);
+                                assert(ink.y + ink.height <= b.y + b.height);
+                            }
+                        }
+    assert(!screenPhoneDeck(440, 69, true, false, 1, 0, 21).play.width);
+    assert(!screenPhoneDeck(440, 69, true, true, 0, 0, 21).play.width);
+    assert(!screenPhoneDeck(700, 36, true, false, 0, 0, 25).position.width);
+    assert(!screenPhoneDeck(700, 69, true, false, 700, 0, 21).mixer.width);
+    assert(!screenPhoneDeck(380, 121, false, false, 0, 0, 34).sends.width);
+    assert(!screenPhoneDeck(219, 122, false, false, 0, 0, 34).record.width);
+    assert(!screenPhoneDeck(390, 122, false, false, 0, 0, -1).loop.width);
+}
+
 int main()
 {
+    checkScreenDeck();
     if (!landscapeDeckFits()) return 1;
     // Keep the full geometry sweep active even when NDEBUG removes assert().
     if (!compactRecoveredWidthHeightGrid()) return 1;

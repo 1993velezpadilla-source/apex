@@ -16,6 +16,32 @@ float controlAt(int sample, int hop, size_t count, Value value)
     return a + (value(std::min(i + 1, count - 1)) - a) * ((float)(sample % hop) / hop);
 }
 
+// Returning to a unity ratio stops tap drift, but does not imply that the
+// shifted waveform has returned to the original sample position. Use a
+// complementary fade over the control interval at each actual boundary.
+// A single neutral point between two active points is a crossing, not a
+// one-sample request to restore the dry signal.
+template<class Active>
+std::vector<unsigned char> stageActivity(size_t count, Active active)
+{
+    std::vector<unsigned char> mask(count);
+    for (size_t k = 0; k < count; ++k)
+        mask[k] = active(k) ? 1 : 0;
+    for (size_t k = 1; k + 1 < count; ++k)
+        if (mask[k - 1] && mask[k + 1]) mask[k] = 1;
+    return mask;
+}
+
+float blendStage(float dry, float wet, int sample, int hop,
+                 const std::vector<unsigned char>& mask)
+{
+    const float t = controlAt(sample, hop, mask.size(),
+                              [&](size_t k) { return (float)mask[k]; });
+    if (t <= 0.f) return dry;
+    if (t >= 1.f) return wet;
+    return dry + (wet - dry) * (t * t * (3.f - 2.f * t));
+}
+
 // Only an unassigned, explicitly detected noise region may keep its natural
 // articulation between two moved notes. Check for periodic energy in the PCM
 // independently of the note tracker, including below the sibilant noise band.
@@ -105,6 +131,10 @@ template<class Shifter>
 void shiftStage(std::vector<float>& audio, const std::vector<Point>& curve, int hop,
                 double rate, bool second)
 {
+    const auto active = stageActivity(curve.size(), [&](size_t k) {
+        const float r = curve[k].ratio;
+        return second ? (r < .5f || r > 2.f) : r != 1.f;
+    });
     auto shifter = std::make_unique<Shifter>();
     shifter->prepare(rate, apex::v3::TransportProfile::Standard25ms);
     const int delay = shifter->nominalDelaySamples(), size = (int)audio.size();
@@ -123,7 +153,8 @@ void shiftStage(std::vector<float>& audio, const std::vector<Point>& curve, int 
         if (n >= delay)
         {
             // Each sample is still intact until its nominal delay has elapsed.
-            if (stageRatio != 1.f) audio[(size_t)pos] = shifted;
+            auto& sample = audio[(size_t)pos];
+            sample = blendStage(sample, shifted, pos, hop, active);
         }
     }
 }
@@ -171,6 +202,9 @@ void rejectSubfundamental(std::vector<float>& audio, const std::vector<Point>& p
 void applyFormants(std::vector<float>& audio, const std::vector<Point>& pitch,
                    const std::vector<float>& formants, int hop, int blockSize, double rate)
 {
+    const auto active = stageActivity(pitch.size(), [&](size_t k) {
+        return pitch[k].ratio != 1.f || formants[k] != 0.f;
+    });
     // The spectral stage operates on the single Evo output at unity pitch.
     signalsmith::stretch::SignalsmithStretch<float> filter;
     filter.presetDefault(1, (float)rate);
@@ -194,14 +228,11 @@ void applyFormants(std::vector<float>& audio, const std::vector<Point>& pitch,
             const auto dest = i + j - latency;
             if (dest < 0) continue;
             const float pitchRatio = controlAt((int)dest, hop, pitch.size(), [&](size_t k){return pitch[k].ratio;});
-            const float formantShift = controlAt((int)dest, hop, formants.size(), [&](size_t k){return formants[k];});
-            if (pitchRatio != 1.f || formantShift != 0.f)
-            {
-                // At large shifts the estimated formant envelope can put a null
-                // on the new fundamental. Retain a floor from the tuned voice.
-                const float floor = .35f * std::min(1.f, std::abs(std::log2(pitchRatio)));
-                audio[(size_t)dest] = floor * audio[(size_t)dest] + (1.f - floor) * output[(size_t)j];
-            }
+            // Keep the same fundamental floor for large shifts.
+            const float floor = .35f * std::min(1.f, std::abs(std::log2(pitchRatio)));
+            auto& sample = audio[(size_t)dest];
+            const float filtered = floor * sample + (1.f - floor) * output[(size_t)j];
+            sample = blendStage(sample, filtered, (int)dest, hop, active);
         }
         i += count;
     }
