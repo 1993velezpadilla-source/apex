@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../GenesisCore/GenesisProcessor.h"
 #include "../EssentialFX/ApexEssentialProcessors.h"
 #include "../PluginScanCore/IOSAudioUnitCatalog.h"
 #include "../PluginScanCore/PluginBrowserFeedCore.h"
@@ -57,6 +58,7 @@ public:
         cache_.cacheFromDescription(APEX::AutoKey::description());
         for(const auto& design:APEX::Restoration::designs)
             cache_.cacheFromDescription(APEX::Restoration::description(design));
+        cache_.cacheFromDescription(APEX::Genesis::description());
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
         PluginScanAuditLogCore::appendStartupTrace(
@@ -328,6 +330,7 @@ private:
         cache_.cacheFromDescription(APEX::AutoKey::description());
         for(const auto& design:APEX::Restoration::designs)
             cache_.cacheFromDescription(APEX::Restoration::description(design));
+        cache_.cacheFromDescription(APEX::Genesis::description());
 
         coordinator_.startScan(
             [progressCb](const PluginScanHostCoordinatorCore::ScanProgress& p)

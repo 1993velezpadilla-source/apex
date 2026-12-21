@@ -119,6 +119,7 @@ template<Kind K> void run(const juce::File& folder) {
     p.releaseResources();
     std::cout<<profile(K).name<<": native factory, presets, state, DSP, bypass, seven touch layouts PASS\n";
 }
+void testGenesis(const juce::File&);
 void testRestoration(const juce::File&);
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -129,6 +130,7 @@ int main(int argc,char** argv) {
         testAutoKeyAndSpace(folder);
         run<Kind::Chorus>(folder);run<Kind::Flanger>(folder);
         run<Kind::Wide>(folder);run<Kind::DeClick>(folder);
+        testGenesis(folder);
         testRestoration(folder);
         std::cout<<"PASS "<<checks<<" JUCE processor/editor assertions; frames="<<folder.getFullPathName()<<'\n';
     }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}

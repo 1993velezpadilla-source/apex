@@ -29,6 +29,26 @@ inline Bank find(const juce::PluginDescription& d)
 {
     if (d.pluginFormatName != "APEX Native" || d.manufacturerName != "APEX") return {};
     const auto& id = d.fileOrIdentifier;
+    if (id == "APEX::Genesis")
+    {
+        // Keep the user's sidechain, oversampling and bypass when recalling tone.
+        static constexpr const char* keys[] = {
+            "input","low","mid","high","amount","drive","output","character","limiter"
+        };
+        static constexpr Recipe rows[] = {
+            {"Genesis",       {0, 0, 0, 0, 100, 1.5f, 0, 1, 1}},
+            {"Clean Start",   {0, 0, 0, 0,  35,    0, 0, 1, 1}},
+            {"Vocal Glue",    {0,-1,.8f,.6f,85,    0,-1, 1, 0}},
+            {"Open Chorus",   {0,-.4f,0,1,  62,    1, 0, 1, 1}},
+            {"Warm Lead",     {0,.7f,1,-.6f,90,    0,-1, 1, 0}},
+            {"808 Control",   {1,-1.5f,0,0,130, 1.2f,-1, 1, 1}},
+            {"Drum Weight",   {0,1.2f,0,.4f,110,  2, 0, 1, 1}},
+            {"Soft Top",      {0,0,.3f,-1.5f,78,  1, 0, 1, 1}},
+            {"Bus Only",      {0,0,0,0,     100,  0,-1, 1, 0}},
+            {"Peak Control",  {0,0,0,0,       0,  0, 0, 0, 1}},
+        };
+        return bank(keys,rows);
+    }
     if (id == "APEX::ReverieReverb")
     {
         static constexpr const char* keys[] = {

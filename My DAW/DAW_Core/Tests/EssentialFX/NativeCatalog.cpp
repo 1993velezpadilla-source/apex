@@ -15,7 +15,7 @@ int testEssentialNativeCatalog()
     require(manager.getNumFormats()==1&&format->getName()=="APEX Native","native format registered more than once");
     juce::OwnedArray<juce::PluginDescription> catalog;
     format->findAllTypesForFile(catalog,{});
-    require(catalog.size()==19,"native catalog must expose nineteen effects");
+    require(catalog.size()==20,"native catalog must expose twenty effects");
     const char* legacy[]={"APEX::G10","APEX::ParametricEQ","APEX::Opto2A","APEX::PrecisionC3",
         "APEX::BubblegumLimiter","APEX::PrecisionG","APEX::BubblegumDelay","APEX::ReverieReverb",
         "APEX::LiveTuneV3","APEX::Preamp","APEX::DeEsser"};
@@ -46,7 +46,7 @@ int testEssentialNativeCatalog()
             require(DAW::NativeFactoryPresets::recall(*saved,bank,i,true),"recipe state not restored");
         }
     }
-    require(banks==8,"missing host preset button");
+    require(banks==9,"missing host preset button");
     int index=11;
     for(auto kind:{Kind::Wide,Kind::Flanger,Kind::DeClick,Kind::Chorus})
     {
@@ -92,8 +92,14 @@ int testEssentialNativeCatalog()
         auto effect=manager.createPluginInstance(d,48000,128,error);
         require(effect && effect->getName()==d.name,"native restoration instance missing");
     }
+    const auto& genesis=*catalog[++index];
+    require(index==19 && APEX::Genesis::matches(genesis),"Genesis must be the twentieth native effect");
+    require(format->fileMightContainThisPluginType(genesis.fileOrIdentifier) && format->doesPluginStillExist(genesis),"Genesis missing from scanner");
+    require(format->getNameOfPluginFromIdentifier(genesis.fileOrIdentifier)==genesis.name,"Genesis display name mismatch");
+    auto wrong=genesis;wrong.uniqueId=0;
+    require(!format->doesPluginStillExist(wrong) && !manager.createPluginInstance(wrong,48000,128,error),"incorrect Genesis UID accepted");
     auto hidden=manager.createPluginInstance(APEX::C4::C4NativePluginFormat::createC4Description(),48000,128,error);
     require(hidden!=nullptr,"hidden legacy C4 no longer restorable");
-    std::cout<<"Unified native catalog: eleven existing identities preserved, four appended, real host DSP/state/editor PASS\n";
+    std::cout<<"Unified native catalog: twenty effects with Genesis last, real host DSP/state/editor PASS\n";
     return checks;
 }

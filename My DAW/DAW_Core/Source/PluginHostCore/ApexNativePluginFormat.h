@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../RestorationCore/RestorationProcessor.h"
+#include "../GenesisCore/GenesisProcessor.h"
 #include "../AutoKeyCore/ApexAutoKeyProcessor.h"
 #include "../EssentialFX/ApexEssentialProcessors.h"
 
@@ -120,6 +121,7 @@ public:
         results.add(new juce::PluginDescription(APEX::AutoKey::description()));
         for(const auto& design:APEX::Restoration::designs)
             results.add(new juce::PluginDescription(APEX::Restoration::description(design)));
+        results.add(new juce::PluginDescription(APEX::Genesis::description()));
     }
 
     /** The manager matches on getName() AND this predicate; accept every
@@ -129,7 +131,7 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier) return true;
-        return APEX::Restoration::find(fileOrIdentifier) || fileOrIdentifier == APEX::AutoKey::identifier || fileOrIdentifier.isEmpty()
+        return fileOrIdentifier == APEX::Genesis::identifier || APEX::Restoration::find(fileOrIdentifier) || fileOrIdentifier == APEX::AutoKey::identifier || fileOrIdentifier.isEmpty()
             || fileOrIdentifier == APEX::G10::G10NativePluginFormat::createG10Description().fileOrIdentifier
             || fileOrIdentifier == APEX::C4::C4NativePluginFormat::createC4Description().fileOrIdentifier
             || fileOrIdentifier == APEX::ParametricEQ::Processor::kFileOrIdentifier
@@ -152,6 +154,7 @@ public:
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier)
                 return APEX::EssentialFX::profile(kind).name;
+        if (fileOrIdentifier == APEX::Genesis::identifier) return APEX::Genesis::description().name;
         if(auto* d=APEX::Restoration::find(fileOrIdentifier)) return APEX::Restoration::description(*d).name;
         if (fileOrIdentifier == APEX::AutoKey::identifier) return APEX::AutoKey::description().name;
         if (fileOrIdentifier == APEX::G10::G10NativePluginFormat::createG10Description().fileOrIdentifier)
@@ -195,7 +198,7 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (APEX::EssentialFX::isDescription(desc, kind)) return true;
-        return APEX::Restoration::match(desc) || APEX::AutoKey::matches(desc) || APEX::G10::G10NativePluginFormat::isG10Description (desc)
+        return APEX::Genesis::matches(desc) || APEX::Restoration::match(desc) || APEX::AutoKey::matches(desc) || APEX::G10::G10NativePluginFormat::isG10Description (desc)
             || APEX::C4::C4NativePluginFormat::isC4Description (desc)
             || APEX::ParametricEQ::NativePluginFormat::isDescription (desc)
             || (desc.uniqueId == APEX::Compressor::OptoProcessor::kUniqueId
@@ -256,7 +259,8 @@ protected:
 
         try
         {
-            if(auto* d=APEX::Restoration::match(description)) instance=std::make_unique<APEX::Restoration::Processor>(*d);
+            if (APEX::Genesis::matches(description)) instance=std::make_unique<APEX::Genesis::Processor>();
+            else if(auto* d=APEX::Restoration::match(description)) instance=std::make_unique<APEX::Restoration::Processor>(*d);
             else if ((instance = APEX::EssentialFX::create(description)) != nullptr) {}
             else if (APEX::C4::C4NativePluginFormat::isC4Description (description))
                 instance = std::make_unique<APEX::C4::C4Processor>();
