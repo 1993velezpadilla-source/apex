@@ -35,7 +35,7 @@ PROFILES = {
     },
 }
 STAGES = ("portrait-arranger", "portrait-mixer", "landscape-mixer",
-          "landscape-arranger", "portrait-return")
+          "landscape-arranger", "landscape-audio", "portrait-audio", "portrait-return")
 
 
 def devices():
@@ -95,6 +95,10 @@ def validate(stage, frame, png):
         check_frame("floating mixer", frame["content"], frame["mixer"])
     elif frame["mixer"]:
         raise ValueError(f"{name} unexpected floating mixer")
+    if name.endswith("-audio"):
+        check_frame("audio settings", frame["content"], frame["audio"])
+    elif frame["audio"]:
+        raise ValueError(f"{name} unexpected audio settings")
     with png.open("rb") as handle:
         header = handle.read(24)
     if not header.startswith(b"\x89PNG\r\n\x1a\n") or png.stat().st_size < 16384:

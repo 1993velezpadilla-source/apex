@@ -68,8 +68,11 @@ struct ApexMobileDisplayTest : std::enable_shared_from_this<ApexMobileDisplayTes
 
             // Rotate with the mixer open. APEX must move the live mixer between
             // the portrait track headers and the floating landscape window.
-            const bool portrait = step < 2 || step == 4;
+            const bool portrait = step < 2 || step >= 5;
             const bool mixer = step == 1 || step == 2;
+            const bool audio = step == 4 || step == 5;
+            const bool panelVisible = daw->stagedAudioDevicePanel_ != nullptr
+                && daw->stagedAudioDevicePanel_->isShowing();
             const CGSize size = window.bounds.size;
             if ((size.height >= size.width) != portrait)
             {
@@ -93,7 +96,7 @@ struct ApexMobileDisplayTest : std::enable_shared_from_this<ApexMobileDisplayTes
             }
 
             if (daw->startupPanel_->isVisible() || daw->portraitMixerLayout() != portrait
-                || daw->isMixerOpen() != mixer || ++stable < 3)
+                || daw->isMixerOpen() != mixer || panelVisible != audio || ++stable < 3)
                 return schedule();
 
             const auto safe = window.safeAreaInsets;
@@ -103,6 +106,7 @@ struct ApexMobileDisplayTest : std::enable_shared_from_this<ApexMobileDisplayTes
                 @"content": box(daw.getComponent()), @"menu": box(daw->menuBar_.get()),
                 @"tracks": box(daw->trackListWindow_.get()), @"timeline": box(daw->timelineWindow_.get()),
                 @"transport": box(daw->transportBar_.get()), @"mixer": box(daw->mixerWindow_.get()),
+                @"audio": box(daw->stagedAudioDevicePanel_.get()),
                 @"inline": @(daw->inlineMixOpen_), @"stage": @(step)
             };
             NSString* base = [NSString stringWithFormat:@"apex-display-%d", step];
@@ -125,7 +129,9 @@ struct ApexMobileDisplayTest : std::enable_shared_from_this<ApexMobileDisplayTes
 
             if (step == 0 || step == 2)
                 DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleMixer);
-            if (++step == 5) return;
+            // Rotate the live Core Audio settings panel and close without Apply.
+            if (step == 3 || step == 5) daw->showAudioDevicePanel();
+            if (++step == 7) return;
             stable = ticks = 0;
             requested = false;
             schedule();

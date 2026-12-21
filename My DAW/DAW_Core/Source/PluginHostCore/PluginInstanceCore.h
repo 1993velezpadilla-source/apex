@@ -445,7 +445,14 @@ public:
         void parentSizeChanged() override
         {
             juce::DocumentWindow::parentSizeChanged();
-            if (host_ != nullptr && isVisible()) clampToScreen();
+            if (host_ == nullptr || !isVisible()) return;
+            // The iOS peer re-centres a floating window after notifying
+            // display listeners. Clamp its final position on the next tick.
+            juce::Component::SafePointer<PluginEditorWindow> safe(this);
+            juce::MessageManager::callAsync([safe]
+            {
+                if (safe != nullptr && safe->isVisible()) safe->clampToScreen();
+            });
         }
 
         static juce::Rectangle<int> fitIosEditor(juce::Rectangle<int> bounds,

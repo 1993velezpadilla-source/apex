@@ -18,6 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  layout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test workspace, mixer placement, audio panel and recording timeline
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/MobileWorkspacePortableTests.cpp' -o "$RUNNER_TEMP/check-layout"
+          "$RUNNER_TEMP/check-layout"
   build:
     name: Release ${{ matrix.sdk }}
     strategy:
