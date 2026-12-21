@@ -59,6 +59,7 @@ public:
         juce::Point<float> tip;
         float radius = 0.f, gain = 0.f;
         bool active = false;
+        juce::Colour tint { 0xffae6aff };
         bool dial() const noexcept { return isDestination && !isSidechain; }
         bool contains(juce::Point<float> p) const noexcept
         {

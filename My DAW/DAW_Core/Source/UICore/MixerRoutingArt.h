@@ -113,7 +113,7 @@ inline void disc(juce::Graphics& g, Point p, float r, Ink colour)
 // Send level in linear gain. The top tick is exactly unity, independent of
 // dial size. Bypassing retains both the setting and the position of the index.
 inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
-                     bool bypassed, bool highlighted)
+                     bool bypassed, bool highlighted, Ink tint = Ink(0xffae6aff))
 {
     if (!finitePoint(centre) || !std::isfinite(radius) || radius < 3.f) return;
     const float value = std::isfinite(gain) ? std::clamp(gain, 0.f, 2.f) : 0.f;
@@ -121,7 +121,12 @@ inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
     const float angle = (value - 1.f) * extent;
     const float x = centre.x, y = centre.y, r = radius;
     const Point axis{std::sin(angle), -std::cos(angle)};
-    const Ink rim = bypassed ? Ink(0xff837e99) : Ink(highlighted ? 0xffe2beff : 0xffb97bff);
+    // The default violet material is unchanged. The Master and custom
+    // cable accents use the very same tint as the actual socket and wire.
+    const bool violet = tint == Ink(0xffae6aff);
+    const Ink rim = bypassed ? Ink(0xff837e99)
+        : violet ? Ink(highlighted ? 0xffe2beff : 0xffb97bff)
+        : highlighted ? tint.interpolatedWith(juce::Colours::white,.27f) : tint;
     const Ink light = bypassed ? Ink(0xffc2bfd1) : Ink(0xfffaf2ff);
     disc(g,centre,r,Ink(0xff080611));
     const auto sweep = [&](float end, Ink colour, float width)
@@ -130,7 +135,9 @@ inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
         arc.addCentredArc(x,y,.88f*r,.88f*r,0.f,-extent,end,true);
         stroke(g,arc,colour,width);
     };
-    sweep(extent,Ink(0xff3f3758),.126f*r);
+    const Ink base = Ink(0xff100e1c);
+    sweep(extent, violet || bypassed ? Ink(0xff3f3758)
+                                    : base.interpolatedWith(tint,.26f),.126f*r);
     if (value > .0001f)
     {
         if (highlighted && !bypassed)
@@ -138,7 +145,7 @@ inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
         sweep(angle,rim,.143f*r);
     }
     disc(g,centre + Point{0.f,-.88f*r},.056f*r,light);
-    // A narrow turned-metal edge and a recessed, softly lit violet face.
+    // A narrow turned-metal edge and a recessed, softly lit face.
     const auto metal = [&](float size, const juce::ColourGradient& gradient)
     {
         g.setGradientFill(gradient);
@@ -150,9 +157,16 @@ inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
     steel.addColour(.79,rim);
     metal(.735f*r,steel);
     disc(g,centre,.673f*r,Ink(0xff0b0915));
-    juce::ColourGradient face(bypassed ? Ink(0xff5d5a66) : Ink(highlighted ? 0xffab79e6 : 0xff835bb9),
-                              x-.24f*r,y-.59f*r,Ink(0xff18122c),x+.22f*r,y+.58f*r,false);
-    face.addColour(.48,bypassed ? Ink(0xff373641) : Ink(highlighted ? 0xff654591 : 0xff482e70));
+    const auto top = bypassed ? Ink(0xff5d5a66)
+        : violet ? Ink(highlighted ? 0xffab79e6 : 0xff835bb9)
+        : base.interpolatedWith(rim,highlighted ? .94f : .76f);
+    const auto middle = bypassed ? Ink(0xff373641)
+        : violet ? Ink(highlighted ? 0xff654591 : 0xff482e70)
+        : base.interpolatedWith(tint,highlighted ? .55f : .39f);
+    juce::ColourGradient face(top, x-.24f*r,y-.59f*r,
+        violet || bypassed ? Ink(0xff18122c) : base.interpolatedWith(tint,.09f),
+        x+.22f*r,y+.58f*r,false);
+    face.addColour(.48,middle);
     metal(.622f*r,face);
     juce::Path index;
     index.startNewSubPath(centre+axis*(.21f*r));

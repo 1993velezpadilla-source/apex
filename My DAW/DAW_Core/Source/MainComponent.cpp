@@ -5198,6 +5198,7 @@ MainComponent::MainComponent()
         cableOverlay_.requestTopologyRefresh();
     };
     addChildComponent(bubblegumPanel_.get());
+    offscreenEndpoint_.setSendsPanel(bubblegumPanel_.get());
 
     // Wire mixer ? floating panel toggle
     mixerPanel_->onBubblegumToggled = [this](bool active)
@@ -7876,13 +7877,17 @@ void MainComponent::refreshBubblegumOffscreenState()
     cableOverlay_.setRoutingLane(lane.toFloat());
     offscreenEndpoint_.setExternalRoutingLane(lane.toFloat());
     offscreenEndpoint_.setMixerVisible(offscreenActive);
-    if (offscreenActive && mixerWindow_ && !mixerDocked_)
+    if (offscreenActive)
     {
-        DAW::MixerOverlayStackingCore::ensureAbove(*this, cableOverlay_, *mixerWindow_);
+        const bool floating = mixerWindow_ && !mixerDocked_;
+        if (floating)
+            DAW::MixerOverlayStackingCore::ensureAbove(*this, cableOverlay_, *mixerWindow_);
         DAW::MixerOverlayStackingCore::ensureAbove(*this, offscreenEndpoint_, cableOverlay_);
-        if (slimeSidePanel_ && slimeSidePanel_->isVisible() && slimeSidePanel_->isAttached()
+        if (floating && slimeSidePanel_ && slimeSidePanel_->isVisible() && slimeSidePanel_->isAttached()
             && !slimeSidePanel_->isOpen())
             DAW::MixerOverlayStackingCore::ensureAbove(*this, offscreenEndpoint_, *slimeSidePanel_);
+        if (bubblegumPanel_ && bubblegumPanel_->isVisible())
+            DAW::MixerOverlayStackingCore::ensureAbove(*this, *bubblegumPanel_, offscreenEndpoint_);
     }
 
     if (!offscreenActive)

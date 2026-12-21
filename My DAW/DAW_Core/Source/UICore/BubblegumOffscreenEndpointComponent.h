@@ -198,7 +198,7 @@ public:
     {
         setOpaque(false);
         setInterceptsMouseClicks(true, true);
-        setAlwaysOnTop(true);
+        // MainComponent stacks navigation with the mixer, below the Sends editor.
        #if !JUCE_ANDROID && !JUCE_IOS
         startTimerHz(60);
        #endif
@@ -209,11 +209,12 @@ public:
         stopTimer();
     }
 
+    void setSendsPanel(juce::Component* panel) { sendsPanel_ = panel; }
+
     /** Only capture mouse on real endpoint bubbles or the active popup. */
     bool hitTest (int x, int y) override
     {
-        // Overlay is dead when the mixer is hidden.
-        if (!mixerVisible_)
+        if (!mixerVisible_ || coveredArea().contains(x,y))
             return false;
 
         // Allow clicks through to active popup child
@@ -436,6 +437,10 @@ public:
         if (!mixerVisible_)
             return;
 
+        // Keep dimmed / translucent areas of the moving panel free of tab graphics.
+        const auto covered = coveredArea();
+        if (!covered.isEmpty()) g.excludeClipRegion(covered);
+
         if (!sourceHitBounds().isEmpty())
             paintSocket(g, sourceHitBounds(), sourceSide_, true, 0, 0, false);
         if (offscreenGroups_.empty() && !activePopup_) return;
@@ -524,6 +529,7 @@ public:
 
     void mouseMove(const juce::MouseEvent& e) override
     {
+        if (coveredArea().contains(e.getPosition())) { mouseExit(e); return; }
         updateHoverState(e.position);
     }
 
@@ -535,7 +541,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (!mixerVisible_) return;
+        if (!mixerVisible_ || coveredArea().contains(e.getPosition())) return;
         if (pressedPointer_ >= 0) { cancelPress(); return; }
         if (sourceHitBounds().contains(e.position))
         {
@@ -560,7 +566,10 @@ public:
         const auto direction = pressedDirection_;
         const bool returning = sourcePressed_;
         cancelPress();
-        if (!mixerVisible_ || e.mouseWasDraggedSinceMouseDown()) return;
+        // JUCE delivers mouse-up to the original receiver even when another
+        // finger opens or moves Sends over this press.
+        if (!mixerVisible_ || e.mouseWasDraggedSinceMouseDown()
+            || coveredArea().contains(e.getPosition())) return;
         if (returning && sourceHitBounds().contains(e.position))
         {
             const auto id = sourceId_;
@@ -580,6 +589,15 @@ public:
     }
 
 private:
+    juce::Component::SafePointer<juce::Component> sendsPanel_;
+    juce::Rectangle<int> coveredArea() const
+    {
+        // getLocalArea includes the panel's scale animation and parent transforms.
+        if (auto* panel = sendsPanel_.getComponent())
+            if (panel->isShowing()) return getLocalArea(panel, panel->getLocalBounds());
+        return {};
+    }
+
     BubblegumV2System* bgV2_ = nullptr;
     MixerPanel* mixerPanel_ = nullptr;
     BubblegumOffscreenDetectionCore detector_;

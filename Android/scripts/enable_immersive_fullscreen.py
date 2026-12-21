@@ -300,6 +300,7 @@ def main() -> int:
     preview = {
         "feature/android-port-bubblegum-dials-20261220": (".apexdials", "APEX Dials"),
         "feature/android-port-bubblegum-side-tabs-20261220": (".sidetabs", "APEX Side Tabs"),
+        "feature/android-port-master-magenta-20261220": (".mastermagenta", "APEX Magenta"),
         "feature/android-port-bubblegum-current-20261220": (".apexcables", "APEX Cables"),
         "feature/android-port-adaptive-screen-20261220": (".adaptivescreen", "APEX Adaptive"),
         "feature/android-port-pulse": (".pulse", "APEX Pulse"),

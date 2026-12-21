@@ -826,6 +826,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             dstHit.isDestination = true;
             dstHit.tip = dstHit.point;
             dstHit.gain = s.sendLevel01 * 2.f;
+            dstHit.tint = tint(s);
             dstHit.active = !s.bypassed && s.state == bubblegum::SendVisualState::ExistsActive;
             // Multiple hidden children may share one folder badge. Never
             // present any one of them as the gain of the parent.
@@ -852,7 +853,9 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             // One hardwired stem between the real jack and its local trim.
             offG.setColour(juce::Colour(0xd00a0816));
             offG.drawLine(a.tip.x, a.tip.y + 4.f, a.point.x, a.point.y, 3.6f);
-            offG.setColour(juce::Colour(a.active ? 0xffd3abff : 0xff777089));
+            const auto stem = a.tint == juce::Colour(0xffae6aff) ? juce::Colour(0xffd3abff)
+                : a.tint.interpolatedWith(juce::Colours::white,.34f);
+            offG.setColour(a.active ? stem : juce::Colour(0xff777089));
             offG.drawLine(a.tip.x, a.tip.y + 4.f, a.point.x, a.point.y, 1.35f);
         }
 
@@ -1213,7 +1216,10 @@ void BubblegumCableOverlayComponent::paintTerminals(juce::Graphics& g)
         }
         g.setColour(juce::Colour(0xf10f0c20));
         g.fillRoundedRectangle(rect, 5.f);
-        g.setColour(juce::Colour(highlight ? 0xffc498ff : 0x86624d89));
+        const auto violet = a.tint == juce::Colour(0xffae6aff);
+        const auto edge = violet ? juce::Colour(highlight ? 0xffc498ff : 0x86624d89)
+            : a.tint.interpolatedWith(juce::Colours::white,.22f).withAlpha(highlight ? 1.f : .58f);
+        g.setColour(a.active ? edge : juce::Colour(0x86777089));
         g.drawRoundedRectangle(rect, 5.f, .9f);
         g.setFont(juce::Font(highlight ? 12.f : 9.f, juce::Font::bold));
         const auto left = rect.removeFromLeft(w * .49f);
@@ -1221,7 +1227,9 @@ void BubblegumCableOverlayComponent::paintTerminals(juce::Graphics& g)
         g.drawText(percent, left, juce::Justification::centred, false);
         g.setColour(juce::Colour(0x88665386));
         g.drawVerticalLine(juce::roundToInt(rect.getX()), rect.getY()+4.f, rect.getBottom()-4.f);
-        g.setColour(juce::Colour(a.active ? 0xffd7b6ff : 0xffb1aec3));
+        const auto valueTint = violet ? juce::Colour(0xffd7b6ff)
+            : a.tint.interpolatedWith(juce::Colours::white,.55f);
+        g.setColour(a.active ? valueTint : juce::Colour(0xffb1aec3));
         g.drawText(volume, rect, juce::Justification::centred, false);
     };
 
@@ -1243,7 +1251,7 @@ void BubblegumCableOverlayComponent::paintTerminals(juce::Graphics& g)
             : (lastTapTouch_ && lastTap_ && lastTap_->sameRoute(a));
         if (a.radius > 0.f)
             MixerRoutingArt::sendDial(g, a.point, a.radius + (highlight ? 2.f : 0.f),
-                                      a.gain, !a.active, highlight);
+                                      a.gain, !a.active, highlight, a.tint);
         if (highlight) focus = &a;
         else if (a.radius > 0.f && area.getHeight() >= 54.f) readout(a, false);
     }
