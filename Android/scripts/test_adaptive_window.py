@@ -159,6 +159,31 @@ def main():
             evidence.append(record)
             print(record, flush=True)
             (EVIDENCE / "adaptive-window.json").write_text(json.dumps(evidence, indent=2))
+        # The last step is back on the fixed 720 x 1500 cover profile.
+        # Tap the visible close button, then Mixer in the bottom-left deck.
+        # Keep these captures separate from the six welcome-panel probes.
+        def capture(name, width, height):
+            time.sleep(1.25)
+            _, peer = observe(name, width, height, identity)
+            print(f"CAPTURE {name}: same live activity, JUCE peer {peer}", flush=True)
+            return (EVIDENCE / f"adaptive-{name}.png").read_bytes()
+
+        shell("input", "tap", "652", "394")
+        cover = capture("cover-arranger", 720, 1500)
+        shell("input", "tap", "120", "1454")
+        mixed = capture("cover-mixer", 720, 1500)
+        if mixed == cover:
+            raise RuntimeError("Mixer tap did not change the cover")
+        shell("wm", "size", "1280x1792")
+        shell("wm", "density", "240")
+        capture("tablet-mixer", 1280, 1792)
+        shell("wm", "user-rotation", "lock", "1")
+        floating = capture("tablet-landscape-mixer", 1792, 1280)
+        shell("input", "tap", "1558", "1242")
+        if floating == capture("tablet-landscape-arranger", 1792, 1280):
+            raise RuntimeError("Mixer tap did not change the tablet")
+        shell("wm", "user-rotation", "lock", "0")
+        capture("tablet-arranger", 1280, 1792)
         events = adb("logcat", "-b", "events", "-d", "-s", "am_anr:I", "am_crash:I")
         if PACKAGE in events:
             raise RuntimeError("APEX ANR or crash in the Android events log")
