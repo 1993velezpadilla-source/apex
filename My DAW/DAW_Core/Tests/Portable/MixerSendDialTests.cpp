@@ -13,6 +13,21 @@ int main()
     assert(std::abs(decibels(.5f) + 6.0206f) < .0001f);
     assert(decibels(1.f) == 0.f);
     assert(std::abs(decibels(2.f) - 6.0206f) < .0001f);
+    for (const float initial : {0.f,.1f,.5f,1.f,1.685f,2.f})
+        for (int available=20; available<=430; ++available)
+        {
+            const float room = float(available);
+            assert(touchGain(initial,0.f,room,room) == initial);
+            assert(touchGain(initial,-room,room,room) == 0.f);
+            assert(touchGain(initial,room,room,room) == 2.f);
+            float value = 0.f;
+            for (int y=-available; y<=available; ++y)
+            {
+                const float next = touchGain(initial,float(y),room,room);
+                assert(value <= next && next <= 2.f);
+                value = next;
+            }
+        }
     int cases = 0;
     for (int width = 140; width < 2048; width += 3)
         for (int height : {0, 31, 38, 54, 76, 104})

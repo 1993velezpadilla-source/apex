@@ -5175,6 +5175,11 @@ MainComponent::MainComponent()
         DBG("[MainComponent] Bubblegum panel X close requested");
         mixerPanel_->deactivateBubblegumMode();
     };
+    cableOverlay_.onDialChanged = [this]
+    {
+        if (bubblegumPanel_ && bubblegumPanel_->isVisible())
+            bubblegumPanel_->refresh();
+    };
     bubblegumPanel_->onSendChanged = [this]
     {
         // Send toggled in Bubblegum panel ? immediately refresh feedback in mixer + timeline

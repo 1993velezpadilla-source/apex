@@ -119,6 +119,7 @@ void BubblegumCableOverlayComponent::unbind() noexcept
    #endif
     geometryObserver_.clear();
     onTick = {};
+    onDialChanged = {};
     attachRoutingGraphListener(nullptr);
     bgV2_ = nullptr;
     mixerPanel_ = nullptr;
@@ -273,6 +274,8 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
         const int scrollY = viewport_->getViewPositionY();
         if (scrollX != lastViewportScrollX_ || scrollY != lastViewportScrollY_)
         {
+            finishPress();
+            lastTap_.reset();
             lastViewportScrollX_ = scrollX;
             lastViewportScrollY_ = scrollY;
             snapshotCacheValid_  = false;
@@ -317,6 +320,11 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
         onTick();
 
     const bool nowRendering = shouldRender();
+    if (lastTap_ && (timerStart - lastTapMs_ > 950.0 || !routeValid(*lastTap_)))
+    {
+        lastTap_.reset();
+        repaint();
+    }
     if (pressed_ && !routeValid(*pressed_)) finishPress();
     if (pressed_ && snapshotCacheValid_
         && std::none_of(cableAnchors_.begin(), cableAnchors_.end(),
@@ -869,7 +877,8 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
                 dstScHit.point = juce::Point<float>(scCable.target.x, scCable.target.y);
                 dstScHit.isDestination = true;
                 dstScHit.active = isActive;
-                if (!projected(dstScHit.point)) cableAnchors_.push_back(dstScHit);
+                if (!projected(dstScHit.point) && stripByTrack.count(dstScHit.destTrack) != 0)
+                    cableAnchors_.push_back(dstScHit);
             }
 
             for (const auto& sc : scCables)
@@ -1186,7 +1195,8 @@ void BubblegumCableOverlayComponent::paintTerminals(juce::Graphics& g)
             continue;
         }
         const auto& selected = pressed_ ? pressed_ : hoveredDial_;
-        const bool highlight = selected && selected->sameRoute(a);
+        const bool highlight = selected ? selected->sameRoute(a)
+            : (lastTapTouch_ && lastTap_ && lastTap_->sameRoute(a));
         if (a.radius > 0.f)
             MixerRoutingArt::sendDial(g, a.point, a.radius + (highlight ? 2.f : 0.f),
                                       a.gain, !a.active, highlight);
@@ -1199,12 +1209,17 @@ void BubblegumCableOverlayComponent::paintTerminals(juce::Graphics& g)
 const BubblegumCableOverlayComponent::CableAnchorHit*
 BubblegumCableOverlayComponent::anchorAt(juce::Point<float> position) const noexcept
 {
+    const CableAnchorHit* hit = nullptr;
     for (const auto& a : cableAnchors_)
     {
         if (a.radius > 0.f && !routingLane_.isEmpty() && !dialLane_.contains(position)) continue;
-        if (a.contains(position)) return &a;
+        if (!a.contains(position)) continue;
+        // The source jack can represent several routes. A shared point
+        // must never bypass whichever cable happened to be painted first.
+        if (hit && !hit->sameRoute(a)) return nullptr;
+        hit = &a;
     }
-    return nullptr;
+    return hit;
 }
 
 bool BubblegumCableOverlayComponent::routeValid(const CableAnchorHit& a) const
@@ -1249,6 +1264,7 @@ void BubblegumCableOverlayComponent::mouseDown(const juce::MouseEvent& e)
     secondary_ = e.mods.isPopupMenu();
     gesture_.begin(e.source.getIndex(), pos.x, pos.y, hit->dial() && !secondary_, e.source.isTouch());
     pressed_ = *hit;
+    touchY_ = e.position.y;
     if (hit->dial())
         initialGain_ = bgV2_->getSendLevelFromTo(hit->sourceTrack, hit->destTrack);
     repaint();
@@ -1263,7 +1279,10 @@ void BubblegumCableOverlayComponent::mouseDrag(const juce::MouseEvent& e)
     if (!gesture_.adjusting()) return;
     const auto a = *pressed_;
     if (!routeValid(a)) { finishPress(); return; }
-    const auto gain = MixerSendDial::gainAfterDrag(initialGain_, -(float)gesture_.deltaY(pos.y));
+    const auto up = -(float)gesture_.deltaY(pos.y);
+    const auto gain = e.source.isTouch()
+        ? MixerSendDial::touchGain(initialGain_, up, touchY_, (float)getHeight() - touchY_)
+        : MixerSendDial::gainAfterDrag(initialGain_, up);
     if (bgV2_->getSendLevelFromTo(a.sourceTrack, a.destTrack) == gain) return;
     if (!draggingWetDry_)
     {
@@ -1280,6 +1299,7 @@ void BubblegumCableOverlayComponent::mouseDrag(const juce::MouseEvent& e)
     // A single authority for panel, matrix and cable, including Direct to Master.
     // This setter broadcasts graphChanged, so a second refresh is unnecessary.
     bgV2_->setSendLevelFrom(a.sourceTrack, a.destTrack, gain);
+    if (onDialChanged) onDialChanged();
 }
 
 void BubblegumCableOverlayComponent::mouseUp(const juce::MouseEvent& e)
@@ -1314,6 +1334,7 @@ void BubblegumCableOverlayComponent::mouseUp(const juce::MouseEvent& e)
             bgV2_->beginContinuousTopologyGesture("Reset Send Level");
             bgV2_->setSendLevelFrom(a.sourceTrack, a.destTrack, 1.f);
             bgV2_->commitContinuousTopologyGesture("Reset Send Level");
+            if (onDialChanged) onDialChanged();
         }
         return;
     }
@@ -1323,6 +1344,7 @@ void BubblegumCableOverlayComponent::mouseUp(const juce::MouseEvent& e)
         bgV2_->toggleSidechainActiveFrom(a.sourceTrack, a.destTrack);
     else
         bgV2_->toggleSendActiveFrom(a.sourceTrack, a.destTrack);
+    if (onDialChanged) onDialChanged();
     requestTopologyRefresh();
 }
 

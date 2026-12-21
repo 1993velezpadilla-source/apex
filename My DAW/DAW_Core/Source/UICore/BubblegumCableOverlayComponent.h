@@ -87,6 +87,9 @@ public:
     {
         if (lane == dialLane_) return;
         dialLane_ = lane;
+        finishPress();
+        lastTap_.reset();
+        hoveredDial_.reset();
         snapshotCacheValid_ = false;
         compositeFrameDirty_ = true;
         repaint();
@@ -96,11 +99,17 @@ public:
      *  with the latest mixer geometry before the next paint. */
     void notifyMotion()
     {
+        lastTap_.reset();
+        hoveredDial_.reset();
+        finishPress();
         requestTopologyRefresh();
     }
 
     void notifyMotionFinished()
     {
+        lastTap_.reset();
+        hoveredDial_.reset();
+        finishPress();
        #if JUCE_ANDROID || JUCE_IOS
         if (!isShowing()) return;
        #endif
@@ -178,6 +187,7 @@ public:
 
     /** Event-driven Mixer/offscreen state refresh callback. */
     std::function<void()> onTick;
+    std::function<void()> onDialChanged;
 
     void setShowSendBadges(bool show) { showSendBadges_ = show; repaint(); }
     void setShowSidechainBadges(bool show) { showSidechainBadges_ = show; repaint(); }
@@ -310,7 +320,7 @@ private:
    #if JUCE_WINDOWS
     std::optional<juce::MouseInputSource> unboundedMouse_;
    #endif
-    float initialGain_ = 1.f, sidechainLight_ = 0.f;
+    float initialGain_ = 1.f, sidechainLight_ = 0.f, touchY_ = 0.f;
     bool draggingWetDry_ = false, secondary_ = false, lastTapTouch_ = false;
     double lastTapMs_ = 0.0;
     const CableAnchorHit* anchorAt(juce::Point<float>) const noexcept;

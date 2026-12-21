@@ -10,6 +10,21 @@ inline float gainAfterDrag(float start, float up) noexcept
     return std::clamp(start + .005f * up, 0.f, 2.f);
 }
 
+// Keep the panel's fine movement around the start of a touch gesture,
+// then ramp up only when the display edge would prevent a full sweep.
+inline float touchGain(float start, float up, float above, float below) noexcept
+{
+    const float range = up >= 0.f ? 2.f - start : start;
+    const float travel = std::max(1.f, (up >= 0.f ? above : below) - 6.f);
+    const float distance = std::abs(up);
+    if (distance >= travel) return up >= 0.f ? 2.f : 0.f;
+    const float fine = std::min(16.f, travel * .35f);
+    if (travel >= range * 200.f || distance <= fine) return gainAfterDrag(start, up);
+    const float t = (distance - fine) / (travel - fine);
+    const float gain = distance * .005f + (range - travel * .005f) * t * t;
+    return std::clamp(start + (up >= 0.f ? gain : -gain), 0.f, 2.f);
+}
+
 inline float decibels(float gain) noexcept
 {
     return gain > 0.f ? 20.f * std::log10(gain) : -INFINITY;
