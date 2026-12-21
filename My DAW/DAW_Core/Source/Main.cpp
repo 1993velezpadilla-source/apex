@@ -2283,9 +2283,12 @@ public:
         void paintOverChildren(juce::Graphics& g) override
         {
            #if JUCE_ANDROID || JUCE_IOS
-            // The mobile window is edge-to-edge. The desktop
-            // electric-blue resize frame must not consume the touch screen.
-            juce::ignoreUnused(g);
+            // Extend the mounted DAW's surfaces, never hit targets or the
+            // movie, into the portions of the screen outside the safe area.
+            if (getWidth() > getHeight())
+                if (auto* daw = getMainComponent())
+                    if (!daw->getBounds().contains(g.getClipBounds()))
+                        daw->paintLandscapeEdges(g, getWidth(), getHeight());
             return;
            #endif
             // One continuous shell frame around the COMPLETE top-level client

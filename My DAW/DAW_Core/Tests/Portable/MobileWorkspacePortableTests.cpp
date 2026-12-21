@@ -104,8 +104,57 @@ static void checkToolbarWidths()
     std::printf("PASS: %d pinned toolbar layouts and 11 Tracks fold/reopen sequences.\n", cases);
 }
 
+static void checkLandscapeEdges()
+{
+    int cases=0;
+    const auto test=[&](int w,int h,int left,int top,int right,int bottom)
+    {
+        const PanelBounds inner{left,top,w-left-right,h-top-bottom};
+        const auto e=landscapeEdges(w,h,inner);
+        const PanelBounds parts[]{inner,e.top,e.bottom,e.left,e.right};
+        int total=0;
+        for(int i=0;i<5;++i)
+        {
+            const auto a=parts[i];
+            CHECK(inside(a,w,h));
+            total+=a.width*a.height;
+            for(int j=0;j<i;++j)
+            {
+                const auto b=parts[j];
+                CHECK(a.x+a.width<=b.x || b.x+b.width<=a.x || a.y+a.height<=b.y || b.y+b.height<=a.y);
+            }
+        }
+        CHECK(total==w*h);
+        CHECK(e.left.width==left && e.right.width==right);
+        CHECK(e.top.height==top && e.bottom.height==bottom);
+        ++cases;
+    };
+    test(2556,1178,177,0,177,63);
+    test(2868,1320,186,0,186,63);
+    test(1536,792,82,0,0,0);
+    test(1792,1280,96,0,0,0);
+    test(2388,1668,0,64,0,50);
+    test(1334,750,0,0,0,0);
+    for(int w=321;w<=1800;++w)
+        for(int left:{0,1,42,62,87})
+            for(int right:{0,1,42,62,87})
+                for(int top:{0,32})
+                    for(int bottom:{0,21})
+                        test(w,320,left,top,right,bottom);
+    const auto empty=[](LandscapeEdges e)
+    {
+        for (auto b:{e.top,e.bottom,e.left,e.right}) CHECK(b.width*b.height==0);
+    };
+    empty(landscapeEdges(390,844,{0,59,390,751}));
+    empty(landscapeEdges(844,390,{0,40,390,750}));
+    empty(landscapeEdges(844,390,{}));
+    empty(landscapeEdges(0,0,{}));
+    std::printf("PASS: %d landscape edge partitions without overlap or gaps.\n",cases);
+}
+
 int main()
 {
+    checkLandscapeEdges();
     checkToolbarWidths();
     int panels=0;
     for(int w=264;w<=1400;++w)

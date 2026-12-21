@@ -141,8 +141,21 @@ def toolbar_markers(image, width, density):
         input=image, stdout=subprocess.PIPE, timeout=15, check=True).stdout
     if len(pixels) != width * (bottom-top) * 3:
         raise RuntimeError("Cannot decode APEX toolbar screenshot")
-    # Resolve the actual landscape cutout rather than assuming a fixed inset.
-    left = next(x for x in range(width) if any(pixels[3*x:3*x+3]))
+    # The peer can fill the display while a black parent still surrounds
+    # the DAW. Measure both outer 4dp strips in the toolbar, away from the
+    # camera. Ignore one rounding pixel and tolerate localized occlusion.
+    rows = bottom - top
+    edge_width = round(4 * scale)
+    coverage = []
+    for x0 in (1, width - 1 - edge_width):
+        painted = 0
+        for y in range(rows):
+            for x in range(x0, x0 + edge_width):
+                k = 3 * (y * width + x)
+                # Even the dark APEX toolbar is RGB (5, 7, 12).
+                if max(pixels[k:k+3]) >= 5:
+                    painted += 1
+        coverage.append(round(100 * painted / (rows * edge_width)))
     # In the untouched Magenta session, Select is filled, the playhead is
     # a narrow vertical line, and the add glyphs are small crosses. Ignore
     # antialiasing and other colors rather than comparing entire screenshots.
@@ -164,7 +177,15 @@ def toolbar_markers(image, width, density):
         start = end+1
     if not selections:
         raise RuntimeError("No active Select tool on the landscape toolbar")
-    return left, selections[0], crosses
+    return coverage, selections[0], crosses
+
+
+def check_landscape_toolbar(name, image, width, density):
+    coverage, selected, crosses = toolbar_markers(image, width, density)
+    print(f"{name}: toolbar painted left/right (%) {coverage}", flush=True)
+    if min(coverage) < 70:
+        raise RuntimeError(f"{name}: blank landscape border, left/right coverage (%) {coverage}")
+    return selected, crosses
 
 
 def main():
@@ -250,20 +271,24 @@ def main():
         capture("tablet-mixer", 1280, 1792)
         shell("wm", "user-rotation", "lock", "1")
         floating = capture("tablet-landscape-mixer", 1792, 1280)
+        check_landscape_toolbar("tablet-landscape-mixer", floating, 1792, 240)
         shell("input", "tap", "1558", "1242")
 
         def exercise_tracks(name, width, height, density, image):
-            left, initial, plus = toolbar_markers(image, width, density)
+            initial, plus = check_landscape_toolbar(name, image, width, density)
             scale = density / 160
-            # Both states share this hit area. Expanded, the whole TRACKS
-            # header except the last 44dp toggles. Collapsed, all 44dp do.
-            tap = (str(left + round(22*scale)), str(round(76*scale)))
+            if len(plus) != 1 or plus[0] >= initial:
+                raise RuntimeError(f"{name}: expected a single Tracks add button before Select")
             samples = [(initial, plus)]
             for state in ("collapsed", "reopened"):
-                shell("input", "tap", *tap)
+                # Anchor taps to visible controls, independent of cutout side
+                # and background. The expanded header toggles left of + and
+                # the collapsed 44dp header ends 8dp before Select.
+                x = (plus[0] - round(52 * scale) if state == "collapsed"
+                     else samples[-1][0] - round(30 * scale))
+                shell("input", "tap", str(x), str(round(76 * scale)))
                 frame = capture(f"{name}-tracks-{state}", width, height)
-                _, selected, crosses = toolbar_markers(frame, width, density)
-                samples.append((selected, crosses))
+                samples.append(check_landscape_toolbar(f"{name}-{state}", frame, width, density))
             # Verify the actual tool moved, returned and left no stale '+'
             # behind. Comparing PNG bytes alone would accept blinking pixels.
             print(f"{name} Select and add glyphs (px): {samples}", flush=True)
@@ -287,7 +312,7 @@ def main():
         events = adb("logcat", "-b", "events", "-d", "-s", "am_anr:I", "am_crash:I")
         if PACKAGE in events:
             raise RuntimeError("APEX ANR or crash in the Android events log")
-    print("PASS: one live APEX activity across six startup sizes and landscape Tracks toggles on tablet and phone")
+    print("PASS: one live APEX activity across six startup sizes, painted landscape edges and Tracks toggles on tablet and phone")
 
 
 if __name__ == "__main__":

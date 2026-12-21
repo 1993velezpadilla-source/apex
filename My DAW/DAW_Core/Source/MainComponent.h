@@ -194,6 +194,10 @@ public:
      *  for caption hit-testing and window-control routing. */
     DAW::DAWMenuBar* getMenuBar() const noexcept { return menuBar_.get(); }
 
+   #if JUCE_ANDROID || JUCE_IOS
+    void paintLandscapeEdges(juce::Graphics&, int windowWidth, int windowHeight) const;
+   #endif
+
     // While the desktop window is still hidden, check the actual laid-out
     // destination. A shell-opened project intentionally bypasses the panel.
     bool startupSurfaceReady() const
@@ -623,6 +627,9 @@ private:
     void updateTimelineViewportContentBounds();
     void sizeTimelineContent(bool updateHeight = true);
     void syncTimelineViewportPosition();
+   #if JUCE_ANDROID || JUCE_IOS
+    void refreshLandscapeEdges(bool sidesOnly);
+   #endif
     void syncPlaylistTimeline();
 
     /** Last content-extent computed by updateTimelineViewportContentBounds();

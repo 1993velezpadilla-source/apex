@@ -2742,6 +2742,9 @@ MainComponent::MainComponent()
         }
         trackList_->resized();
         trackList_->repaint();
+       #if JUCE_ANDROID || JUCE_IOS
+        refreshLandscapeEdges(true);
+       #endif
     };
 
     // Keep TrackList in sync when Arrangement lanes are resized vertically
@@ -10721,6 +10724,96 @@ void MainComponent::releaseResources()
     appCore_.releaseResources();
 }
 
+#if JUCE_ANDROID || JUCE_IOS
+void MainComponent::refreshLandscapeEdges(bool sidesOnly)
+{
+    auto* parent = getParentComponent();
+    if (parent == nullptr || parent->getWidth() <= parent->getHeight()) return;
+    const auto strips = DAW::mobile::landscapeEdges(parent->getWidth(), parent->getHeight(),
+        {getX(), getY(), getWidth(), getHeight()});
+    const auto dirty = [parent](DAW::mobile::PanelBounds s)
+    {
+        if (s.width > 0 && s.height > 0) parent->repaint(s.x, s.y, s.width, s.height);
+    };
+    dirty(strips.left);
+    dirty(strips.right);
+    if (!sidesOnly) { dirty(strips.top); dirty(strips.bottom); }
+}
+
+// Called by the mobile shell in window coordinates. Use the same live lane
+// geometry as the arranger, including zoom, expanded takes and vertical scroll.
+// No image copies, clip traversal, polling or painting over interactive pixels.
+void MainComponent::paintLandscapeEdges(juce::Graphics& g, int w, int h) const
+{
+    const auto strips = DAW::mobile::landscapeEdges(w, h, {getX(), getY(), getWidth(), getHeight()});
+    const auto& c = DAW::Theme::getInstance().apex.color;
+    const auto fill = [&g](DAW::mobile::PanelBounds s, juce::Colour colour)
+    {
+        if (s.width <= 0 || s.height <= 0) return;
+        g.setColour(colour);
+        g.fillRect(s.x, s.y, s.width, s.height);
+    };
+    const bool header = menuBar_ && !menuBar_->getBounds().isEmpty() && menuBar_->isVisible();
+    fill(strips.top, header ? c.deepestB : c.deepestA);
+    fill(strips.bottom, c.deepestA);
+    for (const auto& side : {strips.left, strips.right})
+    {
+        if (side.width <= 0 || side.height <= 0) continue;
+        const juce::Rectangle<int> edge(side.x, side.y, side.width, side.height);
+        if (!g.clipRegionIntersects(edge)) continue;
+        juce::Graphics::ScopedSaveState save(g);
+        if (!g.reduceClipRegion(edge)) continue;
+        g.fillAll(c.deepestA);
+        const auto band = [&](int y, int height, juce::Colour colour)
+        {
+            fill({side.x, getY() + y, side.width, height}, colour);
+        };
+        if (header)
+        {
+            const int end = menuBar_->getBottom();
+            band(0, end, c.deepestB);
+            band(end - 1, 1, c.borderSoftB);
+        }
+        if (transportBar_ && transportBar_->isVisible() && transportBar_->getHeight() > 0)
+        {
+            const int top = getY() + transportBar_->getY();
+            const int bottom = getY() + transportBar_->getBottom();
+            g.setGradientFill(juce::ColourGradient(c.deepestB, 0.0f, (float)top,
+                                                   c.deepestA, 0.0f, (float)bottom, false));
+            g.fillRect(side.x, top, side.width, bottom - top);
+            band(transportBar_->getBottom() - 2, 2, c.borderSoftB);
+        }
+        if (!header || !timelineViewport_ || !timelineViewport_->isShowing() || !arrangement_) continue;
+        const auto* core = arrangement_->getCore();
+        if (!core) continue;
+        const int top = getLocalPoint(timelineViewport_.get(), juce::Point<int>()).y;
+        const int start = top + core->arrangementContentTop();
+        const int end = top + timelineViewport_->getViewHeight();
+        if (end <= start) continue;
+        if (side.x == getRight())
+        {
+            const bool wide = DAW::mobile::workspace(getWidth(), getHeight(), false).wideDeck;
+            const int ruler = DAW::mobile::arrangementRulerHeight(false, wide);
+            band(start - ruler, ruler, c.panelA);
+            band(start - 1, 1, c.borderSoftB);
+        }
+        if (!g.reduceClipRegion(side.x, getY() + start, side.width, end - start)) continue;
+        const int scroll = timelineViewport_->getViewPositionY();
+        const int laneH = core->getZoom().getTrackHeightPx();
+        const int count = juce::jmax(3, arrangement_->getNumLanes());
+        int first = core->getLaneIndexForY(scroll + core->arrangementContentTop());
+        if (first < 0) first = juce::jmax(0, core->getInlineExpandedLaneIndex());
+        for (int i = first; i < count; ++i)
+        {
+            const int y = top + core->getLaneTopForIndex(i) - scroll;
+            if (y >= end) break;
+            if (i % 2 == 0) band(y, laneH, c.panelA);
+            band(y + laneH - 1, 1, c.borderSoftA);
+        }
+    }
+}
+#endif
+
 void MainComponent::paint(juce::Graphics& g)
 {
     auto& apex = DAW::Theme::getInstance().apex;
@@ -11141,6 +11234,9 @@ void MainComponent::resized()
     }
    #endif
 
+   #if JUCE_ANDROID || JUCE_IOS
+    refreshLandscapeEdges(false);
+   #endif
     refreshBubblegumOffscreenState();
 }
 
@@ -11219,6 +11315,9 @@ void MainComponent::syncTimelineViewportPosition()
     if (!timelineViewport_ || !arrangement_ || arrangement_->isApplyingZoom())
         return;
     const auto origin = timelineViewport_->getViewPosition();
+   #if JUCE_ANDROID || JUCE_IOS
+    if (origin.y != arrangement_->getVerticalScrollOffset()) refreshLandscapeEdges(true);
+   #endif
     arrangement_->setViewportScrollOffsets(origin.x, origin.y);
     if (trackList_)
         trackList_->setScrollOffset(origin.y);

@@ -4,6 +4,24 @@
 
 namespace DAW::mobile
 {
+// Decorative only. Partition the area OUTSIDE the actual mounted child.
+// The camera may switch sides without a size change. Never guess the inset
+// from a device name, orientation, aspect ratio or keyboard dimensions.
+struct LandscapeEdges
+{
+    PanelBounds top{}, bottom{}, left{}, right{};
+};
+
+constexpr LandscapeEdges landscapeEdges(int w, int h, PanelBounds content) noexcept
+{
+    if (w <= h || h <= 0 || content.x < 0 || content.y < 0 ||
+        content.width <= 0 || content.height <= 0 ||
+        content.x > w - content.width || content.y > h - content.height) return {};
+    const int r = content.x + content.width, b = content.y + content.height;
+    return {{0,0,w,content.y}, {0,b,w,h-b},
+            {0,content.y,content.x,content.height}, {r,content.y,w-r,content.height}};
+}
+
 // Logical dimensions of the current content view after native safe insets.
 // One pass, independent of the device model, previous orientation and peer.
 struct Workspace

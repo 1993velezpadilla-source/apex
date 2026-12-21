@@ -55,6 +55,32 @@ final class RotationDriver: XCTestCase {
             let bytes = renderer.pngData { _ in
                 image.draw(at: .zero)
             }
+            if !portrait {
+                // Sample the real composited edges in the toolbar band.
+                // Stay below the corner radius and above the camera.
+                let view = try XCTUnwrap(UIImage(data: bytes)?.cgImage)
+                let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+                let strip = Int((4 * format.scale).rounded())
+                let y = Int((60 * format.scale).rounded())
+                for x in [1, view.width - 1 - strip] {
+                    let rect = CGRect(x: x, y: y, width: strip, height: strip * 4)
+                    let sample = try XCTUnwrap(view.cropping(to: rect))
+                    var pixels = [UInt8](repeating: 0, count: sample.width * sample.height * 4)
+                    try pixels.withUnsafeMutableBytes { buf in
+                        let ctx = try XCTUnwrap(CGContext(data: buf.baseAddress,
+                            width: sample.width, height: sample.height, bitsPerComponent: 8,
+                            bytesPerRow: sample.width * 4, space: srgb,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                        ctx.draw(sample, in: CGRect(origin: .zero, size: rect.size))
+                    }
+                    let coloured = stride(from: 0, to: pixels.count, by: 4).filter { i in
+                        max(pixels[i], pixels[i+1], pixels[i+2]) >= 5
+                    }.count
+                    let percent = 100 * coloured / (sample.width * sample.height)
+                    print("Painted landscape edge", name, x, percent)
+                    XCTAssertGreaterThanOrEqual(percent, 70, "Blank edge in \(name) at x=\(x)")
+                }
+            }
             let file = temp.appendingPathComponent(name + ".png")
             try bytes.write(to: file, options: .atomic)
             let attachment = XCTAttachment(data: bytes, uniformTypeIdentifier: "public.png")
