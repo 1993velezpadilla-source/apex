@@ -49,12 +49,12 @@ jobs:
       run: ${{ steps.lookup.outputs.run }}
     steps:
       - uses: actions/checkout@v4
-        if: github.ref_name == 'feature/android-port-project-documents'
+        if: github.ref_name == 'feature/android-port-project-documents' || github.ref_name == 'feature/ios-magenta-universal-20261221'
         with:
           fetch-depth: 20
       - name: Reuse the same native APK for test-driver changes
         id: lookup
-        if: github.ref_name == 'feature/android-port-project-documents'
+        if: github.ref_name == 'feature/android-port-project-documents' || github.ref_name == 'feature/ios-magenta-universal-20261221'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -71,7 +71,7 @@ jobs:
               sha = run["headSha"]
               if run["status"] != "completed" or subprocess.run(["git","merge-base","--is-ancestor",sha,"HEAD"]).returncode:
                   continue
-              if subprocess.run(["git","diff","--quiet",sha,"HEAD","--",".",":(exclude)Android/scripts/test_project_cold_open.py",":(exclude)"+workflow]).returncode:
+              if subprocess.run(["git","diff","--quiet",sha,"HEAD","--",".",":(exclude)Android/scripts/test_project_cold_open.py",":(exclude)Android/scripts/test_adaptive_window.py",":(exclude)"+workflow]).returncode:
                   continue
               previous = subprocess.check_output(["git","show",sha+":"+workflow],text=True)
               if build_steps(previous) != current:
@@ -114,7 +114,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: python3 Android/scripts/test_project_cold_open.py --apk "$(find tested-apk -name '*.apk' -print -quit)"
+          script: python3 Android/scripts/${{ github.ref_name == 'feature/ios-magenta-universal-20261221' && 'test_adaptive_window.py' || 'test_project_cold_open.py' }} --apk "$(find tested-apk -name '*.apk' -print -quit)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

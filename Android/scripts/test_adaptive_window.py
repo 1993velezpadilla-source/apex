@@ -70,7 +70,7 @@ def observe(name, width, height, previous):
         window = shell("dumpsys", "window")
         focus = re.search(r"mCurrentFocus=([^\n]+)", window)
         if not focus or PACKAGE + "/" not in focus[1]:
-            last = "waiting for APEX focus"
+            last = "waiting for APEX focus, current " + (focus[1] if focus else "none")
             continue
         top = shell("dumpsys", "activity", "top")
         state = inspect_activity(top, width, height)
@@ -95,6 +95,11 @@ def observe(name, width, height, previous):
             continue
         (EVIDENCE / f"adaptive-{name}.png").write_bytes(image)
         return key, peer
+    (EVIDENCE / f"failed-{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+    logs = adb("logcat", "-d", "-v", "threadtime", "-t", "1600")
+    (EVIDENCE / "emulator.log").write_text(logs)
+    crash = adb("logcat", "-b", "crash", "-d")
+    print(crash[-4000:], flush=True)
     raise RuntimeError(f"{name}: no focused {width}x{height} APEX surface. {last}")
 
 
@@ -140,7 +145,7 @@ def main():
         shell("wm", "fixed-to-user-rotation", "enabled")
         shell("input", "keyevent", "KEYCODE_WAKEUP")
         shell("wm", "dismiss-keyguard")
-        adb("install", "-g", str(args.apk.resolve()))
+        print(adb("install", "--no-incremental", "-g", str(args.apk.resolve())), flush=True)
         undo.callback(adb, "uninstall", PACKAGE)
 
         identity, evidence = None, []
@@ -149,7 +154,7 @@ def main():
             shell("wm", "density", str(density))
             shell("wm", "user-rotation", "lock", str(turn))
             if identity is None:
-                shell("am", "start", "-W", "-n", PACKAGE + "/.ApexImmersiveActivity")
+                print(shell("am", "start", "-W", "-n", PACKAGE + "/.ApexImmersiveActivity"), flush=True)
             width, height = (h, w) if turn else (w, h)
             identity, peer = observe(name, width, height, identity)
             if not shell("wm", "density").endswith(": " + str(density)):
