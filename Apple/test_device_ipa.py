@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import zipfile
 
-from check_device_ipa import ARM64, ROOT, check_archive
+from check_device_ipa import ARM64, ROOT, check_archive, check_binary
 
 
 def binary(kind, platform=2):
@@ -40,6 +40,16 @@ class DeviceIPA(unittest.TestCase):
 
     def test_valid(self):
         self.check()
+
+    def test_universal_framework(self):
+        def wrapped(platform=2, cpu=ARM64, start=64, declared=56, count=1, alignment=6):
+            header = struct.pack(">7I", 0xcafebabe, count, cpu, 0, start, declared, alignment)
+            return header.ljust(64, b"\0") + binary(6, platform)
+        check_binary(wrapped(), "Python", 6)
+        for params in ({"platform": 7}, {"start": 0}, {"start": 63}, {"declared": 200},
+                       {"cpu": 0x01000007}, {"count": 2}, {"alignment": 99}):
+            with self.subTest(**params), self.assertRaises(ValueError):
+                check_binary(wrapped(**params), "Python", 6)
 
     def test_mixed_builds(self):
         for options in ({"app": 7}, {"framework": 7}, {"mode": 0o644}):

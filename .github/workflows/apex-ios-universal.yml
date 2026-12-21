@@ -16,7 +16,8 @@ permissions:
   actions: read
 concurrency:
   group: apex-universal-auv3-${{ github.ref }}
-  cancel-in-progress: true
+  # Let the existing native jobs finish so validation-only runs can reuse their outputs.
+  cancel-in-progress: false
 
 jobs:
   layout:
@@ -33,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       previous: ${{ steps.choose.outputs.previous }}
+      device: ${{ steps.choose.outputs.device }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,22 +63,65 @@ jobs:
               if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"]).returncode:
                   continue
               if subprocess.run(["git", "diff", "--quiet", sha, "HEAD", "--", ".",
+                  ":(exclude)Apple/check_device_ipa.py", ":(exclude)Apple/test_device_ipa.py",
                   ":(exclude)Apple/test_mobile_display.py", ":(exclude)Apple/test_mobile_autosave.py",
                   ":(exclude)Apple/test_mobile_auv3.py", ":(exclude)Apple/AUv3Fixture/**",
                   ":(exclude)Apple/RotationDriver.swift", ":(exclude)Apple/RotationDriver.xcodeproj/**",
                   ":(exclude)Android/scripts/test_adaptive_window.py", ":(exclude).github/workflows/apex-android-ui-runtime.yml",
+                  ":(exclude).github/workflows/windows-build.yml",
                   ":(exclude)" + workflow]).returncode:
                   continue
               if native != compiler(subprocess.check_output(["git", "show", sha + ":" + workflow], text=True)):
                   continue
               items = api("runs/" + str(run["id"]) + "/artifacts")["artifacts"]
               names = [item["name"] for item in items if not item["expired"]]
-              if "APEX-iOS-simulator" in names and any(n.endswith("-IPA") for n in names):
+              # A validator may have failed after the native link *and*
+              # packaging. Only accept that IPA after a complete re-audit.
+              device = next((n for n in names if n.endswith("-IPA")), None)
+              if not device and "logs-iphoneos" in names:
+                  device = "logs-iphoneos"
+              if "APEX-iOS-simulator" in names and device:
                   print("Reusing device and simulator builds from", run["html_url"], sha)
                   with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                       print("previous=" + str(run["id"]), file=out)
+                      print("device=" + device, file=out)
                   break
           PYTHON
+  audit-device:
+    needs: inputs
+    if: needs.inputs.outputs.previous != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.inputs.outputs.device }}
+          run-id: ${{ needs.inputs.outputs.previous }}
+          github-token: ${{ github.token }}
+          path: previous-device
+      - name: Verify unchanged iPhoneOS archive against the current rules
+        id: audit
+        run: |
+          set -euo pipefail
+          python3 Apple/test_device_ipa.py
+          mapfile -t archives < <(find previous-device -type f -name 'APEX-Magenta-Universal-*.ipa')
+          [[ "${#archives[@]}" == 1 ]]
+          ipa="$(basename "${archives[0]}")"
+          [[ "$ipa" =~ ^APEX-Magenta-Universal-[0-9]+\.ipa$ ]]
+          cp "${archives[0]}" "$ipa"
+          python3 Apple/check_device_ipa.py "$ipa"
+          sha256sum "$ipa" > "$ipa.sha256"
+          echo "artifact=${ipa%.ipa}-IPA" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.audit.outputs.artifact }}
+          path: |
+            *.ipa
+            *.ipa.sha256
+          if-no-files-found: error
+          compression-level: 0
   check-host:
     needs: inputs
     if: needs.inputs.outputs.previous == ''

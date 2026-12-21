@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: apex-windows-release-${{ github.head_ref || github.ref_name }}
+  group: apex-windows-release-${{ github.head_ref || github.ref_name }}${{ github.ref_name == 'feature/ios-magenta-universal-20261221' && '-toolbar' || '' }}
   cancel-in-progress: true
 jobs:
   windows:
@@ -100,7 +100,7 @@ jobs:
           path: My DAW/DAW_Core/evidence/boot/*.png
           if-no-files-found: error
       - name: Exercise arranger scrolling and both zoom axes in the Windows EXE
-        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache'
+        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221'
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = (Resolve-Path '.\Builds\VisualStudio2026\x64\Release\App\DAW_Core.exe').Path
@@ -133,21 +133,25 @@ jobs:
             }
           }
       - name: Upload Windows arranger runtime measurements
-        if: always() && (github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache')
+        if: always() && (github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221')
         uses: actions/upload-artifact@v4
         with:
           name: APEX-Windows-Arranger-Navigation-${{ github.sha }}
           path: My DAW/DAW_Core/evidence/timeline-navigation/*.json
           if-no-files-found: warn
+      - name: Include the audio converter in the standalone desktop toolbar preview
+        if: github.ref_name == 'feature/ios-magenta-universal-20261221'
+        run: python "$env:GITHUB_WORKSPACE/tools/link_audio/package_tools.py" windows "Builds/VisualStudio2026/x64/Release/App/LinkTools"
       - name: Upload Windows arranger preview executable
-        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache'
+        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221'
         uses: actions/upload-artifact@v4
         with:
-          name: APEX-Zoom-Rewrite-Windows-x64-${{ github.sha }}
+          name: APEX-${{ github.ref_name == 'feature/ios-magenta-universal-20261221' && 'Toolbar' || 'Zoom-Rewrite' }}-Windows-x64-${{ github.sha }}
           path: |
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/DAW_Core.exe
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/ApexImportOpus.dll
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/codec-licenses/*.txt
+            My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/LinkTools/**
           if-no-files-found: error
           retention-days: 14
       - name: Focused FX panel placement and gesture regression

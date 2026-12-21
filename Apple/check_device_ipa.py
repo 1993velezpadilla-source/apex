@@ -16,6 +16,21 @@ IOS = 2
 def check_binary(data, name, kind):
     # Both SDKs generate arm64. Verify the actual load command for every
     # bundled executable, including Python extension modules.
+    # Some device XCFrameworks (Python included) wrap the only arm64
+    # slice in a universal header. Validate its table before reading Mach-O.
+    if len(data) < 32:
+        raise ValueError(f"{name} has a truncated header")
+    fat, slices = struct.unpack_from(">II", data)
+    if fat in (0xCAFEBABE, 0xCAFEBABF):
+        layout = ">IIIII" if fat == 0xCAFEBABE else ">IIQQII"
+        end = 8 + struct.calcsize(layout)
+        if slices != 1 or end > len(data):
+            raise ValueError(f"{name} must have exactly one arm64 slice")
+        cpu, _, offset, length, align, *_ = struct.unpack_from(layout, data, 8)
+        if (cpu != ARM64 or offset < end or length < 32 or offset + length > len(data)
+                or align > 31 or offset % (1 << align)):
+            raise ValueError(f"{name} has an invalid arm64 slice")
+        data = memoryview(data)[offset:offset+length]
     magic, cpu, _, filetype, count, size, _, _ = struct.unpack_from("<8I", data)
     if (magic, cpu, filetype) != (0xFEEDFACF, ARM64, kind):
         raise ValueError(f"{name} must be a native arm64 Mach-O of type {kind}")
