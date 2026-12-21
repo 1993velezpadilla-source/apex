@@ -24,23 +24,30 @@ int main()
     const auto at = [](Layout::Point p, float x, float y) {
         return std::abs(p.x - x) < 0.001f && std::abs(p.y - y) < 0.001f;
     };
-    if (!at(Layout::offscreenAnchor(100, 500, 464, -1, false), 122, 464)
-        || !at(Layout::offscreenAnchor(100, 500, 464, -1, true), 170, 464)
-        || !at(Layout::offscreenAnchor(100, 500, 464, 1, false), 478, 464)
-        || !at(Layout::offscreenAnchor(100, 500, 464, 1, true), 430, 464))
-        return 5;
+    // Source and destination share one side only by stacking. Navigation
+    // sits flush on the lower vertical edge, never in the gain control lane.
     for (int width = 1; width <= 4096; ++width)
-    {
-        const float left = 30.5f, right = left + width;
-        const auto l = Layout::offscreenAnchor(left, right, 55.f, -1, false);
-        const auto ls = Layout::offscreenAnchor(left, right, 55.f, -1, true);
-        const auto r = Layout::offscreenAnchor(left, right, 55.f, 1, false);
-        const auto rs = Layout::offscreenAnchor(left, right, 55.f, 1, true);
-        const auto pad = std::min(22.f, width / 8.f);
-        if (l.x - pad < left || r.x + pad > right || l.x + 2 * pad > ls.x
-            || ls.x + 2 * pad > rs.x || rs.x + 2 * pad > r.x)
-            return 6;
-    }
+        for (float margin : {0.f,8.f,28.f,30.5f,32.f,40.f,80.f})
+            for (int side : {-1,1})
+            {
+                const float left = margin, right = left + width, host = right + margin;
+                const auto tab = Layout::sideTab(left,right,220.f,host,side,false,true);
+                const auto origin = Layout::sideTab(left,right,220.f,host,side,true,false);
+                const auto stacked = Layout::sideTab(left,right,220.f,host,side,true,true);
+                if (tab.x < 0.f || tab.x + tab.w > host || tab.h != 38.f
+                    || tab.y + tab.h != 220.f || stacked.y + stacked.h > tab.y
+                    || stacked.x != tab.x || !at(origin.centre(),tab.centre().x,tab.centre().y))
+                    return 5;
+                if (margin >= 28.f && ((side > 0 && tab.x != right)
+                    || (side < 0 && tab.x + tab.w != left))) return 6;
+            }
+    for (int src : {-1,0,1})
+        for (int dst : {-1,0,1})
+            if (Layout::Bundle::outsideTogether(src,dst) != (src*dst == 1)) return 7;
+    Layout::Bundle sends, chains;
+    sends.slot(1) = 7;
+    chains.slot(-1) = 3;
+    if (sends.left != -1 || sends.right != 7 || chains.left != 3 || chains.right != -1) return 8;
     // Partial strip under the pinned Master: use the actual artwork centre,
     // even if just a fraction of a pixel is visible beyond its centre line.
     if (!at(Layout::endpoint({ 740.75f, 485.5f }, 30, 741, 520), 740.75f, 485.5f)

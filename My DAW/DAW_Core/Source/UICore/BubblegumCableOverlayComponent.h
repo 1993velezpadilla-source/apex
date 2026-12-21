@@ -83,6 +83,15 @@ public:
         return anchorAt({ (float)x, (float)y }) != nullptr;
     }
 
+    void setSideGeometry(juce::Rectangle<float> frame, bool left, bool right)
+    {
+        if (frame == routingFrame_ && left == groupedLeft_ && right == groupedRight_) return;
+        routingFrame_ = frame;
+        groupedLeft_ = left;
+        groupedRight_ = right;
+        notifyMotionFinished();
+    }
+
     void setDialLane(juce::Rectangle<float> lane)
     {
         if (lane == dialLane_) return;
@@ -206,7 +215,9 @@ private:
     bool               presentationUpdateActive_ = false;
     bool               presentationReceiverRegistered_ = false;
     juce::Rectangle<int> mobileRenderBounds_;
-    juce::Rectangle<float> routingLane_;
+    juce::Rectangle<float> routingLane_, routingFrame_;
+    bool groupedLeft_ = false, groupedRight_ = false;
+    std::vector<int> destinationSides_;
     double pulseEpochMs_ = 0.0;
     float pulseSeconds_ = 0.f;
     juce::Rectangle<int> pulseDamage_;
@@ -236,7 +247,7 @@ private:
             if (!std::isfinite(p.x) || !std::isfinite(p.y))
                 return;
             const auto x = juce::roundToInt(p.x), y = juce::roundToInt(p.y);
-            auto rect = juce::Rectangle<int>(x - 26, y - 32, 52, 176);
+            auto rect = juce::Rectangle<int>(x - 26, y - 32, 52, 212);
             damage = damage.isEmpty() ? rect : damage.getUnion(rect);
         };
         for (const auto& s : cachedSnapshots_)

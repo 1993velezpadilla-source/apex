@@ -20,9 +20,6 @@ class MixerPanel;
 class BubblegumOffscreenEndpointComponent : public juce::Component, private juce::Timer
 {
 public:
-    static constexpr float kEndpointSize = 22.0f;
-    static constexpr float kEdgeMargin = 12.0f;
-
     enum class ExternalFlyoutSide
     {
         RightOfMixer,
@@ -230,7 +227,7 @@ public:
         for (const auto& group : offscreenGroups_)
         {
             auto endpointBounds = getEndpointBounds(group.direction);
-            if (endpointHitBounds(endpointBounds).contains(p))
+            if (endpointBounds.contains(p))
                 return true;
         }
 
@@ -282,23 +279,18 @@ public:
         repaint();
     }
 
-    // Share the actual button footprints with the gain controls. A hidden
-    // navigation socket costs no space, especially on a cover display.
-    juce::Rectangle<float> freeDialLane() const
+    // Both navigation controls live on the vertical bezel. Even when
+    // stacked, they leave the whole routing lane available for gain dials.
+    juce::Rectangle<float> freeDialLane() const { return externalLane_; }
+
+    bool hasGroupOnSide(int side) const noexcept
     {
-        auto lane = externalLane_;
-        if (lane.isEmpty() || !mixerVisible_) return lane;
-        const auto exclude = [&lane](int side, juce::Rectangle<float> button)
-        {
-            if (button.isEmpty()) return;
-            if (side < 0) lane.removeFromLeft(juce::jmax(0.f,button.getRight()-lane.getX()));
-            else lane.setRight(juce::jmin(lane.getRight(), button.getX()));
-        };
-        exclude(sourceSide_, sourceHitBounds());
+        if (!mixerVisible_ || side == 0) return false;
+        using Direction = BubblegumOffscreenDetectionCore::Direction;
+        const auto direction = side < 0 ? Direction::Left : Direction::Right;
         for (const auto& group : offscreenGroups_)
-            exclude(group.direction == BubblegumOffscreenDetectionCore::Direction::Left ? -1 : 1,
-                    getEndpointBounds(group.direction));
-        return lane;
+            if (group.direction == direction && !group.targets.empty()) return true;
+        return false;
     }
 
     // A source is a return address, never a send target or a bypass control.
@@ -310,15 +302,6 @@ public:
         sourceSide_ = next;
         sourceId_ = next == 0 ? TrackID{} : id;
         repaint();
-    }
-
-    /**
-     * Set the Y center for endpoint placement (in local coords).
-     * Called by parent after computing the routing zone position.
-     */
-    void setCableZoneCenterY(float centerY)
-    {
-        cableZoneCenterY_ = centerY;
     }
 
     /** Wire to settings: if true, popup closes after user clicks a target row to scroll. */
@@ -349,8 +332,12 @@ public:
      */
     void setMixerBoundsInLocal(juce::Rectangle<float> bounds)
     {
+        if (mixerBoundsLocal_ == bounds) return;
+        cancelPress();
+        hoveredDirection_.reset();
         mixerBoundsLocal_ = bounds;
-        updatePopupPosition();
+        if (activePopup_) updatePopupPosition();
+        if (mixerVisible_) repaint();
     }
 
     /**
@@ -390,7 +377,11 @@ public:
         }
 
         const bool groupsChanged = (newHash != lastGroupsHash_);
-        if (groupsChanged) cancelPress();
+        if (groupsChanged)
+        {
+            cancelPress();
+            hoveredDirection_.reset();
+        }
         lastGroupsHash_ = newHash;
         offscreenGroups_ = std::move(newGroups);
 
@@ -465,7 +456,7 @@ public:
             auto startPoint = endpointBounds.getCentre();
 
             juce::Point<float> endPoint;
-            if (*activePopupDirection_ == BubblegumOffscreenDetectionCore::Direction::Left)
+            if (startPoint.x < popupBounds.getCentreX())
                 endPoint = { popupBounds.getX(), popupBounds.getCentreY() };
             else
                 endPoint = { popupBounds.getRight(), popupBounds.getCentreY() };
@@ -495,7 +486,7 @@ public:
                 if (t.hasSend) ++sends;
                 if (t.hasSidechain) ++chains;
             }
-            paintSocket(g, endpointHitBounds(endpointBounds),
+            paintSocket(g, endpointBounds,
                 group.direction == BubblegumOffscreenDetectionCore::Direction::Left ? -1 : 1,
                 false, sends, chains, hovered);
 
@@ -554,7 +545,7 @@ public:
             return;
         }
         for (const auto& group : offscreenGroups_)
-            if (endpointHitBounds(getEndpointBounds(group.direction)).contains(e.position))
+            if (getEndpointBounds(group.direction).contains(e.position))
             {
                 pressedPointer_ = e.source.getIndex();
                 pressedDirection_ = group.direction;
@@ -582,7 +573,7 @@ public:
             if (group.direction == *direction)
             {
                 auto bounds = getEndpointBounds(group.direction);
-                if (endpointHitBounds(bounds).contains(e.position))
+                if (bounds.contains(e.position))
                     handleEndpointClick(group, bounds);
                 return;
             }
@@ -626,7 +617,6 @@ private:
     juce::Point<float> targetPopupPos_;
     float popupOpenAnimation_ = 0.0f; // 0.0 (closed) to 1.0 (open)
 
-    float cableZoneCenterY_ = -1.f;
     juce::Rectangle<float> mixerBoundsLocal_;
     std::size_t lastGroupsHash_ = 0;
 
@@ -663,119 +653,93 @@ private:
     void paintSocket(juce::Graphics& g, juce::Rectangle<float> hit, int side,
                      bool source, int sends, int chains, bool hover) const
     {
-        if (hit.getWidth() < 12.f || hit.getHeight() < 12.f) return;
+        if (hit.getWidth() < 16.f || hit.getHeight() < 26.f) return;
         const juce::Graphics::ScopedSaveState state(g);
-        if (!g.reduceClipRegion(hit.toNearestInt())) return;
+        if (!g.reduceClipRegion(hit.getSmallestIntegerContainer())) return;
         using Direction = BubblegumOffscreenDetectionCore::Direction;
         const bool pressed = source ? sourcePressed_
             : pressedDirection_ == (side < 0 ? Direction::Left : Direction::Right);
-        const auto pink = juce::Colour(0xffff70bf), ice = juce::Colour(0xff00c8ff);
-        const auto accent = source ? juce::Colour(0xffb99aff) : (sends ? pink : ice);
-        const auto base = juce::Colour(0xff101021);
-        const float width = juce::jmin(source ? 40.f : 28.f, hit.getWidth()-4.f);
-        const float height = juce::jmin(28.f, hit.getHeight()-4.f);
-        auto body = hit.withSizeKeepingCentre(width, height);
-        if (pressed) body = body.reduced(1.f);
-        const float radius = source ? 9.f : body.getHeight()*.5f;
-        const float cx = body.getCentreX(), cy = body.getCentreY();
-        g.setColour(accent.withAlpha(hover || pressed ? .38f : .18f));
-        g.fillRoundedRectangle(body.expanded(2.f), radius+2.f);
-        juce::ColourGradient face(base.interpolatedWith(accent, pressed ? .62f : hover ? .48f : .26f),
-                                   cx,body.getY(), base,cx,body.getBottom(),false);
-        face.addColour(.5, base.interpolatedWith(accent, pressed ? .40f : .10f));
+        const auto pink = juce::Colour(0xffff78c2), ice = juce::Colour(0xff4ad8ff);
+        const auto accent = source ? juce::Colour(0xffbd9aff) : (sends ? pink : ice);
+        const auto base = juce::Colour(0xff0c0b1b);
+        const bool right = side > 0;
+        const float direction = right ? 1.f : -1.f;
+        const float cx = hit.getCentreX(), cy = hit.getCentreY();
+        // Flat against the chassis and rounded only on the outside. Press
+        // feedback changes the finish, never the position of the seam.
+        const auto body = hit.reduced(.75f);
+        juce::Path tab;
+        tab.addRoundedRectangle(body.getX(), body.getY(), body.getWidth(), body.getHeight(),
+                                9.f, 9.f, !right, right, !right, right);
+        juce::ColourGradient face(base.interpolatedWith(accent, pressed ? .58f : hover ? .44f : .25f),
+                                  cx,body.getY(), base,cx,body.getBottom(),false);
+        face.addColour(.46, base.interpolatedWith(accent, pressed ? .36f : .09f));
         g.setGradientFill(face);
-        g.fillRoundedRectangle(body,radius);
+        g.fillPath(tab);
         g.setGradientFill(juce::ColourGradient(accent.brighter(.8f),cx,body.getY(),
-                                               accent.darker(.5f),cx,body.getBottom(),false));
-        g.drawRoundedRectangle(body,radius,1.25f);
+                                              accent.darker(.45f),cx,body.getBottom(),false));
+        g.strokePath(tab,juce::PathStrokeType(1.4f));
+        const float seam = right ? hit.getX() : hit.getRight();
+        g.setColour(accent.withAlpha(pressed || hover ? .32f : .17f));
+        g.fillRect(right ? seam : seam-3.f, hit.getY()+1.f, 3.f, hit.getHeight()-2.f);
+        g.setColour(accent);
+        g.fillRect(right ? seam : seam-1.25f, hit.getY(), 1.25f, hit.getHeight());
 
-        // A separate violet return address avoids mistaking the origin for
-        // another destination. The arrow still points toward the hidden track.
-        const bool label = source && width >= 36.f;
-        const float direction = (float) side;
-        const float ax = cx + direction * (label ? 11.f : 0.f);
+        // Put the counts on their own lines so 28-unit tabs accommodate
+        // both a pink send count and a blue sidechain count at once.
+        const bool dual = sends > 0 && chains > 0;
+        const float arrowY = cy - (dual || (!source && !sends && !chains) ? 0.f : 6.5f);
         juce::Path arrows;
-        for (int i=0; i<(label ? 1 : 2); ++i)
+        for (int i=0; i<(source ? 1 : 2); ++i)
         {
-            const float x = ax + direction*(label ? 0.f : (i ? 3.f : -3.f));
-            arrows.startNewSubPath(x-2.f*direction,cy-4.f);
-            arrows.lineTo(x+2.f*direction,cy);
-            arrows.lineTo(x-2.f*direction,cy+4.f);
+            const float x = cx + (source ? 0.f : (i ? 3.f : -3.f));
+            arrows.startNewSubPath(x-2.1f*direction,arrowY-3.7f);
+            arrows.lineTo(x+2.1f*direction,arrowY);
+            arrows.lineTo(x-2.1f*direction,arrowY+3.7f);
         }
         g.setColour(juce::Colours::white);
-        g.strokePath(arrows,juce::PathStrokeType(1.7f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-        if (label)
+        g.strokePath(arrows,juce::PathStrokeType(1.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        if (source)
         {
-            g.setFont(juce::Font(juce::FontOptions(9.5f,juce::Font::bold)));
-            g.drawText("SRC", body.translated(-4.f*direction,0.f), juce::Justification::centred);
+            g.setColour(juce::Colour(0xffeee5ff));
+            g.setFont(juce::Font(juce::FontOptions(10.f,juce::Font::bold)));
+            g.drawText("SRC", hit.withSizeKeepingCentre(hit.getWidth()-2.f,12.f).translated(0.f,6.f),
+                       juce::Justification::centred, false);
+            return;
         }
-        const auto badge = [&](int count, juce::Colour tint, float dy)
+        const auto badge = [&](int count, juce::Colour tint, float offset)
         {
             if (count <= 0) return;
-            const float bw = count < 10 ? 14.f : 19.f;
-            auto b = hit.withSizeKeepingCentre(bw,14.f).translated(
-                -direction * juce::jmin(12.f, (hit.getWidth()-bw)*.5f),
-                dy * juce::jmin(10.f, (hit.getHeight()-14.f)*.5f));
-            g.setColour(base);
-            g.fillRoundedRectangle(b.expanded(.8f),7.f);
+            const float width = juce::jmin(hit.getWidth()-4.f, count < 10 ? 14.f : count < 100 ? 18.f : 22.f);
+            const float height = dual ? 10.5f : 12.f;
+            const auto b = hit.withSizeKeepingCentre(width,height).translated(0.f,offset);
             g.setColour(tint);
-            g.fillRoundedRectangle(b,7.f);
+            g.fillRoundedRectangle(b,height*.5f);
             g.setColour(base);
-            g.setFont(juce::Font(juce::FontOptions(10.f,juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(dual ? 9.5f : 10.5f,juce::Font::bold)));
             g.drawText(count > 99 ? juce::String("99+") : juce::String(count),
-                       b, juce::Justification::centred);
+                       b, juce::Justification::centred, false);
         };
-        badge(sends,pink,-1.f);
-        badge(chains,ice,1.f);
+        badge(sends,pink,dual ? -11.5f : 6.f);
+        badge(chains,ice,dual ? 11.5f : 6.f);
     }
 
     juce::Rectangle<float> laneSocket(int side, bool source) const
     {
-        if (externalLane_.isEmpty() || side == 0) return {};
-        const auto centre = MixerCableGeometry::offscreenAnchor(externalLane_.getX(),
-            externalLane_.getRight(), externalLane_.getCentreY(), side, source);
-        const float w = juce::jmin(44.f, externalLane_.getWidth() * .25f);
-        const float h = juce::jmin(44.f, externalLane_.getHeight());
-        return juce::Rectangle<float>(centre.x - w * .5f, centre.y - h * .5f, w, h)
+        if (mixerBoundsLocal_.isEmpty() || side == 0) return {};
+        const float bottom = externalLane_.isEmpty() ? mixerBoundsLocal_.getBottom()
+            : juce::jmin(mixerBoundsLocal_.getBottom(), externalLane_.getY());
+        const auto tab = MixerCableGeometry::sideTab(mixerBoundsLocal_.getX(),
+            mixerBoundsLocal_.getRight(), bottom, (float)getWidth(), side, source, hasGroupOnSide(side));
+        return juce::Rectangle<float>(tab.x,tab.y,tab.w,tab.h)
             .getIntersection(getLocalBounds().toFloat());
     }
 
     juce::Rectangle<float> sourceHitBounds() const { return laneSocket(sourceSide_, true); }
 
-    juce::Rectangle<float> endpointHitBounds(juce::Rectangle<float> bounds) const
-    {
-        if (bounds.isEmpty() || !externalLane_.isEmpty()) return bounds;
-        return bounds.expanded(4.f);
-    }
-
     juce::Rectangle<float> getEndpointBounds(BubblegumOffscreenDetectionCore::Direction dir) const
     {
-        if (!externalLane_.isEmpty())
-            return laneSocket(dir == BubblegumOffscreenDetectionCore::Direction::Left ? -1 : 1, false);
-       #if JUCE_ANDROID || JUCE_IOS
-        return {};
-       #endif
-        // Position bubbles at the outer bottom corners of the mixer, not the screen edges
-        float y = mixerBoundsLocal_.isEmpty()
-            ? (cableZoneCenterY_ >= 0.f
-                ? cableZoneCenterY_ - kEndpointSize * 0.5f
-                : (float)getHeight() * 0.5f - kEndpointSize * 0.5f)
-            : mixerBoundsLocal_.getBottom() - kEndpointSize - kEdgeMargin;
-
-        if (dir == BubblegumOffscreenDetectionCore::Direction::Left)
-        {
-            float x = mixerBoundsLocal_.isEmpty()
-                ? kEdgeMargin
-                : mixerBoundsLocal_.getX() - kEndpointSize - kEdgeMargin;
-            return { x, y, kEndpointSize, kEndpointSize };
-        }
-        else
-        {
-            float x = mixerBoundsLocal_.isEmpty()
-                ? (float)getWidth() - kEdgeMargin - kEndpointSize
-                : mixerBoundsLocal_.getRight() + kEdgeMargin;
-            return { x, y, kEndpointSize, kEndpointSize };
-        }
+        return laneSocket(dir == BubblegumOffscreenDetectionCore::Direction::Left ? -1 : 1, false);
     }
 
     juce::Rectangle<float> getFlyoutWorkAreaLocal() const
@@ -980,6 +944,15 @@ private:
         auto safe = mixerBoundsLocal_.getIntersection(getLocalBounds().toFloat()).reduced(8.f);
         if (!externalLane_.isEmpty())
             safe = safe.withBottom(juce::jmin(safe.getBottom(), externalLane_.getY() - 4.f));
+        // In the borderless fallback the tab is inset. Allow tapping the
+        // same tab again to dismiss the picker even on a compact display.
+        if (safe.intersects(anchorBounds))
+        {
+            if (*activePopupDirection_ == BubblegumOffscreenDetectionCore::Direction::Left)
+                safe.removeFromLeft(juce::jmax(0.f, anchorBounds.getRight() + 2.f - safe.getX()));
+            else
+                safe.setRight(juce::jmin(safe.getRight(), anchorBounds.getX() - 2.f));
+        }
         if (safe.getWidth() < 150.f || safe.getHeight() < 48.f) return false;
         popupW = juce::jmin(popupW, (int)safe.getWidth());
         popupH = juce::jmin(popupH, (int)safe.getHeight());

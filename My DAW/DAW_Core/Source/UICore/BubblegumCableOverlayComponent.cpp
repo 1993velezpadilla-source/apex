@@ -455,19 +455,19 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
         const float x = getLocalPoint(strip,strip->getCableTip()).x;
         return x < vpLeftX ? -1 : x >= channelRightX ? 1 : 0;
     };
+    const bool sideTabs = !routingFrame_.isEmpty();
+    const float lip = external ? juce::jmin(routingFrame_.getBottom(),routingLane_.getY())
+                               : routingFrame_.getBottom();
     auto toRoutingNode = [&](MixerStrip* strip, bool source = false)
     {
         const auto tip = getLocalPoint(strip, strip->getCableTip());
         const int side = sideFor(strip);
-        if (external && side != 0)
-            return MixerCableGeometry::offscreenAnchor(routingLane_.getX(),
-                routingLane_.getRight(), routingNodeY, side, source);
+        if (sideTabs && side != 0)
+            return MixerCableGeometry::sideTab(routingFrame_.getX(), routingFrame_.getRight(),
+                lip, (float)getWidth(), side, source, side < 0 ? groupedLeft_ : groupedRight_).centre();
         return MixerCableGeometry::endpoint({tip.x,tip.y},vpLeftX,
             strip->getTrack().isMaster() ? vpRightX : channelRightX,routingNodeY);
     };
-    // Projected sockets are navigation-only. A tap there must never change
-    // the first of several sends that share a collapsed edge.
-    const auto projected = [&](juce::Point<float> p) { return p.y == routingNodeY; };
 
     const auto* folderCore = mixerPanel_->getFolderBusCore();
     const auto& collapsed  = mixerPanel_->getCollapsedFolderBuses();
@@ -492,6 +492,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
 
     auto* activeStrip = resolveStrip(sourceId);
     const int sourceSide = activeStrip ? sideFor(activeStrip) : 0;
+    const int originEdge = sideTabs ? sourceSide : 0;
     std::size_t layoutHash = 0;
     hashCombine(layoutHash,sourceSide);
     hashCombine(layoutHash, routingNodeY);
@@ -631,15 +632,18 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             anchorResolver_);
 
         pulseDamage_ = {};
-        for (auto& snap : cachedSnapshots_)
+        destinationSides_.assign(cachedSnapshots_.size(), 0);
+        for (size_t i=0; i<cachedSnapshots_.size(); ++i)
         {
+            auto& snap = cachedSnapshots_[i];
             auto* dst = resolveStrip(snap.key.destinationTrack);
             if (activeStrip == nullptr || dst == nullptr || dst == activeStrip
                 || snap.state == bubblegum::SendVisualState::DoesNotExist
-                || (sourceSide != 0 && sourceSide == sideFor(dst)))
+                || MixerCableGeometry::Bundle::outsideTogether(sourceSide,sideFor(dst)))
                 snap.visible = false;
             if (snap.visible)
             {
+                destinationSides_[i] = sideFor(dst);
                 const auto a = toRoutingNode(activeStrip,true);
                 const auto b = toRoutingNode(dst,false);
                 snap.endpoints = {{a.x,a.y},{b.x,b.y}};
@@ -684,6 +688,24 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             }
         }
 
+        // Collapse only the *drawing*. The picker still gets every real
+        // target in channel order. A silent route cannot mask a live one.
+        MixerCableGeometry::Bundle sends;
+        for (size_t i=0; i<cachedSnapshots_.size(); ++i)
+        {
+            auto& snap = cachedSnapshots_[i];
+            const auto side = destinationSides_[i];
+            if (!snap.visible || side == 0) continue;
+            auto& kept = sends.slot(side);
+            if (kept < 0) { kept = (int)i; continue; }
+            auto& prior = cachedSnapshots_[(size_t)kept];
+            if (isEnergized(snap) && !isEnergized(prior))
+            {
+                prior.visible = false;
+                kept = (int)i;
+            }
+            else snap.visible = false;
+        }
         for (const auto& snap : cachedSnapshots_)
         {
             if (!isEnergized(snap)) continue;
@@ -777,22 +799,27 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
 
         // Static luminous body and sockets. Composite the moving pulse once
         // after the desktop cache blit or mobile direct paint.
-        for (const auto& s : cachedSnapshots_)
+        for (size_t i=0; i<cachedSnapshots_.size(); ++i)
+        {
+            const auto& s = cachedSnapshots_[i];
             if (s.visible)
                 MixerRoutingArt::send(offG, s.endpoints.source, s.endpoints.destination,
-                    laneBottomY, tint(s), thickness, isEnergized(s), pulseSeconds_, true);
+                    laneBottomY, tint(s), thickness, isEnergized(s), pulseSeconds_, true, 1.f,
+                    originEdge, sideTabs ? destinationSides_[i] : 0, lip);
+        }
 
         // Send/master cable endpoint anchors (click → toggle Active/Bypassed).
-        for (const auto& s : cachedSnapshots_)
+        for (size_t i=0; i<cachedSnapshots_.size(); ++i)
         {
-            if (!s.visible)
-                continue;
+            const auto& s = cachedSnapshots_[i];
+            if (!s.visible) continue;
             CableAnchorHit srcHit;
             srcHit.sourceTrack = s.key.sourceTrack;
             srcHit.destTrack   = s.key.destinationTrack;
             srcHit.isSidechain = false;
             srcHit.point       = s.endpoints.source;
-            if (!projected(srcHit.point)) cableAnchors_.push_back(srcHit);
+            if (sourceSide == 0 && cachedSnapshots_.size() == 1)
+                cableAnchors_.push_back(srcHit);
 
             CableAnchorHit dstHit = srcHit;
             dstHit.point = s.endpoints.destination;
@@ -802,7 +829,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             dstHit.active = !s.bypassed && s.state == bubblegum::SendVisualState::ExistsActive;
             // Multiple hidden children may share one folder badge. Never
             // present any one of them as the gain of the parent.
-            if (!projected(dstHit.point) && stripByTrack.count(dstHit.destTrack) != 0)
+            if (destinationSides_[i] == 0 && stripByTrack.count(dstHit.destTrack) != 0)
                 cableAnchors_.push_back(dstHit);
         }
 
@@ -835,7 +862,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
         // the same proven 60 Hz update loop.
         if (bgV2_->routingGraph)
         {
-            std::vector<BubblegumCableInput> scCables;
+            MixerCableGeometry::Bundle chains;
             for (auto* conn : bgV2_->routingGraph->getAllConnections())
             {
                 if (!conn || conn->type != ConnectionType::Sidechain) continue;
@@ -850,7 +877,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
                 auto* srcStrip = resolveStrip(srcNode->trackId);
                 auto* destStrip = resolveStrip(destNode->trackId);
                 if (!srcStrip || !destStrip || srcStrip == destStrip
-                    || (sourceSide != 0 && sourceSide == sideFor(destStrip))) continue;
+                    || MixerCableGeometry::Bundle::outsideTogether(sourceSide,sideFor(destStrip))) continue;
 
                 const bool isActive = conn->active.load(std::memory_order_relaxed)
                                    && !conn->bypassed.load(std::memory_order_relaxed);
@@ -859,31 +886,44 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
                 // destinations, pinned Master and the off-screen fallback.
                 const auto from = toRoutingNode(srcStrip,true);
                 const auto to = toRoutingNode(destStrip,false);
-                BubblegumCableInput scCable;
-                scCable.source = { from.x, from.y };
-                scCable.target = { to.x, to.y };
-                scCable.edgeId    = conn->id;
-                scCable.alphaMult = isActive ? 1.0f : 0.45f;
-                scCables.push_back(scCable);
+                const auto targetSide = sideFor(destStrip);
+                if (targetSide != 0)
+                {
+                    auto& state = chains.slot(targetSide);
+                    state = juce::jmax(state, isActive ? 1 : 0);
+                }
+                else
+                {
+                    MixerRoutingArt::chain(offG, {from.x,from.y}, {to.x,to.y},
+                        laneBottomY, sidechainCableThickness_/1.5f, isActive, 1.f, originEdge, 0, lip);
+                }
 
-                // Sidechain anchor hit targets.
-                CableAnchorHit srcScHit;
-                srcScHit.sourceTrack = srcNode->trackId;
-                srcScHit.destTrack   = destNode->trackId;
-                srcScHit.isSidechain = true;
-                srcScHit.point       = juce::Point<float>(scCable.source.x, scCable.source.y);
-                if (!projected(srcScHit.point)) cableAnchors_.push_back(srcScHit);
-                CableAnchorHit dstScHit = srcScHit;
-                dstScHit.point = juce::Point<float>(scCable.target.x, scCable.target.y);
-                dstScHit.isDestination = true;
-                dstScHit.active = isActive;
-                if (!projected(dstScHit.point) && stripByTrack.count(dstScHit.destTrack) != 0)
-                    cableAnchors_.push_back(dstScHit);
+                CableAnchorHit jack;
+                jack.sourceTrack = srcNode->trackId;
+                jack.destTrack = destNode->trackId;
+                jack.isSidechain = true;
+                jack.point = {from.x,from.y};
+                if (sourceSide == 0 && cachedSnapshots_.size() <= 1) cableAnchors_.push_back(jack);
+                jack.isDestination = true;
+                jack.active = isActive;
+                jack.point = {to.x,to.y};
+                if (targetSide == 0 && stripByTrack.count(jack.destTrack) != 0)
+                    cableAnchors_.push_back(jack);
             }
-
-            for (const auto& sc : scCables)
-                MixerRoutingArt::chain(offG, {sc.source.x,sc.source.y}, {sc.target.x,sc.target.y},
-                    laneBottomY, sidechainCableThickness_ / 1.5f, sc.alphaMult > 0.5f);
+            // The representative has no gesture target. Navigation belongs
+            // entirely to the tab component, even with multiple hidden sends.
+            for (int side : {-1,1})
+            {
+                const int state = chains.slot(side);
+                if (state < 0 || !activeStrip) continue;
+                const auto from = toRoutingNode(activeStrip,true);
+                const auto to = sideTabs ? MixerCableGeometry::sideTab(routingFrame_.getX(),
+                    routingFrame_.getRight(),lip,(float)getWidth(),side,false,false).centre()
+                    : MixerCableGeometry::endpoint({side < 0 ? vpLeftX-1.f : channelRightX+1.f, routingNodeY},
+                        vpLeftX,channelRightX,routingNodeY);
+                MixerRoutingArt::chain(offG,{from.x,from.y},{to.x,to.y},laneBottomY,
+                    sidechainCableThickness_/1.5f,state > 0,1.f,originEdge,sideTabs ? side : 0,lip);
+            }
         }
 
         // ── Folder badges ─────────────────────────────────────────────────────
@@ -1006,10 +1046,14 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
    #endif
 
     if (!draggingWetDry_ && !bgV2_->sidechainCable.reducedMotion)
-        for (const auto& s : cachedSnapshots_)
+        for (size_t i=0; i<cachedSnapshots_.size(); ++i)
+        {
+            const auto& s = cachedSnapshots_[i];
             if (isEnergized(s))
                 MixerRoutingArt::sendPulse(g, s.endpoints.source, s.endpoints.destination,
-                    laneBottomY, tint(s), thickness, pulseSeconds_, dragOpacity);
+                    laneBottomY, tint(s), thickness, pulseSeconds_, dragOpacity,
+                    originEdge,sideTabs ? destinationSides_[i] : 0,lip);
+        }
 
     paintTerminals(g);
 

@@ -64,6 +64,18 @@ constexpr FloatingMixerFit workspaceMixer(int w, int h, int top, int bottom,
     auto fit = fitFloatingMixer(w,h,top,bottom);
     if (!cables || fit.safe.height <= 0) return fit;
     const int below = exteriorHeight(fit.safe.height, shellHeight);
+    if (below > 0)
+    {
+        // Keep the normal floating size when the existing margin suffices.
+        // When it doesn't, reserve the visible side tabs before constraining
+        // a user drag, a saved placement or a split-screen resize.
+        const auto inset = maxInt(fit.safe.x, minInt(32, maxInt(0,(w-200)/2)));
+        fit.safe.x = inset;
+        fit.safe.width = w - 2*inset;
+        fit.minimumWidth = minInt(fit.minimumWidth, fit.safe.width);
+        fit.window.width = minInt(fit.window.width, fit.safe.width);
+        fit.window.x = (w-fit.window.width)/2;
+    }
     fit.safe.height -= below;
     fit.minimumHeight = minInt(fit.minimumHeight, fit.safe.height);
     fit.window.height = minInt(fit.window.height,fit.safe.height);

@@ -3681,6 +3681,10 @@ MainComponent::MainComponent()
             resized();
         else if (!mixerDocked_ && mixerPanel_ && mixerPanel_->areCablesVisible())
         {
+            const int margin = juce::jlimit(0,40,(getWidth()-mixerWindow_->getWidth())/2);
+            if (margin > 0)
+                mixerWindow_->setTopLeftPosition(juce::jlimit(margin,
+                    getWidth()-mixerWindow_->getWidth()-margin,mixerWindow_->getX()),mixerWindow_->getY());
             const int maxY = getHeight() - mixerWindow_->getHeight() - 54;
             if (maxY >= kMenuH + kTransportH && mixerWindow_->getY() > maxY)
                 mixerWindow_->setTopLeftPosition(mixerWindow_->getX(), maxY);
@@ -3844,6 +3848,7 @@ MainComponent::MainComponent()
         mixerPanel_->toggleOffscreenForceVisible();
         mixerWindow_->offscreenVisible = mixerPanel_->isOffscreenForceVisible();
         mixerWindow_->refreshToolbar();
+        if (mixerWindow_->isEmbedded()) resized();
         refreshBubblegumOffscreenState();
     };
     mixerWindow_->onCableToggleClicked = [this]
@@ -3866,6 +3871,7 @@ MainComponent::MainComponent()
             mixerWindow_->refreshToolbar();
         }
         refreshBubblegumOffscreenState();
+        if (!usesPhoneMixerPresentation() && mixerWindow_ && mixerWindow_->isEmbedded()) resized();
         // Toggling hidden/visible must also invalidate the offscreen frame.
         cableOverlay_.requestTopologyRefresh();
     };
@@ -7821,6 +7827,9 @@ void MainComponent::refreshBubblegumOffscreenState()
             mixerBounds = getLocalArea(mixerWindow_.get(), mixerWindow_->getLocalBounds());
             viewportBounds = getLocalArea(&mixerViewport_, mixerViewport_.getLocalBounds());
         }
+        if (!mixerDocked_ && mixerWindow_ && mixerWindow_->isEmbedded()
+            && !mixerWindow_->getMobileRoutingLane().isEmpty())
+            mixerBounds = viewportBounds;
         offscreenEndpoint_.setMixerBoundsInLocal(mixerBounds.toFloat());
     }
 
@@ -7858,7 +7867,8 @@ void MainComponent::refreshBubblegumOffscreenState()
         const bool show = mixerVisible && !portraitMixerLayout() && !lane.isEmpty()
             && mixerPanel_->mobileRoutingVisualsEnabled()
             && !(bubblegumPanel_ && bubblegumPanel_->isDesktopMatrixOpen());
-        if (show) cableOverlay_.setMobileRenderBounds(mixerBounds.getUnion(lane));
+        if (show) cableOverlay_.setMobileRenderBounds(
+            mixerBounds.getUnion(lane).expanded(48,0).getIntersection(mainBounds));
         cableOverlay_.setVisible(show);
         offscreenEndpoint_.setVisible(show);
         offscreenActive = show;
@@ -7870,11 +7880,15 @@ void MainComponent::refreshBubblegumOffscreenState()
     {
         DAW::MixerOverlayStackingCore::ensureAbove(*this, cableOverlay_, *mixerWindow_);
         DAW::MixerOverlayStackingCore::ensureAbove(*this, offscreenEndpoint_, cableOverlay_);
+        if (slimeSidePanel_ && slimeSidePanel_->isVisible() && slimeSidePanel_->isAttached()
+            && !slimeSidePanel_->isOpen())
+            DAW::MixerOverlayStackingCore::ensureAbove(*this, offscreenEndpoint_, *slimeSidePanel_);
     }
 
     if (!offscreenActive)
     {
         offscreenEndpoint_.setOffscreenSource({}, 0);
+        cableOverlay_.setSideGeometry({}, false, false);
         cableOverlay_.setDialLane(lane.toFloat());
         offscreenRefreshCache_.active = false;
         offscreenRefreshCache_.effectiveSource = {};
@@ -8029,7 +8043,7 @@ void MainComponent::refreshBubblegumOffscreenState()
     const bool direct = tm.hasMasterTrack() && tm.getMasterTrack()
         && bgV2.hasSendFromTo(effectiveSource, tm.getMasterTrack()->getID());
     int sourceSide = 0;
-    if (!lane.isEmpty() && effectiveSource.isNotEmpty() && (!targetPositions.empty() || direct))
+    if (!mixerBounds.isEmpty() && effectiveSource.isNotEmpty() && (!targetPositions.empty() || direct))
         if (auto* source = resolveVisibleStrip(effectiveSource))
             if (!source->getTrack().isMaster())
             {
@@ -8047,6 +8061,8 @@ void MainComponent::refreshBubblegumOffscreenState()
         sendIds,
         sidechainIds,
         sidechainActiveStates);
+    cableOverlay_.setSideGeometry(mixerBounds.toFloat(),
+        offscreenEndpoint_.hasGroupOnSide(-1), offscreenEndpoint_.hasGroupOnSide(1));
     cableOverlay_.setDialLane(offscreenEndpoint_.freeDialLane());
 }
 
@@ -10699,6 +10715,9 @@ void MainComponent::resized()
             transportBar_->setMixerPositionHost(trackList_->mixerPositionHost(inlineMixOpen_ && portraitMixerLayout()));
     }
     const bool immersiveMixer = phoneLayout ? workspace.immersive : maximizedMixer;
+    if (mixerWindow_ && mixerPanel_ && !phoneLayout)
+        mixerWindow_->setMobileRoutingVisualsEnabled(
+            mixerPanel_->areCablesVisible() || mixerPanel_->isOffscreenForceVisible());
     if (mixerWindow_ && mixerWindow_->isEmbedded() != immersiveMixer)
         mixerWindow_->setEmbedded(immersiveMixer);
     auto menuRow = area.removeFromTop(phoneLayout ? 44 : kMenuH);
@@ -11025,7 +11044,10 @@ void MainComponent::setDefaultMixerWindowBounds()
     const int windowY = juce::jmax(kMenuH + kTransportH + 20,
                                    getHeight() - 380);
 
-    mixerWindow_->setBounds(80, windowY, windowW, 320);
+    const int margin = juce::jlimit(0,40,(getWidth()-DAW::FloatingWindowBase::kMinW)/2);
+    const int width = juce::jmin(windowW,juce::jmax(DAW::FloatingWindowBase::kMinW,getWidth()-margin*2));
+    const int x = juce::jmax(margin,juce::jmin(80,getWidth()-width-margin));
+    mixerWindow_->setBounds(x, windowY, width, 320);
     mixerWindowPlaced_ = true;
 }
 

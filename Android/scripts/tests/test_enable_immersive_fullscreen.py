@@ -183,6 +183,7 @@ class ImmersiveManifestTests(unittest.TestCase):
         flow = "feature/android-port-touch-flow"
         adaptive = "feature/android-port-adaptive-screen-20261220"
         dials = "feature/android-port-bubblegum-dials-20261220"
+        tabs = "feature/android-port-bubblegum-side-tabs-20261220"
         for ref, bundle, expected in (
                 (fx, "com.xziel.apex.fulltest", (".fxhologram", "APEX FX")),
                 (glass, "com.xziel.apex.fulltest", (".floatingglass", "APEX Glass")),
@@ -194,6 +195,8 @@ class ImmersiveManifestTests(unittest.TestCase):
                 (adaptive, "com.xziel.apex.mobileportrait", None),
                 (dials, "com.xziel.apex.fulltest", (".apexdials", "APEX Dials")),
                 (dials, "com.xziel.apex.mobileportrait", None),
+                (tabs, "com.xziel.apex.fulltest", (".sidetabs", "APEX Side Tabs")),
+                (tabs, "com.xziel.apex.mobileportrait", None),
                 (fx, "com.xziel.apex.mobileportrait", None),
                 (glass, "com.xziel.apex.mobileportrait", None),
                 ("main", "com.xziel.apex.fulltest", None)):

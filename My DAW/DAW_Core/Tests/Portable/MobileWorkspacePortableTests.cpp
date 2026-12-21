@@ -42,7 +42,11 @@ int main()
                     CHECK(f.safe.height+reserve==plain.safe.height);
                     CHECK(f.window.y+f.window.height+reserve<=h-s.transport);
                     if (plain.safe.height>=186) CHECK(reserve>=38 && f.window.height>=148);
-                    if (reserve>0) CHECK(f.window.height-60>=88);
+                    if (reserve>0)
+                    {
+                        CHECK(f.window.height-60>=88);
+                        if (w >= 264) CHECK(f.safe.x >= 32 && f.safe.x+f.safe.width <= w-32);
+                    }
                 }
                 ++cases;
             }

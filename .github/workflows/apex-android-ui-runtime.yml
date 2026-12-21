@@ -6,6 +6,7 @@ on:
     branches:
       - "feature/android-port-adaptive-screen-20261220"
       - "feature/android-port-bubblegum-dials-20261220"
+      - "feature/android-port-bubblegum-side-tabs-20261220"
       - "feature/mobile-portrait-zoom-rewrite"
       - "feature/mobile-portrait-frame-cache"
       - "feature/android-port-project-documents"
@@ -387,7 +388,7 @@ jobs:
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           # The action launches each script line in a separate shell.
-          script: python3 Android/scripts/${{ github.ref_name == 'feature/android-port-project-documents' && 'test_project_cold_open.py' || (github.ref_name == 'feature/android-port-adaptive-screen-20261220' || github.ref_name == 'feature/android-port-bubblegum-dials-20261220') && 'test_adaptive_window.py' || 'run_ui_runtime_benchmark.py' }} --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
+          script: python3 Android/scripts/${{ github.ref_name == 'feature/android-port-project-documents' && 'test_project_cold_open.py' || (github.ref_name == 'feature/android-port-adaptive-screen-20261220' || github.ref_name == 'feature/android-port-bubblegum-dials-20261220' || github.ref_name == 'feature/android-port-bubblegum-side-tabs-20261220') && 'test_adaptive_window.py' || 'run_ui_runtime_benchmark.py' }} --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
 
       - name: Upload actual runtime metrics and screen captures
         if: always()

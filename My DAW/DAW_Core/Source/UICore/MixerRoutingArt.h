@@ -16,44 +16,64 @@ inline bool finitePoint(Point p) noexcept
     return std::isfinite(p.x) && std::isfinite(p.y);
 }
 
-// One cubic and a fixed-size arc-length table. A pulse travels at even speed
-// and metal links keep their pitch around a bend, in either routing direction.
+// The lower curve and its short vertical leads share one arc-length axis.
+// A pulse and the chain links both follow the exact path used by the wire.
 struct Curve
 {
     static constexpr int steps = 32;
-    Point a, b, c, d;
+    Point a, p, b, c, q, d;
     std::array<float, steps + 1> distance{};
     float length = 0.f;
 
-    Curve(Point from, Point to, float bottomY, bool isChain) noexcept
-        : a(from), d(to)
+    Curve(Point from, Point to, float bottomY, bool isChain,
+          int sideA=0, int sideB=0, float mixerBottom=0.f) noexcept
+        : a(from), p(from), q(to), d(to)
     {
-        const auto dx = d.x - a.x;
-        const float lower = std::max(a.y, d.y);
+        const float dx = d.x - a.x;
+        const bool lateral = sideA != 0 || sideB != 0;
+        if (lateral)
+        {
+            // Drop vertically down the outside wall, including a stacked SRC
+            // socket. Only start turning once clear of the mixer. A visible
+            // strip retains its real jack, directly above its end of the arc.
+            const float lip = std::min(bottomY - 8.f, mixerBottom + 2.f);
+            p.y = q.y = std::max({a.y, d.y, lip});
+        }
+        const float lower = std::max(p.y, q.y);
         const float room = std::max(0.f, bottomY - lower - 8.f);
         // Leave visible separation when a channel has both types of route.
         const float wanted = (isChain ? 27.f : 15.f) + std::abs(dx) * (isChain ? .155f : .119f);
         const float drop = std::min(wanted, room * (isChain ? 1.f : .76f));
-        const float bend = isChain ? .155f : .215f;
+        const float bend = lateral ? 0.f : (isChain ? .155f : .215f);
         // The combined weight of the two control points never exceeds 3/4.
         const float controlY = lower + drop * (4.f / 3.f);
-        b = {a.x + bend * dx, controlY};
-        c = {d.x - bend * dx, controlY};
-        Point prev = a;
+        b = {p.x + bend * dx, controlY};
+        c = {q.x - bend * dx, controlY};
+        Point prev = p;
+        length = distance[0] = p.y - a.y;
         for (int i = 1; i <= steps; ++i)
         {
-            const Point p = cubic((float)i / steps);
-            const Point delta = p - prev;
+            const Point pt = cubic((float)i / steps);
+            const Point delta = pt - prev;
             length += std::sqrt(delta.x * delta.x + delta.y * delta.y);
             distance[(size_t)i] = length;
-            prev = p;
+            prev = pt;
         }
+        length += q.y - d.y;
+    }
+
+    void trace(juce::Path& wire) const
+    {
+        wire.startNewSubPath(a);
+        if (a.y != p.y) wire.lineTo(p);
+        wire.cubicTo(b,c,q);
+        if (q.y != d.y) wire.lineTo(d);
     }
 
     Point cubic(float t) const noexcept
     {
         const float s = 1.f - t;
-        return a*(s*s*s) + b*(3.f*s*s*t) + c*(3.f*s*t*t) + d*(t*t*t);
+        return p*(s*s*s) + b*(3.f*s*s*t) + c*(3.f*s*t*t) + q*(t*t*t);
     }
 
     Point at(float fraction) const noexcept
@@ -61,6 +81,8 @@ struct Curve
         if (fraction <= 0.f || length < .001f) return a;
         if (fraction >= 1.f) return d;
         const float px = length * fraction;
+        if (px <= distance.front()) return {a.x, a.y + px};
+        if (px >= distance.back()) return {d.x, d.y + (length - px)};
         const auto iter = std::lower_bound(distance.begin()+1, distance.end(), px);
         const size_t i = (size_t)(iter - distance.begin());
         const float offset = (px - distance[i-1]) / std::max(.00001f, distance[i] - distance[i-1]);
@@ -197,26 +219,26 @@ inline void pulse(juce::Graphics& g, const Curve& curve, Ink tint, float scale,
 
 // Desktop can composite only the moving light over a cached static cable.
 inline void sendPulse(juce::Graphics& g, Point from, Point to, float bottomY, Ink tint,
-                      float thickness, float seconds, float opacity=1.f)
+                      float thickness, float seconds, float opacity=1.f,
+                      int sideA=0, int sideB=0, float mixerBottom=0.f)
 {
     if (!finitePoint(from) || !finitePoint(to) || !std::isfinite(bottomY)
         || !std::isfinite(seconds) || from == to) return;
-    const Curve curve(from,to,bottomY,false);
+    const Curve curve(from,to,bottomY,false,sideA,sideB,mixerBottom);
     if (curve.length > 12.f)
         pulse(g,curve,tint,std::clamp(thickness,.66f,1.65f),seconds,std::clamp(opacity,0.f,1.f));
 }
 
 inline void send(juce::Graphics& g, Point from, Point to, float bottomY, Ink tint,
                  float thickness, bool active, float seconds, bool reducedMotion,
-                 float opacity=1.f)
+                 float opacity=1.f, int sideA=0, int sideB=0, float mixerBottom=0.f)
 {
     if (!finitePoint(from) || !finitePoint(to) || !std::isfinite(bottomY) || from == to) return;
-    const Curve curve(from,to,bottomY,false);
+    const Curve curve(from,to,bottomY,false,sideA,sideB,mixerBottom);
     const float scale = std::clamp(thickness, .66f, 1.65f) * (active ? 1.f : .72f);
     const float alpha = std::clamp(opacity, 0.f, 1.f) * (active ? 1.f : .42f);
     juce::Path wire;
-    wire.startNewSubPath(from);
-    wire.cubicTo(curve.b.x,curve.b.y,curve.c.x,curve.c.y,to.x,to.y);
+    curve.trace(wire);
     if (active) stroke(g,wire,tint.withAlpha(.13f*alpha),9.f*scale);
     stroke(g,wire,Ink(0xff08041a).withAlpha(.91f*alpha),6.f*scale);
     stroke(g,wire,tint.withAlpha(.98f*alpha),3.85f*scale);
@@ -251,10 +273,11 @@ inline void link(juce::Path& ring, juce::Path& specular, Point centre, Point axi
 }
 
 inline void chain(juce::Graphics& g, Point from, Point to, float bottomY,
-                  float thickness, bool active, float opacity=1.f)
+                  float thickness, bool active, float opacity=1.f,
+                  int sideA=0, int sideB=0, float mixerBottom=0.f)
 {
     if (!finitePoint(from) || !finitePoint(to) || !std::isfinite(bottomY) || from == to) return;
-    const Curve curve(from,to,bottomY,true);
+    const Curve curve(from,to,bottomY,true,sideA,sideB,mixerBottom);
     const auto blue = Ink(0xff51d9ff);
     const float alpha = std::clamp(opacity,0.f,1.f) * (active ? 1.f : .42f);
     const float scale = std::clamp(thickness,.72f,1.45f);

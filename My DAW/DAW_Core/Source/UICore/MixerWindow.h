@@ -234,7 +234,7 @@ public:
 
     juce::Rectangle<int> getMobileRoutingLane() const noexcept
     {
-        if (!isEmbedded() || !phonePresentation_ || !mobileRoutingVisualsEnabled_ || isMinimized()) return {};
+        if (!isEmbedded() || !mobileRoutingVisualsEnabled_ || isMinimized()) return {};
         // In immersive mode the viewport fills the entire shell.
         const auto area = getLocalBounds();
         const int h = mobile::phoneMixerRoutingLaneHeight(area.getHeight());
@@ -338,7 +338,15 @@ protected:
         {
             auto ca = isEmbedded() ? getLocalBounds()
                 : getLocalBounds().reduced(frameInset()).withTrimmedTop(kTitleH);
-            ca.removeFromBottom(getMobileRoutingLane().getHeight());
+            const auto footer = getMobileRoutingLane();
+            if (!footer.isEmpty())
+            {
+                ca.removeFromBottom(footer.getHeight());
+                // Fullscreen retains its background. Only the actual strip
+                // viewport needs space for the two lateral routing tabs.
+                const int inset = juce::jlimit(0, 40, (ca.getWidth()-200)/2);
+                ca = ca.reduced(inset,0);
+            }
             content_->setBounds(ca);
             if (auto* vp = dynamic_cast<juce::Viewport*>(content_))
             {

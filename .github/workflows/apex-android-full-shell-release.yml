@@ -199,6 +199,8 @@ jobs:
           /tmp/apex-precision-c-layout
           g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Standalone/FxPanelInteractionTests.cpp" -o /tmp/apex-fx-panel-tests
           /tmp/apex-fx-panel-tests
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Standalone/MixerCableGeometryTests.cpp" -o "$RUNNER_TEMP/side-tabs"
+          "$RUNNER_TEMP/side-tabs"
           for probe in MixerSendDialTests MobileWorkspacePortableTests; do
             g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Portable/$probe.cpp" -o "$RUNNER_TEMP/$probe"
             "$RUNNER_TEMP/$probe"
