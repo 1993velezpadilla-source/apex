@@ -1,5 +1,6 @@
 """Install a real standalone AUv3 and prove APEX processes and restores it."""
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -9,14 +10,34 @@ from test_mobile_autosave import sim, BUNDLE
 from test_mobile_display import devices, create, PROFILES
 
 
+def install_fixture(udid):
+    # A cold simulator can spend minutes in LaunchServices even after the
+    # app has copied. Stop the helper process group before a fresh attempt.
+    command = ["bash", "Apple/AUv3Fixture/install.sh", udid]
+    for attempt in range(2):
+        with subprocess.Popen(command, start_new_session=True) as job:
+            try:
+                job.wait(timeout=360)
+            except subprocess.TimeoutExpired:
+                os.killpg(job.pid, signal.SIGKILL)
+                job.wait()
+                if attempt:
+                    raise
+                print("Retrying stalled fixture installation on", udid, flush=True)
+                continue
+            if job.returncode:
+                raise subprocess.CalledProcessError(job.returncode, command)
+            return
+
+
 def test(app, family, profile):
     udid, model, runtime = create("fx-" + profile, PROFILES[family][profile], *devices())
     print(model, runtime)
     try:
-        sim("bootstatus", udid, "-b", timeout=300)
+        sim("bootstatus", udid, "-b", timeout=480)
         sim("install", udid, app)
         sim("privacy", udid, "grant", "microphone", BUNDLE)
-        subprocess.run(["bash", "Apple/AUv3Fixture/install.sh", udid], check=True, timeout=180)
+        install_fixture(udid)
         data = Path(sim("get_app_container", udid, BUNDLE, "data"))
         sim("launch", udid, BUNDLE, env={**os.environ, "SIMCTL_CHILD_APEX_AUV3_TEST": "1"})
         last = ""
@@ -44,8 +65,12 @@ def test(app, family, profile):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[2] not in ("phones", "tablets"):
+        raise ValueError("Invalid device family")
     failures = []
     for family, name in (("tablets", "pro11"), ("phones", "regular")):
+        if len(sys.argv) > 2 and family != sys.argv[2]:
+            continue
         try:
             test(sys.argv[1], family, name)
         except Exception as exc:

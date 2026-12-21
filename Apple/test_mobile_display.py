@@ -147,6 +147,77 @@ def validate_tracks(frames):
             raise ValueError(f"{key} did not reclaim the {gain} points from Tracks: {folded}")
 
 
+def external(app, bundle, output, profile, models, inventory):
+    udid, model, runtime = create(profile, models, *inventory)
+    dest = output / profile
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "model.txt").write_text(f"{model}\n{runtime}\n")
+    print("BOOT", profile, model, runtime, flush=True)
+    project = Path(__file__).with_name("RotationDriver.xcodeproj")
+    result = dest.resolve().parent.parent / f"{profile}.xcresult"
+    command = ["xcodebuild", "test", "-project", str(project), "-scheme", "RotationDriver",
+               "-destination", f"platform=iOS Simulator,id={udid}", "-parallel-testing-enabled", "NO",
+               "-resultBundlePath", str(result), "COMPILER_INDEX_STORE_ENABLE=NO"]
+    try:
+        sim("bootstatus", udid, "-b", timeout=480)
+        print("Installing the simulator app", flush=True)
+        sim("install", udid, str(app), timeout=360)
+        sim("privacy", udid, "grant", "microphone", bundle, timeout=120)
+        # Launch once after cold boot before asking XCTest to attach.
+        sim("launch", udid, bundle, timeout=360)
+        time.sleep(12)
+        with (dest / "rotation.log").open("w") as log:
+            result_code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
+                                         timeout=1000).returncode
+        print((dest / "rotation.log").read_text()[-4500:], flush=True)
+        try:
+            container = sim("get_app_container", udid, "com.xziel.rotationdriver.xctrunner", "data",
+                            timeout=60)
+            for name in (*STAGES, "portrait-startup"):
+                for ext in (".png", ".json"):
+                    source = Path(container) / "tmp" / (name + ext)
+                    if source.is_file():
+                        shutil.copyfile(source, dest / source.name)
+        except subprocess.CalledProcessError:
+            pass
+        # XCTest may clean up the runner's temporary container. Keep copies
+        # of the actual UI attachments so the source of every PNG is auditable.
+        if not all((dest / (name + ".png")).is_file() for name in STAGES):
+            exported = result.with_suffix(".attachments")
+            subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
+                            "--output-path", str(exported)], check=True, timeout=120)
+            manifest = exported / "manifest.json"
+            shutil.copyfile(manifest, dest / "attachment-manifest.json")
+            for batch in json.loads(manifest.read_text()):
+                for att in batch.get("attachments", []):
+                    title = att["suggestedHumanReadableName"]
+                    for name in (*STAGES, "portrait-startup"):
+                        if title.startswith(name):
+                            source = exported / att["exportedFileName"]
+                            if source.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n":
+                                shutil.copyfile(source, dest / (name + ".png"))
+        if result_code:
+            raise RuntimeError("XCTest failed. Inspect rotation.log")
+        for name in STAGES:
+            path = dest / (name + ".png")
+            with path.open("rb") as f:
+                hdr = f.read(24)
+            w,h = struct.unpack(">II",hdr[16:24])
+            if path.stat().st_size < 16000 or (w<h) != name.startswith("portrait"):
+                raise ValueError(f"Incorrect screenshot for {name} at {w}x{h}")
+            print("CAPTURE", model, name, w, h, flush=True)
+        for original, changed in [(0,1),(2,3),(3,4),(4,5),(7,8)]:
+            if (dest/(STAGES[original]+".png")).read_bytes() == (dest/(STAGES[changed]+".png")).read_bytes():
+                raise ValueError("No visible change for " + STAGES[changed])
+        return {"model":model,"runtime":runtime,"stages":list(STAGES)}
+    except Exception:
+        subprocess.run(["xcrun","simctl","io",udid,"screenshot", str(dest/"failure.png")],timeout=90)
+        raise
+    finally:
+        for action in ("shutdown","delete"):
+            subprocess.run(["xcrun","simctl",action,udid],timeout=120)
+
+
 def run(app, bundle, output, profile, models, inventory):
     udid, model, runtime = create(profile, models, *inventory)
     dest = output / profile
@@ -154,11 +225,11 @@ def run(app, bundle, output, profile, models, inventory):
     print(f"BOOT {profile}: {model}, {runtime}", flush=True)
     temp = None
     try:
-        sim("bootstatus", udid, "-b", timeout=240)
-        sim("install", udid, str(app), timeout=100)
+        sim("bootstatus", udid, "-b", timeout=480)
+        sim("install", udid, str(app), timeout=180)
         sim("privacy", udid, "grant", "microphone", bundle, timeout=60)
-        temp = Path(sim("get_app_container", udid, bundle, "data", timeout=30)) / "tmp"
-        sim("launch", udid, bundle, timeout=60,
+        temp = Path(sim("get_app_container", udid, bundle, "data", timeout=90)) / "tmp"
+        sim("launch", udid, bundle, timeout=180,
             env={**os.environ, "SIMCTL_CHILD_APEX_DISPLAY_TEST": "1"})
 
         def finished():
@@ -200,6 +271,7 @@ def run(app, bundle, output, profile, models, inventory):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("app", type=Path)
+    parser.add_argument("--device")
     parser.add_argument("--group", choices=["all", *PROFILES], default="all")
     parser.add_argument("--output", type=Path, default=Path("display"))
     args = parser.parse_args()
@@ -207,6 +279,10 @@ def main():
     bundle = plistlib.loads((args.app / "Info.plist").read_bytes())["CFBundleIdentifier"]
     inventory = devices()
     summary, failures = {}, {}
+    if args.device:
+        options = {k:v for group in PROFILES.values() for k,v in group.items()}
+        external(args.app.resolve(), bundle, args.output, args.device, options[args.device], inventory)
+        return
     for group, profiles in PROFILES.items():
         if args.group not in ("all", group):
             continue

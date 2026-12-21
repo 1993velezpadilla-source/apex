@@ -46,12 +46,15 @@ codesign --force --sign - "$effect"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 
+echo "Installing the independent AUv3 container"
 xcrun simctl install "$udid" "$app"
+echo "Checking the installed container"
 data=$(xcrun simctl get_app_container "$udid" "$bundle" data)
 marker="$data/tmp/ax-fixture-ready"
 rm -f "$marker"
-xcrun simctl launch --terminate-running-process "$udid" "$bundle"
-for ((i=0; i<60; i++)); do
+echo "Launching the AUv3 registration check"
+xcrun simctl launch "$udid" "$bundle"
+for ((i=0; i<240; i++)); do
     [[ -s "$marker" ]] && break
     sleep 0.25
 done

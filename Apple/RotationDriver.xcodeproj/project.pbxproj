@@ -1,0 +1,107 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        331640870000000000000001 = {
+            isa = PBXProject;
+            attributes = { LastUpgradeCheck = 1600; };
+            buildConfigurationList = 331640870000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base);
+            mainGroup = 331640870000000000000003;
+            productRefGroup = 331640870000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (331640870000000000000005);
+        };
+        331640870000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (331640870000000000000006);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Debug;
+        };
+        331640870000000000000003 = {
+            isa = PBXGroup;
+            children = (331640870000000000000007, 331640870000000000000004);
+            sourceTree = "<group>";
+        };
+        331640870000000000000004 = {
+            isa = PBXGroup;
+            children = (331640870000000000000008);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        331640870000000000000005 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 331640870000000000000009;
+            buildPhases = (33164087000000000000000A, 33164087000000000000000B);
+            buildRules = ();
+            dependencies = ();
+            name = RotationDriver;
+            productName = RotationDriver;
+            productReference = 331640870000000000000008;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+        331640870000000000000006 = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                SDKROOT = iphoneos;
+                IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+        };
+        331640870000000000000007 = {
+            isa = PBXFileReference;
+            lastKnownFileType = sourcecode.swift;
+            path = RotationDriver.swift;
+            sourceTree = "<group>";
+        };
+        331640870000000000000008 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.cfbundle;
+            includeInIndex = 0;
+            path = RotationDriver.xctest;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        331640870000000000000009 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (33164087000000000000000C);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Debug;
+        };
+        33164087000000000000000A = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (33164087000000000000000D);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        33164087000000000000000B = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        33164087000000000000000C = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                GENERATE_INFOPLIST_FILE = YES;
+                PRODUCT_BUNDLE_IDENTIFIER = com.xziel.rotationdriver;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SWIFT_EMIT_LOC_STRINGS = NO;
+            };
+        };
+        33164087000000000000000D = {
+            isa = PBXBuildFile;
+            fileRef = 331640870000000000000007;
+        };
+    };
+    rootObject = 331640870000000000000001;
+}

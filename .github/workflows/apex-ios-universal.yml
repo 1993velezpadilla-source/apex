@@ -258,7 +258,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [phones, tablets, recovery, auv3]
+        group: [auv3-tablets, compact, pro11, regular, pro13, mini, max, auv3-phones, recovery]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -279,13 +279,15 @@ jobs:
           python3 -u Apple/test_mobile_autosave.py "$PWD/APEX.app" iPhone
           python3 -u Apple/test_mobile_autosave.py "$PWD/APEX.app" iPad
       - name: Exercise real AUv3 registration, insert, audio, bypass and state restoration
-        if: matrix.group == 'auv3'
-        run: python3 -u Apple/test_mobile_auv3.py "$PWD/APEX.app"
+        if: startsWith(matrix.group, 'auv3-')
+        env:
+          AU_GROUP: ${{ matrix.group }}
+        run: python3 -u Apple/test_mobile_auv3.py "$PWD/APEX.app" "${AU_GROUP#auv3-}"
       - name: Check the arranger and mixer and capture each device
-        if: matrix.group == 'phones' || matrix.group == 'tablets'
-        run: python3 -u Apple/test_mobile_display.py "$PWD/APEX.app" --output display --group "${{ matrix.group }}"
+        if: matrix.group != 'recovery' && !startsWith(matrix.group, 'auv3-')
+        run: python3 -u Apple/test_mobile_display.py "$PWD/APEX.app" --output display --device "${{ matrix.group }}"
       - uses: actions/upload-artifact@v4
-        if: always() && (matrix.group == 'phones' || matrix.group == 'tablets')
+        if: always() && matrix.group != 'recovery' && !startsWith(matrix.group, 'auv3-')
         with:
           name: APEX-Display-${{ matrix.group }}
           path: display/

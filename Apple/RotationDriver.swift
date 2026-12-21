@@ -1,0 +1,84 @@
+import XCTest
+import UIKit
+
+// Use real taps and device rotation. The installed JUCE app can have a
+// visible legacy UIWindow with no foreground UIWindowScene on a simulator.
+final class RotationDriver: XCTestCase {
+    @MainActor
+    func testRotateApex() throws {
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "com.xziel.apex")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 120))
+        let temp = FileManager.default.temporaryDirectory
+        let portrait = app.frame
+        let tablet = portrait.width > 550
+        let home = !tablet && portrait.height / portrait.width < 2
+        let inset: CGFloat = tablet || home ? 0 : 60
+        let foot: CGFloat = home ? 0 : (tablet ? 20 : 34)
+        let top: CGFloat = tablet ? 30 : (home ? 20 : 59)
+
+        func pause(_ seconds: TimeInterval) {
+            RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        }
+        func tap(_ x: CGFloat, _ y: CGFloat) {
+            let f = app.frame
+            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            origin.withOffset(CGVector(dx: x, dy: y)).tap()
+            print("Tapped", x, y, "of", f)
+            pause(1.5)
+        }
+        func capture(_ name: String) throws {
+            pause(1.0)
+            let f = app.frame
+            let image = app.screenshot().image
+            let portrait = name.hasPrefix("portrait")
+            XCTAssertEqual(f.height > f.width, portrait, name)
+            let bytes = try XCTUnwrap(image.pngData())
+            let file = temp.appendingPathComponent(name + ".png")
+            try bytes.write(to: file, options: .atomic)
+            let attachment = XCTAttachment(data: bytes, uniformTypeIdentifier: "public.png")
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let size = ["width": Int(f.width), "height": Int(f.height)]
+            let json = try JSONSerialization.data(withJSONObject: size)
+            try json.write(to: temp.appendingPathComponent(name + ".json"), options: .atomic)
+            print("Captured", name, f, image.size, image.scale)
+        }
+        func rotate(_ orientation: UIDeviceOrientation) {
+            device.orientation = orientation
+            pause(3.5)
+        }
+        let pw = portrait.width, ph = portrait.height
+        let centre = (ph + top - foot) / 2
+        pause(5)
+        try capture("portrait-startup")
+        tap(pw / 2, centre + 166)
+        try capture("portrait-audio")
+        rotate(.landscapeLeft)
+        try capture("landscape-audio")
+        rotate(.portrait)
+        // Close the actual iOS audio settings panel and dismiss any remaining
+        // startup overlay by tapping the empty time display above the card.
+        tap((pw + min(pw - 16, 460)) / 2 - 22, centre - 164)
+        pause(1)
+        try capture("portrait-arranger")
+        tap(pw / 6, ph - foot - 22)
+        try capture("portrait-mixer")
+        rotate(.landscapeLeft)
+        try capture("landscape-mixer")
+        let lw = app.frame.width, lh = app.frame.height
+        tap(lw - inset - 156, lh - (home ? 0 : 20) - 24)
+        try capture("landscape-arranger")
+        let header = (tablet ? top : 0) + 44 + 30
+        tap(inset + 20, header)
+        try capture("landscape-tracks-collapsed")
+        tap(inset + 20, header)
+        try capture("landscape-tracks-reopened")
+        rotate(.portrait)
+        try capture("portrait-return")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+}
