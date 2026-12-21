@@ -91,7 +91,8 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     juce::AudioProcessorParameter* getBypassParameter() const override {return state.getParameter("bypass");}
     int getNumPrograms() override {return presets.count;}
-    int getCurrentProgram() override
+    int getCurrentProgram() override {return std::max(0,matchingPreset());}
+    int matchingPreset()
     {
         for(int i=0;i<presets.count;++i)
             if(DAW::NativeFactoryPresets::recall(*this,presets,i,true)) return i;

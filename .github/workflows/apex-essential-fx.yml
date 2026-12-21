@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'My DAW/DAW_Core/Source/EssentialFX/**'
+      - 'My DAW/DAW_Core/Source/GenesisCore/**'
+      - 'My DAW/DAW_Core/Tests/Standalone/Genesis/**'
       - 'My DAW/DAW_Core/Source/RestorationCore/**'
       - 'My DAW/DAW_Core/Source/PluginHostCore/ApexNativePluginFormat.h'
       - 'My DAW/DAW_Core/Source/PluginHostCore/PluginScannerCore.h'
@@ -15,6 +17,8 @@ on:
   pull_request:
     paths:
       - 'My DAW/DAW_Core/Source/EssentialFX/**'
+      - 'My DAW/DAW_Core/Source/GenesisCore/**'
+      - 'My DAW/DAW_Core/Tests/Standalone/Genesis/**'
       - 'My DAW/DAW_Core/Source/RestorationCore/**'
       - 'My DAW/DAW_Core/Source/PluginHostCore/ApexNativePluginFormat.h'
       - 'My DAW/DAW_Core/Source/PluginHostCore/PluginScannerCore.h'
@@ -40,6 +44,14 @@ jobs:
           g++ -std=c++17 -O1 -g -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
             'My DAW/DAW_Core/Tests/Standalone/ApexEssentialFXTests.cpp' -o /tmp/essential-fx-dsp
           ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/essential-fx-dsp
+      - name: Check Genesis peak ceiling, latency, oversampling and block-size invariance
+        working-directory: My DAW/DAW_Core
+        run: |
+          for probe in EngineTests LimiterTests ColourTests; do
+            g++ -std=c++17 -O1 -g -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+              -ISource/GenesisCore "Tests/Standalone/Genesis/$probe.cpp" -o "/tmp/$probe"
+            ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "/tmp/$probe"
+          done
   native-processors-and-gui:
     runs-on: ${{ matrix.os }}
     strategy:

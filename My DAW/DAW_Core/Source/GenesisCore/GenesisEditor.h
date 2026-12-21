@@ -63,6 +63,10 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
         {
             auto r = getLocalBounds();
             const auto size = juce::jlimit(10, 16, r.getHeight() / 8);
+            // Keep the labels near the hardware on tall desktops, while the
+            // whole component remains an active touch/drag area.
+            const int spare = r.getHeight() - r.getWidth() - (master ? 90 : 76);
+            if (spare > 0) r.reduce(0, spare / 2);
             auto caption = r.removeFromTop(size + 2);
             auto value = r.removeFromBottom(master ? juce::jlimit(14, 28, getHeight() / 7) : size + 3);
             const auto diameter = float(juce::jmin(r.getWidth(), r.getHeight())) - 2.0f;
@@ -227,9 +231,10 @@ public:
         quality.addItemList(juce::StringArray { "1x", "2x", "4x", "8x" }, 1);
         qualityBinding = std::make_unique<State::ComboBoxAttachment>(p.state, "quality", quality);
         preset.setName("Factory preset");
+        preset.setTextWhenNothingSelected("Custom");
         for (int i = 0; i < p.getNumPrograms(); ++i)
             preset.addItem(p.getProgramName(i), i + 1);
-        programIndex = p.getCurrentProgram();
+        programIndex = p.matchingPreset();
         preset.setSelectedItemIndex(programIndex, juce::dontSendNotification);
         preset.onChange = [this] {
             const int selected = preset.getSelectedItemIndex();
@@ -363,7 +368,7 @@ public:
         const bool ext = external.getToggleState();
         const auto status = ext ? (proc.sidechainActive.load() ? "SC Ext" : "SC Wait") : "SC Int";
         if (external.getButtonText() != status) external.setButtonText(status);
-        const int program = proc.getCurrentProgram();
+        const int program = proc.matchingPreset();
         if (program != programIndex && !preset.isPopupActive())
         {
             programIndex = program;
@@ -388,7 +393,7 @@ private:
         const float font = wide && r.getHeight() >= 20 ? 14.0f : 11.0f;
         label(g, wide ? full[i] : compact[i], r.removeFromLeft(wide ? 65 : 23), font, ash, Align::centredLeft);
         auto value = r.removeFromRight(wide ? 71 : 33);
-        auto readout = level && v < -59.9f ? juce::String("-inf") : juce::String(level || v == 0 ? v : -v, 1);
+        auto readout = level && v < -59.9f ? juce::String("-inf") : juce::String(std::abs(v)<0.05f ? 0.f : (level ? v : -v), 1);
         const auto colour = level ? (v > 0 ? rose : ice) : (i == 4 ? rose : champagne);
         label(g, readout + (wide ? " dB" : ""), value, font, level && v > 0 ? rose : silk, Align::centredRight);
 

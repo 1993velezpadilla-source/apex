@@ -27,6 +27,7 @@ void testGenesis(const juce::File& folder)
             verifyGenesis(original.getCurrentProgram() == i && original.getProgramName(i).isNotEmpty(), "Genesis preset");
             set(original, "quality", float(i % 4));
             set(original, "amount", float(11 + i * 15));
+            verifyGenesis(original.matchingPreset()==-1 && original.getCurrentProgram()>=0, "Genesis custom preset state");
             set(original, "external", float(i % 2));
             juce::MemoryBlock data;
             original.getStateInformation(data);
