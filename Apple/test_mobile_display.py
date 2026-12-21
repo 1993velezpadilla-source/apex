@@ -1,8 +1,8 @@
 """Run the signed simulator app on fresh phone and tablet simulators.
 
-Requires an iOS 16+ runtime. The probe built into the simulator target rotates
-its actual UIWindowScene, dismisses startup, dispatches ViewToggleMixer and
-folds and reopens Tracks using the live header's callback.
+Use --device to drive the installed application with XCTest on a clean
+simulator. This also works when JUCE hosts a legacy window with no scene.
+The in-app scene probe remains available separately for scene-based builds.
 All view frames below are in screen points, all screenshots in native pixels.
 """
 import argparse
@@ -160,11 +160,16 @@ def external(app, bundle, output, profile, models, inventory):
                "-resultBundlePath", str(result), "COMPILER_INDEX_STORE_ENABLE=NO"]
     try:
         sim("bootstatus", udid, "-b", timeout=480)
-        print("Installing the simulator app", flush=True)
-        sim("install", udid, str(app), timeout=360)
-        sim("privacy", udid, "grant", "microphone", bundle, timeout=120)
-        # Launch once after cold boot before asking XCTest to attach.
-        sim("launch", udid, bundle, timeout=360)
+        # Cold simulator registration can stall after boot. Retry only
+        # timeouts during setup, never a failed test or assertion.
+        for args in (("install", str(app)), ("privacy", "grant", "microphone", bundle),
+                     ("launch", bundle)):
+            print("Preparing simulator", args[0], flush=True)
+            try:
+                sim(args[0], udid, *args[1:], timeout=360)
+            except subprocess.TimeoutExpired:
+                print("Retrying simulator setup", args[0], flush=True)
+                sim(args[0], udid, *args[1:], timeout=360)
         time.sleep(12)
         with (dest / "rotation.log").open("w") as log:
             result_code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,

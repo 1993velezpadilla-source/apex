@@ -32,10 +32,29 @@ final class RotationDriver: XCTestCase {
         func capture(_ name: String) throws {
             pause(1.0)
             let f = app.frame
-            let image = app.screenshot().image
             let portrait = name.hasPrefix("portrait")
             XCTAssertEqual(f.height > f.width, portrait, name)
-            let bytes = try XCTUnwrap(image.pngData())
+            // An element screenshot can crop the physical screen to the
+            // rotated app.frame before applying the orientation, losing the
+            // entire right side. Capture the actual display, including insets.
+            let full = XCUIScreen.main.screenshot().image
+            let raw = try XCTUnwrap(full.cgImage)
+            print("Full display", raw.width, raw.height, full.imageOrientation.rawValue)
+            // Home is at the right in landscapeLeft. With a portrait sensor
+            // buffer rotate the full pixel array counterclockwise. Otherwise
+            // the simulator has already normalized the device orientation.
+            let turn = !portrait && raw.width < raw.height
+            let image = UIImage(cgImage: raw, scale: full.scale,
+                                orientation: turn ? .left : .up)
+            XCTAssertEqual(image.size.width, f.width, accuracy: 1)
+            XCTAssertEqual(image.size.height, f.height, accuracy: 1)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = full.scale
+            format.opaque = true
+            let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+            let bytes = renderer.pngData { _ in
+                image.draw(at: .zero)
+            }
             let file = temp.appendingPathComponent(name + ".png")
             try bytes.write(to: file, options: .atomic)
             let attachment = XCTAttachment(data: bytes, uniformTypeIdentifier: "public.png")
@@ -60,8 +79,7 @@ final class RotationDriver: XCTestCase {
         rotate(.landscapeLeft)
         try capture("landscape-audio")
         rotate(.portrait)
-        // Close the actual iOS audio settings panel and dismiss any remaining
-        // startup overlay by tapping the empty time display above the card.
+        // Close Audio Device using the X at the top right of the card.
         tap((pw + min(pw - 16, 460)) / 2 - 22, centre - 164)
         pause(1)
         try capture("portrait-arranger")
