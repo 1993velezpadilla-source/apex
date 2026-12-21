@@ -1,0 +1,184 @@
+"""Run the signed simulator app on fresh phone and tablet simulators.
+
+Requires an iOS 16+ runtime. The probe built into the simulator target rotates
+its actual UIWindowScene, dismisses startup and dispatches ViewToggleMixer.
+All view frames below are in screen points, all screenshots in native pixels.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import struct
+import subprocess
+import time
+
+from test_mobile_autosave import sim, wait
+
+
+# Prefer the two 2022 M2 profiles and a compact home-button phone. Each list
+# also covers newer runtimes with a smaller selection of supported devices.
+PROFILES = {
+    "phones": {
+        "compact": ["iPhone SE (3rd generation)", "iPhone 13 mini", "iPhone 12 mini",
+                    "iPhone 16e", "iPhone 15"],
+        "regular": ["iPhone 16", "iPhone 15 Pro", "iPhone 17", "iPhone 14", "iPhone 16 Pro"],
+        "max": ["iPhone 16 Pro Max", "iPhone 17 Pro Max", "iPhone 15 Pro Max", "iPhone 14 Pro Max"],
+    },
+    "tablets": {
+        "mini": ["iPad mini (A17 Pro)", "iPad mini (6th generation)", "iPad (10th generation)"],
+        "pro11": ["iPad Pro (11-inch) (4th generation)", "iPad Pro 11-inch (M4)",
+                  "iPad Pro 11-inch (M5)", "iPad Air 11-inch (M2)"],
+        "pro13": ["iPad Pro (12.9-inch) (6th generation)", "iPad Pro 13-inch (M4)",
+                  "iPad Pro 13-inch (M5)", "iPad Air 13-inch (M2)"],
+    },
+}
+STAGES = ("portrait-arranger", "portrait-mixer", "landscape-mixer",
+          "landscape-arranger", "portrait-return")
+
+
+def devices():
+    inventory = json.loads(sim("list", "--json", timeout=60))
+    kinds = {d["name"]: d["identifier"] for d in inventory["devicetypes"]}
+    runtimes = []
+    for runtime in inventory["runtimes"]:
+        if ".iOS-" not in runtime["identifier"] or not runtime.get("isAvailable", False):
+            continue
+        version = tuple(int(x) for x in runtime["version"].split("."))
+        if version[0] >= 16:
+            runtimes.append((version, runtime["identifier"]))
+    if not runtimes:
+        raise RuntimeError("No available iOS 16+ simulator runtime")
+    return kinds, [ident for _, ident in sorted(runtimes, reverse=True)]
+
+
+def create(profile, models, kinds, runtimes):
+    for model in models:
+        if model not in kinds:
+            continue
+        for runtime in runtimes:
+            try:
+                udid = sim("create", "APEX-" + profile, kinds[model], runtime, timeout=60)
+                return udid, model, runtime
+            except subprocess.CalledProcessError:
+                continue
+    raise RuntimeError(f"No usable simulator for {profile}: {models}")
+
+
+def check_frame(label, outer, inner, tolerance=1):
+    if len(inner) != 4:
+        raise ValueError(f"{label} is not showing")
+    x, y, w, h = inner
+    left, top, width, height = outer
+    if (w <= 0 or h <= 0 or x < left - tolerance or y < top - tolerance
+            or x + w > left + width + tolerance or y + h > top + height + tolerance):
+        raise ValueError(f"{label} {inner} is empty or clipped by {outer}")
+
+
+def validate(stage, frame, png):
+    name = STAGES[stage]
+    _, _, w, h = frame["window"]
+    if frame["stage"] != stage or (w < h) != name.startswith("portrait"):
+        raise ValueError(f"{name} wrong orientation or stage: {frame}")
+    left, top, right, bottom = frame["safe"]
+    check_frame("content", [left, top, w - left - right, h - top - bottom], frame["content"])
+    for part in ("menu", "tracks", "timeline", "transport"):
+        check_frame(part, frame["content"], frame[part])
+    menu, tracks, timeline, bar = [frame[k] for k in ("menu", "tracks", "timeline", "transport")]
+    if (tracks[0] + tracks[2] > timeline[0] or menu[1] + menu[3] > min(tracks[1], timeline[1])
+            or max(tracks[1] + tracks[3], timeline[1] + timeline[3]) > bar[1]):
+        raise ValueError(f"{name} overlapping menu, tracks, timeline or transport: {frame}")
+    if frame["inline"] != (name == "portrait-mixer"):
+        raise ValueError(f"{name} unexpected inline mixer")
+    if name == "landscape-mixer":
+        check_frame("floating mixer", frame["content"], frame["mixer"])
+    elif frame["mixer"]:
+        raise ValueError(f"{name} unexpected floating mixer")
+    with png.open("rb") as handle:
+        header = handle.read(24)
+    if not header.startswith(b"\x89PNG\r\n\x1a\n") or png.stat().st_size < 16384:
+        raise ValueError(f"Missing or implausible screenshot {png}")
+    px, py = struct.unpack(">II", header[16:24])
+    if px < w or py < h or abs(px / w - py / h) > 0.01:
+        raise ValueError(f"Screenshot {px}x{py} does not match window {w}x{h}")
+
+
+def run(app, bundle, output, profile, models, inventory):
+    udid, model, runtime = create(profile, models, *inventory)
+    dest = output / profile
+    dest.mkdir(parents=True, exist_ok=True)
+    print(f"BOOT {profile}: {model}, {runtime}", flush=True)
+    temp = None
+    try:
+        sim("bootstatus", udid, "-b", timeout=240)
+        sim("install", udid, str(app), timeout=100)
+        sim("privacy", udid, "grant", "microphone", bundle, timeout=60)
+        temp = Path(sim("get_app_container", udid, bundle, "data", timeout=30)) / "tmp"
+        sim("launch", udid, bundle, timeout=60,
+            env={**os.environ, "SIMCTL_CHILD_APEX_DISPLAY_TEST": "1"})
+
+        def finished():
+            error = temp / "apex-display-error"
+            if error.exists():
+                raise RuntimeError(error.read_text())
+            return (temp / f"apex-display-{len(STAGES) - 1}.json").is_file()
+
+        wait(finished, f"Timed out waiting for APEX display stages on {model}", 150)
+        frames = []
+        for i, stage in enumerate(STAGES):
+            frame = json.loads((temp / f"apex-display-{i}.json").read_text())
+            validate(i, frame, temp / f"apex-display-{i}.png")
+            print(f"PASS {model} {stage}: {frame}", flush=True)
+            frames.append(frame)
+        if frames[0]["content"] != frames[-1]["content"] or frames[0]["timeline"] != frames[-1]["timeline"]:
+            raise ValueError(f"{model} failed to restore the original portrait layout")
+        return {"model": model, "runtime": runtime, "frames": frames}
+    except Exception:
+        subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", str(dest / "failure.png")],
+                       check=False, timeout=30)
+        raise
+    finally:
+        try:
+            (dest / "model.txt").write_text(f"{model}\n{runtime}\n")
+            if temp is not None:
+                for i, stage in enumerate(STAGES):
+                    for ext in ("png", "json"):
+                        source = temp / f"apex-display-{i}.{ext}"
+                        if source.is_file():
+                            shutil.copy2(source, dest / f"{stage}.{ext}")
+        finally:
+            # Only these disposable simulators, never the developer's devices.
+            for action in ("shutdown", "delete"):
+                subprocess.run(["xcrun", "simctl", action, udid], check=False, timeout=60)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("app", type=Path)
+    parser.add_argument("--group", choices=["all", *PROFILES], default="all")
+    parser.add_argument("--output", type=Path, default=Path("display"))
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    bundle = plistlib.loads((args.app / "Info.plist").read_bytes())["CFBundleIdentifier"]
+    inventory = devices()
+    summary, failures = {}, {}
+    for group, profiles in PROFILES.items():
+        if args.group not in ("all", group):
+            continue
+        for profile, models in profiles.items():
+            started = time.monotonic()
+            try:
+                summary[profile] = run(args.app.resolve(), bundle, args.output, profile, models, inventory)
+            except Exception as exc:
+                failures[profile] = str(exc)
+                print(f"FAIL {profile}: {exc}", flush=True)
+            print(f"{profile} took {time.monotonic() - started:.1f}s", flush=True)
+    (args.output / "summary.json").write_text(
+        json.dumps({"passed": summary, "failed": failures}, indent=2) + "\n")
+    if failures:
+        raise SystemExit(f"Display checks failed: {failures}")
+
+
+if __name__ == "__main__":
+    main()

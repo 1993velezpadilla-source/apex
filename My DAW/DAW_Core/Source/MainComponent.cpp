@@ -5,6 +5,9 @@
 #include "PluginHostCore/PluginInstanceCore.h"
 #include "MainComponent.h"
 #include "DeviceCore/DeviceCapabilityCore.h"
+#if JUCE_IOS
+ #include "DeviceCore/IOSMicrophone.h"
+#endif
 #include "LinkAudio/Converter.h"
 #include "AutoKeyCore/LiveTuneTracksPanel.h"
 #include "StartupProgressCore.h"
@@ -3355,7 +3358,7 @@ MainComponent::MainComponent()
         syncTimelineViewportPosition();
         syncPlaylistTimeline();
     };
-   #if JUCE_ANDROID
+   #if JUCE_ANDROID || JUCE_IOS
     arrangement_->onTransportTick = [this]
     {
         // The RT transport does NOT fire positionChanged() as recording
@@ -4197,6 +4200,13 @@ MainComponent::MainComponent()
 
     mixerPanel_->onRescanPlugins = [this]
     {
+       #if JUCE_ANDROID || JUCE_IOS
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::MessageBoxIconType::InfoIcon, "APEX",
+            "Built-in APEX effects are available without scanning. "
+            "Desktop VST3 scanning is unavailable on mobile.");
+        return;
+       #endif
         // Route the rescan through the dialog so progress + completion callbacks
         // are wired to the visible loading bar. startScan(true) performs the same
         // "wipe all scan state" clean rescan that cleanFullRescan() did, but with
@@ -4892,7 +4902,7 @@ MainComponent::MainComponent()
     {
         DAW::BootAudioHandoff::finish();
         startupPanelMayBeShown_ = false;
-       #if JUCE_ANDROID
+       #if JUCE_ANDROID || JUCE_IOS
         // Show the genuine movable MixerWindow above the track arranger,
         // never behind the later-added timeline and taskbar components.
         if (mixerWindow_ && mixerWindow_->isVisible())
@@ -4978,27 +4988,7 @@ MainComponent::MainComponent()
     };
     addChildComponent(startupPanel_.get());
     DAW::StartupProgressCore::reach(65);
-    startupPanel_->onRescanPlugins = [this]
-    {
-       #if JUCE_ANDROID
-        // Android natively loads built-in APEX processors; Windows plugin
-        // subprocess scanners and VST3 discovery must not run on a phone.
-        juce::AlertWindow::showMessageBoxAsync(
-            juce::MessageBoxIconType::InfoIcon, "APEX Android",
-            "Native APEX effects are available without scanning. "
-            "Desktop VST3 scanning is not available on Android.");
-        return;
-       #endif
-        // Don't dismiss startup panel — let user see it close via X or after scan.
-        // Route through the dialog so the loading bar receives progress + completion.
-        if (scanDialog_)
-        {
-            scanDialog_->setBounds(getLocalBounds());
-            scanDialog_->setVisible(true);
-            scanDialog_->toFront(true);
-            scanDialog_->startScan(true);
-        }
-    };
+    startupPanel_->onRescanPlugins = mixerPanel_->onRescanPlugins;
 
     updateWindowTitle();
 
@@ -5784,8 +5774,8 @@ MainComponent::MainComponent()
         // ?? Record preflight (pro DAW behavior) ?????????????????????????????
         // If no input channels are active, repair them BEFORE the take starts
         // (a device restart mid-take would corrupt the recording). If repair
-        // fails, still record - the engine writes a silent, sample-aligned
-        // take instead of losing it - but tell the user what is wrong.
+        // fails on iOS, avoid creating a silent microphone take. Other
+        // targets retain their existing preflight behavior.
         if (getEnabledAudioInputChannelCount() <= 0)
         {
             juce::Logger::writeToLog("[REC] preflight: no active input channels - attempting repair before recording");
@@ -5797,6 +5787,27 @@ MainComponent::MainComponent()
 
             if (repairedInputs <= 0)
             {
+               #if JUCE_IOS
+                // Preserve deliberately armed post-fader prints. Dry takes
+                // (including monitoring Off) need a usable hardware input.
+                auto& tracks = appCore_.getTrackManager();
+                bool printsOnly = false;
+                for (int index = 0; index < tracks.getNumTracks(); ++index)
+                    if (auto* track = tracks.getTrack(index); track && track->isArmed())
+                    {
+                        printsOnly = track->getRecordMode() == DAW::TrackRecordMode::PostFader
+                            && track->getMonitoringState().getMode() != DAW::InputMonitorMode::Off;
+                        if (!printsOnly) break;
+                    }
+                if (!printsOnly)
+                {
+                    DAW::UI::ApexMessageDialog::show(*this, "No Audio Input",
+                        DAW::ios::microphoneGranted()
+                            ? "Check the connected audio interface and try recording again."
+                            : "Allow microphone access for APEX in Settings, then reopen APEX to record.");
+                    return;
+                }
+               #else
                 juce::Logger::writeToLog("[REC] preflight: repair FAILED - recording will capture silence. "
                                          "Check Windows microphone privacy settings and the audio device panel.");
                 juce::AlertWindow::showAsync(
@@ -5811,6 +5822,7 @@ MainComponent::MainComponent()
                         .withButton("Record Anyway")
                         .withAssociatedComponent(this),
                     nullptr);
+               #endif
             }
             else
             {
@@ -6070,7 +6082,35 @@ MainComponent::MainComponent()
     {
         if (auto* self = safeForAudioInit.getComponent())
         {
-           #if JUCE_ANDROID
+           #if JUCE_IOS
+            DAW::ios::resolveMicrophoneAccess([safeForAudioInit](bool granted)
+            {
+                if (auto* main = safeForAudioInit.getComponent())
+                {
+                    if (granted)
+                        main->initializeSafeStartupAudio();
+                    else
+                    {
+                        main->setAudioChannels(0, 2);
+                        main->cachedEnabledAudioInputChannels_.store(0, std::memory_order_release);
+                        main->appCore_.setHardwareInputChannelCount(0);
+                    }
+                   #if TARGET_OS_SIMULATOR
+                    if (juce::SystemStats::getEnvironmentVariable("APEX_AUTOSAVE_TEST_EDIT", {}) == "1")
+                    {
+                        const auto* device = main->getOwnedDeviceManager().getCurrentAudioDevice();
+                        const int inputs = device ? device->getActiveInputChannels().countNumberOfSetBits() : 0;
+                        const int outputs = device ? device->getActiveOutputChannels().countNumberOfSetBits() : 0;
+                        juce::File::getSpecialLocation(juce::File::tempDirectory)
+                            .getChildFile("apex-microphone-check")
+                            .replaceWithText(juce::String(granted ? "granted" : "denied") + " "
+                                + juce::String(inputs) + " " + juce::String(outputs));
+                    }
+                   #endif
+                }
+            });
+            return;
+           #elif JUCE_ANDROID
             if (!juce::RuntimePermissions::isGranted(juce::RuntimePermissions::recordAudio))
             {
                 juce::Logger::writeToLog("[APEX-ANDROID-AUDIO] requesting RECORD_AUDIO before input init");
@@ -8792,7 +8832,15 @@ void MainComponent::initializeSafeStartupAudio()
     selectSafeStartupAudioDeviceType();
     setAudioChannels(kMaxHardwareInputChannels, 2);
 
-   #if JUCE_ANDROID
+   #if JUCE_IOS
+    // Use Core Audio's negotiated route. Keep the maintenance timer for
+    // deferred graph work, without the desktop device-reopen sequence.
+    const int activeInputs = getEnabledAudioInputChannelCount();
+    cachedEnabledAudioInputChannels_.store(activeInputs, std::memory_order_release);
+    appCore_.setHardwareInputChannelCount(activeInputs);
+    inputWatchdog_.startTimer(2000);
+    return;
+   #elif JUCE_ANDROID
     // USB audio routing belongs to Android/Oboe. The Windows-era repair
     // workflow can close/reopen the Android stream on the message thread,
     // starving input dispatch and causing an Application Not Responding.
@@ -9280,11 +9328,16 @@ void MainComponent::fitPhoneAudioDevicePanel()
     if (!stagedAudioDevicePanel_ || !stagedAudioDevicePanel_->isVisible()) return;
     const auto available = getLocalBounds().reduced(8);
     if (available.isEmpty()) return;
-    const int width = juce::jlimit(340, 460, available.getWidth());
-   #if JUCE_ANDROID
-    constexpr int height = 426;
+   #if JUCE_IOS
+    const auto panel = DAW::mobile::iosDevicePanel(available.getWidth(), available.getHeight());
+    const int width = panel.width, height = panel.height;
    #else
+    const int width = juce::jlimit(340, 460, available.getWidth());
+    #if JUCE_ANDROID
+    constexpr int height = 426;
+    #else
     constexpr int height = 352;
+    #endif
    #endif
     const auto scale = juce::jmin(1.f, available.getWidth() / (float)width,
                                  available.getHeight() / (float)height);
@@ -10228,6 +10281,12 @@ void MainComponent::finishExportOnMessageThread(uint64_t exportGeneration)
 
 int MainComponent::getEnabledAudioInputChannelCount() const
 {
+   #if JUCE_IOS
+    // A requested channel mask does not establish an available input.
+    const auto* device = getOwnedDeviceManager().getCurrentAudioDevice();
+    return device && device->isOpen() && DAW::ios::microphoneGranted()
+        ? device->getActiveInputChannels().countNumberOfSetBits() : 0;
+   #else
     if (auto* dev = getOwnedDeviceManager().getCurrentAudioDevice())
     {
         const int active = dev->getActiveInputChannels().countNumberOfSetBits();
@@ -10238,10 +10297,14 @@ int MainComponent::getEnabledAudioInputChannelCount() const
     juce::AudioDeviceManager::AudioDeviceSetup setup;
     getOwnedDeviceManager().getAudioDeviceSetup(setup);
     return setup.inputChannels.countNumberOfSetBits();
+   #endif
 }
 
 bool MainComponent::ensureInputChannelsActive(const char* stage)
 {
+   #if JUCE_IOS
+    if (!DAW::ios::microphoneGranted()) return false;
+   #endif
     auto& dm = getOwnedDeviceManager();
     auto* dev = dm.getCurrentAudioDevice();
     const int activeIn = dev != nullptr
@@ -10537,6 +10600,12 @@ void MainComponent::inputWatchdogTick()
         ensureInputChannelsActive("topology-change");
         return;
     }
+
+   #if JUCE_IOS
+    // Core Audio and JUCE handle route changes and interruptions. Leave an
+    // absent input alone instead of forcing desktop reopen attempts.
+    return;
+   #endif
 
     const int activeIn = dev->getActiveInputChannels().countNumberOfSetBits();
 
@@ -11401,18 +11470,19 @@ void MainComponent::startPluginScanIfNeeded()
         startupPanel_->toFront(false);
     }
 
+    scanStarted_ = true;
+   #if JUCE_ANDROID
+    // Built-in effects are already registered. First launch must not schedule
+    // desktop VST3 discovery on the mobile message thread.
+    juce::Logger::writeToLog("[APEX-ANDROID-BOOT] bypass desktop auto plugin scan");
+    return;
+   #elif JUCE_IOS
+    juce::Logger::writeToLog("[APEX-IOS-BOOT] bypass desktop auto plugin scan");
+    return;
+   #endif
     auto& scanner = appCore_.getPluginScanner();
     const bool hasCachedPlugins = scanner.getCache().getCount() > 0
         || scanner.getKnownPlugins().getNumTypes() > 0;
-    scanStarted_ = true;
-   #if JUCE_ANDROID
-    // On Android there are no desktop VST3 DLLs to enumerate. The old
-    // first-run scan was being scheduled shortly after the startup screen
-    // appeared and could block the UI message thread (ANR). Built-in effects
-    // are registered in the DAW; Android has no auto plugin scan.
-    juce::Logger::writeToLog("[APEX-ANDROID-BOOT] bypass desktop auto plugin scan");
-    return;
-   #endif
     if (hasCachedPlugins)
         return; // Persisted registry is ready; manual Rescan stays available.
 

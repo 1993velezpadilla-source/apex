@@ -49,6 +49,30 @@ constexpr PanelBounds settingsWindow(int w, int h) noexcept
     return {(w - width) / 2, (h - height) / 2, width, height};
 }
 
+// iOS uses five Core Audio controls. A short window pairs input with output
+// and rate with buffer before resorting to scaling the whole panel.
+struct IosDevicePanel
+{
+    int width{}, height{};
+    PanelBounds title{}, meter{}, close{}, backend{}, output{}, input{}, rate{}, buffer{}, status{}, apply{};
+};
+
+constexpr IosDevicePanel iosDevicePanel(int availableWidth, int availableHeight) noexcept
+{
+    const bool paired = availableWidth >= 420 && availableHeight < 372;
+    const int w = paired ? minInt(660,availableWidth) : clampInt(availableWidth,264,460);
+    const int h = paired ? 276 : 372;
+    const int body = w - 24, half = (body - 12) / 2;
+    const auto field = [=](int idx) constexpr -> PanelBounds
+    {
+        if (!paired || idx == 0) return {12,48 + idx * 48,body,44};
+        return {idx % 2 ? 12 : w - half - 12,96 + ((idx - 1) / 2) * 48,half,44};
+    };
+    return {w,h, {12,0,w-164,44}, {w-152,0,100,44}, {w-44,0,44,44},
+            field(0),field(1),field(2),field(3),field(4),
+            {12,h-84,body,28}, {12,h-52,body,44}};
+}
+
 // Space BELOW the floating frame. Expand the strips into their former
 // internal band. For very short windows prioritise the mixer and Transport.
 constexpr int exteriorHeight(int available, int shellHeight) noexcept

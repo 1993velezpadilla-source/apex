@@ -1,0 +1,134 @@
+name: APEX Universal iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/ios-magenta-universal-20261221]
+    paths:
+      - '.github/workflows/apex-ios-universal.yml'
+      - 'Apple/**'
+      - 'My DAW/DAW_Core/Source/**'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/**'
+      - 'My DAW/DAW_Core/DAW_Core.jucer'
+      - 'My DAW/DAW_Core/Dependencies/**'
+      - 'My DAW/DAW_Core/Assets/**'
+permissions:
+  contents: read
+concurrency:
+  group: apex-universal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Release ${{ matrix.sdk }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [iphoneos, iphonesimulator]
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      SDK: ${{ matrix.sdk }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify packaging rules
+        run: python3 Apple/test_device_ipa.py
+      - name: Configure shared DAW for the selected iOS SDK
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          arch=arm64
+          if [[ "$SDK" == iphonesimulator ]]; then arch="$(uname -m)"; fi
+          cmake -S Apple -B apple-build -G Xcode -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_SYSROOT="$SDK" \
+            -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+      - name: Compile APEX and verify document types and orientations
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/compile.log"
+          cmake --build apple-build --config Release --target APEX --parallel 3 -- \
+            -sdk "$SDK" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO > "$log" 2>&1 || {
+              grep -E 'error:|Undefined symbols|fatal error|ld: ' "$log" | tail -60 || true
+              tail -40 "$log"
+              exit 1
+            }
+          app=$(python3 Apple/project_bundle.py locate apple-build "$SDK" Apple/ProjectDocuments.plist)
+          echo "APP=$GITHUB_WORKSPACE/$app" >> "$GITHUB_ENV"
+          xcrun vtool -show-build "$app/APEX"
+      - name: Package the unprovisioned arm64 device app for local signing
+        if: matrix.sdk == 'iphoneos'
+        run: |
+          set -euo pipefail
+          mkdir -p Payload
+          ditto --norsrc --noextattr "$APP" Payload/APEX.app
+          ipa="APEX-Magenta-Universal-${GITHUB_RUN_NUMBER}.ipa"
+          zip -qryX "$ipa" Payload
+          python3 Apple/check_device_ipa.py "$ipa"
+          shasum -a 256 "$ipa" > "$ipa.sha256"
+      - uses: actions/upload-artifact@v4
+        if: matrix.sdk == 'iphoneos'
+        with:
+          name: APEX-Magenta-Universal-${{ github.run_number }}-IPA
+          path: |
+            *.ipa
+            *.ipa.sha256
+          if-no-files-found: error
+          compression-level: 0
+      - name: Prepare the simulator app for installation
+        if: matrix.sdk == 'iphonesimulator'
+        run: |
+          codesign --force --deep --sign - "$APP"
+          ditto -c -k --keepParent "$APP" APEX-simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: matrix.sdk == 'iphonesimulator'
+        with:
+          name: APEX-iOS-simulator
+          path: APEX-simulator.zip
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs-${{ matrix.sdk }}
+          path: ${{ runner.temp }}/compile.log
+          if-no-files-found: ignore
+  simulate:
+    needs: build
+    if: ${{ !cancelled() }}
+    name: Test ${{ matrix.group }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [phones, tablets, recovery]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-iOS-simulator
+      - name: Install simulator build
+        run: |
+          ditto -x -k APEX-simulator.zip .
+          codesign --force --deep --sign - APEX.app
+          xcrun simctl list devices available
+      - name: Check project recovery after backgrounding and relaunch
+        if: matrix.group == 'recovery'
+        run: |
+          python3 -u Apple/test_mobile_autosave.py "$PWD/APEX.app" iPhone
+          python3 -u Apple/test_mobile_autosave.py "$PWD/APEX.app" iPad
+      - name: Check the arranger and mixer and capture each device
+        if: matrix.group != 'recovery'
+        run: python3 -u Apple/test_mobile_display.py "$PWD/APEX.app" --output display --group "${{ matrix.group }}"
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.group != 'recovery'
+        with:
+          name: APEX-Display-${{ matrix.group }}
+          path: display/
+          if-no-files-found: error

@@ -22,6 +22,8 @@ def merge(template, documents):
 
 
 def verify_mobile_app(app, info):
+    if not info.get("NSMicrophoneUsageDescription", "").strip():
+        raise ValueError(f"{app}: missing microphone purpose for audio recording")
     if set(info.get("UIDeviceFamily", [])) != {1, 2}:
         raise ValueError(f"{app}: expected iPhone and iPad, found {info.get('UIDeviceFamily')}")
     if any("UIRequiresFullScreen" + suffix in info for suffix in ("", "~ipad", "~iphone")):

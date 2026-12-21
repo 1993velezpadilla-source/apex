@@ -36,8 +36,17 @@ def main():
     try:
         sim("install", device, args.app)
         data = Path(sim("get_app_container", device, BUNDLE, "data"))
+        allow = args.family == "iPad"
+        sim("privacy", device, "grant" if allow else "revoke", "microphone", BUNDLE)
+        for old in data.rglob("apex-microphone-check"):
+            old.unlink()
         sim("launch", device, BUNDLE, env={**os.environ, "SIMCTL_CHILD_APEX_AUTOSAVE_TEST_EDIT": "1"})
         wait(lambda: next(data.rglob("apex-autosave-edit-ready"), None), "APEX did not finish the track edit", 120)
+        check = wait(lambda: next(data.rglob("apex-microphone-check"), None), "Audio startup timed out", 60)
+        permission, inputs, outputs = check.read_text(encoding="utf-8-sig").split()
+        assert permission == ("granted" if allow else "denied"), "Incorrect microphone permission"
+        assert allow or int(inputs) == 0, "Microphone was denied but inputs opened"
+        print(f"PASS {args.family}: microphone {permission}, {inputs} inputs, {outputs} outputs")
         lock = next(data.rglob("session.lock"))
         def indexed(path):
             node = ET.parse(path).find("SESSION/PROJECT")

@@ -1,0 +1,76 @@
+"""Audit an APEX phone/tablet IPA before handing it to a development signer."""
+from pathlib import Path, PurePosixPath
+import hashlib
+import plistlib
+import struct
+import sys
+import zipfile
+
+from project_bundle import verify_mobile_app
+
+ROOT = "Payload/APEX.app/"
+ARM64 = 0x0100000C
+IOS = 2
+
+
+def check_binary(data, name, kind):
+    # Both SDKs generate arm64. Verify the actual load command for every
+    # bundled executable, including Python extension modules.
+    magic, cpu, _, filetype, count, size, _, _ = struct.unpack_from("<8I", data)
+    if (magic, cpu, filetype) != (0xFEEDFACF, ARM64, kind):
+        raise ValueError(f"{name} must be a native arm64 Mach-O of type {kind}")
+    offset = 32
+    end = offset + size
+    if end > len(data):
+        raise ValueError(f"{name} has a truncated load-command table")
+    platforms = []
+    for _ in range(count):
+        cmd, length = struct.unpack_from("<II", data, offset)
+        if length < 8 or offset + length > end:
+            raise ValueError(f"{name} has a bad load command")
+        if cmd == 0x32 and length >= 24:  # LC_BUILD_VERSION
+            platforms.append(struct.unpack_from("<I", data, offset + 8)[0])
+        elif cmd == 0x25 and length >= 16:  # LC_VERSION_MIN_IPHONEOS
+            platforms.append(IOS)
+        offset += length
+    if offset != end or platforms != [IOS]:
+        raise ValueError(f"{name} is not an iOS device binary, platforms={platforms}")
+
+
+def check_archive(path):
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        if len(set(names)) != len(names) or any(
+            (n != "Payload/" and not n.startswith(ROOT)) or ".." in PurePosixPath(n).parts
+            for n in names
+        ):
+            raise ValueError("Expected a single Payload/APEX.app")
+        if z.testzip() is not None:
+            raise ValueError("Bad archive CRC")
+        info = plistlib.loads(z.read(ROOT + "Info.plist"))
+        verify_mobile_app(path, info)
+        for key, expected in {"CFBundleIdentifier": "com.xziel.apex", "CFBundleExecutable": "APEX",
+                              "DTPlatformName": "iphoneos", "CFBundlePackageType": "APPL",
+                              "CFBundleSupportedPlatforms": ["iPhoneOS"], "UIFileSharingEnabled": True}.items():
+            if info.get(key) != expected:
+                raise ValueError(f"Expected {key} = {expected}, found {info.get(key)}")
+        if ROOT + "embedded.mobileprovision" in names:
+            raise ValueError("Expected an unprovisioned build")
+        if not (z.getinfo(ROOT + "APEX").external_attr >> 16) & 0o111:
+            raise ValueError("App executable lost its Unix mode")
+        check_binary(z.read(ROOT + "APEX"), "APEX", 2)
+        frameworks = {p.split("/")[3] for p in names
+                      if p.startswith(ROOT + "Frameworks/") and p.split("/")[3].endswith(".framework")}
+        if "Python.framework" not in frameworks or ROOT + "LinkPackages/apex_link_audio.py" not in names:
+            raise ValueError("Missing Link Audio runtime")
+        for fw in sorted(frameworks):
+            base = ROOT + "Frameworks/" + fw + "/"
+            executable = plistlib.loads(z.read(base + "Info.plist"))["CFBundleExecutable"]
+            check_binary(z.read(base + executable), fw, 6)
+        print(f"PASS {path.name} / arm64 iPhoneOS / minimum {info['MinimumOSVersion']} / "
+              f"iPhone + iPad / 4 orientations / microphone / {len(frameworks)} frameworks")
+        print("SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+if __name__ == "__main__":
+    check_archive(Path(sys.argv[1]))

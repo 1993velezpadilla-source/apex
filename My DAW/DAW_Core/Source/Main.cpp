@@ -878,6 +878,9 @@ private:
 }
 
 //==============================================================================
+#if JUCE_IOS && TARGET_OS_SIMULATOR
+static void startApexMobileDisplayTest(MainComponent*);
+#endif
 #if JUCE_IOS && defined(APEX_IOS_FILES_DELEGATE)
 static std::shared_ptr<void> beginAutosaveBackgroundTask();
 #endif
@@ -2046,6 +2049,9 @@ public:
             setContentOwned (daw, false);
             daw->revealStartupPanel();
             resized(); // JUCE derives owned content bounds from the actual peer
+           #if JUCE_IOS && TARGET_OS_SIMULATOR
+            startApexMobileDisplayTest(daw);
+           #endif
            #if defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
                #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
                 if (DAW::androidLaunchExtra("apex_renderer") == "gpu")
@@ -2543,6 +2549,10 @@ private:
 };
 
 //==============================================================================
+#if JUCE_IOS && TARGET_OS_SIMULATOR
+ #include "../../../Apple/DisplayProbe.h"
+#endif
+
 // This macro generates the main() routine that launches the app.
 #if JUCE_IOS && defined(APEX_IOS_FILES_DELEGATE)
  #include "../../../Apple/FilesDelegate.h"

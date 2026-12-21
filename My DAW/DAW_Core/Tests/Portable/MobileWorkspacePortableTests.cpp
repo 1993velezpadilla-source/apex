@@ -10,8 +10,56 @@ static bool inside(PanelBounds b,int w,int h)
     return b.x>=0 && b.y>=0 && b.width>=0 && b.height>=0 && b.x+b.width<=w && b.y+b.height<=h;
 }
 
+static void checkIosDevicePanel(int w, int h)
+{
+    const auto p=iosDevicePanel(w,h);
+    const auto next=iosDevicePanel(p.width,p.height);
+    CHECK(p.width==next.width && p.height==next.height);
+    CHECK(p.width<=w && p.height<=h);
+    const PanelBounds items[]{p.title,p.meter,p.close,p.backend,p.output,p.input,p.rate,p.buffer,p.status,p.apply};
+    int previous=0;
+    for(auto b:items)
+    {
+        CHECK(inside(b,p.width,p.height));
+        for (int i=0;i<previous;++i)
+        {
+            const auto a=items[i];
+            CHECK(a.x+a.width<=b.x || b.x+b.width<=a.x || a.y+a.height<=b.y || b.y+b.height<=a.y);
+        }
+        ++previous;
+    }
+    for(auto b:{p.backend,p.output,p.input,p.rate,p.buffer})
+        CHECK(b.width>=192 && b.height>=44);
+    for(auto b:{p.close,p.apply})
+        CHECK(b.width>=44 && b.height>=44);
+}
+
 int main()
 {
+    int panels=0;
+    for(int w=264;w<=1400;++w)
+        for(int h:{276,280,288,304,331,350,371,372,373,393,450,568,768,820,1024,1366})
+            if(h>=372 || w>=420)
+            {
+                checkIosDevicePanel(w,h);
+                ++panels;
+            }
+    // Simulate an uninterrupted recording. The audio thread does not
+    // broadcast positionChanged; UI ticks should extend the runway rarely.
+    double extent=timelinePhonePlaybackExtentSeconds(0,0);
+    int extensions=0;
+    for(int tick=0;tick<3600*60;++tick)
+    {
+        const double now=tick/60.0;
+        if(now+kTimelinePhoneGrowthWarningSeconds>extent)
+        {
+            extent=timelinePhonePlaybackExtentSeconds(0,now);
+            ++extensions;
+        }
+        CHECK(extent>=now+kTimelinePhoneGrowthWarningSeconds);
+    }
+    CHECK(extensions==7);
+    std::printf("PASS: %d iOS panel layouts, %d timeline extensions over one simulated hour.\n",panels,extensions);
     int cases=0;
     for (int w=0; w<=1600; ++w)
         for (int h : {0,1,43,44,115,179,200,203,204,205,218,240,247,248,249,

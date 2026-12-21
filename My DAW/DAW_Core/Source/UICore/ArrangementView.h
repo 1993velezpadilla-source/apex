@@ -1596,9 +1596,9 @@ void trackPropertyChanged(Track* track) override
        #endif
             updateTimelinePresentation();
 
-       #if JUCE_ANDROID
-        // This 60Hz message-thread timer runs even when a frame-paced
-        // Android View defers paints. No GUI work in the audio callback.
+       #if JUCE_ANDROID || JUCE_IOS
+        // Extend the mobile timeline on its existing message-thread tick,
+        // independently of painting and outside the audio callback.
         if (onTransportTick && (transport_.isPlaying() || transport_.isRecording()))
             onTransportTick();
        #endif

@@ -217,6 +217,9 @@ public:
     }
 
 private:
+   #if JUCE_IOS && TARGET_OS_SIMULATOR
+    friend struct ApexMobileDisplayTest;
+   #endif
     DAW::ApplicationCore appCore_;
 
     // Panels

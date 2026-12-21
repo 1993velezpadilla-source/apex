@@ -5,6 +5,9 @@
 #include <set>
 #include "DevicePanelModelCore.h"
 #include "DeviceCapabilityCore.h"
+#if JUCE_IOS
+ #include "IOSMicrophone.h"
+#endif
 
 namespace DAW {
 
@@ -270,6 +273,16 @@ public:
             setup.sampleRate = r.sampleRate;
             setup.bufferSize = r.bufferSize;
         }
+       #if JUCE_IOS
+        // iOS presents input/output as one device. An output timing edit
+        // must never restore the full input mask after access was denied.
+        if (!ios::microphoneGranted())
+        {
+            setup.useDefaultInputChannels = false;
+            setup.inputChannels.clear();
+            setup.inputDeviceName.clear();
+        }
+       #endif
         const auto error = dm_.setAudioDeviceSetup(setup, true);
         if (error.isNotEmpty())
         {

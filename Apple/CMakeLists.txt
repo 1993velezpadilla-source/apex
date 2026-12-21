@@ -40,6 +40,8 @@ target_compile_definitions(APEX PRIVATE DONT_SET_USING_JUCE_NAMESPACE=1 JUCE_WEB
     APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1 APEX_PDC_V2_PRODUCTION_CANDIDATE=1)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     include(LinkAudio.cmake)
+    target_sources(APEX PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/MicrophonePermission.mm")
+    target_link_libraries(APEX PRIVATE "-framework AVFoundation")
     get_filename_component(entry "${core}/Source/Main.cpp" ABSOLUTE)
     set_source_files_properties("${entry}" PROPERTIES LANGUAGE OBJCXX)
     target_compile_definitions(APEX PRIVATE JUCE_PLUGINHOST_VST3=0 APEX_IOS_FILES_DELEGATE=1)

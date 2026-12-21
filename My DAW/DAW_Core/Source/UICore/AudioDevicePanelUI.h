@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ApexSelectionSheet.h"
+#include "MobileWorkspace.h"
 #include <JuceHeader.h>
 #include <thread>
 #include "../DeviceCore/DeviceSessionCore.h"
@@ -367,7 +368,11 @@ public:
         g.setColour(Col::VocalTune::panelDivider().withAlpha(0.9f));
         g.drawRoundedRectangle(bounds.reduced(0.5f), 8.0f, 1.0f);
 
+       #if JUCE_IOS
+        auto header = bounds.removeFromTop(44.0f);
+       #else
         auto header = bounds.removeFromTop(38.0f);
+       #endif
         g.setColour(Col::VocalTune::toolbarBg().withAlpha(0.95f));
         g.fillRoundedRectangle(header, 8.0f);
         g.setColour(Col::VocalTune::panelDivider().withAlpha(0.85f));
@@ -401,6 +406,42 @@ public:
 
     void resized() override
     {
+       #if JUCE_IOS
+        // Apply the same logical sizes that MainComponent used to centre
+        // this panel. UIKit safe insets were already removed by MainWindow.
+        const auto panel = mobile::iosDevicePanel(getWidth(), getHeight());
+        const auto rect = [](mobile::PanelBounds b)
+        {
+            return juce::Rectangle<int>(b.x,b.y,b.width,b.height);
+        };
+        const auto field = [&rect](mobile::PanelBounds b, juce::Label& label, juce::ComboBox& box)
+        {
+            auto row = rect(b);
+            label.setBounds(row.removeFromLeft(juce::jmin(96,b.width / 2)));
+            box.setBounds(row);
+        };
+        titleLabel_.setBounds(rect(panel.title));
+        outputReading_.setBounds(rect(panel.meter));
+        closeButton_.setBounds(rect(panel.close));
+        field(panel.backend, backendLabel_, backendBox_);
+        field(panel.output, outputLabel_, outputBox_);
+        field(panel.input, inputLabel_, inputBox_);
+        field(panel.rate, sampleRateLabel_, sampleRateBox_);
+        field(panel.buffer, bufferLabel_, bufferBox_);
+        outputChannelsLabel_.setVisible(false);
+        outputChannelsBox_.setVisible(false);
+        configureAsioButton_.setVisible(false);
+        statusLabel_.setBounds(rect(panel.status));
+        auto actions = rect(panel.apply);
+        advancedButton_.setVisible(bool(onOpenAdvancedPanel));
+        if (onOpenAdvancedPanel)
+        {
+            advancedButton_.setBounds(actions.removeFromLeft(actions.getWidth() / 2 - 4));
+            actions.removeFromLeft(8);
+        }
+        applyButton_.setBounds(actions);
+        return;
+       #endif
         auto area = getLocalBounds().reduced(12);
         auto header = area.removeFromTop(28);
         closeButton_.setBounds(getWidth() - 38, 8, 26, 26);
@@ -823,7 +864,11 @@ private:
     void updateConfigureButtonVisibility()
     {
         const bool isAsio = backendBox_.getText().containsIgnoreCase("asio");
+       #if JUCE_IOS
+        configureAsioButton_.setVisible(false);
+       #else
         configureAsioButton_.setVisible(true);
+       #endif
         configureAsioButton_.setEnabled(isAsio && hasPendingExplicitDeviceSelection());
         if (isAsio)
         {

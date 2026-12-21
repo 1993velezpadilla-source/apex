@@ -439,6 +439,29 @@ public:
                      juce::jlimit(area.getY(), juce::jmax(area.getY(), bottom), pos.y) };
         }
 
+       #if JUCE_IOS
+        // Track editors use a separate peer, outside MainWindow's safe inset.
+        // Re-evaluate after rotation even when only the cutout changes sides.
+        void parentSizeChanged() override
+        {
+            juce::DocumentWindow::parentSizeChanged();
+            if (host_ != nullptr && isVisible()) clampToScreen();
+        }
+
+        static juce::Rectangle<int> fitIosEditor(juce::Rectangle<int> bounds,
+                                                 juce::Rectangle<int> area,
+                                                 juce::BorderSize<int> insets,
+                                                 bool maximized)
+        {
+            const auto safe = insets.subtractedFrom(area);
+            if (safe.isEmpty()) return bounds;
+            if (maximized) return safe;
+            bounds.setWidth(juce::jmin(safe.getWidth(), juce::jmax(kMinWindowW,bounds.getWidth())));
+            bounds.setHeight(juce::jmin(safe.getHeight(), juce::jmax(kMinWindowH,bounds.getHeight())));
+            return bounds.constrainedWithin(safe);
+        }
+       #endif
+
         void clampToScreen()
         {
            #if JUCE_ANDROID
@@ -453,6 +476,11 @@ public:
 
             auto area = display->userArea;
             auto b = getBounds();
+           #if JUCE_IOS
+            const auto fitted = fitIosEditor(b, area, display->safeAreaInsets, maximized_);
+            if (b != fitted) setBounds(fitted);
+            return;
+           #endif
             b.setWidth(juce::jlimit(kMinWindowW, area.getWidth() - 20, b.getWidth()));
             b.setHeight(juce::jlimit(kMinWindowH, area.getHeight() - 20, b.getHeight()));
             b.setPosition(keepHandleVisible(b.getPosition(), area, getBorderThickness().getLeft(),
@@ -505,6 +533,12 @@ public:
             if (display == nullptr)
                 return;
             auto area = display->userArea;
+           #if JUCE_IOS
+            const auto fitted = fitIosEditor({0,0,w,h}, area, display->safeAreaInsets, false);
+            w = fitted.getWidth();
+            h = fitted.getHeight();
+            return;
+           #endif
             w = juce::jlimit(kMinWindowW, juce::jmin(kMaxSafeW, area.getWidth() - 40), w);
             h = juce::jlimit(kMinWindowH, juce::jmin(kMaxSafeH, area.getHeight() - 40), h);
         }
@@ -764,7 +798,12 @@ public:
                 // behind the screen edge. Follow the pointer across displays.
                 const auto& displays = juce::Desktop::getInstance().getDisplays();
                 if (auto* display = displays.getDisplayForPoint(screen))
+                   #if JUCE_IOS
+                    pos = fitIosEditor(owner_.getBounds().withPosition(pos), display->userArea,
+                                       display->safeAreaInsets, false).getPosition();
+                   #else
                     pos = keepHandleVisible(pos, display->userArea, getX(), getY());
+                   #endif
                 owner_.setTopLeftPosition(pos);
             }
 
@@ -2440,6 +2479,9 @@ public:
         if (parent != nullptr)
         {
             window->centreAroundComponent(parent, window->getWidth(), window->getHeight());
+           #if JUCE_IOS
+            window->clampToScreen();
+           #endif
             logOpen("pre_show", "centreAroundParent=1");
         }
         window->setVisible(true);
