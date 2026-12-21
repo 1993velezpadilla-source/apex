@@ -10282,10 +10282,7 @@ void MainComponent::finishExportOnMessageThread(uint64_t exportGeneration)
 int MainComponent::getEnabledAudioInputChannelCount() const
 {
    #if JUCE_IOS
-    // A requested channel mask does not establish an available input.
-    const auto* device = getOwnedDeviceManager().getCurrentAudioDevice();
-    return device && device->isOpen() && DAW::ios::microphoneGranted()
-        ? device->getActiveInputChannels().countNumberOfSetBits() : 0;
+    return DAW::ios::activeInputChannels(getOwnedDeviceManager());
    #else
     if (auto* dev = getOwnedDeviceManager().getCurrentAudioDevice())
     {

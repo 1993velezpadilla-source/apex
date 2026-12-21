@@ -83,9 +83,18 @@ def validate(stage, frame, png):
         raise ValueError(f"{name} wrong orientation or stage: {frame}")
     left, top, right, bottom = frame["safe"]
     check_frame("content", [left, top, w - left - right, h - top - bottom], frame["content"])
-    for part in ("menu", "tracks", "timeline", "transport"):
+    for part in ("menu", "tracks", "transport"):
         check_frame(part, frame["content"], frame[part])
     menu, tracks, timeline, bar = [frame[k] for k in ("menu", "tracks", "timeline", "transport")]
+    if name == "portrait-mixer":
+        # quickMixTrackWidth() gives the untouched portrait mixer the entire
+        # workspace. The timeline must collapse exactly at its right edge.
+        x, y, width, height = tracks
+        if (x != frame["content"][0] or width != frame["content"][2]
+                or timeline != [x + width, y, 0, height]):
+            raise ValueError(f"{name} did not replace the timeline: {frame}")
+    else:
+        check_frame("timeline", frame["content"], timeline)
     if (tracks[0] + tracks[2] > timeline[0] or menu[1] + menu[3] > min(tracks[1], timeline[1])
             or max(tracks[1] + tracks[3], timeline[1] + timeline[3]) > bar[1]):
         raise ValueError(f"{name} overlapping menu, tracks, timeline or transport: {frame}")

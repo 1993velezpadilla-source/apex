@@ -1,4 +1,5 @@
 #include "DeviceCore/IOSMicrophone.h"
+#include <juce_audio_devices/juce_audio_devices.h>
 #import <AVFoundation/AVFoundation.h>
 #import <dispatch/dispatch.h>
 
@@ -8,6 +9,15 @@ bool microphoneGranted()
 {
     return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]
         == AVAuthorizationStatusAuthorized;
+}
+
+int activeInputChannels(const juce::AudioDeviceManager& manager)
+{
+    // The manager is read-only here. JUCE returns a mutable device and
+    // AudioIODevice::isOpen() is a non-const virtual method.
+    auto* device = manager.getCurrentAudioDevice();
+    return device && device->isOpen() && microphoneGranted()
+        ? device->getActiveInputChannels().countNumberOfSetBits() : 0;
 }
 
 void resolveMicrophoneAccess(std::function<void(bool)> completion)

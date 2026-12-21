@@ -13,6 +13,7 @@ on:
       - 'My DAW/DAW_Core/Assets/**'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: apex-universal-${{ github.ref }}
   cancel-in-progress: true
@@ -28,7 +29,56 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/MobileWorkspacePortableTests.cpp' -o "$RUNNER_TEMP/check-layout"
           "$RUNNER_TEMP/check-layout"
+  inputs:
+    runs-on: ubuntu-latest
+    outputs:
+      previous: ${{ steps.choose.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Reuse the same Apple binaries for test-only changes
+        id: choose
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, subprocess
+          from pathlib import Path
+          def api(route):
+              return json.loads(subprocess.check_output(["gh", "api", "repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/" + route]))
+          workflow = ".github/workflows/apex-ios-universal.yml"
+          def compiler(text):
+              return text.split("\n    name: Release ", 1)[-1].split("\n  simulate:", 1)[0]
+          native = compiler(Path(workflow).read_text())
+          runs = api("runs?branch=" + os.environ["GITHUB_REF_NAME"] + "&event=push&per_page=70")
+          for run in runs["workflow_runs"]:
+              if run["status"] != "completed" or run["path"] != workflow:
+                  continue
+              sha = run["head_sha"]
+              if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"]).returncode:
+                  continue
+              if subprocess.run(["git", "diff", "--quiet", sha, "HEAD", "--", ".",
+                  ":(exclude)Apple/test_mobile_display.py", ":(exclude)Apple/test_mobile_autosave.py",
+                  ":(exclude)Apple/RotationDriver.swift", ":(exclude)Apple/RotationDriver.xcodeproj/**",
+                  ":(exclude)Android/scripts/test_adaptive_window.py", ":(exclude).github/workflows/apex-android-ui-runtime.yml",
+                  ":(exclude)" + workflow]).returncode:
+                  continue
+              if native != compiler(subprocess.check_output(["git", "show", sha + ":" + workflow], text=True)):
+                  continue
+              items = api("runs/" + str(run["id"]) + "/artifacts")["artifacts"]
+              names = [item["name"] for item in items if not item["expired"]]
+              if "APEX-iOS-simulator" in names and any(n.endswith("-IPA") for n in names):
+                  print("Reusing device and simulator builds from", run["html_url"], sha)
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                      print("previous=" + str(run["id"]), file=out)
+                  break
+          PYTHON
   build:
+    needs: inputs
+    if: needs.inputs.outputs.previous == ''
     name: Release ${{ matrix.sdk }}
     strategy:
       fail-fast: false
@@ -56,6 +106,15 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_SYSROOT="$SDK" \
             -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+      - name: Type-check the microphone bridge against this SDK and JUCE first
+        run: |
+          set -euo pipefail
+          target="arm64-apple-ios15.0"
+          if [[ "$SDK" == iphonesimulator ]]; then target="$(uname -m)-apple-ios15.0-simulator"; fi
+          xcrun --sdk "$SDK" clang++ -std=c++17 -fsyntax-only -fblocks -x objective-c++ \
+            -target "$target" -isysroot "$(xcrun --sdk "$SDK" --show-sdk-path)" \
+            -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DNDEBUG=1 \
+            -Ithird_party/JUCE/modules -I"My DAW/DAW_Core/Source" Apple/MicrophonePermission.mm
       - name: Compile APEX and verify document types and orientations
         run: |
           set -euo pipefail
@@ -104,11 +163,13 @@ jobs:
         if: failure()
         with:
           name: logs-${{ matrix.sdk }}
-          path: ${{ runner.temp }}/compile.log
+          path: |
+            ${{ runner.temp }}/compile.log
+            *.ipa
           if-no-files-found: ignore
   simulate:
-    needs: build
-    if: ${{ !cancelled() }}
+    needs: [inputs, build]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.inputs.outputs.previous != '') }}
     name: Test ${{ matrix.group }}
     runs-on: macos-15
     timeout-minutes: 45
@@ -123,6 +184,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: APEX-iOS-simulator
+          run-id: ${{ needs.inputs.outputs.previous || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Install simulator build
         run: |
           ditto -x -k APEX-simulator.zip .
