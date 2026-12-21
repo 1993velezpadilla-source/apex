@@ -72,7 +72,7 @@ public:
         {
             // Check if target is offscreen
             bool offscreenLeft = xPos < viewportBounds.getX();
-            bool offscreenRight = xPos > viewportBounds.getRight();
+            bool offscreenRight = xPos >= viewportBounds.getRight();
 
             if (offscreenLeft || offscreenRight)
             {

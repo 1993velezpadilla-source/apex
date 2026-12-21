@@ -234,10 +234,9 @@ public:
 
     juce::Rectangle<int> getMobileRoutingLane() const noexcept
     {
-        if (!phonePresentation_ || !mobileRoutingVisualsEnabled_ || isMinimized()) return {};
+        if (!isEmbedded() || !phonePresentation_ || !mobileRoutingVisualsEnabled_ || isMinimized()) return {};
         // In immersive mode the viewport fills the entire shell.
-        const auto area = isEmbedded() ? getLocalBounds()
-                                       : getLocalBounds().reduced(frameInset()).withTrimmedTop(kTitleH);
+        const auto area = getLocalBounds();
         const int h = mobile::phoneMixerRoutingLaneHeight(area.getHeight());
         return h > 0 ? area.withTrimmedTop(area.getHeight() - h) : juce::Rectangle<int>{};
     }

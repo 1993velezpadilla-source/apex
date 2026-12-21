@@ -49,22 +49,25 @@ constexpr PanelBounds settingsWindow(int w, int h) noexcept
     return {(w - width) / 2, (h - height) / 2, width, height};
 }
 
-// The floating shell reserves its frame and title above the routing lane.
-// Use spare height when possible, without encroaching on transport or menus.
+// Space BELOW the floating frame. Expand the strips into their former
+// internal band. For very short windows prioritise the mixer and Transport.
+constexpr int exteriorHeight(int available, int shellHeight) noexcept
+{
+    const int spare = available - shellHeight - 88;
+    return spare < routingLaneMinimum ? 0 :
+           minInt(spare,clampInt(available / 5, routingLaneMinimum, 76));
+}
+
 constexpr FloatingMixerFit workspaceMixer(int w, int h, int top, int bottom,
                                          int shellHeight, bool cables) noexcept
 {
     auto fit = fitFloatingMixer(w,h,top,bottom);
-    if (cables && fit.safe.height > 0)
-    {
-        const int required = shellHeight + routingChannelMinimum + routingLaneMinimum;
-        if (fit.safe.height >= required)
-        {
-            fit.minimumHeight = maxInt(fit.minimumHeight, required);
-            fit.window.height = maxInt(fit.window.height, required);
-            fit.window.y = fit.safe.y + (fit.safe.height - fit.window.height) / 2;
-        }
-    }
+    if (!cables || fit.safe.height <= 0) return fit;
+    const int below = exteriorHeight(fit.safe.height, shellHeight);
+    fit.safe.height -= below;
+    fit.minimumHeight = minInt(fit.minimumHeight, fit.safe.height);
+    fit.window.height = minInt(fit.window.height,fit.safe.height);
+    fit.window.y = fit.safe.y + (fit.safe.height - fit.window.height) / 2;
     return fit;
 }
 

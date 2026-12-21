@@ -37,8 +37,12 @@ int main()
                     const auto f=workspaceMixer(w,h,s.top,s.transport,60,true);
                     CHECK(floatingMixerFits(f,f.window));
                     CHECK(f.window.y>=s.top && f.window.y+f.window.height<=h-s.transport);
-                    if (f.safe.height>=214)
-                        CHECK(phoneMixerRoutingLaneHeight(f.window.height-60)>=38);
+                    const auto plain=workspaceMixer(w,h,s.top,s.transport,60,false);
+                    const int reserve=exteriorHeight(plain.safe.height,60);
+                    CHECK(f.safe.height+reserve==plain.safe.height);
+                    CHECK(f.window.y+f.window.height+reserve<=h-s.transport);
+                    if (plain.safe.height>=186) CHECK(reserve>=38 && f.window.height>=148);
+                    if (reserve>0) CHECK(f.window.height-60>=88);
                 }
                 ++cases;
             }
@@ -55,7 +59,7 @@ int main()
     const auto large=workspaceMixer(1140,780,44,48,60,true);
     const auto cover=workspaceMixer(690,320,44,48,60,true);
     const auto narrow=workspaceMixer(470,316,88,48,60,true);
-    CHECK(cover.window.height>=214);
+    CHECK(cover.window.height>=148 && cover.safe.height+38<=216);
     MixerPlacement state;
     auto b=state.reset(large);
     for(int n=0;n<100;++n)
@@ -81,7 +85,7 @@ int main()
     auto off=workspaceMixer(690,320,44,48,60,false);
     b=state.resolve(off,shortMix);
     b=state.resolve(cover,b);
-    CHECK(b.height>=214 && floatingMixerFits(cover,b));
+    CHECK(floatingMixerFits(cover,b) && b.height+38<=216);
     b=state.resolve(off,b);
     CHECK(MixerPlacement::equal(b,shortMix));
     std::printf("PASS: %d viewport states, 600 consecutive resizes, manual placement, routing toggle.\n",cases);

@@ -139,9 +139,7 @@ public:
             (int)kOuterPad, (int)kOuterPad,
             getWidth() - (int)(kOuterPad * 2.0f),
             getHeight() - (int)(kOuterPad * 2.0f));
-       #if JUCE_ANDROID || JUCE_IOS
         contentComp_.setSize(juce::jmax(1, scrollViewport_.getMaximumVisibleWidth()), contentComp_.getHeight());
-       #endif
     }
 
     void paint(juce::Graphics& g) override
@@ -377,31 +375,23 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         isMouseButtonDown_ = true;
-       #if JUCE_ANDROID || JUCE_IOS
         touchScrollStart_ = scrollViewport_.getViewPositionY();
-       #endif
         repaint();
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-       #if JUCE_ANDROID || JUCE_IOS
         if (e.source.isTouch() && e.getDistanceFromDragStart() >= 7)
         {
             scrollViewport_.setViewPosition(0, touchScrollStart_ - e.getDistanceFromDragStartY());
             repaint();
         }
-       #else
-        juce::ignoreUnused(e);
-       #endif
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
         isMouseButtonDown_ = false;
-       #if JUCE_ANDROID || JUCE_IOS
         if (e.mouseWasDraggedSinceMouseDown()) { repaint(); return; }
-       #endif
         // Close X button hit test
         {
             auto closeArea = juce::Rectangle<float>(
@@ -424,10 +414,9 @@ public:
             float rowScreenY = vpBounds.getY() + y - (float)scrollY;
             auto rowBounds = juce::Rectangle<float>(vpBounds.getX(), rowScreenY, vpBounds.getWidth(), kRowHeight);
 
-            if (rowBounds.contains(e.position))
+            if (rowBounds.contains(e.position) && vpBounds.contains(e.position))
             {
                #if JUCE_ANDROID || JUCE_IOS
-                if (!vpBounds.contains(e.position)) return;
                 // Navigation may refresh offscreenGroup_ synchronously.
                 const auto trackId = target.trackId;
                 if (onTargetSelected) onTargetSelected(trackId);
@@ -524,20 +513,11 @@ public:
                     return;
                 }
 
-                // Row body click (non-dot, non-delete area):
-                // Always scroll to track. For send rows also toggle the send active state.
-                if (target.hasSend)
-                {
-                    for (auto& t : offscreenGroup_.targets)
-                        if (t.trackId == target.trackId)
-                            t.sendActive = !t.sendActive;
-                    if (onToggleSend)
-                        onToggleSend(target.trackId);
-                    repaint();
-                }
-
+                // Navigation must never edit the route. An explicit click on
+                // the dot above remains the only bypass control in this list.
+                const auto trackId = target.trackId;
                 if (onTargetSelected)
-                    onTargetSelected(target.trackId);
+                    onTargetSelected(trackId);
 
                 if (autoCloseOnTargetSelect)
                 {

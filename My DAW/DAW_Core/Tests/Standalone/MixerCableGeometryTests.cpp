@@ -24,6 +24,23 @@ int main()
     const auto at = [](Layout::Point p, float x, float y) {
         return std::abs(p.x - x) < 0.001f && std::abs(p.y - y) < 0.001f;
     };
+    if (!at(Layout::offscreenAnchor(100, 500, 464, -1, false), 122, 464)
+        || !at(Layout::offscreenAnchor(100, 500, 464, -1, true), 170, 464)
+        || !at(Layout::offscreenAnchor(100, 500, 464, 1, false), 478, 464)
+        || !at(Layout::offscreenAnchor(100, 500, 464, 1, true), 430, 464))
+        return 5;
+    for (int width = 1; width <= 4096; ++width)
+    {
+        const float left = 30.5f, right = left + width;
+        const auto l = Layout::offscreenAnchor(left, right, 55.f, -1, false);
+        const auto ls = Layout::offscreenAnchor(left, right, 55.f, -1, true);
+        const auto r = Layout::offscreenAnchor(left, right, 55.f, 1, false);
+        const auto rs = Layout::offscreenAnchor(left, right, 55.f, 1, true);
+        const auto pad = std::min(22.f, width / 8.f);
+        if (l.x - pad < left || r.x + pad > right || l.x + 2 * pad > ls.x
+            || ls.x + 2 * pad > rs.x || rs.x + 2 * pad > r.x)
+            return 6;
+    }
     // Partial strip under the pinned Master: use the actual artwork centre,
     // even if just a fraction of a pixel is visible beyond its centre line.
     if (!at(Layout::endpoint({ 740.75f, 485.5f }, 30, 741, 520), 740.75f, 485.5f)

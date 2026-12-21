@@ -1,4 +1,5 @@
 #include "UICore/BootAudioHandoff.h"
+#include "UICore/MixerOverlayStackingCore.h"
 #include "UICore/ApexSelectionSheet.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "PluginHostCore/PluginInstanceCore.h"
@@ -3572,7 +3573,7 @@ MainComponent::MainComponent()
     mixerWidthGesture_.resizeChannels = [this](float scale)
     {
         mixerPanel_->sizeChannels(scale);
-        if (usesPhoneMixerPresentation() && mixerPanel_->mobileRoutingVisualsEnabled())
+        if (mixerPanel_->areCablesVisible() || mixerPanel_->isOffscreenForceVisible())
         {
             offscreenRefreshCache_.active = false;
             refreshBubblegumOffscreenState();
@@ -3620,7 +3621,12 @@ MainComponent::MainComponent()
         }
         if (inlineMixOpen_) bindArrangerMixStrips();
     };
-    mixerPanel_->onStripsRebuilt = bindTrackMenus;
+    mixerPanel_->onStripsRebuilt = [this, bindTrackMenus]()
+    {
+        offscreenRefreshCache_.active = false;
+        bindTrackMenus();
+        refreshBubblegumOffscreenState();
+    };
     trackList_->onRowsRebuilt = bindTrackMenus;
     bindTrackMenus();
     mixerWindow_->setContent(&mixerViewport_);
@@ -3673,6 +3679,12 @@ MainComponent::MainComponent()
         // cannot remain stranded beyond the visible safe area.
         if (usesPhoneMixerPresentation() || mixerWindow_->isMaximized())
             resized();
+        else if (!mixerDocked_ && mixerPanel_ && mixerPanel_->areCablesVisible())
+        {
+            const int maxY = getHeight() - mixerWindow_->getHeight() - 54;
+            if (maxY >= kMenuH + kTransportH && mixerWindow_->getY() > maxY)
+                mixerWindow_->setTopLeftPosition(mixerWindow_->getX(), maxY);
+        }
         cableOverlay_.notifyMotionFinished();
         refreshBubblegumOffscreenState();
     };
@@ -3826,6 +3838,14 @@ MainComponent::MainComponent()
         handlePreFaderTogglePressed(id);
     };
 
+    mixerWindow_->onOffscreenToggleClicked = [this]
+    {
+        if (!mixerPanel_ || !mixerWindow_ || usesPhoneMixerPresentation()) return;
+        mixerPanel_->toggleOffscreenForceVisible();
+        mixerWindow_->offscreenVisible = mixerPanel_->isOffscreenForceVisible();
+        mixerWindow_->refreshToolbar();
+        refreshBubblegumOffscreenState();
+    };
     mixerWindow_->onCableToggleClicked = [this]
     {
         if (usesPhoneMixerPresentation() && mixerPanel_ && mixerWindow_)
@@ -3845,6 +3865,7 @@ MainComponent::MainComponent()
             mixerWindow_->cableVisible = mixerPanel_->areCablesVisible();
             mixerWindow_->refreshToolbar();
         }
+        refreshBubblegumOffscreenState();
         // Toggling hidden/visible must also invalidate the offscreen frame.
         cableOverlay_.requestTopologyRefresh();
     };
@@ -7802,26 +7823,53 @@ void MainComponent::refreshBubblegumOffscreenState()
     // routing is active (or the existing force-visible option is enabled).
     bool offscreenActive = mixerVisible
         && (appCore_.getBubblegumV2().isActive() || mixerPanel_->isOffscreenForceVisible());
-    if (usesPhoneMixerPresentation())
+    const bool mobile = usesPhoneMixerPresentation();
+    if (!mobile && mixerWindow_ && mixerWindow_->offscreenVisible != mixerPanel_->isOffscreenForceVisible())
     {
-        const auto lane = mixerWindow_ ? mixerWindow_->getMobileRoutingLane() : juce::Rectangle<int>{};
+        mixerWindow_->offscreenVisible = mixerPanel_->isOffscreenForceVisible();
+        mixerWindow_->refreshToolbar();
+    }
+    juce::Rectangle<int> lane;
+    if (mixerVisible && !mixerDocked_ && mixerWindow_ && !mixerWindow_->isMinimized())
+    {
+        if (mixerWindow_->isEmbedded())
+        {
+            // The borderless presentation has no exterior. Keep a narrow
+            // footer above the transport instead of painting over its taps.
+            const auto footer = mixerWindow_->getMobileRoutingLane();
+            if (!footer.isEmpty()) lane = getLocalArea(mixerWindow_.get(), footer);
+        }
+        else
+        {
+            const int bottom = mobile && transportBar_ ? transportBar_->getY() : getHeight();
+            const int gap = bottom - mixerBounds.getBottom();
+            if (gap >= DAW::mobile::routingLaneMinimum)
+                lane = juce::Rectangle<int>(mixerBounds.getX(), mixerBounds.getBottom(),
+                    mixerBounds.getWidth(), juce::jmin(gap, mobile ? 76 : 104)).getIntersection(mainBounds);
+        }
+    }
+    if (mobile)
+    {
         const bool show = mixerVisible && !portraitMixerLayout() && !lane.isEmpty()
             && mixerPanel_->mobileRoutingVisualsEnabled()
             && !(bubblegumPanel_ && bubblegumPanel_->isDesktopMatrixOpen());
-        if (show)
-        {
-            cableOverlay_.setMobileRenderBounds(mixerBounds);
-            offscreenEndpoint_.setMobileRoutingLane(getLocalArea(mixerWindow_.get(), lane).toFloat());
-        }
+        if (show) cableOverlay_.setMobileRenderBounds(mixerBounds.getUnion(lane));
         cableOverlay_.setVisible(show);
         offscreenEndpoint_.setVisible(show);
         offscreenActive = show;
     }
-
+    cableOverlay_.setRoutingLane(lane.toFloat());
+    offscreenEndpoint_.setExternalRoutingLane(lane.toFloat());
     offscreenEndpoint_.setMixerVisible(offscreenActive);
+    if (offscreenActive && mixerWindow_ && !mixerDocked_)
+    {
+        DAW::MixerOverlayStackingCore::ensureAbove(*this, cableOverlay_, *mixerWindow_);
+        DAW::MixerOverlayStackingCore::ensureAbove(*this, offscreenEndpoint_, cableOverlay_);
+    }
 
     if (!offscreenActive)
     {
+        offscreenEndpoint_.setOffscreenSource({}, 0);
         offscreenRefreshCache_.active = false;
         offscreenRefreshCache_.effectiveSource = {};
         offscreenRefreshCache_.graphVersion = 0;
@@ -7838,12 +7886,7 @@ void MainComponent::refreshBubblegumOffscreenState()
     // as the implicit source so we can still query the routing graph for sends.
     const bool bgActive = bgV2.isActive();
     DAW::TrackID effectiveSource = sourceId;
-    if (effectiveSource.isEmpty())
-    {
-        auto selId = appCore_.getState().selectedTrackID.getValue();
-        if (selId.toString().isNotEmpty())
-            effectiveSource = selId.toString();
-    }
+    if (effectiveSource.isEmpty()) effectiveSource = mixerPanel_->getSelectedTrackId();
 
     const uint64_t graphVersion = bgV2.routingGraph != nullptr
         ? bgV2.routingGraph->getGraphVersion()
@@ -7853,6 +7896,7 @@ void MainComponent::refreshBubblegumOffscreenState()
         || offscreenRefreshCache_.mixerDocked != mixerDocked_
         || offscreenRefreshCache_.viewportScrollX != mixerViewport_.getViewPositionX()
         || offscreenRefreshCache_.mainBounds != mainBounds
+        || offscreenRefreshCache_.routingLane != lane
         || offscreenRefreshCache_.mixerBounds != mixerBounds
         || offscreenRefreshCache_.viewportBounds != viewportBounds
         || offscreenRefreshCache_.effectiveSource != effectiveSource
@@ -7865,6 +7909,7 @@ void MainComponent::refreshBubblegumOffscreenState()
     offscreenRefreshCache_.mixerDocked = mixerDocked_;
     offscreenRefreshCache_.viewportScrollX = mixerViewport_.getViewPositionX();
     offscreenRefreshCache_.mainBounds = mainBounds;
+    offscreenRefreshCache_.routingLane = lane;
     offscreenRefreshCache_.mixerBounds = mixerBounds;
     offscreenRefreshCache_.viewportBounds = viewportBounds;
     offscreenRefreshCache_.effectiveSource = effectiveSource;
@@ -7952,12 +7997,7 @@ void MainComponent::refreshBubblegumOffscreenState()
                 ++trackNumber;
                 return;
             }
-            // A strip hidden behind the pinned Master may have a clipped width of zero.
-            auto localStrip = visibleStrip->getLocalBounds();
-            if (usesPhoneMixerPresentation())
-                localStrip.setWidth(juce::jmax(1, visibleStrip->getPreferredWidth()));
-            const auto stripBounds = getLocalArea(visibleStrip, localStrip);
-            targetPositions[trackId] = (float) stripBounds.getCentreX();
+            targetPositions[trackId] = getLocalPoint(visibleStrip, visibleStrip->getCableTip()).x;
             targetNames[trackId]     = track->getName();
             targetNumbers[trackId]   = trackNumber;
             sendLevels[trackId]      = hasSend ? trackSendLevel(trackId) : 0.0f;
@@ -7974,17 +8014,25 @@ void MainComponent::refreshBubblegumOffscreenState()
     for (int i = 0; i < tm.getNumTracks(); ++i)
         addTrackIfTargeted(tm.getTrack(i));
 
-    if (usesPhoneMixerPresentation())
-    {
-        // Match scrollMixerViewportToTrack: Master is pinned, never a scroll target.
-        viewportBounds.setWidth(DAW::MixerPanel::computeSafeNormalViewportWidth(
-            mixerViewport_.getViewWidth(), mixerPanel_->getMasterStripWidth()));
-    }
-    else if (tm.hasMasterTrack())
-        addTrackIfTargeted(tm.getMasterTrack());
-
+    // Same physical tip and exclusive Master edge as the cable renderer.
+    auto visible = viewportBounds.toFloat();
+    const float viewW = (float)mixerViewport_.getMaximumVisibleWidth();
+    visible.setRight(getLocalPoint(&mixerViewport_, juce::Point<float>{viewW, 0.f}).x);
+    visible.setRight(mixerPanel_->routingRightEdge(*this,visible.getX(),visible.getRight()));
+    // The pinned Master is a valid cable but never a scroll destination.
+    const bool direct = tm.hasMasterTrack() && tm.getMasterTrack()
+        && bgV2.hasSendFromTo(effectiveSource, tm.getMasterTrack()->getID());
+    int sourceSide = 0;
+    if (!lane.isEmpty() && effectiveSource.isNotEmpty() && (!targetPositions.empty() || direct))
+        if (auto* source = resolveVisibleStrip(effectiveSource))
+            if (!source->getTrack().isMaster())
+            {
+                const float x = getLocalPoint(source, source->getCableTip()).x;
+                sourceSide = x < visible.getX() ? -1 : x >= visible.getRight() ? 1 : 0;
+            }
+    offscreenEndpoint_.setOffscreenSource(effectiveSource, sourceSide);
     offscreenEndpoint_.updateOffscreenTargets(
-        viewportBounds.toFloat(),
+        visible,
         targetPositions,
         targetNames,
         targetNumbers,
@@ -8149,9 +8197,17 @@ void MainComponent::scrollMixerViewportToTrack(const DAW::TrackID& trackId)
     // keyboard navigation). The reveal decision is the pure, unit-tested
     // DAW::MixerPanel::computeRevealScrollX.
     const auto& strips = mixerPanel_->getStrips();
+    const auto visibleId = DAW::BubblegumFolderProjectionCore::resolveVisibleRepresentative(
+        trackId, mixerPanel_->getFolderBusCore(), mixerPanel_->getCollapsedFolderBuses(),
+        [&strips](const DAW::TrackID& id)
+        {
+            for (auto* item : strips)
+                if (item && item->isVisible() && item->getTrack().getID() == id) return true;
+            return false;
+        });
     for (auto* strip : strips)
     {
-        if (strip && strip->getTrack().getID() == trackId)
+        if (strip && strip->getTrack().getID() == visibleId)
         {
             // The Master is pinned to the right edge and is already visible;
             // never scroll normal strips underneath it merely because Master

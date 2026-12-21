@@ -3,6 +3,7 @@
 #include "../Bubblegum/BubblegumV2System.h"
 #include "../Bubblegum/BubblegumOffscreenDetectionCore.h"
 #include "BubblegumOffscreenTargetPopup.h"
+#include "MixerCableGeometry.h"
 #include "../ThemeCore/Theme.h"
 
 namespace DAW {
@@ -225,6 +226,7 @@ public:
 
         // Only capture on actual endpoint bubble bounds
         juce::Point<float> p ((float) x, (float) y);
+        if (sourceHitBounds().contains(p)) return true;
         for (const auto& group : offscreenGroups_)
         {
             auto endpointBounds = getEndpointBounds(group.direction);
@@ -256,9 +258,14 @@ public:
         DBG("[BubblegumOffscreenEndpoint] setMixerVisible=" << (int)visible);
         if (!visible && activePopup_)
             closePopup();
+        cancelPress();
+        if (!visible)
+        {
+            sourceSide_ = 0;
+            sourceId_.clear();
+            hoveredDirection_.reset();
+        }
        #if JUCE_ANDROID || JUCE_IOS
-        pendingTouchDirection_.reset();
-        pendingTouchSource_ = -1;
         if (visible) startTimerHz(30); else stopTimer();
        #endif
         repaint();
@@ -266,10 +273,23 @@ public:
 
     bool isMixerVisible() const { return mixerVisible_; }
 
-    void setMobileRoutingLane(juce::Rectangle<float> bounds)
+    void setExternalRoutingLane(juce::Rectangle<float> bounds)
     {
-        if (mobileRoutingLane_ == bounds) return;
-        mobileRoutingLane_ = bounds;
+        if (externalLane_ == bounds) return;
+        cancelPress();
+        externalLane_ = bounds;
+        if (activePopup_ && !updatePopupPosition()) closePopup();
+        repaint();
+    }
+
+    // A source is a return address, never a send target or a bypass control.
+    void setOffscreenSource(const TrackID& id, int side)
+    {
+        const int next = id.isEmpty() ? 0 : side;
+        if (sourceSide_ == next && (next == 0 || sourceId_ == id)) return;
+        cancelPress();
+        sourceSide_ = next;
+        sourceId_ = next == 0 ? TrackID{} : id;
         repaint();
     }
 
@@ -346,10 +366,12 @@ public:
                 hashCombine(newHash, std::hash<bool>{}(t.sendActive));
                 hashCombine(newHash, std::hash<bool>{}(t.hasSend));
                 hashCombine(newHash, std::hash<bool>{}(t.hasSidechain));
+                hashCombine(newHash, std::hash<bool>{}(t.sidechainActive));
             }
         }
 
         const bool groupsChanged = (newHash != lastGroupsHash_);
+        if (groupsChanged) cancelPress();
         lastGroupsHash_ = newHash;
         offscreenGroups_ = std::move(newGroups);
 
@@ -404,11 +426,9 @@ public:
         if (!mixerVisible_)
             return;
 
-        if (offscreenGroups_.empty() && !activePopup_)
-        {
-            // No endpoints to draw
-            return;
-        }
+        if (!sourceHitBounds().isEmpty())
+            paintSocket(g, sourceHitBounds(), sourceSide_, true, 0, 0, false);
+        if (offscreenGroups_.empty() && !activePopup_) return;
 
         auto pink = juce::Colour(0xFFFF7DB8);
 
@@ -450,99 +470,15 @@ public:
         {
             auto endpointBounds = getEndpointBounds(group.direction);
             bool hovered = hoveredDirection_ == group.direction;
-            bool hasMultiple = group.targets.size() > 1;
-
-            // Endpoint circle background
-            juce::ColourGradient endpointGrad(
-                pink.withAlpha(hovered ? 0.9f : 0.7f), endpointBounds.getCentreX(), endpointBounds.getY(),
-                pink.darker(0.3f).withAlpha(hovered ? 0.8f : 0.6f), endpointBounds.getCentreX(), endpointBounds.getBottom(), false);
-            g.setGradientFill(endpointGrad);
-            g.fillEllipse(endpointBounds);
-
-            // Outer glow rings
-            g.setColour(pink.withAlpha(hovered ? 0.5f : 0.3f));
-            g.drawEllipse(endpointBounds.expanded(4.0f), 2.5f);
-            g.setColour(pink.withAlpha(hovered ? 0.3f : 0.15f));
-            g.drawEllipse(endpointBounds.expanded(8.0f), 3.0f);
-
-            // Inner highlight
-            g.setColour(juce::Colours::white.withAlpha(0.3f));
-            g.fillEllipse(endpointBounds.getX() + endpointBounds.getWidth() * 0.25f,
-                         endpointBounds.getY() + 3.0f,
-                         endpointBounds.getWidth() * 0.4f,
-                         endpointBounds.getHeight() * 0.25f);
-
-            // Direction arrow (custom vector path — no font glyph dependency)
+            int sends = 0, chains = 0;
+            for (const auto& t : group.targets)
             {
-                juce::Path arrow;
-                auto ab = endpointBounds.reduced(kEndpointSize * 0.28f);
-                if (group.direction == BubblegumOffscreenDetectionCore::Direction::Left)
-                {
-                    arrow.startNewSubPath(ab.getRight(), ab.getY());
-                    arrow.lineTo(ab.getX(), ab.getCentreY());
-                    arrow.lineTo(ab.getRight(), ab.getBottom());
-                    arrow.closeSubPath();
-                }
-                else
-                {
-                    arrow.startNewSubPath(ab.getX(), ab.getY());
-                    arrow.lineTo(ab.getRight(), ab.getCentreY());
-                    arrow.lineTo(ab.getX(), ab.getBottom());
-                    arrow.closeSubPath();
-                }
-                g.setColour(juce::Colours::white.withAlpha(0.9f));
-                g.fillPath(arrow);
+                if (t.hasSend) ++sends;
+                if (t.hasSidechain) ++chains;
             }
-
-            // Count badges: the pink send count remains at the top-right and
-            // the blue sidechain count remains at the bottom-right.
-            {
-                int scCount  = 0, sndCount = 0;
-                for (const auto& t : group.targets)
-                {
-                    if (t.hasSend) ++sndCount;
-                    if (t.hasSidechain) ++scCount;
-                }
-
-                const float badgeSize = 20.0f;
-                const float badgeGap  = 3.0f;
-                const float badgeX    = endpointBounds.getRight() - badgeSize * 0.5f;
-                const float topBadgeY = endpointBounds.getY()     - badgeSize * 0.5f;
-
-                // Pink circle badge for sends — restored original placement
-                if (sndCount > 0)
-                {
-                    auto bb = juce::Rectangle<float>(badgeX, topBadgeY, badgeSize, badgeSize);
-                    g.setColour(juce::Colour(0xFFFF7DB8).withAlpha(0.92f));
-                    g.fillEllipse(bb);
-                    g.setColour(juce::Colours::black.withAlpha(0.35f));
-                    g.drawEllipse(bb, 1.f);
-                    g.setFont(juce::Font(10.0f, juce::Font::bold));
-                    g.setColour(juce::Colours::white);
-                    g.drawText(juce::String(sndCount), bb, juce::Justification::centred);
-                }
-
-                // Blue diamond badge for SC — bottom-right corner of the endpoint bubble.
-                if (scCount > 0)
-                {
-                    const float scBadgeX = endpointBounds.getRight() - badgeSize * 0.5f;
-                    const float scBadgeY = endpointBounds.getBottom() - badgeSize * 0.5f;
-                    auto bb = juce::Rectangle<float>(scBadgeX, scBadgeY, badgeSize, badgeSize);
-                    juce::Path diamond;
-                    diamond.startNewSubPath(bb.getCentreX(), bb.getY());
-                    diamond.lineTo(bb.getRight(),            bb.getCentreY());
-                    diamond.lineTo(bb.getCentreX(),          bb.getBottom());
-                    diamond.lineTo(bb.getX(),                bb.getCentreY());
-                    diamond.closeSubPath();
-                    g.setColour(juce::Colour(0xFF00C8FF).withAlpha(0.92f));
-                    g.fillPath(diamond);
-                    g.setColour(juce::Colours::black.withAlpha(0.35f));
-                    g.strokePath(diamond, juce::PathStrokeType(1.f));
-                    g.setFont(juce::Font(10.0f, juce::Font::bold));
-                    g.setColour(juce::Colours::white);
-                    g.drawText(juce::String(scCount), bb, juce::Justification::centred);
-                }
-            }
+            paintSocket(g, endpointHitBounds(endpointBounds),
+                group.direction == BubblegumOffscreenDetectionCore::Direction::Left ? -1 : 1,
+                false, sends, chains, hovered);
 
             // Hover preview tooltip
             if (hovered)
@@ -590,50 +526,47 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (!mixerVisible_) return;
-       #if JUCE_ANDROID || JUCE_IOS
-        if (pendingTouchSource_ >= 0) { pendingTouchDirection_.reset(); return; }
-       #endif
-        for (const auto& group : offscreenGroups_)
+        if (pressedPointer_ >= 0) { cancelPress(); return; }
+        if (sourceHitBounds().contains(e.position))
         {
-            auto endpointBounds = getEndpointBounds(group.direction);
-            if (
-               #if JUCE_ANDROID || JUCE_IOS
-                endpointHitBounds(endpointBounds).contains(e.position.toFloat())
-               #else
-                endpointBounds.contains(e.position.toFloat())
-               #endif
-            )
+            pressedPointer_ = e.source.getIndex();
+            sourcePressed_ = true;
+            repaint();
+            return;
+        }
+        for (const auto& group : offscreenGroups_)
+            if (endpointHitBounds(getEndpointBounds(group.direction)).contains(e.position))
             {
-               #if JUCE_ANDROID || JUCE_IOS
-                pendingTouchSource_ = e.source.getIndex();
-                pendingTouchDirection_ = group.direction;
-               #else
-                handleEndpointClick(group, endpointBounds);
-               #endif
+                pressedPointer_ = e.source.getIndex();
+                pressedDirection_ = group.direction;
+                repaint();
                 return;
             }
-        }
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-       #if JUCE_ANDROID || JUCE_IOS
-        if (pendingTouchSource_ != e.source.getIndex()) return;
-        const auto direction = pendingTouchDirection_;
-        pendingTouchDirection_.reset();
-        pendingTouchSource_ = -1;
-        if (!mixerVisible_ || !direction || e.mouseWasDraggedSinceMouseDown()) return;
+        if (pressedPointer_ != e.source.getIndex()) return;
+        const auto direction = pressedDirection_;
+        const bool returning = sourcePressed_;
+        cancelPress();
+        if (!mixerVisible_ || e.mouseWasDraggedSinceMouseDown()) return;
+        if (returning && sourceHitBounds().contains(e.position))
+        {
+            const auto id = sourceId_;
+            closePopup();
+            if (onScrollToTrack && id.isNotEmpty()) onScrollToTrack(id);
+            return;
+        }
+        if (!direction) return;
         for (const auto& group : offscreenGroups_)
             if (group.direction == *direction)
             {
                 auto bounds = getEndpointBounds(group.direction);
-                if (endpointHitBounds(bounds).contains(e.position.toFloat()))
+                if (endpointHitBounds(bounds).contains(e.position))
                     handleEndpointClick(group, bounds);
                 return;
             }
-       #else
-        juce::ignoreUnused(e);
-       #endif
     }
 
 private:
@@ -651,12 +584,23 @@ private:
     bool autoScrollOnTargetSelect_ = true;
    #if JUCE_ANDROID || JUCE_IOS
     bool mixerVisible_ = false;
-    int pendingTouchSource_ = -1;
-    std::optional<BubblegumOffscreenDetectionCore::Direction> pendingTouchDirection_;
    #else
     bool mixerVisible_ = true;
    #endif
-    juce::Rectangle<float> mobileRoutingLane_;
+    juce::Rectangle<float> externalLane_;
+    TrackID sourceId_;
+    int sourceSide_ = 0, pressedPointer_ = -1;
+    bool sourcePressed_ = false;
+    std::optional<BubblegumOffscreenDetectionCore::Direction> pressedDirection_;
+
+    void cancelPress()
+    {
+        if (pressedPointer_ < 0) return;
+        pressedPointer_ = -1;
+        pressedDirection_.reset();
+        sourcePressed_ = false;
+        repaint();
+    }
 
     // Animation & Positioning
     juce::Point<float> currentPopupPos_;
@@ -697,23 +641,100 @@ private:
             repaint();
     }
 
+    void paintSocket(juce::Graphics& g, juce::Rectangle<float> hit, int side,
+                     bool source, int sends, int chains, bool hover) const
+    {
+        if (hit.getWidth() < 12.f || hit.getHeight() < 12.f) return;
+        const juce::Graphics::ScopedSaveState state(g);
+        if (!g.reduceClipRegion(hit.toNearestInt())) return;
+        using Direction = BubblegumOffscreenDetectionCore::Direction;
+        const bool pressed = source ? sourcePressed_
+            : pressedDirection_ == (side < 0 ? Direction::Left : Direction::Right);
+        const auto pink = juce::Colour(0xffff70bf), ice = juce::Colour(0xff00c8ff);
+        const auto accent = source ? juce::Colour(0xffb99aff) : (sends ? pink : ice);
+        const auto base = juce::Colour(0xff101021);
+        const float width = juce::jmin(source ? 40.f : 28.f, hit.getWidth()-4.f);
+        const float height = juce::jmin(28.f, hit.getHeight()-4.f);
+        auto body = hit.withSizeKeepingCentre(width, height);
+        if (pressed) body = body.reduced(1.f);
+        const float radius = source ? 9.f : body.getHeight()*.5f;
+        const float cx = body.getCentreX(), cy = body.getCentreY();
+        g.setColour(accent.withAlpha(hover || pressed ? .38f : .18f));
+        g.fillRoundedRectangle(body.expanded(2.f), radius+2.f);
+        juce::ColourGradient face(base.interpolatedWith(accent, pressed ? .62f : hover ? .48f : .26f),
+                                   cx,body.getY(), base,cx,body.getBottom(),false);
+        face.addColour(.5, base.interpolatedWith(accent, pressed ? .40f : .10f));
+        g.setGradientFill(face);
+        g.fillRoundedRectangle(body,radius);
+        g.setGradientFill(juce::ColourGradient(accent.brighter(.8f),cx,body.getY(),
+                                               accent.darker(.5f),cx,body.getBottom(),false));
+        g.drawRoundedRectangle(body,radius,1.25f);
+
+        // A separate violet return address avoids mistaking the origin for
+        // another destination. The arrow still points toward the hidden track.
+        const bool label = source && width >= 36.f;
+        const float direction = (float) side;
+        const float ax = cx + direction * (label ? 11.f : 0.f);
+        juce::Path arrows;
+        for (int i=0; i<(label ? 1 : 2); ++i)
+        {
+            const float x = ax + direction*(label ? 0.f : (i ? 3.f : -3.f));
+            arrows.startNewSubPath(x-2.f*direction,cy-4.f);
+            arrows.lineTo(x+2.f*direction,cy);
+            arrows.lineTo(x-2.f*direction,cy+4.f);
+        }
+        g.setColour(juce::Colours::white);
+        g.strokePath(arrows,juce::PathStrokeType(1.7f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        if (label)
+        {
+            g.setFont(juce::Font(juce::FontOptions(9.5f,juce::Font::bold)));
+            g.drawText("SRC", body.translated(-4.f*direction,0.f), juce::Justification::centred);
+        }
+        const auto badge = [&](int count, juce::Colour tint, float dy)
+        {
+            if (count <= 0) return;
+            const float bw = count < 10 ? 14.f : 19.f;
+            auto b = hit.withSizeKeepingCentre(bw,14.f).translated(
+                -direction * juce::jmin(12.f, (hit.getWidth()-bw)*.5f),
+                dy * juce::jmin(10.f, (hit.getHeight()-14.f)*.5f));
+            g.setColour(base);
+            g.fillRoundedRectangle(b.expanded(.8f),7.f);
+            g.setColour(tint);
+            g.fillRoundedRectangle(b,7.f);
+            g.setColour(base);
+            g.setFont(juce::Font(juce::FontOptions(10.f,juce::Font::bold)));
+            g.drawText(count > 99 ? juce::String("99+") : juce::String(count),
+                       b, juce::Justification::centred);
+        };
+        badge(sends,pink,-1.f);
+        badge(chains,ice,1.f);
+    }
+
+    juce::Rectangle<float> laneSocket(int side, bool source) const
+    {
+        if (externalLane_.isEmpty() || side == 0) return {};
+        const auto centre = MixerCableGeometry::offscreenAnchor(externalLane_.getX(),
+            externalLane_.getRight(), externalLane_.getCentreY(), side, source);
+        const float w = juce::jmin(44.f, externalLane_.getWidth() * .25f);
+        const float h = juce::jmin(44.f, externalLane_.getHeight());
+        return juce::Rectangle<float>(centre.x - w * .5f, centre.y - h * .5f, w, h)
+            .getIntersection(getLocalBounds().toFloat());
+    }
+
+    juce::Rectangle<float> sourceHitBounds() const { return laneSocket(sourceSide_, true); }
+
     juce::Rectangle<float> endpointHitBounds(juce::Rectangle<float> bounds) const
     {
-       #if JUCE_ANDROID || JUCE_IOS
-        return bounds.expanded(8.f).getIntersection(mobileRoutingLane_);
-       #else
+        if (bounds.isEmpty() || !externalLane_.isEmpty()) return bounds;
         return bounds.expanded(4.f);
-       #endif
     }
 
     juce::Rectangle<float> getEndpointBounds(BubblegumOffscreenDetectionCore::Direction dir) const
     {
+        if (!externalLane_.isEmpty())
+            return laneSocket(dir == BubblegumOffscreenDetectionCore::Direction::Left ? -1 : 1, false);
        #if JUCE_ANDROID || JUCE_IOS
-        if (mobileRoutingLane_.isEmpty()) return {};
-        constexpr float size = 28.f, pad = 8.f;
-        const float x = dir == BubblegumOffscreenDetectionCore::Direction::Left
-            ? mobileRoutingLane_.getX() + pad : mobileRoutingLane_.getRight() - pad - size;
-        return {x, mobileRoutingLane_.getBottom() - size - 5.f, size, size};
+        return {};
        #endif
         // Position bubbles at the outer bottom corners of the mixer, not the screen edges
         float y = mixerBoundsLocal_.isEmpty()
@@ -752,7 +773,9 @@ private:
             (float)(localBottomRight.x - localTopLeft.x),
             (float)(localBottomRight.y - localTopLeft.y));
 
-        return localArea.isEmpty() ? getLocalBounds().toFloat() : localArea;
+        // This is a child, so no part of its picker can paint outside the host.
+        const auto host = getLocalBounds().toFloat();
+        return localArea.isEmpty() ? host : host.getIntersection(localArea);
     }
 
     static ExternalFlyoutSide sideForDirection(
@@ -833,7 +856,10 @@ private:
             if (onScrollToTrack) onScrollToTrack(id);
            #else
             if (autoScrollOnTargetSelect_ && onScrollToTrack)
-                onScrollToTrack(targetId);
+            {
+                const auto id = targetId;
+                onScrollToTrack(id);
+            }
             // Popup close is handled inside the popup based on autoCloseOnTargetSelect.
            #endif
         };
@@ -893,7 +919,7 @@ private:
        #if JUCE_ANDROID || JUCE_IOS
         activePopup_->setTopLeftPosition(targetPopupPos_.roundToInt());
        #else
-        activePopup_->setTransform(juce::AffineTransform::scale(0.95f, 0.95f, targetPopupPos_.x, targetPopupPos_.y));
+        activePopup_->setTopLeftPosition(targetPopupPos_.roundToInt());
         activePopup_->setAlpha(0.0f);
 
         juce::Desktop::getInstance().getAnimator().animateComponent(
@@ -918,11 +944,23 @@ private:
         int popupW = activePopup_->getWidth();
         int popupH = activePopup_->getHeight();
 
-       #if JUCE_ANDROID || JUCE_IOS
-        // A maximised phone mixer has no external room for the desktop flyout.
-        // Put the scrollable picker above its corner button, inside the mixer.
+        if (anchorBounds.isEmpty()) return false;
+       #if !JUCE_ANDROID && !JUCE_IOS
+        const auto placement = computeExternalFlyoutPlacement(
+            mixerBoundsLocal_, anchorBounds,
+            { (float)popupW, (float)popupH }, getFlyoutWorkAreaLocal(), 12.0f,
+            sideForDirection(*activePopupDirection_));
+        if (placement.valid)
+        {
+            targetPopupPos_ = placement.bounds.getPosition();
+            return true;
+        }
+       #endif
+        // Maximized mixers can consume every exterior margin. In that case a
+        // scrollable list above the socket keeps all destinations reachable.
         auto safe = mixerBoundsLocal_.getIntersection(getLocalBounds().toFloat()).reduced(8.f);
-        safe = safe.withBottom(juce::jmin(safe.getBottom(), mobileRoutingLane_.getY() - 4.f));
+        if (!externalLane_.isEmpty())
+            safe = safe.withBottom(juce::jmin(safe.getBottom(), externalLane_.getY() - 4.f));
         if (safe.getWidth() < 150.f || safe.getHeight() < 48.f) return false;
         popupW = juce::jmin(popupW, (int)safe.getWidth());
         popupH = juce::jmin(popupH, (int)safe.getHeight());
@@ -932,17 +970,6 @@ private:
                                       anchorBounds.getCentreX() - popupW * .5f),
                            safe.getBottom() - popupH};
         return true;
-       #else
-        const auto placement = computeExternalFlyoutPlacement(
-            mixerBoundsLocal_, anchorBounds,
-            { (float)popupW, (float)popupH }, getFlyoutWorkAreaLocal(), 12.0f,
-            sideForDirection(*activePopupDirection_));
-        if (!placement.valid)
-            return false;
-
-        targetPopupPos_ = placement.bounds.getPosition();
-        return true;
-       #endif
     }
 
     void closePopup()

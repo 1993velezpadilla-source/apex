@@ -15,6 +15,18 @@ struct MixerCableGeometry
         return { fullWidth * 0.5f, height * 0.979f };
     }
 
+    // Origin and destination get different sockets even when both are beyond
+    // the same edge. Both renderers and the navigation hit areas use these
+    // centres, in host coordinates, including after drag or split resize.
+    static constexpr Point offscreenAnchor(float left, float right, float laneCentreY,
+                                           int side, bool source) noexcept
+    {
+        const float width = std::max(0.0f, right - left);
+        const float offset = source ? std::min(width * 0.375f, 70.0f)
+                                    : std::min(width * 0.125f, 22.0f);
+        return { side < 0 ? left + offset : right - offset, laneCentreY };
+    }
+
     // Only offscreen tips go to the external routing lane. Never push a
     // visible connector inwards, even when just one pixel remains in view.
     static constexpr Point endpoint(Point projected, float left, float right, float laneY) noexcept

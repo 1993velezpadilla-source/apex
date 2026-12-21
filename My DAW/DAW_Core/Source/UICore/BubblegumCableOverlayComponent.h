@@ -110,6 +110,15 @@ public:
        #endif
     }
 
+    void setRoutingLane(juce::Rectangle<float> bounds)
+    {
+        if (routingLane_ == bounds) return;
+        routingLane_ = bounds;
+        pendingTouchAnchor_.reset();
+        pendingTouchSource_ = -1;
+        requestTopologyRefresh();
+    }
+
     void setMobileRenderBounds(juce::Rectangle<int> bounds)
     {
         if (mobileRenderBounds_ == bounds) return;
@@ -146,14 +155,14 @@ public:
     void setCableAccentColour(juce::Colour colour);
     juce::Colour getCableAccentColour() const noexcept { return cableAccentColour_; }
     bubblegum::BubblegumCableStyleSettingsCore::Style getRenderStyle() const { return renderCore_.getStyle(); }
-    void setRenderStyle(const bubblegum::BubblegumCableStyleSettingsCore::Style& style) { renderCore_.setStyle(style); repaint(); }
+    void setRenderStyle(const bubblegum::BubblegumCableStyleSettingsCore::Style& style) { renderCore_.setStyle(style); compositeFrameDirty_ = true; repaint(); }
 
     /** Event-driven Mixer/offscreen state refresh callback. */
     std::function<void()> onTick;
 
     void setShowSendBadges(bool show) { showSendBadges_ = show; repaint(); }
     void setShowSidechainBadges(bool show) { showSidechainBadges_ = show; repaint(); }
-    void setSidechainCableThickness(float thickness) { sidechainCableThickness_ = thickness; repaint(); }
+    void setSidechainCableThickness(float thickness) { sidechainCableThickness_ = thickness; compositeFrameDirty_ = true; repaint(); }
 
 private:
     void handlePresentationVisibilityChange();
@@ -168,6 +177,15 @@ private:
     bool               presentationUpdateActive_ = false;
     bool               presentationReceiverRegistered_ = false;
     juce::Rectangle<int> mobileRenderBounds_;
+    juce::Rectangle<float> routingLane_;
+    double pulseEpochMs_ = 0.0;
+    float pulseSeconds_ = 0.f;
+    juce::Rectangle<int> pulseDamage_;
+    static bool isEnergized(const bubblegum::CableWorldSnapshot& s) noexcept
+    {
+        return s.visible && !s.bypassed && s.state == bubblegum::SendVisualState::ExistsActive
+             && s.sendLevel01 > 0.f;
+    }
 
     // Last known viewport scroll and Mixer screen position.
     mutable int lastViewportScrollX_ = -1;

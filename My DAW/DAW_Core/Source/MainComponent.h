@@ -641,6 +641,7 @@ private:
         bool mixerDocked = false;
         int viewportScrollX = std::numeric_limits<int>::min();
         juce::Rectangle<int> mainBounds;
+        juce::Rectangle<int> routingLane;
         juce::Rectangle<int> mixerBounds;
         juce::Rectangle<int> viewportBounds;
         DAW::TrackID effectiveSource;

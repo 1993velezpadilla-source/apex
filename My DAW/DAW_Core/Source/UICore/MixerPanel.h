@@ -4041,6 +4041,15 @@ void bindRouting(RoutingGraph* graph, void*)
         if (onTogglePluginBrowser) onTogglePluginBrowser(browserOpen_);
     }
 
+    // Projection shared by cable drawing and the fast-scroll controls.
+    // The pinned Master's left boundary is exclusive for ordinary strips.
+    float routingRightEdge(const juce::Component& host, float left, float right) const
+    {
+        if (masterStrip_ == nullptr || !masterStrip_->isVisible()) return right;
+        const juce::Point<float> edge{-(float) kStripGap, 0.f};
+        return juce::jlimit(left, right, host.getLocalPoint(masterStrip_, edge).x);
+    }
+
     int getMasterStripWidth() const
     {
         if (!masterStrip_) return 0;
