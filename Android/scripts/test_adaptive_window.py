@@ -15,6 +15,7 @@ import shlex
 import struct
 import subprocess
 import time
+import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 PACKAGE = "com.xziel.apex.mobileportrait"
@@ -62,13 +63,39 @@ def inspect_activity(top, width, height):
     return None
 
 
+def wait_for_emulator_launcher():
+    # The disposable Pixel 6 image can put its own launcher ANR on top
+    # of the running DAW during a cold-boot resize. Only use the system
+    # Wait button for this specific launcher. Never dismiss an APEX ANR.
+    xml = shell("uiautomator", "dump", "/dev/tty")
+    end = xml.find("</hierarchy>")
+    if end == -1 or "Pixel Launcher" not in xml:
+        return False
+    tree = ET.fromstring(xml[xml.index("<hierarchy"):end + len("</hierarchy>")])
+    for node in tree.iter("node"):
+        if node.get("resource-id") != "android:id/aerr_wait" or node.get("text") != "Wait":
+            continue
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
+        if "Application Not Responding: com.google.android.apps.nexuslauncher}" not in shell("dumpsys", "window"):
+            return False
+        print("Waiting for Pixel Launcher after emulator cold boot", flush=True)
+        shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+        return True
+    return False
+
+
 def observe(name, width, height, previous):
     deadline = time.monotonic() + (60 if previous is None else 30)
     last = ""
+    waited = False
     while time.monotonic() < deadline:
         time.sleep(.7)
         window = shell("dumpsys", "window")
         focus = re.search(r"mCurrentFocus=([^\n]+)", window)
+        if not previous and not waited and focus and focus[1].endswith(
+                "Application Not Responding: com.google.android.apps.nexuslauncher}"):
+            waited = wait_for_emulator_launcher()
+            continue
         if not focus or PACKAGE + "/" not in focus[1]:
             last = "waiting for APEX focus, current " + (focus[1] if focus else "none")
             continue
@@ -148,6 +175,8 @@ def main():
         print(adb("install", "--no-incremental", "-g", str(args.apk.resolve())), flush=True)
         undo.callback(adb, "uninstall", PACKAGE)
 
+        # Give the home activity time to settle before changing display density.
+        time.sleep(8)
         identity, evidence = None, []
         for name, w, h, density, turn in CASES:
             shell("wm", "size", f"{w}x{h}")
