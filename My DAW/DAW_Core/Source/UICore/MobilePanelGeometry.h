@@ -718,10 +718,12 @@ constexpr PhoneMixerToolbarLayout phoneMixerRoutingToolbarLayout(int zoneW, int 
 
 // Reserve a routing-only lane, not the scrollbar or fader hit targets.
 // Extremely short windows keep the existing mixer usable.
+inline constexpr int routingChannelMinimum = 116;
+inline constexpr int routingLaneMinimum = 38;
 constexpr int phoneMixerRoutingLaneHeight(int contentHeight) noexcept
 {
-    const int available = contentHeight > 116 ? contentHeight - 116 : 0;
-    return available < 38 ? 0 : available > 72 ? 72 : available;
+    const int available = contentHeight > routingChannelMinimum ? contentHeight - routingChannelMinimum : 0;
+    return available < routingLaneMinimum ? 0 : available > 72 ? 72 : available;
 }
 
 constexpr PanelBounds fitBubblegumSends(int viewportW, int viewportH,

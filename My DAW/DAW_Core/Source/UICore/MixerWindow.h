@@ -230,6 +230,8 @@ public:
         repaint();
     }
 
+    int floatingChromeHeight() const noexcept { return 2 * frameInset() + kTitleH; }
+
     juce::Rectangle<int> getMobileRoutingLane() const noexcept
     {
         if (!phonePresentation_ || !mobileRoutingVisualsEnabled_ || isMinimized()) return {};

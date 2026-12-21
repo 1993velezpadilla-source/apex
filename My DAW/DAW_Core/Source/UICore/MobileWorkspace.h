@@ -1,0 +1,104 @@
+#pragma once
+#include "MobilePanelGeometry.h"
+#include "MobileTransportPortrait.h"
+
+namespace DAW::mobile
+{
+// Logical dimensions of the current content view after native safe insets.
+// One pass, independent of the device model, previous orientation and peer.
+struct Workspace
+{
+    bool portrait{}, wideDeck{}, compactDeck{}, immersive{};
+    PanelBounds readouts{};
+    int top{}, transport{};
+};
+
+constexpr bool portraitWindow(int w, int h) noexcept { return w > 0 && h >= w; }
+
+constexpr Workspace workspace(int w, int h, bool maximizedMixer) noexcept
+{
+    if (w <= 0 || h <= 0) return {};
+    Workspace out{};
+    out.portrait = portraitWindow(w, h);
+    out.wideDeck = !out.portrait && w >= 440 && h >= 204;
+    // Narrow split views can use two rows even when slightly wider than tall.
+    out.compactDeck = !out.wideDeck && w >= 220 && h >= 248;
+    out.immersive = out.wideDeck && maximizedMixer;
+    out.top = minInt(44, h);
+    if (out.wideDeck && w >= 640)
+        out.readouts = {174, 0, w - 376, 44};
+    else if (out.wideDeck || out.compactDeck)
+    {
+        out.readouts = {0, out.top, w, 44};
+        out.top += 44;
+    }
+    // The hidden readout still selects the premium transport and Restore.
+    if (out.immersive) out.top = 0;
+    const int desired = out.wideDeck ? (stackedMixerTransport(w, out.immersive) ? 88 : 48)
+                      : out.compactDeck ? 88 : (out.portrait ? 144 : 96);
+    out.transport = minInt(desired, maxInt(0, h - out.top - 72));
+    return out;
+}
+
+// Don't shrink a phone's settings panel by desktop margins on open or resize.
+constexpr PanelBounds settingsWindow(int w, int h) noexcept
+{
+    if (w <= 0 || h <= 0) return {};
+    const int width = minInt(800, w - 2 * minInt(8, w / 32));
+    const int height = minInt(850, h - 2 * minInt(8, h / 48));
+    return {(w - width) / 2, (h - height) / 2, width, height};
+}
+
+// The floating shell reserves its frame and title above the routing lane.
+// Use spare height when possible, without encroaching on transport or menus.
+constexpr FloatingMixerFit workspaceMixer(int w, int h, int top, int bottom,
+                                         int shellHeight, bool cables) noexcept
+{
+    auto fit = fitFloatingMixer(w,h,top,bottom);
+    if (cables && fit.safe.height > 0)
+    {
+        const int required = shellHeight + routingChannelMinimum + routingLaneMinimum;
+        if (fit.safe.height >= required)
+        {
+            fit.minimumHeight = maxInt(fit.minimumHeight, required);
+            fit.window.height = maxInt(fit.window.height, required);
+            fit.window.y = fit.safe.y + (fit.safe.height - fit.window.height) / 2;
+        }
+    }
+    return fit;
+}
+
+// Track user placement separately from the last constrained result. Folding
+// down must not permanently replace a tablet's size with a phone-sized one.
+struct MixerPlacement
+{
+    PanelBounds applied{}, preferred{};
+    bool manual = false;
+    static constexpr bool equal(PanelBounds a, PanelBounds b) noexcept
+    {
+        return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+    }
+    constexpr PanelBounds reset(FloatingMixerFit fit) noexcept
+    {
+        manual = false;
+        preferred = {};
+        return applied = fit.window;
+    }
+    constexpr PanelBounds resolve(FloatingMixerFit fit, PanelBounds current) noexcept
+    {
+        if (fit.safe.width <= 0 || fit.safe.height <= 0) return {};
+        if (applied.width > 0 && current.width > 0 && current.height > 0 && !equal(applied,current))
+        {
+            preferred = current;
+            manual = true;
+        }
+        if (!manual) return applied = fit.window;
+        auto next = preferred;
+        if (next.width > fit.safe.width || next.height > fit.safe.height)
+            return applied = fit.window;
+        next.width = maxInt(next.width,fit.minimumWidth);
+        next.height = maxInt(next.height,fit.minimumHeight);
+        return applied = constrainFloatingMixerPlacement(fit,next);
+    }
+};
+}

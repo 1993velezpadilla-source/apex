@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Resize one mounted APEX activity on a fresh CI emulator, using the x86_64 preview.
+
+These are viewport and density simulations, not a physical hinge or Android split task.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import time
+from zipfile import ZipFile
+
+PACKAGE = "com.xziel.apex.mobileportrait"
+EVIDENCE = Path("android-ui-runtime-evidence")
+# Natural portrait surface in pixels, emulator density (dpi), display rotation.
+CASES = (
+    ("cover", 720, 1500, 320, 0),
+    ("unfolded", 1200, 1600, 320, 1),
+    ("tablet", 1280, 1792, 240, 0),
+    ("tablet-landscape", 1280, 1792, 240, 1),
+    ("narrow-window", 660, 1200, 320, 0),
+    ("cover-again", 720, 1500, 320, 0),
+)
+
+
+def adb(*args, binary=False):
+    reply = subprocess.run(["adb", *args], stdout=subprocess.PIPE, check=True, timeout=45)
+    return reply.stdout if binary else reply.stdout.decode(errors="replace").strip()
+
+
+def shell(*args):
+    return adb("shell", *args)
+
+
+def inspect_activity(top, width, height):
+    # API 35 dumps the Java Activity's identity separately from its activity record.
+    # Require the real JUCE peer to have resized, not only the virtual display.
+    for block in re.split(r"(?m)^\s*ACTIVITY\s+", top):
+        header = block.partition("\n")[0]
+        if not header.startswith(PACKAGE + "/") or "ApexImmersiveActivity" not in header:
+            continue
+        pid = re.search(r"\bpid=(\d+)", header)
+        instance = re.search(r"Local Activity ([0-9a-fA-F]+) State:", block)
+        if not pid or not instance or "mResumed=true mStopped=false" not in block:
+            continue
+        views = re.findall(r"ComponentPeerView\{[^\n}]*? (-?\d+),(-?\d+)-(\d+),(\d+)", block)
+        for coords in views:
+            x, y, right, bottom = map(int, coords)
+            w, h = right - x, bottom - y
+            # Allow system insets and rounding, but not an old or letterboxed peer.
+            if width * .90 <= w <= width + 2 and height * .90 <= h <= height + 2:
+                return (pid[1], instance[1]), (w, h)
+    return None
+
+
+def observe(name, width, height, previous):
+    deadline = time.monotonic() + (60 if previous is None else 30)
+    last = ""
+    while time.monotonic() < deadline:
+        time.sleep(.7)
+        window = shell("dumpsys", "window")
+        focus = re.search(r"mCurrentFocus=([^\n]+)", window)
+        if not focus or PACKAGE + "/" not in focus[1]:
+            last = "waiting for APEX focus"
+            continue
+        top = shell("dumpsys", "activity", "top")
+        state = inspect_activity(top, width, height)
+        if state is None:
+            last = "\n".join(line for line in top.splitlines()
+                             if any(key in line for key in ("ApexImmersiveActivity",
+                                "Local Activity ", "mResumed=", "ComponentPeerView{")))[:1000]
+            continue
+        key, peer = state
+        if previous and key != previous:
+            raise RuntimeError(f"{name}: APEX restarted {previous} -> {key}")
+        if not previous:
+            boot = adb("logcat", "-d", "--pid=" + key[0], "-v", "raw", "APEX_ANDROID_BOOT:I", "*:S")
+            if "mounted window=" not in boot:
+                last = "waiting for the native DAW to mount"
+                continue
+            time.sleep(1.5)  # Allow the startup panel to finish its initial fade.
+        image = adb("exec-out", "screencap", "-p", binary=True)
+        if (not image.startswith(b"\x89PNG\r\n\x1a\n") or len(image) < 4096
+                or struct.unpack_from(">II", image, 16) != (width, height)):
+            last = "waiting for the resized display to paint"
+            continue
+        (EVIDENCE / f"adaptive-{name}.png").write_bytes(image)
+        return key, peer
+    raise RuntimeError(f"{name}: no focused {width}x{height} APEX surface. {last}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apk", required=True, type=Path)
+    args = parser.parse_args()
+    if os.getenv("GITHUB_ACTIONS") != "true" or not any(
+            shell("getprop", prop) == "1" for prop in ("ro.kernel.qemu", "ro.boot.qemu")):
+        raise RuntimeError("Only a disposable GitHub Actions emulator may run this check")
+    with ZipFile(args.apk) as apk:
+        apk.getinfo("lib/x86_64/libjuce_jni.so")
+    aapt = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/aapt"
+    badging = subprocess.check_output([aapt, "dump", "badging", args.apk], text=True)
+    if f"package: name='{PACKAGE}'" not in badging:
+        raise RuntimeError("Expected the APEX emulator preview")
+    if "package:" + PACKAGE in shell("pm", "list", "packages").splitlines():
+        raise RuntimeError("Refusing to replace an installed app")
+
+    EVIDENCE.mkdir(exist_ok=True)
+    with ExitStack() as undo:
+        for option in ("size", "density"):
+            saved = shell("wm", option)
+            match = re.search(r"Override " + option + r": (\S+)", saved)
+            undo.callback(shell, "wm", option, match[1] if match else "reset")
+        rotation = shell("wm", "user-rotation")
+        fixed = shell("wm", "fixed-to-user-rotation")
+        undo.callback(shell, "wm", "fixed-to-user-rotation", fixed)
+        undo.callback(shell, "wm", "user-rotation", *rotation.split())
+        if rotation == "free":
+            saved_rotation = shell("settings", "get", "system", "user_rotation")
+            if saved_rotation in ("0", "1", "2", "3"):
+                undo.callback(shell, "wm", "user-rotation", "lock", saved_rotation)
+            elif saved_rotation == "null":
+                undo.callback(shell, "settings", "delete", "system", "user_rotation")
+        key = "immersive_mode_confirmations"
+        original = shell("settings", "get", "secure", key)
+        if original == "null":
+            undo.callback(shell, "settings", "delete", "secure", key)
+        else:
+            undo.callback(shell, "settings", "put", "secure", key, original)
+        shell("settings", "put", "secure", key, "confirmed")
+        shell("wm", "fixed-to-user-rotation", "enabled")
+        shell("input", "keyevent", "KEYCODE_WAKEUP")
+        shell("wm", "dismiss-keyguard")
+        adb("install", "-g", str(args.apk.resolve()))
+        undo.callback(adb, "uninstall", PACKAGE)
+
+        identity, evidence = None, []
+        for name, w, h, density, turn in CASES:
+            shell("wm", "size", f"{w}x{h}")
+            shell("wm", "density", str(density))
+            shell("wm", "user-rotation", "lock", str(turn))
+            if identity is None:
+                shell("am", "start", "-W", "-n", PACKAGE + "/.ApexImmersiveActivity")
+            width, height = (h, w) if turn else (w, h)
+            identity, peer = observe(name, width, height, identity)
+            if not shell("wm", "density").endswith(": " + str(density)):
+                raise RuntimeError(f"{name}: density change did not take effect")
+            record = dict(case=name, display_px=[width, height], density_dpi=density,
+                          peer_px=peer, pid=identity[0], activity=identity[1])
+            evidence.append(record)
+            print(record, flush=True)
+            (EVIDENCE / "adaptive-window.json").write_text(json.dumps(evidence, indent=2))
+        events = adb("logcat", "-b", "events", "-d", "-s", "am_anr:I", "am_crash:I")
+        if PACKAGE in events:
+            raise RuntimeError("APEX ANR or crash in the Android events log")
+    print("PASS: one focused APEX activity and process across all six emulator layouts")
+
+
+if __name__ == "__main__":
+    main()

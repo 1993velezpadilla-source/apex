@@ -15,7 +15,8 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 class ImmersiveManifestTests(unittest.TestCase):
     def run_patch(self, bundle, manifest_package=None, extra_activity_first=False,
                   launcher_exported=None, decoy_launcher_only_first=False, rerun=False, duplicate_launcher=False, split_launcher_filters=False, launcher_name="com.rmsl.juce.JuceActivity", duplicate_target_activity=False,
-                  champagne=False, bubblegum=False, ref_name=None, expected_preview=None):
+                  champagne=False, bubblegum=False, ref_name=None, expected_preview=None,
+                  initial_changes=None):
         with tempfile.TemporaryDirectory() as temporary:
             core = Path(temporary) / "DAW_Core"
             generated = core / "Builds" / "AndroidFull"
@@ -44,6 +45,9 @@ class ImmersiveManifestTests(unittest.TestCase):
                     f"{{{ANDROID_NS}}}name": "android.intent.category.LAUNCHER"})
             launcher_attributes = {
                 f"{{{ANDROID_NS}}}name": launcher_name}
+            if initial_changes is not None:
+                launcher_attributes[f"{{{ANDROID_NS}}}configChanges"] = initial_changes
+                launcher_attributes[f"{{{ANDROID_NS}}}resizeableActivity"] = "false"
             if launcher_exported is not None:
                 launcher_attributes[f"{{{ANDROID_NS}}}exported"] = launcher_exported
             activity = ET.SubElement(app, "activity", launcher_attributes)
@@ -94,16 +98,27 @@ class ImmersiveManifestTests(unittest.TestCase):
                 if extra_activity_first:
                     self.assertEqual(activities[0].get(f"{{{ANDROID_NS}}}name"),
                                      "com.example.UnrelatedActivity")
+                    self.assertNotIn(f"{{{ANDROID_NS}}}configChanges", activities[0].attrib)
+                    self.assertNotIn(f"{{{ANDROID_NS}}}resizeableActivity", activities[0].attrib)
                 self.assertEqual(patched.get(f"{{{ANDROID_NS}}}name"),
                                  bundle + ".ApexImmersiveActivity")
                 self.assertEqual(patched.get(f"{{{ANDROID_NS}}}screenOrientation"),
                                  "user")
+                self.assertEqual(patched.get(f"{{{ANDROID_NS}}}resizeableActivity"), "true")
+                previous = [v.strip() for v in (initial_changes or "").split("|") if v.strip()]
+                required = {"screenLayout", "orientation", "screenSize", "smallestScreenSize", "density"}
+                changes = patched.get(f"{{{ANDROID_NS}}}configChanges", "").split("|")
+                self.assertCountEqual(changes, required.union(previous))
                 self.assertEqual(patched.get(f"{{{ANDROID_NS}}}exported"),
                                  "true")
                 self.assertTrue(java.is_file())
                 source = java.read_text(encoding="utf-8")
                 self.assertIn("WindowInsetsController", source)
                 self.assertIn("SCREEN_ORIENTATION_USER", source)
+                self.assertIn("super.onConfigurationChanged(newConfig);", source)
+                self.assertIn("getWindow().getDecorView().requestApplyInsets();", source)
+                self.assertNotIn("setOnApplyWindowInsetsListener", source)
+                self.assertNotIn("setPadding(", source)
                 # Fullscreen must survive permission dialogs, plugin editors,
                 # notification shade and focus changes without a polling timer.
                 self.assertIn("protected void onResume()", source)
@@ -153,11 +168,20 @@ class ImmersiveManifestTests(unittest.TestCase):
                                  "Rejected manifests must not create an Activity")
             return run
 
+    def test_adaptive_launcher_merges_juce_8_config_changes(self):
+        juce = "keyboard|keyboardHidden|orientation|screenSize|navigation|smallestScreenSize|screenLayout|uiMode"
+        for changes in (juce, juce + "|density", "orientation|keyboard|orientation", "screenSize"):
+            with self.subTest(changes=changes):
+                run = self.run_patch("com.xziel.apex.fulltest", extra_activity_first=True,
+                                     initial_changes=changes, rerun=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_glass_previews_are_isolated_only_on_their_own_fulltest_exports(self):
         fx = "feature/android-port-fx-hologram"
         glass = "feature/android-port-floating-glass"
         pulse = "feature/android-port-pulse"
         flow = "feature/android-port-touch-flow"
+        adaptive = "feature/android-port-adaptive-screen-20261220"
         for ref, bundle, expected in (
                 (fx, "com.xziel.apex.fulltest", (".fxhologram", "APEX FX")),
                 (glass, "com.xziel.apex.fulltest", (".floatingglass", "APEX Glass")),
@@ -165,6 +189,8 @@ class ImmersiveManifestTests(unittest.TestCase):
                 (pulse, "com.xziel.apex.mobileportrait", None),
                 (flow, "com.xziel.apex.fulltest", (".touchflow", "APEX Touch Flow")),
                 (flow, "com.xziel.apex.mobileportrait", None),
+                (adaptive, "com.xziel.apex.fulltest", (".adaptivescreen", "APEX Adaptive")),
+                (adaptive, "com.xziel.apex.mobileportrait", None),
                 (fx, "com.xziel.apex.mobileportrait", None),
                 (glass, "com.xziel.apex.mobileportrait", None),
                 ("main", "com.xziel.apex.fulltest", None)):

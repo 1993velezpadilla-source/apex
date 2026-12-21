@@ -898,9 +898,10 @@ public:
     {
        #if JUCE_ANDROID
         apexAndroidBootLog ("01 JUCEApplication initialise entered");
-        // Portrait-first refers to the phone layout, not an orientation lock.
-        // Keep both landscape rotations and reverse portrait available, in
-        // agreement with the generated Android fullSensor Activity.
+       #endif
+       #if JUCE_ANDROID || JUCE_IOS
+        // Let the system apply its rotation policy. The content adapts to
+        // the current window, including split-screen and iPad multitasking.
         juce::Desktop::getInstance().setOrientationsEnabled (
             juce::Desktop::allOrientations);
        #endif
@@ -2014,7 +2015,11 @@ public:
             {
                 if (safe == nullptr || safe->getMainComponent() || !safe->intro) return;
                 safe->preparedDaw = std::make_unique<MainComponent>();
+               #if JUCE_ANDROID || JUCE_IOS
+                safe->preparedDaw->setBounds (safe->mobileContentInsets().subtractedFrom (safe->getLocalBounds()));
+               #else
                 safe->preparedDaw->setBounds(safe->getLocalBounds());
+               #endif
             });
             juce::Timer::callAfterDelay(intro->remainingMs(DAW::BootMedia::audioDurationMs), [safe]
             {
@@ -2105,6 +2110,40 @@ public:
         }
        #endif
 
+       #if JUCE_ANDROID || JUCE_IOS
+        // Both mobile JUCE peers fill the current userArea. Its safeAreaInsets
+        // are already window-relative logical units. Keep the independent
+        // keyboardInsets out of the DAW's persistent layout.
+        juce::BorderSize<int> mobileContentInsets() const
+        {
+            if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            {
+                const auto insets = display->safeAreaInsets;
+                // A first iOS scene or a folding window may briefly be empty.
+                if (insets.getLeftAndRight() < getWidth() && insets.getTopAndBottom() < getHeight())
+                    return insets;
+            }
+            return {};
+        }
+
+        void parentSizeChanged() override
+        {
+            DocumentWindow::parentSizeChanged();
+            // JUCE sends display changes here even when the peer size stays
+            // fixed (e.g. the cutout swaps sides). A real resize will call
+            // resized() with the new peer bounds, so avoid the old size then.
+            const auto* daw = getMainComponent();
+            const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+            if (daw == nullptr || display == nullptr)
+                return;
+            // Device-pixel to logical-unit rounding can differ by one.
+            if (std::abs (display->userArea.getWidth() - getWidth()) <= 1
+                && std::abs (display->userArea.getHeight() - getHeight()) <= 1
+                && daw->getBounds() != mobileContentInsets().subtractedFrom (getLocalBounds()))
+                resized();
+        }
+       #endif
+
         /** The APEX content lives inside the shell frame, not under it. The
          *  frame (drawOuterWindowFrame) ends ~5.75 px inside the client area;
          *  insetting the content by the same shell margin guarantees that no
@@ -2112,11 +2151,10 @@ public:
          *  right — is ever overlapped, clipped or covered by the frame. */
         juce::BorderSize<int> getContentComponentBorder() const override
         {
-           #if JUCE_ANDROID
-            // Touchscreen has no desktop resize frame. Fill the whole
-            // native portrait activity instead of reserving 24/8/8/24 pixels
-            // for decorative desktop window chrome.
-            return juce::BorderSize<int>(0);
+           #if JUCE_ANDROID || JUCE_IOS
+            // The opening movie can bleed to the edges. Inset interactive
+            // content once via JUCE's regular ResizableWindow layout.
+            return getMainComponent() ? mobileContentInsets() : juce::BorderSize<int>{};
            #else
             return juce::BorderSize<int>(kFrameInset);
            #endif
@@ -2135,7 +2173,7 @@ public:
         juce::Component::WindowControlKind findControlAtPoint(juce::Point<float> pt) const override
         {
             using Kind = juce::Component::WindowControlKind;
-           #if JUCE_ANDROID
+           #if JUCE_ANDROID || JUCE_IOS
             // No draggable Win32 caption, edge-resize or close hit zones on
             // a phone. Every point belongs to touch input inside APEX.
             juce::ignoreUnused(pt);
@@ -2232,8 +2270,8 @@ public:
 
         void paintOverChildren(juce::Graphics& g) override
         {
-           #if JUCE_ANDROID
-            // Android native portrait window is edge-to-edge. The desktop
+           #if JUCE_ANDROID || JUCE_IOS
+            // The mobile window is edge-to-edge. The desktop
             // electric-blue resize frame must not consume the touch screen.
             juce::ignoreUnused(g);
             return;

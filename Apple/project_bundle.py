@@ -1,4 +1,4 @@
-"""Install and verify APEX's document types in Apple application bundles."""
+"""Install APEX document types and verify the built Apple app's capabilities."""
 import plistlib
 import sys
 from pathlib import Path
@@ -12,8 +12,30 @@ def load(path):
 def merge(template, documents):
     info = load(template)
     info.update(load(documents))
+    # JUCE 8.0.12 emits this deprecated key even when false. Apple TN3192
+    # recommends omitting it for dynamic resizing. Preserve any explicit
+    # opt-out so verification below reports the conflicting configuration.
+    if info.get("LSRequiresIPhoneOS") and info.get("UIRequiresFullScreen") is False:
+        del info["UIRequiresFullScreen"]
     with template.open("wb") as stream:
         plistlib.dump(info, stream, sort_keys=False)
+
+
+def verify_mobile_app(app, info):
+    if set(info.get("UIDeviceFamily", [])) != {1, 2}:
+        raise ValueError(f"{app}: expected iPhone and iPad, found {info.get('UIDeviceFamily')}")
+    if any("UIRequiresFullScreen" + suffix in info for suffix in ("", "~ipad", "~iphone")):
+        raise ValueError(f"{app}: remove the deprecated UIRequiresFullScreen setting")
+    if not info.get("UILaunchStoryboardName") and "UILaunchScreen" not in info:
+        raise ValueError(f"{app}: missing launch screen for resizable windows")
+    expected = {"UIInterfaceOrientation" + name for name in
+                ("Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight")}
+    # JUCE emits only the shared key when both lists are identical.
+    key = "UISupportedInterfaceOrientations"
+    for family in ("iphone", "ipad"):
+        rotations = info.get(f"{key}~{family}", info.get(key, []))
+        if set(rotations) != expected:
+            raise ValueError(f"{app}: incomplete {family} rotations: {rotations}")
 
 
 def locate(root, sdk, documents):
@@ -35,8 +57,8 @@ def locate(root, sdk, documents):
     for key in ("CFBundleDocumentTypes", "UTExportedTypeDeclarations"):
         if not all(item in info.get(key, []) for item in required[key]):
             raise ValueError(f"{app}: incomplete {key}: {info.get(key)}")
-    if sdk == "iphonesimulator" and set(info.get("UIDeviceFamily", [])) != {1, 2}:
-        raise ValueError(f"{app}: expected iPhone and iPad, found {info.get('UIDeviceFamily')}")
+    if sdk in ("iphonesimulator", "iphoneos"):
+        verify_mobile_app(app, info)
     print(app)
 
 

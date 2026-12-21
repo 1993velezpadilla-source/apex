@@ -17,11 +17,13 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 # The actual activity name is derived from the generated Projucer manifest.
 # Portrait previews have a separate package from the existing landscape build.
 ACTIVITY_SIMPLE_NAME = "ApexImmersiveActivity"
+WINDOW_CHANGES = ("orientation", "screenSize", "smallestScreenSize", "screenLayout", "density")
 JAVA_SOURCE = r"""package __APEX_PACKAGE__;
 
 import android.os.Build;
 import android.os.Bundle;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -47,6 +49,14 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
     protected void onResume() {
         super.onResume();
         applyApexImmersiveMode();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // A fold or a density change can move a cutout without changing the
+        // logical window size. JUCE owns the inset listener and safe area.
+        getWindow().getDecorView().requestApplyInsets();
     }
 
     @Override
@@ -274,12 +284,21 @@ def main() -> int:
         raise RuntimeError("Duplicate immersive Activity in generated manifest")
     activity.set(f"{{{ANDROID_NS}}}name", android_activity)
     activity.set(f"{{{ANDROID_NS}}}screenOrientation", "user")
+    # Keep JUCE's live window across fold, split-screen and density changes.
+    # Extend the exporter flags without dropping keyboard or navigation support.
+    changes_key = f"{{{ANDROID_NS}}}configChanges"
+    existing = activity.get(changes_key, "").split("|")
+    changes = dict.fromkeys(value.strip() for value in existing if value.strip())
+    changes.update(dict.fromkeys(WINDOW_CHANGES))
+    activity.set(changes_key, "|".join(changes))
+    activity.set(f"{{{ANDROID_NS}}}resizeableActivity", "true")
     # Android 12+ requires an explicit exported launcher. An existing false
     # value also makes the home-screen entry unable to start this Activity.
     activity.set(f"{{{ANDROID_NS}}}exported", "true")
     # This comparison build uses an ephemeral signing key. Isolate its
     # storage so testing Apply never requires removing FullTest or Portrait.
     preview = {
+        "feature/android-port-adaptive-screen-20261220": (".adaptivescreen", "APEX Adaptive"),
         "feature/android-port-pulse": (".pulse", "APEX Pulse"),
         "feature/android-port-touch-flow": (".touchflow", "APEX Touch Flow"),
         "feature/android-port-floating-glass": (".floatingglass", "APEX Glass"),
@@ -335,6 +354,8 @@ def main() -> int:
     ]
     if (len(matching) != 1
             or matching[0].get(f"{{{ANDROID_NS}}}screenOrientation") != "user"
+            or matching[0].get(f"{{{ANDROID_NS}}}resizeableActivity") != "true"
+            or matching[0].get(changes_key) != "|".join(changes)
             or matching[0].get(f"{{{ANDROID_NS}}}exported") != "true"):
         raise RuntimeError("Immersive launcher verification failed")
     if "WindowInsetsController" not in java.read_text(encoding="utf-8"):

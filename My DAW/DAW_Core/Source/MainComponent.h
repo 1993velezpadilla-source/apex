@@ -29,6 +29,7 @@
 #include "UICore/AudioDevicePanelUI.h"
 #include "UICore/TrackListWindow.h"
 #include "UICore/MixerWindow.h"
+#include "UICore/MobileWorkspace.h"
 #include "UICore/PianoRollWindow.h"
 #include "UICore/ClipPropertiesWindow.h"
 #include "UICore/TimelineWindow.h"
@@ -471,6 +472,9 @@ private:
     juce::Colour       getBubbleColorForId(const juce::String& id) const;
     void undockMixer();
     bool portraitMixerLayout() const;
+    void fitSettingsWindow();
+    DAW::mobile::MixerPlacement mobileMixerPlacement_;
+    juce::Rectangle<int> lastMobileWorkspace_;
     int phoneChromeBottom() const;
     void setInlineMixOpen(bool open);
     void bindArrangerMixStrips();
