@@ -790,6 +790,9 @@ void ApplicationCore::releaseAllPluginChainsForShutdown()
         juce::ignoreUnused(trackId);
         if (chain)
         {
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+            chain->cancelPendingAudioUnits();
+#endif
             chain->onChainChanged = nullptr;
             chain->closeAllEditors();
             chain->releaseResources();

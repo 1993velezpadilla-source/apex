@@ -2491,6 +2491,10 @@ private:
         for (int i = 0; i < types.size(); ++i)
         {
             const auto& t = types.getReference(i);
+           #if JUCE_IOS && JUCE_PLUGINHOST_AU
+            // Clip FX still instantiate synchronously. AUv3 belongs in Track FX.
+            if (t.pluginFormatName == "AudioUnit") continue;
+           #endif
             if (!lo.isEmpty() &&
                 !t.name.toLowerCase().contains(lo) &&
                 !t.manufacturerName.toLowerCase().contains(lo))

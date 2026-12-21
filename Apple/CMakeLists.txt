@@ -18,7 +18,12 @@ set(apple_documents "${CMAKE_CURRENT_SOURCE_DIR}/ProjectDocuments.plist")
 set(apex_mobile_orientations
     UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown
     UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight)
+set(apex_au_host FALSE)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(apex_au_host TRUE)
+endif()
 juce_add_gui_app(APEX PRODUCT_NAME APEX COMPANY_NAME Xziel BUNDLE_ID com.xziel.apex
+    PLUGINHOST_AU ${apex_au_host}
     ICON_BIG "${core}/Assets/Brand/Apex.png"
     MICROPHONE_PERMISSION_ENABLED TRUE MICROPHONE_PERMISSION_TEXT "APEX uses the microphone to record audio tracks."
     TARGETED_DEVICE_FAMILY "1,2" FILE_SHARING_ENABLED TRUE
@@ -40,7 +45,8 @@ target_compile_definitions(APEX PRIVATE DONT_SET_USING_JUCE_NAMESPACE=1 JUCE_WEB
     APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1 APEX_PDC_V2_PRODUCTION_CANDIDATE=1)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     include(LinkAudio.cmake)
-    target_sources(APEX PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/MicrophonePermission.mm")
+    target_sources(APEX PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/MicrophonePermission.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/AudioUnitEditor.mm")
     target_link_libraries(APEX PRIVATE "-framework AVFoundation")
     get_filename_component(entry "${core}/Source/Main.cpp" ABSOLUTE)
     set_source_files_properties("${entry}" PROPERTIES LANGUAGE OBJCXX)

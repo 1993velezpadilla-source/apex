@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../EssentialFX/ApexEssentialProcessors.h"
+#include "../PluginScanCore/IOSAudioUnitCatalog.h"
 #include "../PluginScanCore/PluginBrowserFeedCore.h"
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
 #include "../PluginScanCore/PluginScanDeadmanCore.h"
@@ -102,17 +103,31 @@ public:
 
     // ── Scanning ─────────────────────────────────────────────────────────
 
-    /** Start safe subprocess-based scan. */
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+    /** Synchronous metadata-only refresh. Call on the JUCE message thread. */
+    int refreshIOSAudioUnits() { return iosCatalog_.refresh(knownPlugins_, true); }
+#endif
+
+    /** Scan the iOS registry or start the desktop subprocess scan. */
     void startScan(std::function<void(float, const juce::String&)> progressCb = nullptr,
                    std::function<void()> doneCb = nullptr)
     {
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+        refreshIOSAudioUnits();
+        if (progressCb) progressCb(1.0f, "AUv3");
+        if (doneCb) doneCb();
+#else
         beginScan(false, std::move(progressCb), std::move(doneCb), "normal");
+#endif
     }
 
     /** Force a full rescan (ignores cache). */
     void startFullRescan(std::function<void(float, const juce::String&)> progressCb = nullptr,
                          std::function<void()> doneCb = nullptr)
     {
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+        startScan(std::move(progressCb), std::move(doneCb));
+#else
         cache_.clear();
         failureStore_.clear();
         knownPlugins_.clear();
@@ -122,6 +137,7 @@ public:
         // next launch look unscanned.
         suppressPersistenceUntilScanCompletes_ = true;
         beginScan(true, std::move(progressCb), std::move(doneCb), "full-rescan");
+#endif
     }
 
     bool isScanning() const { return coordinator_.isScanning(); }
@@ -130,6 +146,9 @@ public:
     void cleanFullRescan(std::function<void(float, const juce::String&)> progressCb = nullptr,
                          std::function<void()> doneCb = nullptr)
     {
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+        startScan(std::move(progressCb), std::move(doneCb));
+#else
         auto cacheFile = PluginCacheCore::getDefaultFile();
         auto failureFile = PluginScanFailureStoreCore::getDefaultFile();
         auto deadmanFile = PluginScanDeadmanCore().getFile();
@@ -175,6 +194,7 @@ public:
 
         DBG("PluginScannerCore: all scan state wiped for clean full rescan");
         beginScan(true, std::move(progressCb), std::move(doneCb), "clean");
+#endif
     }
 
     // ── Accessors ────────────────────────────────────────────────────────
@@ -207,6 +227,9 @@ public:
         if (knownBefore == 0 && cacheCount > 0 && !isScanning())
             browserFeed_.rebuildFromCache(cache_, knownPlugins_);
 
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+        iosCatalog_.refresh(knownPlugins_, knownBefore == 0);
+#endif
         auto knownAfter = knownPlugins_.getNumTypes();
         PluginScanAuditLogCore::appendLine(
             "plugin_ui_flow.log",
@@ -252,6 +275,9 @@ public:
     std::function<void(bool)> onScanActiveChanged;
 
 private:
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+    IOSAudioUnitCatalog            iosCatalog_;
+#endif
     PluginScanFormatsCore         formats_;
     PluginScanPathsCore           paths_;
     juce::KnownPluginList          knownPlugins_;

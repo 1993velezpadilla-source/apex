@@ -6,6 +6,12 @@
 #include "PluginSehGuardCore.h"
 
 namespace DAW {
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+namespace ios {
+juce::AudioProcessorEditor* tryCreateAudioUnitEditor(juce::AudioPluginInstance&);
+}
+#endif
+
 bool safelySetEditorScale(juce::AudioProcessorEditor* editor,float scale)
 {
     if(editor==nullptr)return false;
@@ -41,6 +47,14 @@ SehGuardResult safelyCreateEditor(juce::AudioPluginInstance* plugin,
         return result;
     try
     {
+       #if JUCE_IOS && JUCE_PLUGINHOST_AU
+        // The FX window opens immediately. The AU supplies its view later.
+        if ((outEditor = ios::tryCreateAudioUnitEditor(*plugin)) != nullptr)
+        {
+            result.succeeded = true;
+            return result;
+        }
+       #endif
         // createEditor() already returns nullptr when no editor is available.
         // Calling hasEditor() first creates and destroys a VST3 IPlugView, then
         // createEditor() creates a second one. Some plugins cannot survive that

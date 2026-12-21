@@ -28,6 +28,189 @@ PluginSandboxPreparation sandboxPreparationFromInsertOptions(
 }
 }
 
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+// JUCE completes creation on the message thread. Neither the completion nor
+// a retained audio snapshot should keep a discarded project active.
+struct PluginChainCore::AudioUnitRequest
+{
+    int index = -1;
+    std::weak_ptr<PluginInstanceCore> original;
+    juce::ValueTree savedSlot;
+    std::function<void()> beforeCommit;
+    std::function<void(int, juce::String)> completion;
+};
+
+int PluginChainCore::resolveAudioUnitTarget(const AudioUnitRequest& request) const
+{
+    const auto pending = std::any_of(pendingAudioUnits_.begin(), pendingAudioUnits_.end(),
+        [&request](const auto& weak) { return weak.lock().get() == &request; });
+    if (!pending) return -1;
+    if (request.savedSlot.isValid())
+    {
+        // Look up the original placeholder by identity, even when a slot
+        // ahead of it has since been moved or deleted.
+        for (const auto& entry : deferredRecoverySlots_)
+            if (entry.second == request.savedSlot && getSlot(entry.first) == nullptr)
+                return entry.first;
+        return -1;
+    }
+    if (request.index == -1) return (int) slots_.size();
+    const auto original = request.original.lock();
+    return original && getSlot(request.index) == original.get() ? request.index : -1;
+}
+
+void PluginChainCore::loadAudioUnitAsync(int index, const juce::PluginDescription& desc,
+                                        juce::AudioPluginFormatManager& manager,
+                                        std::function<void(int, juce::String)> completion,
+                                        juce::ValueTree savedSlot,
+                                        std::function<void()> beforeCommit)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    const auto weakChain = weak_from_this();
+    const auto deferred = deferredRecoverySlots_.find(index);
+    const bool validTarget = savedSlot.isValid()
+        ? deferred != deferredRecoverySlots_.end() && deferred->second == savedSlot
+        : index == -1 || getSlot(index) != nullptr;
+
+    if (!validTarget || weakChain.expired() || sampleRate_ <= 0 || blockSize_ <= 0
+        || !isAudioUnit(desc) || desc.fileOrIdentifier.isEmpty() || desc.isInstrument)
+    {
+        if (completion) completion(-1, "Audio Unit effect or destination unavailable.");
+        return;
+    }
+
+    // Supersede an older replacement for this target only. Other saved
+    // effects and independent append requests may finish in any order.
+    pendingAudioUnits_.erase(std::remove_if(pendingAudioUnits_.begin(), pendingAudioUnits_.end(),
+        [this, index](const auto& weak)
+        {
+            const auto other = weak.lock();
+            return !other || (index >= 0 && other->index >= 0
+                              && resolveAudioUnitTarget(*other) == index);
+        }), pendingAudioUnits_.end());
+    auto request = std::make_shared<AudioUnitRequest>();
+    request->index = index;
+    if (index >= 0) request->original = slots_[(size_t) index];
+    request->savedSlot = savedSlot;
+    request->beforeCommit = std::move(beforeCommit);
+    request->completion = std::move(completion);
+    pendingAudioUnits_.push_back(request);
+
+    try
+    {
+        manager.createPluginInstanceAsync(desc, sampleRate_, blockSize_,
+            [weakChain, request](std::unique_ptr<juce::AudioPluginInstance> instance,
+                                 const juce::String& creationError)
+            {
+                JUCE_ASSERT_MESSAGE_THREAD
+                const auto chain = weakChain.lock();
+                int installed = -1;
+                juce::String error;
+                if (!chain)
+                    error = "The destination track was closed.";
+                else if (!instance)
+                    error = creationError.isEmpty() ? juce::String("Could not open Audio Unit.") : creationError;
+                else
+                    installed = chain->installAudioUnit(*request, std::move(instance), error);
+                if (auto done = std::move(request->completion))
+                    done(installed, error);
+            });
+    }
+    catch (...)
+    {
+        if (auto done = std::move(request->completion))
+            done(-1, "Could not start Audio Unit creation.");
+    }
+}
+
+int PluginChainCore::installAudioUnit(const AudioUnitRequest& request,
+                                      std::unique_ptr<juce::AudioPluginInstance> instance,
+                                      juce::String& error)
+{
+    const int target = resolveAudioUnitTarget(request);
+    const auto fail = [&error](juce::String message) { error = std::move(message); return -1; };
+    if (target < 0) return fail("Audio Unit destination changed.");
+    if (sampleRate_ <= 0 || blockSize_ <= 0 || offlinePrepared_)
+        return fail("Audio engine is unavailable.");
+
+    // Negotiate the current route (it may have changed since creation).
+    // Preparation and preset loading take place off the live graph and
+    // outside the realtime admission gate, before registering automation.
+    std::shared_ptr<PluginInstanceCore> candidate;
+    const auto& saved = request.savedSlot;
+    auto bypass = std::make_unique<BypassCrossfadeCore>();
+    bypass->prepare(sampleRate_);
+    try
+    {
+        if (instance->getBusCount(true) < 1 || instance->getBusCount(false) < 1)
+            return fail("The Audio Unit must have audio input and output buses.");
+        logInstantiationDiag(instance.get(), "loadAudioUnitAsync");
+        candidate = makeSharedPlugin(std::move(instance));
+        attachPlayhead(candidate.get());
+        if (const auto layout = saved.getChildWithName("Layout"); layout.isValid())
+            candidate->applyRestoredLayout(layout);
+        candidate->prepare(sampleRate_, blockSize_, getEnabledAuxInputBusesForSlot(target));
+        if (!candidate->isPrepared())
+            return fail("The Audio Unit could not prepare for this audio route.");
+
+        if (saved.isValid())
+        {
+            candidate->setPluginInstanceId(saved.getProperty("pluginInstanceId", "").toString());
+            const bool bypassed = saved.getProperty("bypassed", false);
+            candidate->setBypassed(bypassed);
+            bypass->setTargetBypassed(bypassed);
+            candidate->setSlotMixNormalized((float) saved.getProperty("slotMixNormalized", 1.0f));
+            candidate->setSlotMixBypass((bool) saved.getProperty("slotMixBypass", false));
+            const auto data = saved.getChildWithName("State").getProperty("data", "").toString();
+            if (data.isNotEmpty())
+            {
+                juce::MemoryOutputStream decoded;
+                if (!juce::Base64::convertFromBase64(decoded, data))
+                    return fail("Invalid saved Audio Unit state.");
+                juce::MemoryBlock state(decoded.getData(), decoded.getDataSize());
+                if (!candidate->restorePluginState(state, error))
+                    return fail(error.isNotEmpty() ? error : juce::String("Audio Unit rejected saved state."));
+            }
+        }
+    }
+    catch (...)
+    {
+        return fail("Audio Unit failed during preparation or state restoration.");
+    }
+
+    if (resolveAudioUnitTarget(request) != target) return fail("Audio Unit destination changed.");
+    if (request.beforeCommit) request.beforeCommit();
+    if (resolveAudioUnitTarget(request) != target) return fail("Audio Unit destination changed.");
+    {
+        ControlEditScope edit(*this);
+        if (!edit) return fail("Audio engine busy. Please retry.");
+        if (request.index == -1)
+        {
+            slots_.push_back(std::move(candidate));
+            bypassCores_.push_back(std::move(bypass));
+        }
+        else
+        {
+            if (auto& old = slots_[(size_t) target])
+            {
+                removeSlotAutomation(target);
+                old->closeEditor();
+                retiredSlots_.push_back(std::move(old));
+            }
+            retireBypassCore(std::move(bypassCores_[(size_t) target]));
+            slots_[(size_t) target] = std::move(candidate);
+            bypassCores_[(size_t) target] = std::move(bypass);
+            deferredRecoverySlots_.erase(target);
+        }
+        prepareSidechainScratchCapacity(blockSize_);
+        refreshAutomationContexts();
+        publishSnapshot();
+    }
+    notifyChanged();
+    return target;
+}
+#endif
+
 int PluginChainCore::appendSandboxedPlugin(const juce::PluginDescription& description,
                                            juce::String& errorMsg,
                                            const PluginSandboxPreparation& preparationIn,

@@ -38,7 +38,7 @@ public:
         : scanner_(scanner)
     {
         searchBox_.setTextToShowWhenEmpty("Search plugins...", juce::Colours::grey);
-        searchBox_.onTextChange = [this] { rebuildList(); };
+        searchBox_.onTextChange = [this] { rebuildList(false); };
         addAndMakeVisible(searchBox_);
 
         viewport_.setScrollBarsShown(true, false);
@@ -118,9 +118,12 @@ private:
     juce::OwnedArray<juce::Component> rowWidgets_;
     int selectedRowIndex_ = -1;
 
-    void rebuildList()
+    void rebuildList(bool refreshCatalog = true)
     {
-        scanner_.ensureBrowserVisibleDataReady("PluginBrowserPanel::rebuildList");
+        // Search the current snapshot without enumerating extensions per key.
+        if (refreshCatalog)
+            scanner_.ensureBrowserVisibleDataReady("PluginBrowserPanel::rebuildList");
+        selectedRowIndex_ = -1;
 
         auto knownCount = scanner_.getKnownPlugins().getNumTypes();
         auto filter = searchBox_.getText().trim().toLowerCase();
@@ -158,13 +161,16 @@ private:
             for (auto& d : list)
             {
                 if (d.manufacturerName != mfr) continue;
-                if (filter.isNotEmpty() &&
-                    !d.name.toLowerCase().contains(filter) &&
-                    !d.manufacturerName.toLowerCase().contains(filter))
+                auto label = d.name + "  [" + d.pluginFormatName + "]";
+               #if JUCE_IOS && JUCE_PLUGINHOST_AU
+                if (d.pluginFormatName == "AudioUnit")
+                    label = "[AUv3]  " + d.name;
+               #endif
+                if (filter.isNotEmpty() && !label.containsIgnoreCase(filter) &&
+                    !d.manufacturerName.containsIgnoreCase(filter))
                     continue;
 
-                mfrRows.push_back({ false,
-                    d.name + "  [" + d.pluginFormatName + "]", d });
+                mfrRows.push_back({ false, label, d });
                 anyMatch = true;
             }
 

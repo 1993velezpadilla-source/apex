@@ -3700,6 +3700,35 @@ public:
         expect(foreign.isRecoveryDeferredSlot(1) && foreign.hasPlugin(2));
         expect(foreign.getState().getChild(1).isEquivalentTo(missing), "portable state must survive saving on a device without the plugin");
 
+        beginTest("a missing Audio Unit survives a normal project save between two live effects");
+        {
+            auto auProject = project.createCopy();
+            auto auSlot = auProject.getChild(1);
+            auto auDesc = auSlot.getChildWithName("Description");
+            auDesc.setProperty("pluginFormatName", "AudioUnit", nullptr);
+            auDesc.setProperty("name", "Missing AUv3", nullptr);
+            auDesc.setProperty("fileOrIdentifier", "AudioUnit:Effects/aufx,fx  ,Test", nullptr);
+            auto auChain = std::make_shared<DAW::PluginChainCore>();
+            auChain->prepare(kRate, 128);
+            // This manager contains only the test format. On iOS the AU
+            // request may still be pending when the user saves the project.
+            const bool restored = auChain->restoreState(auProject, formats, error);
+           #if JUCE_IOS && JUCE_PLUGINHOST_AU
+            expect(restored || error.isNotEmpty());
+           #else
+            expect(!restored && error.isNotEmpty());
+           #endif
+            expect(auChain->hasPlugin(0) && auChain->hasPlugin(2));
+            expect(auChain->isRecoveryDeferredSlot(1) && !auChain->hasPlugin(1));
+            expectEquals(auChain->getDeferredSlotName(1), juce::String("Missing AUv3"));
+            expect(auChain->getDeferredSlotName(0).isEmpty());
+            const auto saved = auChain->getState();
+            expect(saved.getChild(1).isEquivalentTo(auSlot),
+                   "identifier including FourCC padding, state, bypass, layout and instance ID must survive");
+            expectEquals((int)saved.getChild(2).getProperty("index", -1), 2);
+            auChain->releaseResources();
+        }
+
         beginTest("portable VST3 resolves a scanned class on another platform");
         auto remote = suspectDesc;
         remote.pluginFormatName = "VST3";

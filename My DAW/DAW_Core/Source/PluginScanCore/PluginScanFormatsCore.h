@@ -9,6 +9,9 @@ class PluginScanFormatsCore
 public:
     explicit PluginScanFormatsCore(APEX::AutoKey::Send send = {}, APEX::AutoKey::ApplyTempo tempo = {}, APEX::AutoKey::ApplyKey key = {}, APEX::AutoKey::TrackSetup tracks = {})
     {
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+        formatManager_.addFormat(std::make_unique<juce::AudioUnitPluginFormat>());
+#endif
 #if JUCE_PLUGINHOST_VST3
         formatManager_.addFormat(new juce::VST3PluginFormat());
 #endif

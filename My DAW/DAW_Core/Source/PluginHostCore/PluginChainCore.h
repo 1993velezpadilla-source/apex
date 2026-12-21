@@ -74,9 +74,29 @@ struct PluginChainDiagSnapshot
  *   thread drops its reference at the next block boundary.
  */
 class PluginChainCore
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+    : public std::enable_shared_from_this<PluginChainCore>
+#endif
 {
 public:
     static constexpr int kAutomationSliceSamples = 64;
+
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+    static bool isAudioUnit(const juce::PluginDescription& desc)
+    {
+        return desc.pluginFormatName == "AudioUnit";
+    }
+
+    /** Message thread only, on an ApplicationCore-owned chain. -1 appends.
+        The old slot keeps processing until the new effect is ready. A saved
+        Slot must refer to the exact deferred tree in this chain. */
+    void loadAudioUnitAsync(int slotIndex, const juce::PluginDescription& desc,
+                            juce::AudioPluginFormatManager& manager,
+                            std::function<void(int, juce::String)> completion,
+                            juce::ValueTree savedSlot = {},
+                            std::function<void()> beforeCommit = {});
+    void cancelPendingAudioUnits() { pendingAudioUnits_.clear(); }
+#endif
 
     /** Immutable snapshot of the plugin chain for lock-free audio-thread use. */
     struct Snapshot
@@ -538,6 +558,13 @@ public:
                      juce::AudioPluginFormatManager& formatManager,
                      juce::String& errorMsg)
     {
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+        if (isAudioUnit(desc))
+        {
+            errorMsg = "Use the asynchronous Audio Unit loader for this effect.";
+            return -1;
+        }
+#endif
         jassert(sampleRate_ > 0.0 && "sampleRate_ read before prepareToPlay");
         jassert(blockSize_  > 0   && "blockSize_ read before prepareToPlay");
         if (sampleRate_ <= 0.0 || blockSize_ <= 0)
@@ -803,6 +830,13 @@ private:
                              juce::AudioPluginFormatManager& formatManager,
                              juce::String& errorMsg)
     {
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+        if (isAudioUnit(desc))
+        {
+            errorMsg = "Use the asynchronous Audio Unit loader for this effect.";
+            return false;
+        }
+#endif
         jassert(sampleRate_ > 0.0 && "sampleRate_ read before prepareToPlay");
         jassert(blockSize_  > 0   && "blockSize_ read before prepareToPlay");
         if (sampleRate_ <= 0.0 || blockSize_ <= 0)
@@ -1890,12 +1924,19 @@ public:
         return false;
     }
 
-    /** True if this slot was deliberately NOT instantiated by opt-in
-        recovery restore. The complete original Slot metadata/opaque state is
-        retained for save, later user inspection and explicit retry. */
+    /** Recovery, pending AUv3 and unavailable slots keep their complete
+        original metadata and opaque state for subsequent saves. */
     bool isRecoveryDeferredSlot(int slotIndex) const noexcept
     {
         return deferredRecoverySlots_.find(slotIndex) != deferredRecoverySlots_.end();
+    }
+
+    // The mixer needs only the label. Avoid copying the opaque state on paint.
+    juce::String getDeferredSlotName(int slotIndex) const
+    {
+        const auto it = deferredRecoverySlots_.find(slotIndex);
+        if (it == deferredRecoverySlots_.end()) return {};
+        return it->second.getChildWithName("Description").getProperty("name").toString();
     }
 
     juce::ValueTree getRecoveryDeferredSlot(int slotIndex) const
@@ -1986,9 +2027,9 @@ public:
         return state;
     }
 
-    /** Restore chain from ValueTree.  Every slot is attempted, but a mode,
-        construction, or opaque-state failure is returned to the project
-        publisher instead of being silently discarded. */
+    /** Restore chain from ValueTree. Synchronous failures are reported to
+        the project publisher. AUv3 creation completes later on iOS and any
+        failed instance remains represented by its original saved slot. */
     bool restoreState(const juce::ValueTree& chain,
                       juce::AudioPluginFormatManager& formatManager,
                       juce::String& restoreError,
@@ -1999,10 +2040,22 @@ public:
         bool allSlotsRestored = true;
         setChainOutputMix((float) chain.getProperty("chainOutputMixNormalized", 1.0f));
 
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+        cancelPendingAudioUnits();
+#endif
         // Clear existing chain, including previously deferred placeholders.
         while (!slots_.empty())
             removePlugin(0);
         deferredRecoverySlots_.clear();
+
+        const auto deferSlot = [this](const juce::ValueTree& slot)
+        {
+            const int position = static_cast<int>(slots_.size());
+            slots_.push_back(nullptr);
+            bypassCores_.push_back(nullptr);
+            deferredRecoverySlots_.emplace(position, slot.createCopy());
+            return position;
+        };
 
         for (int i = 0; i < chain.getNumChildren(); ++i)
         {
@@ -2056,10 +2109,7 @@ public:
                 && PluginLoadRecoveryCore::mayBeSameSlot(
                     *explicitRecoverySkip, desc, trackId_, index))
             {
-                const int deferredIndex = static_cast<int>(slots_.size());
-                slots_.push_back(nullptr);
-                bypassCores_.push_back(nullptr);
-                deferredRecoverySlots_.emplace(deferredIndex, slot.createCopy());
+                const int deferredIndex = deferSlot(slot);
                 PluginScanAuditLogCore::appendLine(
                     "plugin_ui_flow.log",
                     "PluginChainCore::restoreState safely deferred suspect plugin"
@@ -2068,6 +2118,35 @@ public:
                         + " format=" + desc.pluginFormatName);
                 continue;
             }
+
+           #if JUCE_IOS && JUCE_PLUGINHOST_AU
+            if (index >= 0 && isAudioUnit(desc))
+            {
+                // Reserve the position before instantiation. A project saved
+                // during the request must retain the original preset. Pass
+                // the same tree handle so a late callback can detect edits.
+                const int position = deferSlot(slot);
+                if (executionMode != PluginExecutionMode::InProcess)
+                {
+                    allSlotsRestored = false;
+                    if (restoreError.isEmpty())
+                        restoreError = "AUv3 '" + desc.name + "' requires an unsupported execution mode.";
+                    continue;
+                }
+
+                loadAudioUnitAsync(position, desc, formatManager,
+                    [name = desc.name, position](int installed, juce::String error)
+                    {
+                        if (installed < 0)
+                            PluginScanAuditLogCore::appendLine(
+                                "plugin_ui_flow.log",
+                                "PluginChainCore::restoreState AUv3 load failed"
+                                " slotIndex=" + juce::String(position)
+                                + " plugin=" + name + " error=" + error);
+                    }, deferredRecoverySlots_.at(position));
+                continue;
+            }
+           #endif
 
             // Load plugin
             juce::String errorMsg;
@@ -2144,13 +2223,10 @@ public:
                     restoreError = "Plugin slot " + juce::String(index)
                         + " ('" + desc.name + "') could not be loaded"
                         + (errorMsg.isNotEmpty() ? ": " + errorMsg : juce::String());
-                if (portable && index >= 0)
-                {
-                    const int deferredIndex = (int)slots_.size();
-                    slots_.push_back(nullptr);
-                    bypassCores_.push_back(nullptr);
-                    deferredRecoverySlots_.emplace(deferredIndex, slot.createCopy());
-                }
+                // Keep an unavailable Audio Unit intact if the project is
+                // opened and saved on another platform.
+                if (index >= 0 && (portable || desc.pluginFormatName == "AudioUnit"))
+                    deferSlot(slot);
                 // Plugin loading failed during project restore — log the
                 // error so it can be diagnosed instead of silently skipped.
                 PluginScanAuditLogCore::appendLine(
@@ -2261,6 +2337,14 @@ private:
     // Control thread only. Placeholder entries retain their complete saved
     // Slot, including vendor state bytes, without ever loading native DLLs.
     std::unordered_map<int, juce::ValueTree> deferredRecoverySlots_;
+
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+    struct AudioUnitRequest;
+    std::vector<std::weak_ptr<AudioUnitRequest>> pendingAudioUnits_;
+    int resolveAudioUnitTarget(const AudioUnitRequest&) const;
+    int installAudioUnit(const AudioUnitRequest&, std::unique_ptr<juce::AudioPluginInstance>,
+                         juce::String& error);
+#endif
 
     void shiftRecoverySlotsAfterErase(int erasedIndex)
     {

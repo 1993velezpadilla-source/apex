@@ -158,6 +158,11 @@ private:
             auto& b=filtersButtons_[i];b.setButtonText(names[i]);
             b.onClick=[this,i]{filter_=i;rebuild();};b.setVisible(filters_);addChildComponent(b);
         }
+       #if JUCE_IOS && JUCE_PLUGINHOST_AU
+        if (filters_ && std::any_of(choices_.begin(), choices_.end(),
+                                    [](const Choice& c) { return !c.native; }))
+            filtersButtons_[2].setButtonText("AUv3");
+       #endif
         list_.setRowSelectedOnMouseDown(false);
         list_.setModel(this);list_.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
         list_.getViewport()->setScrollBarsShown(true,false);

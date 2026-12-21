@@ -4200,7 +4200,17 @@ MainComponent::MainComponent()
 
     mixerPanel_->onRescanPlugins = [this]
     {
-       #if JUCE_ANDROID || JUCE_IOS
+       #if JUCE_IOS && JUCE_PLUGINHOST_AU
+        auto& mobileScanner = appCore_.getPluginScanner();
+        const int count = mobileScanner.refreshIOSAudioUnits();
+        if (pluginBrowser_) pluginBrowser_->refresh();
+        if (startupPanel_)
+            startupPanel_->setPluginInfo(mobileScanner.getKnownPlugins().getNumTypes(),
+                                         mobileScanner.getFailureStore().getCount());
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+            "AUv3 Effects", juce::String(count) + " installed effects available in Track FX.");
+        return;
+       #elif JUCE_ANDROID || JUCE_IOS
         juce::AlertWindow::showMessageBoxAsync(
             juce::MessageBoxIconType::InfoIcon, "APEX",
             "Built-in APEX effects are available without scanning. "
@@ -4294,6 +4304,13 @@ MainComponent::MainComponent()
         trackId, pluginName, bubbleSubtitle);
     };
 
+   #if JUCE_IOS && JUCE_PLUGINHOST_AU
+    pluginSidePanel_->onLoadAudioUnitRequested = [this](const DAW::TrackID& trackId, int slotIndex,
+                                                       const juce::PluginDescription& desc)
+    {
+        loadAudioUnitForTrack(trackId, slotIndex, desc);
+    };
+   #endif
     pluginSidePanel_->onPluginDragCopy = [this](const DAW::TrackID& srcTrack, int srcSlot,
                                                   const DAW::TrackID& destTrack)
     {
@@ -4485,6 +4502,14 @@ MainComponent::MainComponent()
                     " selectedTrack=\"" + selectedId + "\"");
             return;
         }
+
+       #if JUCE_IOS && JUCE_PLUGINHOST_AU
+        if (DAW::PluginChainCore::isAudioUnit(desc))
+        {
+            loadAudioUnitForTrack(selectedId, -1, desc);
+            return;
+        }
+       #endif
 
         auto before = chain->getState();
         juce::String err;
@@ -8564,6 +8589,59 @@ void MainComponent::openQuickWorkflow(DAW::QuickWorkflowTab tab,
     juce::CallOutBox::launchAsynchronously(std::move(popup), getLocalArea(nullptr, anchor), this);
 }
 
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+void MainComponent::loadAudioUnitForTrack(const DAW::TrackID& trackId, int slotIndex,
+                                          const juce::PluginDescription& desc)
+{
+    if (appCore_.getTransport().isRecording() || appCore_.getRecordingEngine().isRecording())
+    {
+        DAW::UI::ApexMessageDialog::show(*this, "AUv3", "Stop recording before changing effects.");
+        return;
+    }
+
+    auto* chain = appCore_.getPluginChain(trackId);
+    if (chain == nullptr) return;
+
+    // Instantiate outside the audio callback. Snapshot only when the host has
+    // prepared the AU, so undo preserves edits made while the extension started.
+    auto before = std::make_shared<juce::ValueTree>();
+    juce::Component::SafePointer<MainComponent> safe(this);
+    chain->loadAudioUnitAsync(slotIndex, desc, appCore_.getPluginScanner().getFormatManager(),
+        [safe, trackId, chain, before, replacing = slotIndex >= 0, name = desc.name]
+        (int loadedSlot, juce::String error)
+        {
+            auto* self = safe.getComponent();
+            if (!self) return;
+            auto& app = self->appCore_;
+            auto* track = app.getTrackManager().getTrack(trackId);
+            if (!track || app.getPluginChain(trackId) != chain) return;
+
+            if (loadedSlot < 0)
+            {
+                if (error.isEmpty()) error = "The extension could not be loaded.";
+                DAW::UI::ApexMessageDialog::show(*self, "AUv3 Load Failed", name + "\n" + error);
+                return;
+            }
+
+            auto after = chain->getState();
+            if (before->isValid() && !before->isEquivalentTo(after))
+                CommandManager::getInstance().execute(std::make_unique<PluginChainStateCommand>(
+                    *chain, app.getPluginScanner().getFormatManager(), *before, after,
+                    replacing ? "Replace AUv3 Effect" : "Add AUv3 Effect", true));
+            app.markProjectDirty("plugin_auv3_changed");
+
+            // A slow extension must never move focus to a different track.
+            if (app.getState().selectedTrackID.getValue().toString() != trackId
+                || !self->pluginSidePanel_) return;
+            self->pluginSidePanel_->setTrack(track, chain);
+            if (self->slimeSidePanel_ && !self->slimeSidePanel_->isOpen())
+                self->slimeSidePanel_->setAnimationState(1.0f);
+            self->resized();
+            self->pluginSidePanel_->showLoadedAudioUnit(*chain, loadedSlot);
+        }, {}, [chain, before] { *before = chain->getState(); });
+}
+#endif
+
 bool MainComponent::copyPluginBetweenTracks(const DAW::TrackID& srcTrack,
                                              int srcSlot,
                                              const DAW::TrackID& destTrack)
@@ -11451,6 +11529,12 @@ void MainComponent::startPluginScanIfNeeded()
 {
     if (scanStarted_ || scanDialog_ == nullptr)
         return;
+
+   #if JUCE_IOS && JUCE_PLUGINHOST_AU
+    // Refresh only component metadata. Open extensions on demand.
+    appCore_.getPluginScanner().refreshIOSAudioUnits();
+    if (pluginBrowser_) pluginBrowser_->refresh();
+   #endif
 
     // Startup is a navigation decision, NOT a plugin-scan completion event.
     // Present the existing New/Open/Recent/Rescan page on every normal launch,

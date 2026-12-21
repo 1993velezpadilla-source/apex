@@ -374,6 +374,12 @@ public:
         // Null out the master bus pointer BEFORE destroying chains so the
         // audio thread never dereferences a freed PluginChainCore.
         masterBus_.setPluginChain(nullptr);
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+        // A retained audio snapshot may outlive this project. It must not
+        // receive late Audio Unit callbacks or notify the new project.
+        for (auto& entry : pluginChains_)
+            if (entry.second) entry.second->cancelPendingAudioUnits();
+#endif
         pluginChains_.clear();
 
         const bool recreatedMaster = trackManager_ && trackManager_->hasMasterTrack();

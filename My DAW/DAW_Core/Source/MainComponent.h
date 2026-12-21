@@ -549,6 +549,9 @@ private:
     void exclusiveMuteTrack(const DAW::TrackID& trackId);
     /** Reorder one track using the shared gap-based reorder authority. */
     void moveTrackWithFolderAwareness(const DAW::TrackID& trackId, int destinationGap);
+   #if JUCE_IOS && JUCE_PLUGINHOST_AU
+    void loadAudioUnitForTrack(const DAW::TrackID&, int slotIndex, const juce::PluginDescription&);
+   #endif
     bool copyPluginBetweenTracks(const DAW::TrackID& srcTrack,
                                  int srcSlot,
                                  const DAW::TrackID& destTrack);

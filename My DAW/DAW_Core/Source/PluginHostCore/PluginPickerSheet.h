@@ -54,6 +54,10 @@ public:
         {
             const auto& d=descriptions[i];
             auto detail = d.manufacturerName+"  /  "+d.pluginFormatName;
+           #if JUCE_IOS && JUCE_PLUGINHOST_AU
+            if (d.pluginFormatName == "AudioUnit")
+                detail = "AUv3  /  " + d.manufacturerName;
+           #endif
             const auto type = effectType(d);
             if (type.isNotEmpty()) detail += "  /  " + type;
             const auto name = d.fileOrIdentifier == "APEX::LiveTuneV3" && d.pluginFormatName == "APEX Native"

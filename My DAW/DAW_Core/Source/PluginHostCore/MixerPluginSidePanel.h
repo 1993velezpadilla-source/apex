@@ -85,6 +85,22 @@ public:
 
     std::function<void(const TrackID&)> onAddPluginRequested;
 
+   #if JUCE_IOS && JUCE_PLUGINHOST_AU
+    std::function<void(const TrackID&, int, const juce::PluginDescription&)> onLoadAudioUnitRequested;
+
+    void showLoadedAudioUnit(PluginChainCore& expectedChain, int index)
+    {
+        if (chain_ != &expectedChain || !chain_->getSlot(index)) return;
+        if (auto* row = slotWidgets_[index])
+        {
+            const auto area = viewport_.getViewArea();
+            if (row->getY() < area.getY() || row->getBottom() > area.getBottom())
+                viewport_.setViewPosition(0, row->getY());
+        }
+        openSlotEditor(index);
+    }
+   #endif
+
     std::function<void(PluginChainCore&, std::function<void()>, const juce::String&)> onPluginChainEditRequested;
     std::function<void(PluginChainCore&, int, int)> onPluginSlotMoveRequested;
 
@@ -1008,7 +1024,11 @@ private:
             return;
         }
 
+       #if JUCE_IOS && JUCE_PLUGINHOST_AU
+        slot->openEditor(this);
+       #else
         slot->openEditor();
+       #endif
         if (slot->isEditorCreated() && onPluginEditorOpened && track_)
             onPluginEditorOpened(slot, track_->getID(), slotIndex);
     }
@@ -1268,6 +1288,10 @@ private:
                 state.sandboxed = slot->isSandboxed();
                 state.name = slot->getName();
             }
+           #if JUCE_IOS && JUCE_PLUGINHOST_AU
+            else if (chain->isRecoveryDeferredSlot(index_))
+                state.name = chain->getDeferredSlotName(index_);
+           #endif
             return state;
         }
 
@@ -1278,6 +1302,15 @@ private:
             if (slot)
                 fxglass::slot(g,getLocalBounds(),slot->getName(),slot->isEffectBypassed(),
                               chain->getSlotMix(index_),selected_,hovered_);
+           #if JUCE_IOS && JUCE_PLUGINHOST_AU
+            else if (chain && chain->isRecoveryDeferredSlot(index_))
+            {
+                g.setColour(juce::Colours::lightgrey);
+                g.setFont(juce::Font(juce::FontOptions(13.0f)));
+                g.drawText("Inactive  /  " + chain->getDeferredSlotName(index_),
+                           getLocalBounds().reduced(10, 0), juce::Justification::centredLeft, true);
+            }
+           #endif
         }
 
         void mouseEnter(const juce::MouseEvent&) override { hovered_ = true;  repaint(); }
@@ -1622,6 +1655,14 @@ private:
                         if(auto* slot=chain->getSlot(i);slot&&slot->getPluginInstanceId()==expectedSlot){targetSlot=i;break;}
                     if(targetSlot<0)return;
                 }
+               #if JUCE_IOS && JUCE_PLUGINHOST_AU
+                if (PluginChainCore::isAudioUnit(description))
+                {
+                    if (safePanel->onLoadAudioUnitRequested)
+                        safePanel->onLoadAudioUnitRequested(expectedTrack, targetSlot, description);
+                    return;
+                }
+               #endif
                 PluginInsertOptions insertOptions;
                 insertOptions.executionMode = requestedMode;
                 if (preserveCurrentMode)

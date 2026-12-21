@@ -880,6 +880,9 @@ private:
 //==============================================================================
 #if JUCE_IOS && TARGET_OS_SIMULATOR
 static void startApexMobileDisplayTest(MainComponent*);
+ #if JUCE_PLUGINHOST_AU
+  static void startApexAudioUnitTest(MainComponent*);
+ #endif
 #endif
 #if JUCE_IOS && defined(APEX_IOS_FILES_DELEGATE)
 static std::shared_ptr<void> beginAutosaveBackgroundTask();
@@ -2051,6 +2054,9 @@ public:
             resized(); // JUCE derives owned content bounds from the actual peer
            #if JUCE_IOS && TARGET_OS_SIMULATOR
             startApexMobileDisplayTest(daw);
+            #if JUCE_PLUGINHOST_AU
+             startApexAudioUnitTest(daw);
+            #endif
            #endif
            #if defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
                #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
@@ -2551,6 +2557,9 @@ private:
 //==============================================================================
 #if JUCE_IOS && TARGET_OS_SIMULATOR
  #include "../../../Apple/DisplayProbe.h"
+ #if JUCE_PLUGINHOST_AU
+  #include "../../../Apple/AudioUnitProbe.h"
+ #endif
 #endif
 
 // This macro generates the main() routine that launches the app.
