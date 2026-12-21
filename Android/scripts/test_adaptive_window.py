@@ -130,6 +130,43 @@ def observe(name, width, height, previous):
     raise RuntimeError(f"{name}: no focused {width}x{height} APEX surface. {last}")
 
 
+def toolbar_markers(image, width, density):
+    # These two profiles have one 44dp menu row. Read only the 44dp tool
+    # strip. ffmpeg is already installed by both Android runtime jobs.
+    scale = density / 160
+    top, bottom = round(46 * scale), round(86 * scale)
+    pixels = subprocess.run([
+        "ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", f"crop=iw:{bottom-top}:0:{top}",
+        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+        input=image, stdout=subprocess.PIPE, timeout=15, check=True).stdout
+    if len(pixels) != width * (bottom-top) * 3:
+        raise RuntimeError("Cannot decode APEX toolbar screenshot")
+    # Resolve the actual landscape cutout rather than assuming a fixed inset.
+    left = next(x for x in range(width) if any(pixels[3*x:3*x+3]))
+    # In the untouched Magenta session, Select is filled, the playhead is
+    # a narrow vertical line, and the add glyphs are small crosses. Ignore
+    # antialiasing and other colors rather than comparing entire screenshots.
+    columns = [0] * (width + 1)
+    for i in range(0, len(pixels), 3):
+        r, g, b = pixels[i:i+3]
+        if r > 175 and g < 75 and 75 < b < 165:
+            columns[(i//3) % width] += 1
+    crosses, selections = [], []
+    start = 0
+    for end, count in enumerate(columns):
+        if count:
+            continue
+        span = (end - start) / scale
+        if 4 <= span <= 14 and 4 * scale <= max(columns[start:end]) <= 14 * scale:
+            crosses.append((start+end)//2)
+        elif span >= 16:
+            selections.append(start)
+        start = end+1
+    if not selections:
+        raise RuntimeError("No active Select tool on the landscape toolbar")
+    return left, selections[0], crosses
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True, type=Path)
@@ -214,14 +251,43 @@ def main():
         shell("wm", "user-rotation", "lock", "1")
         floating = capture("tablet-landscape-mixer", 1792, 1280)
         shell("input", "tap", "1558", "1242")
-        if floating == capture("tablet-landscape-arranger", 1792, 1280):
+
+        def exercise_tracks(name, width, height, density, image):
+            left, initial, plus = toolbar_markers(image, width, density)
+            scale = density / 160
+            # Both states share this hit area. Expanded, the whole TRACKS
+            # header except the last 44dp toggles. Collapsed, all 44dp do.
+            tap = (str(left + round(22*scale)), str(round(76*scale)))
+            samples = [(initial, plus)]
+            for state in ("collapsed", "reopened"):
+                shell("input", "tap", *tap)
+                frame = capture(f"{name}-tracks-{state}", width, height)
+                _, selected, crosses = toolbar_markers(frame, width, density)
+                samples.append((selected, crosses))
+            # Verify the actual tool moved, returned and left no stale '+'
+            # behind. Comparing PNG bytes alone would accept blinking pixels.
+            print(f"{name} Select and add glyphs (px): {samples}", flush=True)
+            (start, first), (folded, hidden), (back, restored) = samples
+            if (start - folded < 50 * scale or abs(back - start) > 2 * scale
+                    or len(first) != 1 or first[0] >= start or hidden
+                    or len(restored) != 1 or restored[0] >= back):
+                raise RuntimeError(f"{name}: Tracks fold, reopen or add-button regression")
+
+        open_tablet = capture("tablet-landscape-arranger", 1792, 1280)
+        if floating == open_tablet:
             raise RuntimeError("Mixer tap did not change the tablet")
+        exercise_tracks("tablet-landscape", 1792, 1280, 240, open_tablet)
         shell("wm", "user-rotation", "lock", "0")
         capture("tablet-arranger", 1280, 1792)
+        shell("wm", "size", "792x1536")
+        shell("wm", "density", "320")
+        shell("wm", "user-rotation", "lock", "1")
+        open_phone = capture("phone-landscape-arranger", 1536, 792)
+        exercise_tracks("phone-landscape", 1536, 792, 320, open_phone)
         events = adb("logcat", "-b", "events", "-d", "-s", "am_anr:I", "am_crash:I")
         if PACKAGE in events:
             raise RuntimeError("APEX ANR or crash in the Android events log")
-    print("PASS: one focused APEX activity and process across all six emulator layouts")
+    print("PASS: one live APEX activity across six startup sizes and landscape Tracks toggles on tablet and phone")
 
 
 if __name__ == "__main__":

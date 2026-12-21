@@ -11,6 +11,7 @@ on:
       - "main"
       - "feature/apex-wide-flanger-declick-chorus"
       - "feature/android-port-*"
+      - "feature/ios-magenta-universal-20261221"
       - "feature/mobile-portrait-*"
       - "!feature/mobile-portrait-premium-gui-20261130"
     paths:

@@ -15,6 +15,7 @@
 #include "ApexPhoneToolsVisuals.h"
 #include "FloatingGlass.h"
 #include "MobilePanelGeometry.h"
+#include "ArrangementHeaderLayout.h"
 #include "../CommandCore/CommandManager.h"
 #include "../Automation/AutomationSystemCore.h"
 #include "../AutomationCore/PluginAutomationRecorderCore.h"
@@ -292,8 +293,8 @@ public:
                 historyParent.addChildComponent(*button);
         if (upperHistory)
         {
-            auto slots = juce::Rectangle<int>(parent.getWidth() - 84, bounds.getBottom(), 84, 44);
-            undoBtn_.setBounds(slots.removeFromLeft(42));
+            auto slots = juce::Rectangle<int>(parent.getWidth() - mobile::historyStripWidth, bounds.getBottom(), mobile::historyStripWidth, 44);
+            undoBtn_.setBounds(slots.removeFromLeft(mobile::historyKeyWidth));
             redoBtn_.setBounds(slots);
         }
         if (bounds.isEmpty())

@@ -68,9 +68,9 @@ struct ApexMobileDisplayTest : std::enable_shared_from_this<ApexMobileDisplayTes
 
             // Rotate with the mixer open. APEX must move the live mixer between
             // the portrait track headers and the floating landscape window.
-            const bool portrait = step < 2 || step >= 5;
+            const bool portrait = step < 2 || step >= 7;
             const bool mixer = step == 1 || step == 2;
-            const bool audio = step == 4 || step == 5;
+            const bool audio = step == 6 || step == 7;
             const bool panelVisible = daw->stagedAudioDevicePanel_ != nullptr
                 && daw->stagedAudioDevicePanel_->isShowing();
             const CGSize size = window.bounds.size;
@@ -99,12 +99,19 @@ struct ApexMobileDisplayTest : std::enable_shared_from_this<ApexMobileDisplayTes
                 || daw->isMixerOpen() != mixer || panelVisible != audio || ++stable < 3)
                 return schedule();
 
+            auto* core = daw->arrangement_ ? daw->arrangement_->getCore() : nullptr;
+            if (!core || !daw->trackList_) return fail(@"Missing arranger or Tracks");
+            const auto& toolbar = core->getToolbar();
             const auto safe = window.safeAreaInsets;
             NSDictionary* data = @{
                 @"window": @[@0, @0, @(size.width), @(size.height)],
                 @"safe": @[@(safe.left), @(safe.top), @(safe.right), @(safe.bottom)],
                 @"content": box(daw.getComponent()), @"menu": box(daw->menuBar_.get()),
                 @"tracks": box(daw->trackListWindow_.get()), @"timeline": box(daw->timelineWindow_.get()),
+                @"toolbar": box(&toolbar),
+                @"toolbarAdd": @(!toolbar.getAddTrackButtonBounds().isEmpty()),
+                @"trackAdd": @(!daw->trackList_->getQuickAddButtonScreenBounds().isEmpty()),
+                @"folded": @(daw->phoneTrackHeadersFolded_),
                 @"transport": box(daw->transportBar_.get()), @"mixer": box(daw->mixerWindow_.get()),
                 @"audio": box(daw->stagedAudioDevicePanel_.get()),
                 @"inline": @(daw->inlineMixOpen_), @"stage": @(step)
@@ -129,9 +136,16 @@ struct ApexMobileDisplayTest : std::enable_shared_from_this<ApexMobileDisplayTes
 
             if (step == 0 || step == 2)
                 DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleMixer);
+            // Capture the same mounted arranger before, during and after
+            // folding Tracks. Exercise the actual header button's callback.
+            if (step == 3 || step == 4)
+            {
+                if (!daw->trackList_->onToggleHeaderWidth) return fail(@"Tracks toggle not wired");
+                daw->trackList_->onToggleHeaderWidth();
+            }
             // Rotate the live Core Audio settings panel and close without Apply.
-            if (step == 3 || step == 5) daw->showAudioDevicePanel();
-            if (++step == 7) return;
+            if (step == 5 || step == 7) daw->showAudioDevicePanel();
+            if (++step == 9) return;
             stable = ticks = 0;
             requested = false;
             schedule();

@@ -142,6 +142,9 @@ namespace ArrangementEditor
         juce::Rectangle<int> m_autoPlaylistBounds;
         juce::Rectangle<int> m_addTrackBounds;
         AddTrackButton m_addTrackBtn;
+        juce::Rectangle<int> m_moreBounds;
+        void showMoreTools();
+        void activateTool(EditorTool tool);
         bool m_metronomeHovered = false;
         bool m_snapButtonHovered = false;
         bool m_autoArmHovered = false;

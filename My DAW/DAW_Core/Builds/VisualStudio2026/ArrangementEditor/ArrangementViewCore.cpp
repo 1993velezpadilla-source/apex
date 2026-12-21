@@ -4,6 +4,7 @@
 #include "../../../Source/UICore/ApexSelectionSheet.h"
 #include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
+#include "../../../Source/UICore/ArrangementHeaderLayout.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "../../../Source/UICore/AutomationPointVisual.h"
 #include "../../../Source/CommandCore/GeneralCommands.h"
@@ -2611,19 +2612,19 @@ namespace ArrangementEditor
         // the Viewport presents it at a fixed screen-space top edge.
         m_headerClipGuard.setBounds(m_viewportScrollX, m_viewportScrollY,
                                     viewportWidth, toolbarH + rulerH);
-        m_toolbar.setVisible(!m_compactPhoneHeader);
-        m_toolbar.setBounds(m_viewportScrollX, m_viewportScrollY, juce::jmax(120, viewportWidth - 140), toolbarH);
-
-        // Lock button (horizontal lock) — sits left of piano roll button
-        m_lockBtnBounds = juce::Rectangle<int>(m_viewportScrollX + viewportWidth - 108, m_viewportScrollY + 10, 28, 28);
-
-        // Free View Mode button — sits left of the lock button
-        m_viewOnlyBtnBounds = juce::Rectangle<int>(m_viewportScrollX + viewportWidth - 144, m_viewportScrollY + 10, 28, 28);
-        if (m_compactPhoneHeader)
+        // The transport owns the rightmost two buttons on a mobile wide deck.
+        // The shield and both painted controls use the very same coordinates.
+        const auto header = DAW::mobile::arrangementHeader(viewportWidth, toolbarH,
+            m_landscapePhoneHeader, DAW::BeatMakingFeaturePolicy::kPianoRollEnabled);
+        const auto pinned = [this](DAW::mobile::PanelBounds item) -> juce::Rectangle<int>
         {
-            m_lockBtnBounds = {};
-            m_viewOnlyBtnBounds = {};
-        }
+            if (item.width <= 0 || item.height <= 0) return {};
+            return {m_viewportScrollX + item.x, m_viewportScrollY + item.y, item.width, item.height};
+        };
+        m_toolbar.setBounds(m_viewportScrollX, m_viewportScrollY, header.stripWidth, toolbarH);
+        m_toolbar.setVisible(header.stripWidth > 0 && toolbarH > 0);
+        m_lockBtnBounds = pinned(header.lock);
+        m_viewOnlyBtnBounds = pinned(header.eye);
 
         // Shield over the pinned-button cluster: clips scroll underneath it,
         // so without this they swallow the clicks meant for the buttons.
@@ -2635,26 +2636,16 @@ namespace ArrangementEditor
         // The hidden Piano Roll must not leave a transparent mouse/touch
         // interception region. Shield only the two active buttons (Free View
         // and Lock), preserving the right-hand arranger interaction area.
-        m_headerButtonShield->setVisible(!m_compactPhoneHeader);
-        m_headerButtonShield->setBounds(m_compactPhoneHeader ? juce::Rectangle<int>{}
-            : juce::Rectangle<int>(m_viewportScrollX + viewportWidth - 152, m_viewportScrollY + 6, 80, 36));
+        m_headerButtonShield->setBounds(pinned(header.shield));
+        m_headerButtonShield->setVisible(header.shield.width > 0);
         if (restack)
         {
             m_headerButtonShield->toFront(false);
             m_pianoRollBtn.toFront(false);
         }
 
-        // Keep Piano Roll code intact but hide/disable its actual widget.
-        if (DAW::BeatMakingFeaturePolicy::kPianoRollEnabled && !m_compactPhoneHeader)
-        {
-            m_pianoRollBtn.setBounds(m_viewportScrollX + viewportWidth - 56, m_viewportScrollY + 10, 48, 28);
-            m_pianoRollBtn.setVisible(true);
-        }
-        else
-        {
-            m_pianoRollBtn.setVisible(false);
-            m_pianoRollBtn.setBounds({});
-        }
+        m_pianoRollBtn.setBounds(pinned(header.piano));
+        m_pianoRollBtn.setVisible(header.piano.width > 0);
         m_ruler.setBounds(m_viewportScrollX, m_viewportScrollY + toolbarH, viewportWidth, rulerH);
         m_ghostOverlay.setBounds(getLocalBounds());
 
@@ -2676,7 +2667,18 @@ namespace ArrangementEditor
         scrollY = juce::jmax(0, scrollY);
 
         if (m_viewportScrollX == scrollX && m_viewportScrollY == scrollY)
+        {
+            // Folding Tracks or resizing the window need not move the scroll
+            // origin or change the width of the whole (zoomed) song.
+            const int visibleWidth = viewport ? juce::jmax(1, viewport->getViewWidth()) : getWidth();
+            if (visibleWidth != m_headerClipGuard.getWidth())
+            {
+                updatePinnedViewportControls(false);
+                updateClipRendererVisibility();
+                repaint(m_headerClipGuard.getBounds());
+            }
             return;
+        }
 
         const bool verticalMoved = m_viewportScrollY != scrollY;
         const bool horizontalMoved = m_viewportScrollX != scrollX;

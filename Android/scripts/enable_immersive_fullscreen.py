@@ -298,6 +298,7 @@ def main() -> int:
     # This comparison build uses an ephemeral signing key. Isolate its
     # storage so testing Apply never requires removing FullTest or Portrait.
     preview = {
+        "feature/ios-magenta-universal-20261221": (".magentauniversal", "APEX Universal"),
         "feature/android-port-bubblegum-dials-20261220": (".apexdials", "APEX Dials"),
         "feature/android-port-bubblegum-side-tabs-20261220": (".sidetabs", "APEX Side Tabs"),
         "feature/android-port-master-magenta-20261220": (".mastermagenta", "APEX Magenta"),

@@ -1,3 +1,4 @@
+#include "../../Source/UICore/ArrangementHeaderLayout.h"
 #include "../../Source/UICore/MobileWorkspace.h"
 #include <cstdio>
 #include <cstdlib>
@@ -34,8 +35,78 @@ static void checkIosDevicePanel(int w, int h)
         CHECK(b.width>=44 && b.height>=44);
 }
 
+static void checkToolbar(int viewport, bool mobile, bool piano)
+{
+    const int h = mobile ? 44 : 48;
+    const auto header = arrangementHeader(viewport, h, mobile, piano);
+    const int w = header.stripWidth;
+    const auto strip = arrangementStrip(w, h, mobile);
+    PanelBounds slots[24]{};
+    int count = 0;
+    const auto add = [&](PanelBounds item, int width)
+    {
+        CHECK(inside(item,width,h));
+        if (item.width == 0) return;
+        CHECK(item.height > 0);
+        for (int i=0; i<count; ++i)
+            CHECK(item.x + item.width <= slots[i].x || slots[i].x + slots[i].width <= item.x);
+        slots[count++] = item;
+    };
+    CHECK(w >= 0 && w <= viewport);
+    if (mobile) CHECK(strip.add.width == 0);
+    if (!mobile && viewport>=880) CHECK(strip.add.width==44 && strip.add.height==40);
+    int direct = 0;
+    for (auto tool:strip.tools)
+    {
+        add(tool,w);
+        if (tool.width) { CHECK(tool.width>=36); ++direct; }
+    }
+    if (w >= 36 && direct < 10) CHECK(strip.more.width >= 36);
+    if (!mobile && w>=36 && !strip.metro.width) CHECK(strip.more.width>=36);
+    if (mobile && w >= 382) CHECK(direct==10);
+    for (auto item:{strip.more, strip.add, strip.playlist, strip.arm, strip.snap, strip.metro})
+        add(item,w);
+    for (auto item:{header.eye, header.lock, header.history, header.piano})
+        add(item,viewport);
+    if (header.shield.width)
+    {
+        CHECK(header.shield.x >= w);
+        CHECK(header.eye.x == header.shield.x);
+        CHECK(header.lock.x + header.lock.width == header.shield.x + header.shield.width);
+        if (header.history.width) CHECK(header.shield.x + header.shield.width <= header.history.x);
+    }
+}
+
+static void checkToolbarWidths()
+{
+    int cases = 0;
+    for(int w=0; w<=4096; ++w)
+        for(bool mobile:{false,true})
+            for(bool piano:{false,true})
+            {
+                checkToolbar(w,mobile,piano);
+                ++cases;
+            }
+    for(int w : {440,568,640,667,747,768,852,932,1024,1194,1366})
+    {
+        int before=0;
+        for (int step=0; step<3; ++step)
+        {
+            const int viewport=w-phoneTrackListWidth(240,w,step==1);
+            const auto layout=arrangementHeader(viewport,44,true,false);
+            CHECK(layout.stripWidth==viewport-168);
+            if (step==0) before=layout.stripWidth;
+            if (step==1) CHECK(layout.stripWidth>before);
+            if (step==2) CHECK(layout.stripWidth==before);
+        }
+    }
+    CHECK(arrangementHeader(460,0,false,false).stripWidth==0);
+    std::printf("PASS: %d pinned toolbar layouts and 11 Tracks fold/reopen sequences.\n", cases);
+}
+
 int main()
 {
+    checkToolbarWidths();
     int panels=0;
     for(int w=264;w<=1400;++w)
         for(int h:{276,280,288,304,331,350,371,372,373,393,450,568,768,820,1024,1366})

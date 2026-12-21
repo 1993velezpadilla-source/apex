@@ -1,7 +1,8 @@
 """Run the signed simulator app on fresh phone and tablet simulators.
 
 Requires an iOS 16+ runtime. The probe built into the simulator target rotates
-its actual UIWindowScene, dismisses startup and dispatches ViewToggleMixer.
+its actual UIWindowScene, dismisses startup, dispatches ViewToggleMixer and
+folds and reopens Tracks using the live header's callback.
 All view frames below are in screen points, all screenshots in native pixels.
 """
 import argparse
@@ -35,7 +36,8 @@ PROFILES = {
     },
 }
 STAGES = ("portrait-arranger", "portrait-mixer", "landscape-mixer",
-          "landscape-arranger", "landscape-audio", "portrait-audio", "portrait-return")
+          "landscape-arranger", "landscape-tracks-collapsed", "landscape-tracks-reopened",
+          "landscape-audio", "portrait-audio", "portrait-return")
 
 
 def devices():
@@ -100,6 +102,18 @@ def validate(stage, frame, png):
         raise ValueError(f"{name} overlapping menu, tracks, timeline or transport: {frame}")
     if frame["inline"] != (name == "portrait-mixer"):
         raise ValueError(f"{name} unexpected inline mixer")
+    if 3 <= stage <= 5:
+        folded = stage == 4
+        if frame["folded"] != folded or frame["trackAdd"] == folded or frame["toolbarAdd"]:
+            raise ValueError(f"{name} unexpected Tracks or duplicate add button: {frame}")
+        toolbar = frame["toolbar"]
+        check_frame("toolbar", timeline, toolbar)
+        if frame["content"][2] >= 440 and frame["content"][3] >= 204:
+            # Wide mobile header. Undo/redo require 84 points and the eye
+            # and lock each require 36 with at least 4 points between them.
+            reserve = timeline[0] + timeline[2] - toolbar[0] - toolbar[2]
+            if reserve < 84 + 36 + 4 + 36:
+                raise ValueError(f"{name} only {reserve} points after toolbar: {frame}")
     if name == "landscape-mixer":
         check_frame("floating mixer", frame["content"], frame["mixer"])
     elif frame["mixer"]:
@@ -115,6 +129,22 @@ def validate(stage, frame, png):
     px, py = struct.unpack(">II", header[16:24])
     if px < w or py < h or abs(px / w - py / h) > 0.01:
         raise ValueError(f"Screenshot {px}x{py} does not match window {w}x{h}")
+
+
+def validate_tracks(frames):
+    before, folded, restored = frames[3:6]
+    for key in ("tracks", "timeline", "toolbar"):
+        if restored[key] != before[key]:
+            raise ValueError(f"{key} failed to return after reopening Tracks")
+    gain = before["tracks"][2] - folded["tracks"][2]
+    if gain <= 0 or folded["tracks"][2] != 44:
+        raise ValueError(f"Tracks did not collapse to 44 points: {folded}")
+    for key in ("timeline", "toolbar"):
+        x, y, width, height = before[key]
+        new_x, new_y, new_width, new_height = folded[key]
+        if (abs(new_x - (x - gain)) > 1 or abs(new_width - (width + gain)) > 1
+                or (new_y, new_height) != (y, height)):
+            raise ValueError(f"{key} did not reclaim the {gain} points from Tracks: {folded}")
 
 
 def run(app, bundle, output, profile, models, inventory):
@@ -144,6 +174,7 @@ def run(app, bundle, output, profile, models, inventory):
             validate(i, frame, temp / f"apex-display-{i}.png")
             print(f"PASS {model} {stage}: {frame}", flush=True)
             frames.append(frame)
+        validate_tracks(frames)
         if frames[0]["content"] != frames[-1]["content"] or frames[0]["timeline"] != frames[-1]["timeline"]:
             raise ValueError(f"{model} failed to restore the original portrait layout")
         return {"model": model, "runtime": runtime, "frames": frames}

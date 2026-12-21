@@ -4,6 +4,7 @@
 #include "../../../Source/UICore/ApexSelectionSheet.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "ArrangementToolbarCore.h"
+#include "../../../Source/UICore/ArrangementHeaderLayout.h"
 
 namespace ArrangementEditor
 {
@@ -19,18 +20,11 @@ namespace ArrangementEditor
         constexpr uint32_t pink = 0xFFFF1678;      // classic eraser pink half
     }
 
-    // Compact button geometry — smaller boxes, icons keep their size.
-    static constexpr int kBtnW = 40;
-    static constexpr int kBtnH = 32;
-    static constexpr int kBtnY = 8;
-    static constexpr int kBtnGap = 4;
-
     ArrangementToolbarCore::ArrangementToolbarCore(EditorToolState& toolState)
         : m_toolState(toolState)
     {
         // Keep consistent with TrackList top header (48px) so the arrangement content
         // doesn't overlap the toolbar when laid out.
-        setSize(800, 48);
         buildButtons();
 
         // Real component for the Quick New Track "+" — exclusive pointer
@@ -45,7 +39,8 @@ namespace ArrangementEditor
             if (onToolChanged) onToolChanged(m_toolState.getActiveTool());
         };
         addAndMakeVisible(m_multiSelectButton);
-        addAndMakeVisible(m_addTrackBtn);
+        addChildComponent(m_addTrackBtn);
+        setSize(800, 48);
         m_addTrackBtn.onClick = [this]
         {
             if (onAddTrackRequested)
@@ -77,17 +72,13 @@ namespace ArrangementEditor
             { EditorTool::TimeScrub, "Scrub",     juce::CharPointer_UTF8("\xe2\x8f\xa9") }
         };
 
-        int x = 10;
         for (auto& t : tools)
         {
             ToolButton btn;
             btn.tool = t.tool;
             btn.label = t.label;
             btn.icon = t.icon;
-            btn.bounds = juce::Rectangle<int>(x, kBtnY, kBtnW, kBtnH);
-            if (t.tool == EditorTool::MultiSelect) m_multiSelectButton.setBounds(btn.bounds);
             m_buttons.push_back(btn);
-            x += kBtnW + kBtnGap;
         }
     }
 
@@ -107,7 +98,7 @@ namespace ArrangementEditor
         // Group 1: edit tools (Select..Scrub). Group 2: snap/metro/auto-arm.
         // Group 3: compact "+" add-track. Subtle vertical hairlines separate
         // the groups so the toolbar reads as functional clusters.
-        if (!m_buttons.empty())
+        if (!m_buttons.empty() && !m_buttons.back().bounds.isEmpty() && !m_autoPlaylistBounds.isEmpty())
         {
             const int sepX = m_buttons.back().bounds.getRight() + 8;
             g.setColour(fromU32(Col::border).withAlpha(0.6f));
@@ -139,6 +130,7 @@ namespace ArrangementEditor
         }
 
         // Snap button
+        if (!m_snapButtonBounds.isEmpty())
         {
             const bool snapActive = m_selectedSnapModeIndex > 0;
             if (snapActive)
@@ -182,7 +174,7 @@ namespace ArrangementEditor
         // Tool buttons — icons only (words removed; tooltips carry the names).
         for (auto& btn : m_buttons)
         {
-            if (btn.tool == EditorTool::MultiSelect) continue;
+            if (btn.bounds.isEmpty() || btn.tool == EditorTool::MultiSelect) continue;
             bool isActive = (m_toolState.getActiveTool() == btn.tool);
 
             // Button background
@@ -213,7 +205,7 @@ namespace ArrangementEditor
 
             // Keyboard shortcut hint
             char key = toolShortcut(btn.tool);
-            if (key != ' ')
+            if (key != ' ' && btn.bounds.getWidth() >= 40)
             {
                 g.setColour(fromU32(Col::text).withAlpha(0.5f));
                 g.setFont(juce::Font("Segoe UI", 8.f, juce::Font::plain));
@@ -259,34 +251,101 @@ namespace ArrangementEditor
                        juce::Justification::centred);
         }
 
-        // The "+" Quick New Track button is a real child component
-        // (m_addTrackBtn) and paints itself — no painted rect here.
+        if (!m_moreBounds.isEmpty())
+        {
+            g.setColour(fromU32(Col::btnNormal));
+            g.fillRoundedRectangle(m_moreBounds.toFloat(), 4.f);
+            g.setColour(fromU32(Col::border));
+            g.drawRoundedRectangle(m_moreBounds.toFloat().reduced(0.5f), 4.f, 1.f);
+            g.setColour(fromU32(Col::text));
+            const auto centre = m_moreBounds.getCentre().toFloat();
+            for (int k = -1; k <= 1; ++k)
+                g.fillEllipse(centre.x + k * 7.f - 1.75f, centre.y - 1.75f, 3.5f, 3.5f);
+        }
     }
 
     void ArrangementToolbarCore::resized()
     {
-        buildButtons();
-        int x = m_buttons.empty() ? 8 : (m_buttons.back().bounds.getRight() + 10);
-
-        // Reserve the far-right Quick Track + button. Avoid overlapping
-        // controls when the arranger narrows; Auto PL takes priority over
-        // optional Snap/Metro buttons.
-        m_addTrackBounds = juce::Rectangle<int>(juce::jmax(0, getWidth() - 54), 4, 44, 40);
-        m_addTrackBtn.setBounds(m_addTrackBounds);
-        const int rightLimit = m_addTrackBounds.getX() - 6;
-        const auto place = [&x, rightLimit](juce::Rectangle<int>& bounds, int width)
+       #if JUCE_ANDROID || JUCE_IOS
+        constexpr bool mobile = true;
+       #else
+        constexpr bool mobile = false;
+       #endif
+        const auto row = DAW::mobile::arrangementStrip(getWidth(), getHeight(), mobile);
+        const auto box = [](DAW::mobile::PanelBounds p) -> juce::Rectangle<int>
         {
-            bounds = (x + width <= rightLimit)
-                ? juce::Rectangle<int>(x, 4, width, 40)
-                : juce::Rectangle<int>();
-            if (!bounds.isEmpty()) x += width + 7;
+            return {p.x, p.y, p.width, p.height};
         };
-        // Keep the user-requested recording mode visible first when the
-        // viewport narrows: unlike ancillary controls it must not vanish.
-        place(m_autoPlaylistBounds, 86);
-        place(m_autoArmBounds, 64);
-        place(m_snapButtonBounds, 90);
-        place(m_metronomeBounds, 64);
+        jassert(m_buttons.size() == row.tools.size());
+        for (size_t i = 0; i < m_buttons.size(); ++i)
+        {
+            auto& btn = m_buttons[i];
+            btn.bounds = i < row.tools.size() ? box(row.tools[i]) : juce::Rectangle<int>{};
+            btn.hovered = false;
+            if (btn.tool == EditorTool::MultiSelect)
+            {
+                m_multiSelectButton.setBounds(btn.bounds);
+                m_multiSelectButton.setVisible(!btn.bounds.isEmpty());
+            }
+        }
+        m_addTrackBounds = box(row.add);
+        m_addTrackBtn.setBounds(m_addTrackBounds);
+        m_addTrackBtn.setVisible(!m_addTrackBounds.isEmpty());
+        m_snapButtonBounds = box(row.snap);
+        m_metronomeBounds = box(row.metro);
+        m_autoPlaylistBounds = box(row.playlist);
+        m_autoArmBounds = box(row.arm);
+        m_moreBounds = box(row.more);
+        m_snapButtonHovered = m_metronomeHovered = m_autoArmHovered = m_autoPlaylistHovered = false;
+        m_currentTooltip.clear();
+    }
+
+    void ArrangementToolbarCore::activateTool(EditorTool tool)
+    {
+        if (tool == EditorTool::Glue)
+        {
+            if (onToolChanged) onToolChanged(tool);
+            return;
+        }
+        if (tool == EditorTool::MultiSelect) m_toolState.toggleMultipleSelect();
+        else m_toolState.setActiveTool(tool);
+        if (onToolChanged) onToolChanged(m_toolState.getActiveTool());
+        repaint();
+    }
+
+    void ArrangementToolbarCore::showMoreTools()
+    {
+        juce::PopupMenu menu;
+        for (size_t i = 0; i < m_buttons.size(); ++i)
+        {
+            const auto& btn = m_buttons[i];
+            if (btn.bounds.isEmpty())
+                menu.addItem((int)i + 1, btn.label, true, m_toolState.getActiveTool() == btn.tool);
+        }
+        if (m_autoPlaylistBounds.isEmpty()) menu.addItem(101, "Auto playlist", true, isAutoPlaylistEnabled());
+        if (m_autoArmBounds.isEmpty()) menu.addItem(102, "Auto arm", true, isAutoArmEnabled());
+        if (m_metronomeBounds.isEmpty()) menu.addItem(103, "Metronome", true, m_isMetronomeEnabled && m_isMetronomeEnabled());
+        if (m_snapButtonBounds.isEmpty())
+        {
+            juce::PopupMenu snap;
+            for (int i = 0; i <= 8; ++i)
+                snap.addItem(110 + i, snapModeLabelForIndex(i), true, i == m_selectedSnapModeIndex);
+            menu.addSubMenu("Snap", snap);
+        }
+        const auto options = juce::PopupMenu::Options().withTargetComponent(this)
+            .withTargetScreenArea(localAreaToGlobal(m_moreBounds));
+        ::DAW::UI::showApexMenu(menu, options,
+            [safe = juce::Component::SafePointer<ArrangementToolbarCore>(this)](int choice)
+            {
+                if (!safe || choice <= 0) return;
+                if (choice <= (int)safe->m_buttons.size())
+                    safe->activateTool(safe->m_buttons[(size_t)(choice - 1)].tool);
+                else if (choice == 101) safe->toggleAutoPlaylist();
+                else if (choice == 102) safe->toggleAutoArm();
+                else if (choice == 103 && safe->m_toggleMetronome) safe->m_toggleMetronome();
+                else if (choice >= 110 && choice <= 118) safe->chooseSnapMode(choice - 110);
+                if (safe) safe->repaint();
+            });
     }
 
     void ArrangementToolbarCore::setSelectedSnapModeIndex(int index)
@@ -378,8 +437,11 @@ namespace ArrangementEditor
             return;
         }
 
-        // The "+" Quick New Track button is a real child component and
-        // handles its own pointer events — it can never fall through.
+        if (m_moreBounds.contains(e.getPosition()))
+        {
+            showMoreTools();
+            return;
+        }
 
         for (auto& btn : m_buttons)
         {
@@ -395,16 +457,7 @@ namespace ArrangementEditor
                         { if (safe && result != 0) safe->m_toolState.setTouchBladeSwipe(result == 1); });
                     return;
                 }
-                if (btn.tool == EditorTool::Glue)
-                {
-                    if (onToolChanged) onToolChanged(btn.tool);
-                    return; // one-shot command, never changes the selection tool
-                }
-                DBG("[Toolbar] Button clicked: " << toolName(btn.tool));
-                if (btn.tool == EditorTool::MultiSelect) m_toolState.toggleMultipleSelect();
-                else m_toolState.setActiveTool(btn.tool);
-                if (onToolChanged) onToolChanged(m_toolState.getActiveTool());
-                repaint();
+                activateTool(btn.tool);
                 return;
             }
         }
@@ -491,7 +544,8 @@ namespace ArrangementEditor
 
         // Compact "+" add-track button — real child component; hover state
         // comes from the button itself (m_addTrackBtn.isOver()).
-        if (m_addTrackBtn.isOver())
+        if (m_moreBounds.contains(pos)) { m_currentTooltip = "More tools"; return; }
+        if (m_addTrackBtn.isVisible() && m_addTrackBtn.isOver())
         {
             m_currentTooltip = juce::String("Quick Track Builder")
                 + "\nOpen the Quick Track Builder to create named, colored"
