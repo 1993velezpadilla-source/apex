@@ -290,7 +290,14 @@ public:
         juce::Component& historyParent = upperHistory ? parent : *this;
         for (auto* button : {&undoBtn_, &redoBtn_})
             if (button->getParentComponent() != &historyParent)
-                historyParent.addChildComponent(*button);
+            {
+                // During rotation the header already has the right z-order.
+                // Insert at its level instead of covering open dialogs with
+                // newly reparented undo/redo buttons. On the initial layout
+                // the header is added immediately after both buttons.
+                const int layer = upperHistory ? parent.getIndexOfChildComponent(&phoneHeader_) : -1;
+                historyParent.addChildComponent(*button, layer);
+            }
         if (upperHistory)
         {
             auto slots = juce::Rectangle<int>(parent.getWidth() - mobile::historyStripWidth, bounds.getBottom(), mobile::historyStripWidth, 44);

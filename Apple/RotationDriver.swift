@@ -78,9 +78,19 @@ final class RotationDriver: XCTestCase {
         try capture("portrait-audio")
         rotate(.landscapeLeft)
         try capture("landscape-audio")
-        rotate(.portrait)
-        // Close Audio Device using the X at the top right of the card.
-        tap((pw + min(pw - 16, 460)) / 2 - 22, centre - 164)
+        // On a short landscape phone the paired audio panel overlaps
+        // the toolbar row. Its close button must win over Undo after rotation.
+        let landscape = app.frame
+        let contentHeight = landscape.height - (home ? 0 : 21)
+        if !tablet && contentHeight - 16 < 372 {
+            let panelWidth = min(660, landscape.width - 2 * inset - 16)
+            tap((landscape.width + panelWidth) / 2 - 22, contentHeight / 2 - 116)
+            try capture("landscape-dismissed")
+            rotate(.portrait)
+        } else {
+            rotate(.portrait)
+            tap((pw + min(pw - 16, 460)) / 2 - 22, centre - 164)
+        }
         pause(1)
         try capture("portrait-arranger")
         tap(pw / 6, ph - foot - 22)

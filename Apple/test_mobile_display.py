@@ -178,7 +178,7 @@ def external(app, bundle, output, profile, models, inventory):
         try:
             container = sim("get_app_container", udid, "com.xziel.rotationdriver.xctrunner", "data",
                             timeout=60)
-            for name in (*STAGES, "portrait-startup"):
+            for name in (*STAGES, "portrait-startup", "landscape-dismissed"):
                 for ext in (".png", ".json"):
                     source = Path(container) / "tmp" / (name + ext)
                     if source.is_file():
@@ -196,7 +196,7 @@ def external(app, bundle, output, profile, models, inventory):
             for batch in json.loads(manifest.read_text()):
                 for att in batch.get("attachments", []):
                     title = att["suggestedHumanReadableName"]
-                    for name in (*STAGES, "portrait-startup"):
+                    for name in (*STAGES, "portrait-startup", "landscape-dismissed"):
                         if title.startswith(name):
                             source = exported / att["exportedFileName"]
                             if source.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n":
@@ -214,6 +214,10 @@ def external(app, bundle, output, profile, models, inventory):
         for original, changed in [(0,1),(2,3),(3,4),(4,5),(7,8)]:
             if (dest/(STAGES[original]+".png")).read_bytes() == (dest/(STAGES[changed]+".png")).read_bytes():
                 raise ValueError("No visible change for " + STAGES[changed])
+        if 'Captured landscape-dismissed' in (dest / 'rotation.log').read_text():
+            after = dest / 'landscape-dismissed.png'
+            if (not after.is_file() or after.read_bytes() == (dest / 'landscape-audio.png').read_bytes()):
+                raise ValueError("Closing the rotated audio device panel did not change the screen")
         return {"model":model,"runtime":runtime,"stages":list(STAGES)}
     except Exception:
         subprocess.run(["xcrun","simctl","io",udid,"screenshot", str(dest/"failure.png")],timeout=90)
