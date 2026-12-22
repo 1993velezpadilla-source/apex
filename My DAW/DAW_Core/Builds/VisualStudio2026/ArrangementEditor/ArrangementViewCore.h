@@ -466,6 +466,9 @@ namespace ArrangementEditor
                             const juce::MouseWheelDetails& wheel) override;
         void mouseMagnify(const juce::MouseEvent&, float scaleFactor) override;
 
+       #if JUCE_IOS
+        void handleCommandMessage(int command) override;
+       #endif
         bool keyPressed(const juce::KeyPress& key) override;
 
         // CommandManager::Listener — refresh timeline immediately on undo/redo

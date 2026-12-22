@@ -97,6 +97,13 @@ namespace ArrangementEditor
             toggleTool(EditorTool::MultiSelect);
         }
 
+        // Recall the most recent distinct tool. Repeated system gestures
+        // switch back without firing an action on the clip underneath.
+        void recallPencilTool(bool eraser)
+        {
+            setActiveTool(eraser && m_active != EditorTool::Eraser ? EditorTool::Eraser : m_previous);
+        }
+
         void setActiveTool(EditorTool t)
         {
             if (m_active == t)
@@ -105,6 +112,7 @@ namespace ArrangementEditor
                 return;
             }
 
+            m_previous = m_active;
             m_active = t;
             multipleSelectEnabled = (t == EditorTool::MultiSelect);
 
@@ -121,7 +129,7 @@ namespace ArrangementEditor
         std::function<void(EditorTool)> onToolChanged;
 
     private:
-        EditorTool m_active = EditorTool::Select;
+        EditorTool m_active = EditorTool::Select, m_previous = EditorTool::Select;
         bool touchBladeSwipe_ = true;
         juce::ListenerList<Listener> m_listeners;
     };

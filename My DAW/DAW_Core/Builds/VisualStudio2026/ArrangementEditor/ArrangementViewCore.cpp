@@ -855,11 +855,28 @@ namespace ArrangementEditor
                 + " selected=" + juce::String(m_selection.getSelectionCount()));
         };
 
+       #if JUCE_IOS
+        // Automation children handle Pencil tool gestures before the canvas.
+        getProperties().set("apexPencilAutomation", true);
+       #endif
         setSize(1200, 800);
         setWantsKeyboardFocus(true);
         setMouseCursorForActiveTool();
         appendDebugLog("[ArrangementDebug] initialized");
     }
+
+   #if JUCE_IOS
+    void ArrangementViewCore::handleCommandMessage(int command)
+    {
+        using Pen = DAW::AutomationPencilGesture;
+        if ((command != Pen::toggleEraser && command != Pen::togglePrevious)
+            || m_viewOnlyMode || m_drag.active || m_drag.pending || m_twoFingerGestureActive
+            || glueRenderBusy || m_voiceCleanerBusy || pencilOwnsArrangement()
+            || juce::Desktop::getInstance().getNumDraggingMouseSources() != 0)
+            return;
+        m_toolState.recallPencilTool(command == Pen::toggleEraser);
+    }
+   #endif
 
     ArrangementViewCore::~ArrangementViewCore()
     {

@@ -38,6 +38,16 @@ public:
                 expect(state.getActiveTool() == EditorTool::Select);
                 expect(!static_cast<bool>(state.multipleSelectEnabled.getValue()));
             }
+            state.setActiveTool(EditorTool::Split);
+            state.recallPencilTool(true);
+            expect(state.getActiveTool() == EditorTool::Eraser);
+            state.recallPencilTool(true);
+            expect(state.getActiveTool() == EditorTool::Split);
+            state.setActiveTool(EditorTool::MultiSelect);
+            state.recallPencilTool(false);
+            expect(state.getActiveTool() == EditorTool::Split);
+            state.recallPencilTool(false);
+            expect(state.getActiveTool() == EditorTool::MultiSelect);
             DAW::Track track("deselect-automation", "Voice");
             DAW::ApexRadialSelection::toggleTarget(track, "track.pan");
             expect(DAW::ApexRadialSelection::visibleTarget(track) == "track.pan");

@@ -320,6 +320,7 @@ public:
     CPWWavePreview()
     {
         setInterceptsMouseClicks(true, true);
+       #if JUCE_IOS
         getProperties().set("apexPencilAutomation", true);
         pencilTools.onClick = [this]
         {
@@ -330,8 +331,9 @@ public:
             menu.addItem(3, "Brush", true, pen_.brushMode());
             menu.addItem(4, "Curve", true, pen_.curveMode());
             menu.addItem(5, "Erase", true, pen_.eraseMode());
+            const juce::Component::SafePointer<CPWWavePreview> safe(this);
             ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(&pencilTools),
-                [safe = juce::Component::SafePointer<CPWWavePreview>(this)](int result)
+                [safe](int result)
                 {
                     if (safe == nullptr || result < 1 || result > 5) return;
                     constexpr int ids[] = {Tool::chooseAuto, Tool::choosePoint, Tool::chooseBrush,
@@ -340,6 +342,7 @@ public:
                     safe->handleCommandMessage(ids[result - 1]);
                 });
         };
+       #endif
     }
 
     CPWPillBtn pencilTools{"Pencil", CPW::kGold};

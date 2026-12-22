@@ -60,7 +60,7 @@
  @end
 
 -@interface JuceUIView : UIView<CALayerDelegate>
-+@interface JuceUIView : UIView<CALayerDelegate, UIPencilInteractionDelegate>
++@interface JuceUIView : UIView<CALayerDelegate, UIPencilInteractionDelegate, UIIndirectScribbleInteractionDelegate>
  {
  @public
      UIViewComponentPeer* owner;
@@ -73,18 +73,20 @@
  namespace juce
  {
 
-@@ -446,7 +448,9 @@
+@@ -446,7 +448,11 @@
 
      void updateScreenBounds();
 
 -    void handleTouches (UIEvent*, MouseEventFlags);
 +    void handleTouches (UIEvent*, NSSet*, MouseEventFlags);
++    unsigned int scribbleSession = 1;
++    CGRect scribbleFrame (std::optional<CGPoint> reference = std::nullopt);
 +    Component* automationAt (Point<float>);
 +    void onPencilAction (UIPencilPreferredAction, std::optional<Point<float>>);
 
      API_AVAILABLE (ios (13.0)) void onHover (UIHoverGestureRecognizer*);
      void onScroll (UIPanGestureRecognizer*);
-@@ -514,6 +518,10 @@
+@@ -514,6 +520,10 @@
      }
 
      static MultiTouchMapper<UITouch*> currentTouches;
@@ -95,10 +97,13 @@
 
      static UIKeyboardType getUIKeyboardType (TextInputTarget::VirtualKeyboardType type) noexcept
      {
-@@ -792,12 +800,31 @@
+@@ -792,12 +802,34 @@
 
      [self addSubview: owner->hiddenTextInput.get()];
 
++    if (self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad)
++        [self addInteraction: [[[UIIndirectScribbleInteraction alloc] initWithDelegate: self] autorelease]];
++
 +    // One interaction per peer. UIKit retains the interaction and keeps
 +    // its delegate weak. Only a marked automation editor accepts actions.
 +   #if JUCE_IOS_API_VERSION_CAN_BE_BUILT (17, 5)
@@ -127,10 +132,53 @@
 
          auto panRecognizer = [[[UIPanGestureRecognizer alloc] initWithTarget: self action: @selector (onScroll:)] autorelease];
          [panRecognizer setCancelsTouchesInView: NO];
-@@ -878,36 +905,58 @@
+@@ -878,36 +910,101 @@
  }
 
  //==============================================================================
++// JUCE already provides a UITextInput responder. Expose one ephemeral
++// writing area for the focused editor without enlarging that native view.
++- (void) indirectScribbleInteraction: (UIIndirectScribbleInteraction*) interaction
++              requestElementsInRect: (CGRect) rect
++                         completion: (void (^)(NSArray<UIScribbleElementIdentifier>*)) completion
++{
++    ignoreUnused (interaction);
++    const auto point = CGPointMake (CGRectGetMidX (rect), CGRectGetMidY (rect));
++    if (owner != nullptr && ! CGRectIsEmpty (owner->scribbleFrame (point)))
++        completion (@[@(owner->scribbleSession)]);
++    else
++        completion (@[]);
++}
++
++- (CGRect) indirectScribbleInteraction: (UIIndirectScribbleInteraction*) interaction
++                      frameForElement: (UIScribbleElementIdentifier) element
++{
++    ignoreUnused (interaction);
++    if (owner != nullptr && [element isEqual: @(owner->scribbleSession)])
++        return owner->scribbleFrame();
++
++    return CGRectZero;
++}
++
++- (BOOL) indirectScribbleInteraction: (UIIndirectScribbleInteraction*) interaction
++                   isElementFocused: (UIScribbleElementIdentifier) element
++{
++    return ! CGRectIsEmpty ([self indirectScribbleInteraction: interaction frameForElement: element]);
++}
++
++- (void) indirectScribbleInteraction: (UIIndirectScribbleInteraction*) interaction
++               focusElementIfNeeded: (UIScribbleElementIdentifier) element
++                     referencePoint: (CGPoint) point
++                         completion: (void (^)(UIResponder<UITextInput>*)) completion
++{
++    ignoreUnused (interaction);
++    if (owner != nullptr && [element isEqual: @(owner->scribbleSession)]
++        && ! CGRectIsEmpty (owner->scribbleFrame (point)))
++        completion (owner->hiddenTextInput.get());
++    else
++        completion (nil);
++}
++
 +// UIKit invokes only the modern tap callback on iPadOS 17.5 and newer.
 +- (void) pencilInteractionDidTap: (UIPencilInteraction*) interaction
 +{
@@ -198,11 +246,40 @@
  }
 
  - (void) onHover: (UIHoverGestureRecognizer*) gesture API_AVAILABLE (ios (13))
-@@ -2071,7 +2120,52 @@
+@@ -2071,7 +2168,81 @@
      return 0.0f;
  }
 
 -void UIViewComponentPeer::handleTouches (UIEvent* event, MouseEventFlags mouseEventFlags)
++CGRect UIViewComponentPeer::scribbleFrame (std::optional<CGPoint> reference)
++{
++    auto* editor = dynamic_cast<TextEditor*> (findCurrentTextInputTarget());
++    if (editor == nullptr || ! [hiddenTextInput.get() isFirstResponder]
++        || ! editor->isShowing() || ! editor->isEnabled() || editor->isReadOnly()
++        || editor->getPasswordCharacter() != 0 || editor->isCurrentlyBlockedByAnotherModalComponent()
++        || ! isFocused() || view.window.rootViewController.presentedViewController != nil)
++        return CGRectZero;
++
++    auto bounds = component.getLocalArea (editor, editor->getLocalBounds().toFloat());
++    for (auto* parent = editor->getParentComponent(); parent != nullptr; parent = parent->getParentComponent())
++        bounds = bounds.getIntersection (component.getLocalArea (parent, parent->getLocalBounds().toFloat()));
++
++    const auto frame = convertToCGRect (detail::ScalingHelpers::scaledScreenPosToUnscaled (component, bounds));
++    if (reference)
++    {
++        const auto point = convertToPointFloat (*reference);
++        if (! CGRectContainsPoint (frame, *reference) || ! contains (point.toInt(), false))
++            return CGRectZero;
++
++        const auto local = detail::ScalingHelpers::unscaledScreenPosToScaled (component, point);
++        const auto* hit = component.getComponentAt (local);
++        if (hit != editor && ! editor->isParentOf (hit))
++            return CGRectZero;
++    }
++
++    return frame;
++}
++
 +Component* UIViewComponentPeer::automationAt (Point<float> point)
 +{
 +    // Exclude native controls (including hosted AU views) and honour JUCE's
@@ -252,7 +329,7 @@
  {
      if (event == nullptr)
          return;
-@@ -2081,17 +2175,40 @@
+@@ -2081,17 +2252,40 @@
          updateModifiers ([event modifierFlags]);
      }
 
@@ -294,7 +371,7 @@
          juce_lastMousePos = pos + getBounds (true).getPosition().toFloat();
 
          auto time = getMouseTime (event);
-@@ -2113,7 +2230,7 @@
+@@ -2113,7 +2307,7 @@
              modsToSend = ModifierKeys::getCurrentModifiers();
 
              // this forces a mouse-enter/up event, in case for some reason we didn't get a mouse-up before
@@ -303,7 +380,7 @@
                                MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
 
              if (! isValidPeer (this)) // (in case this component was deleted by the event)
-@@ -2126,30 +2243,64 @@
+@@ -2126,30 +2320,64 @@
 
              modsToSend = modsToSend.withoutMouseButtons();
              currentTouches.clearTouch (touchIndex);
@@ -378,7 +455,7 @@
                                MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
 
              if (! isValidPeer (this))
-@@ -2160,12 +2311,22 @@
+@@ -2160,12 +2388,22 @@
 
  void UIViewComponentPeer::onHover (UIHoverGestureRecognizer* gesture)
  {
@@ -404,7 +481,7 @@
                        MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation,
                        UIViewComponentPeer::getMouseTime ([[NSProcessInfo processInfo] systemUptime]),
                        {});
-@@ -2207,6 +2368,8 @@
+@@ -2207,6 +2445,8 @@
 
  void UIViewComponentPeer::viewFocusLoss()
  {
@@ -413,3 +490,19 @@
      if (iOSGlobals::currentlyFocusedPeer == this)
      {
          iOSGlobals::currentlyFocusedPeer = nullptr;
+@@ -2234,6 +2474,7 @@
+
+ void UIViewComponentPeer::textInputRequired (Point<int>, TextInputTarget&)
+ {
++    ++scribbleSession;
+     // We need to restart the text input session so that the keyboard can change types if necessary.
+     if ([hiddenTextInput.get() isFirstResponder])
+         [hiddenTextInput.get() resignFirstResponder];
+@@ -2255,6 +2496,7 @@
+
+ void UIViewComponentPeer::dismissPendingTextInput()
+ {
++    ++scribbleSession;
+     closeInputMethodContext();
+     [hiddenTextInput.get() resignFirstResponder];
+ }
