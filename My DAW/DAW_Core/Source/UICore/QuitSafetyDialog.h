@@ -19,7 +19,7 @@ public:
 
 	   #if JUCE_IOS
 		setWantsKeyboardFocus(true);
-		title_.setText("Save project before returning to Start?", juce::dontSendNotification);
+		title_.setText("Save project before exiting APEX?", juce::dontSendNotification);
 	   #else
 		title_.setText("Save project before closing?", juce::dontSendNotification);
 	   #endif

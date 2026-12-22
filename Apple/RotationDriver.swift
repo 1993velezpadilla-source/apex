@@ -269,8 +269,17 @@ final class RotationDriver: XCTestCase {
             XCTAssertTrue(shown, "Project > Exit must ask before leaving")
             guard shown else { return }
             tap(pw / 2 + (discard ? 110 : 0), dialogCentre + 46)
-            XCTAssertEqual(app.state, .runningForeground)
-            XCTAssertFalse(try exitPromptVisible("exit-after-" + action))
+            if discard {
+                let stopped = app.wait(for: .notRunning, timeout: 30)
+                _ = try evidence("exit-after-discard")
+                XCTAssertTrue(stopped, "Don't Save must exit APEX, not open a blank project")
+                guard stopped else { return }
+                app.launch()
+                XCTAssertTrue(app.wait(for: .runningForeground, timeout: 120))
+            } else {
+                XCTAssertEqual(app.state, .runningForeground)
+                XCTAssertFalse(try exitPromptVisible("exit-after-cancel"))
+            }
         }
     }
 }

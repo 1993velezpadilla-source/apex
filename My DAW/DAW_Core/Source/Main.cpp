@@ -1856,6 +1856,12 @@ public:
         timelineNavigationReplay_.reset();
        #endif
         mainWindow = nullptr; // (deletes our window)
+       #if JUCE_IOS && TARGET_OS_SIMULATOR
+        // A crashed app also becomes notRunning. Require teardown evidence
+        // after releasing the DAW and audio device in the simulator test.
+        juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("apex-exit-complete").replaceWithText("shutdown complete");
+       #endif
 
         // Detach the logger LAST so all teardown diagnostics are captured.
         juce::Logger::setCurrentLogger(nullptr);
@@ -1866,8 +1872,7 @@ public:
     void systemRequestedQuit() override
     {
        #if JUCE_IOS
-        // JUCE's iOS quit path terminates the process. An explicit close
-        // request belongs to the current project, just like Project > Exit.
+        // Ask once. Only the confirmed Exit action invokes JUCE shutdown.
         if (mainWindow)
             if (auto* main = mainWindow->getMainComponent())
                 main->requestQuitFromWindowClose();

@@ -189,6 +189,9 @@ def external(app, bundle, output, profile, models, inventory):
             except subprocess.TimeoutExpired:
                 print("Retrying simulator setup", args[0], flush=True)
                 sim(args[0], udid, *args[1:], timeout=360)
+        app_data = Path(sim("get_app_container", udid, bundle, "data", timeout=60))
+        for stale in app_data.rglob("apex-exit-complete"):
+            stale.unlink()
         time.sleep(12)
         with (dest / "rotation.log").open("w") as log:
             result_code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
@@ -222,6 +225,11 @@ def external(app, bundle, output, profile, models, inventory):
                                 shutil.copyfile(source, dest / (name + ".png"))
         if result_code:
             raise RuntimeError("XCTest failed. Inspect rotation.log")
+        marker = next(app_data.rglob("apex-exit-complete"), None)
+        if marker is None or marker.read_text(encoding="utf-8-sig") != "shutdown complete":
+            raise RuntimeError("APEX did not finish shutting down after confirmed Exit")
+        shutil.copyfile(marker, dest / "clean-exit.txt")
+        print("PASS", model, "Exit cancelled, confirmed, shut down and relaunched", flush=True)
         for name in STAGES:
             path = dest / (name + ".png")
             with path.open("rb") as f:

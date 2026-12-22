@@ -351,7 +351,7 @@ private:
     uint64_t projectSession_ = 0;
     bool canCloseCurrentProject();
    #if JUCE_IOS
-    void closeProjectOnIOS();
+    void queueConfirmedIOSExit(bool discard);
    #endif
     std::unique_ptr<DAW::ExportRenderCore> exportRenderCore_;
     juce::Component::SafePointer<juce::Component> exportProgressWindow_;

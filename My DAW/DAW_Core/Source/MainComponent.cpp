@@ -1285,7 +1285,7 @@ MainComponent::MainComponent()
     {
         if (!quitSafetyDialogOpen_) return;
         dismissQuitDialog();
-        closeProjectOnIOS();
+        queueConfirmedIOSExit(true);
     };
     quitSafetyDialog_->callbacks.onSaveAndQuit = [this]
     {
@@ -1296,7 +1296,7 @@ MainComponent::MainComponent()
         if (!canCloseCurrentProject()) return;
         saveCurrentProject([safe = juce::Component::SafePointer<MainComponent>(this)]
         {
-            if (safe) safe->closeProjectOnIOS();
+            if (safe) safe->queueConfirmedIOSExit(false);
         });
     };
    #else
@@ -11630,22 +11630,28 @@ bool MainComponent::canCloseCurrentProject()
 }
 
 #if JUCE_IOS
-void MainComponent::closeProjectOnIOS()
+void MainComponent::queueConfirmedIOSExit(bool discard)
 {
-    // iOS owns process lifetime. Use the existing project reset gate, which
-    // also resets the recovery session via projectLoaded() on success only.
-    if (!canCloseCurrentProject()) return;
-    appCore_.closeAllPluginEditors();
-    auto& manager = appCore_.getProjectManager();
-    if (!manager.newProject())
+    // On iOS JUCE quit() invokes the termination delegate synchronously.
+    // Leave the button/Files callback first so its owner can safely be destroyed.
+    // Going through systemRequestedQuit here would ask the same question twice.
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this),
+                                     session = projectSession_, discard]
     {
-        DAW::UI::ApexMessageDialog::show(*this, "Project Not Closed", manager.getLastLoadError());
-        return;
-    }
-    projectDocumentURL_.reset();
-    projectDocumentLocalFile_ = juce::File();
-    startupPanelMayBeShown_ = true;
-    revealStartupPanel();
+        if (!safe || safe->projectSession_ != session || safe->quitSafetyDialogOpen_
+            || !safe->canCloseCurrentProject())
+            return;
+        auto& core = safe->appCore_;
+        if (!discard && (core.getProjectManager().isDirty() || core.getAutosaveManager().isUserDirty()))
+        {
+            // An edit arrived between successful publication and this turn.
+            safe->requestQuitFromWindowClose();
+            return;
+        }
+        if (discard)
+            core.getAutosaveManager().onProjectLoaded();
+        juce::JUCEApplicationBase::quit();
+    });
 }
 #endif
 
@@ -11653,7 +11659,7 @@ bool MainComponent::requestQuitFromWindowClose()
 {
    #if JUCE_IOS
     // Explicit Project > Exit always asks, including after an autosave and
-    // for a project with no dirty flag. Never tell JUCE to terminate iOS.
+    // for a project with no dirty flag. Only the confirmation may quit.
     if (quitSafetyDialogOpen_ || !quitSafetyDialog_ || !canCloseCurrentProject())
         return false;
     quitSafetyDialogOpen_ = true;

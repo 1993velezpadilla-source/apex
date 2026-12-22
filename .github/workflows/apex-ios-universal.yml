@@ -15,7 +15,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: apex-universal-auv3-${{ github.ref }}
+  group: apex-universal-device-${{ github.ref }}
   # Let the existing native jobs finish so validation-only runs can reuse their outputs.
   cancel-in-progress: false
 
@@ -130,44 +130,6 @@ jobs:
             *.entitlements
           if-no-files-found: error
           compression-level: 0
-  check-host:
-    needs: inputs
-    if: needs.inputs.outputs.previous == ''
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Check the AUv3 host against the simulator SDK before the full link
-        run: |
-          set -euo pipefail
-          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
-          core="My DAW/DAW_Core/Source"
-          cat > "$RUNNER_TEMP/JuceHeader.h" <<'HEADER'
-          #pragma once
-          #include <juce_audio_utils/juce_audio_utils.h>
-          #include <juce_gui_extra/juce_gui_extra.h>
-          namespace ProjectInfo { inline constexpr auto projectName = "APEX", versionString = "1.0.0", companyName = "Xziel"; inline constexpr int versionNumber = 65536; }
-          HEADER
-          python3 Apple/prepare_ios_juce.py third_party/JUCE "$RUNNER_TEMP/ios-juce"
-          flags=(-std=c++17 -fsyntax-only -w -fblocks -target "$(uname -m)-apple-ios15.0-simulator"
-              -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -I"$RUNNER_TEMP/ios-juce/modules"
-              -Ithird_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK
-              -I"$core" -I"$core/ThirdParty" -I"$core/ThirdParty/signalsmith-stretch"
-              -I"$core/ThirdParty/signalsmith-linear" -I"$RUNNER_TEMP" -DJUCE_PLUGINHOST_AU=1
-              -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DNDEBUG=1 -DJUCE_STANDALONE_APPLICATION=1
-              -DDONT_SET_USING_JUCE_NAMESPACE=1 -DJUCE_WEB_BROWSER=0 -DJUCE_USE_CURL=0
-              -DJUCE_STRICT_REFCOUNTEDPOINTER=1 -DAPEX_ENABLE_PLUGIN_SANDBOX=0
-              -DAPEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 -DAPEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1
-              -DAPEX_PDC_V2_PRODUCTION_CANDIDATE=1 -DJUCE_PLUGINHOST_VST3=0 -DAPEX_IOS_FILES_DELEGATE=1)
-          editor="My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor"
-          xcrun --sdk iphonesimulator clang++ "${flags[@]}" "$RUNNER_TEMP/ios-juce/modules/juce_gui_basics/juce_gui_basics.mm"
-          xcrun --sdk iphonesimulator clang++ "${flags[@]}" "$editor/ArrangementToolbarCore.cpp" \
-              "$editor/ArrangementViewCore.cpp" "$core/PluginHostCore/PluginChainCore.cpp" \
-              "$core/AppCore/ApplicationCore.cpp" "$core/PluginSafetyCore/PluginSehGuardCore.cpp" \
-              "$core/MainComponent.cpp" -x objective-c++ "$core/Main.cpp" Apple/AudioUnitEditor.mm
   build:
     needs: inputs
     if: needs.inputs.outputs.previous == ''
@@ -176,8 +138,8 @@ jobs:
     name: Release ${{ matrix.sdk }}
     strategy:
       fail-fast: false
-      # Start with the installable app. Avoid a queued device build
-      # competing with both the simulator link and the SDK preflight.
+      # Run SDK preflight on the device builder. A second macOS runner may
+      # time out in the queue before executing any of the build steps.
       max-parallel: 1
       matrix:
         sdk: [iphoneos, iphonesimulator]
@@ -203,6 +165,34 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_SYSROOT="$SDK" \
             -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+      - name: Check the AUv3 host against the simulator SDK before the full link
+        if: matrix.sdk == 'iphoneos'
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          core="My DAW/DAW_Core/Source"
+          cat > "$RUNNER_TEMP/JuceHeader.h" <<'HEADER'
+          #pragma once
+          #include <juce_audio_utils/juce_audio_utils.h>
+          #include <juce_gui_extra/juce_gui_extra.h>
+          namespace ProjectInfo { inline constexpr auto projectName = "APEX", versionString = "1.0.0", companyName = "Xziel"; inline constexpr int versionNumber = 65536; }
+          HEADER
+          flags=(-std=c++17 -fsyntax-only -w -fblocks -target "$(uname -m)-apple-ios15.0-simulator"
+              -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -I"$GITHUB_WORKSPACE/apple-build/ios-juce/modules"
+              -Ithird_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK
+              -I"$core" -I"$core/ThirdParty" -I"$core/ThirdParty/signalsmith-stretch"
+              -I"$core/ThirdParty/signalsmith-linear" -I"$RUNNER_TEMP" -DJUCE_PLUGINHOST_AU=1
+              -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DNDEBUG=1 -DJUCE_STANDALONE_APPLICATION=1
+              -DDONT_SET_USING_JUCE_NAMESPACE=1 -DJUCE_WEB_BROWSER=0 -DJUCE_USE_CURL=0
+              -DJUCE_STRICT_REFCOUNTEDPOINTER=1 -DAPEX_ENABLE_PLUGIN_SANDBOX=0
+              -DAPEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 -DAPEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1
+              -DAPEX_PDC_V2_PRODUCTION_CANDIDATE=1 -DJUCE_PLUGINHOST_VST3=0 -DAPEX_IOS_FILES_DELEGATE=1)
+          editor="My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor"
+          xcrun --sdk iphonesimulator clang++ "${flags[@]}" "$GITHUB_WORKSPACE/apple-build/ios-juce/modules/juce_gui_basics/juce_gui_basics.mm"
+          xcrun --sdk iphonesimulator clang++ "${flags[@]}" "$editor/ArrangementToolbarCore.cpp" \
+              "$editor/ArrangementViewCore.cpp" "$core/PluginHostCore/PluginChainCore.cpp" \
+              "$core/AppCore/ApplicationCore.cpp" "$core/PluginSafetyCore/PluginSehGuardCore.cpp" \
+              "$core/MainComponent.cpp" -x objective-c++ "$core/Main.cpp" Apple/AudioUnitEditor.mm
       - name: Type-check the microphone bridge against this SDK and JUCE first
         run: |
           set -euo pipefail
