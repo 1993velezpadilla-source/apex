@@ -14,6 +14,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/prepare_ios_juce.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/juce-ios-pencil.patch"
+        "${CMAKE_CURRENT_SOURCE_DIR}/juce-ios-au-host.patch"
+        "${CMAKE_CURRENT_SOURCE_DIR}/sign_auv3_host.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/ApexPencilContact.h")
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare_ios_juce.py"
         "${JUCE_ROOT}" "${ios_juce}" COMMAND_ERROR_IS_FATAL ANY)
@@ -39,6 +41,14 @@ juce_add_gui_app(APEX PRODUCT_NAME APEX COMPANY_NAME Xziel BUNDLE_ID com.xziel.a
     TARGETED_DEVICE_FAMILY "1,2" FILE_SHARING_ENABLED TRUE
     IPHONE_SCREEN_ORIENTATIONS ${apex_mobile_orientations}
     IPAD_SCREEN_ORIENTATIONS ${apex_mobile_orientations})
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # CI disables Xcode signing. Hand its actual JUCE host request to the
+    # packaging step outside the app so a local signer can also inspect it.
+    get_target_property(host_entitlements APEX XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/sign_auv3_host.py"
+        request "${host_entitlements}" COMMAND_ERROR_IS_FATAL ANY)
+    configure_file("${host_entitlements}" "${CMAKE_CURRENT_BINARY_DIR}/APEX.entitlements" COPYONLY)
+endif()
 # Merge after JUCE creates the SDK-specific template, before Xcode's plist processing and signing.
 get_target_property(bundle_plist APEX MACOSX_BUNDLE_INFO_PLIST)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${apple_documents}" "${CMAKE_CURRENT_SOURCE_DIR}/project_bundle.py")

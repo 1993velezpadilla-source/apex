@@ -821,6 +821,8 @@ private:
             const auto i = indexAtTime(*lane, grabbedPointTime_);
             if (i < 0) return;
             anchor_ = pointPosition(lane->points[size_t(i)]);
+            if (!pen_.eraseMode() && pen_.supportsHold(e))
+                dotHold_.begin(e, pen_.holdMs, pen_.holdRadius);
         }
         else
         {
@@ -899,7 +901,7 @@ private:
         if (e.mods.isPopupMenu())
         {
             if (grabbedPointTime_ >= 0)
-                showDotMenu();
+                showDotMenu(grabbedPointTime_);
             return;
         }
 
@@ -916,7 +918,7 @@ private:
         pointer_ = e.source;
         dragged_ = false;
         created_ = grabbedPointTime_ < 0;
-        if (!created_ && finger) dotHold_.begin(e,500,5);
+        if (!created_ && finger) dotHold_.begin(e, pen_.holdMs, pen_.holdRadius);
         if (created_)
         {
             anchor_ = e.position;
@@ -930,12 +932,11 @@ private:
         repaint();
     }
 
-    void showDotMenu()
+    void showDotMenu(int64_t pointTime)
     {
-        if (automationManager_ == nullptr || grabbedPointTime_ < 0)
+        if (automationManager_ == nullptr || pointTime < 0)
             return;
 
-        const int64_t pointTime = grabbedPointTime_;
         grabbedPointTime_ = -1;
 
         juce::PopupMenu menu;
@@ -1002,8 +1003,7 @@ private:
         }
         if (grabbedPointTime_ < 0) return;
         const auto delta = e.position - e.mouseDownPosition;
-        const float slop = ApexPointerPolicy::shouldKineticPan(e) ? 5.f : 1.f;
-        if (!dragged_ && delta.getDistanceFromOrigin() < slop)
+        if (!dragged_ && !pen_.startsPointDrag(e))
             return;
         dotHold_.cancel();
         if (!dragged_ && !created_) capturePointEdit();
@@ -1017,6 +1017,17 @@ private:
             return;
         dotHold_.cancel();
         if (pencilAim_ && pen_.cancelled(*this)) { resetEdit(); repaint(); return; }
+        // Resolve a stationary dot press before the Pencil commit path. It
+        // must neither move the point nor invoke the Point tool's tap-to-delete.
+        if (!created_ && !dragged_ && grabbedPointTime_ >= 0 && curveEndTime_ < 0
+            && !pen_.eraseMode() && pen_.held(e))
+        {
+            const auto heldTime = grabbedPointTime_;
+            resetEdit();
+            repaint();
+            showDotMenu(heldTime);
+            return;
+        }
         if (pencilAim_) { finishPencil(e); return; }
         if (created_)
         {
@@ -1030,9 +1041,6 @@ private:
         }
         else mouseDrag(e);
         pointer_.reset();
-        if (!created_ && !dragged_ && ApexPointerPolicy::shouldKineticPan(e)
-            && e.getLengthOfMousePress() >= 500)
-            showDotMenu();
         grabbedPointTime_ = -1;
         if (created_ || dragged_)
         {

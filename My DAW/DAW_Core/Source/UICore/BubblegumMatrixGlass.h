@@ -4,20 +4,20 @@
 
 namespace DAW::BubblegumGlass
 {
-// Desktop view switch. The eye remains a shortcut and the labelled button
-// stays in the same header position in both views.
+// The eye remains a shortcut in either view.
 inline void matrixSwitch(G& g, Box hit, bool matrix, bool hot, bool pressed)
 {
     if (hit.isEmpty()) return;
-    const auto box = hit.reduced(1.5f, pressed ? 5.f : 3.5f);
+    const auto face = BubblegumMatrix::buttonFace(int(hit.getX()), int(hit.getWidth()), pressed);
+    const Box box(float(face.x), float(face.y), float(face.w), float(face.h));
     const auto x = box.getX(), y = box.getCentreY();
     const bool text = box.getWidth() > 56.f;
-    const float cx = text ? x + 15.f : box.getCentreX();
+    const float cx = text ? x + 11.f : box.getCentreX();
     juce::ColourGradient edge(Ink(0xffff46c7), box.getTopLeft(), Ink(0xff2deaff), box.getBottomRight(), false);
     edge.addColour(.5, Ink(0xffa579ff));
     if (hot || pressed)
     {
-        glow(g,cx,y,22.f,Ink(0x8122dfff));
+        glow(g,cx,y,14.f,Ink(0x8122dfff));
         g.setGradientFill(edge);
         g.fillRoundedRectangle(box,9.f);
     }
@@ -38,15 +38,15 @@ inline void matrixSwitch(G& g, Box hit, bool matrix, bool hot, bool pressed)
         for (int i=0; i<4; ++i)
         {
             g.setColour(Ink(i==0?0xffff70d3:i==3?0xff42f4ff:0xffc8abff));
-            g.fillRoundedRectangle(cx+(i%2?1.f:-6.f),y+(i/2?1.f:-6.f),5.f,5.f,1.25f);
+            g.fillRoundedRectangle(cx+(i%2?1.f:-5.f),y+(i/2?1.f:-5.f),4.f,4.f,1.f);
         }
     }
     if (text)
     {
         g.setColour(Ink(0xfff8f5ff));
-        g.setFont(juce::Font(juce::FontOptions(13.5f,juce::Font::bold)));
-        g.drawText(matrix ? "Sends" : "Matrix",box.withTrimmedLeft(25.f).withTrimmedRight(4.f),
-                   juce::Justification::centred);
+        g.setFont(juce::Font(juce::FontOptions(12.5f,juce::Font::bold)));
+        g.drawFittedText(matrix ? "Sends" : "Matrix",box.withTrimmedLeft(20.f).withTrimmedRight(4.f).toNearestInt(),
+                         juce::Justification::centred,1,.9f);
     }
 }
 

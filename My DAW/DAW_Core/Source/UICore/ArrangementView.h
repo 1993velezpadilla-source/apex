@@ -20,6 +20,7 @@
 #include "../AutomationCore/AutomationManagerCore.h"
 #include "../PluginHostCore/PluginChainCore.h"
 #include "../RoutingCore/RoutingGraph.h"
+#include "ApexRadialSelection.h"
 #include "TrackPlaylistPanel.h"
 #include "TrackPlaylistInlineLayoutCore.h"
 #include "../../Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.h"
@@ -37,6 +38,8 @@ class ArrangementView : public juce::Component,
                         private ClipManager::Listener,
                         private Clip::Listener,
                         private TransportController::Listener,
+                        private ArrangementEditor::EditorToolState::Listener,
+                        private juce::Value::Listener,
                         private juce::Timer
 {
     class ImportOverlayComponent : public juce::Component
@@ -112,6 +115,19 @@ public:
         core_->setAudioEngineBridge(&clipManager_, audioFiles_, &trackManager_, 44100.0,
                                     clipRegionPlugins, pluginFormatManager);
         core_->setAutomationManager(automation_);
+        // Resolve the current selection at activation, including a pinned
+        // Tools page that may have been opened on a different track.
+        core_->getToolbar().onToggleAutomationBrush = [this]
+        {
+            if (auto* track = selectedBrushTrack())
+            {
+                ApexRadialSelection::toggleBrush(*track);
+                requestAutomationSync();
+                refreshBrushButton();
+            }
+        };
+        state_.selectedTrackID.addListener(this);
+        core_->getToolState().addListener(this);
         core_->m_ruler.isLoopEnabled = [this] { return transport_.isLooping(); };
         core_->onLoopRangeEdited = [this](double start, double end)
         {
@@ -294,6 +310,8 @@ trackManager_.addListener(this);
     ~ArrangementView() override
     {
         stopTimer();
+        state_.selectedTrackID.removeListener(this);
+        core_->getToolState().removeListener(this);
         ++importGeneration_;
         importThreadPool_.removeAllJobs(true, -1);
         detachTrackListeners();
@@ -1514,6 +1532,7 @@ void trackRemoved(const TrackID& trackID) override
     {
         if (trackManager_.isRestoringState())
             return;
+        refreshBrushButton();
         visibleAutomationTargets_.erase(trackID);
         lastSyncedTrackColours_.erase(trackID);
 
@@ -2006,11 +2025,46 @@ void trackPropertyChanged(Track* track) override
         core_->addOrUpdateEngineClipModel(model, clip->getID());
     }
 
+    Track* selectedBrushTrack() const
+    {
+        return automation_ ? trackManager_.getTrack(state_.selectedTrackID.getValue().toString()) : nullptr;
+    }
+
+    void valueChanged(juce::Value&) override { refreshBrushButton(); }
+
+    static bool isPointTool(ArrangementEditor::EditorTool tool)
+    {
+        return tool == ArrangementEditor::EditorTool::Draw || tool == ArrangementEditor::EditorTool::Eraser;
+    }
+
+    void activeToolChanged(ArrangementEditor::EditorTool tool) override
+    {
+        // Commands from the toolbar, keyboard and Pencil use the same state.
+        if (!isPointTool(tool)) return;
+        if (auto* track = selectedBrushTrack(); track && track->isAutomationBrushEnabled())
+        {
+            track->setAutomationBrushEnabled(false);
+            requestAutomationSync();
+            refreshBrushButton();
+        }
+    }
+
+    void refreshBrushButton()
+    {
+        auto* track = selectedBrushTrack();
+        const bool active = track && ApexRadialSelection::brushActive(*track);
+        auto& tools = core_->getToolState();
+        if (active && isPointTool(tools.getActiveTool()))
+            tools.setActiveTool(ArrangementEditor::EditorTool::Select);
+        core_->getToolbar().setBrushState(track != nullptr, active);
+    }
+
     void syncAutomationLanesFromTracks()
     {
         if (core_ == nullptr || automation_ == nullptr)
             return;
 
+        refreshBrushButton();
         auto syncTrack = [this](Track* track)
         {
             if (track == nullptr)

@@ -32,6 +32,7 @@ jobs:
           "$RUNNER_TEMP/check-layout"
           g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/RecordedAutomationEditTests.cpp' -o "$RUNNER_TEMP/check-automation"
           "$RUNNER_TEMP/check-automation"
+          python3 Apple/test_device_ipa.py
   inputs:
     runs-on: ubuntu-latest
     outputs:
@@ -114,7 +115,10 @@ jobs:
           ipa="$(basename "${archives[0]}")"
           [[ "$ipa" =~ ^APEX-Magenta-Universal-[0-9]+\.ipa$ ]]
           cp "${archives[0]}" "$ipa"
-          python3 Apple/check_device_ipa.py "$ipa"
+          cp "${archives[0]%.ipa}.entitlements" "${ipa%.ipa}.entitlements"
+          python3 Apple/sign_auv3_host.py request "${ipa%.ipa}.entitlements"
+          c++ -std=c++17 Apple/test_host_signing.cpp -o "$RUNNER_TEMP/inspect-claims"
+          python3 Apple/check_device_ipa.py "$ipa" --inspector "$RUNNER_TEMP/inspect-claims"
           sha256sum "$ipa" > "$ipa.sha256"
           echo "artifact=${ipa%.ipa}-IPA" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
@@ -123,12 +127,13 @@ jobs:
           path: |
             *.ipa
             *.ipa.sha256
+            *.entitlements
           if-no-files-found: error
           compression-level: 0
   check-host:
     needs: inputs
     if: needs.inputs.outputs.previous == ''
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -176,7 +181,7 @@ jobs:
       max-parallel: 1
       matrix:
         sdk: [iphoneos, iphonesimulator]
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: ${{ matrix.sdk == 'iphonesimulator' && 210 || 120 }}
     env:
       SDK: ${{ matrix.sdk }}
@@ -227,8 +232,11 @@ jobs:
           mkdir -p Payload
           ditto --norsrc --noextattr "$APP" Payload/APEX.app
           ipa="APEX-Magenta-Universal-${GITHUB_RUN_NUMBER}.ipa"
+          cp apple-build/APEX.entitlements "${ipa%.ipa}.entitlements"
+          python3 Apple/sign_auv3_host.py prepare Payload/APEX.app "${ipa%.ipa}.entitlements"
           zip -qryX "$ipa" Payload
-          python3 Apple/check_device_ipa.py "$ipa"
+          c++ -std=c++17 Apple/test_host_signing.cpp -o "$RUNNER_TEMP/inspect-claims"
+          python3 Apple/check_device_ipa.py "$ipa" --inspector "$RUNNER_TEMP/inspect-claims"
           shasum -a 256 "$ipa" > "$ipa.sha256"
       - uses: actions/upload-artifact@v4
         if: matrix.sdk == 'iphoneos'
@@ -237,12 +245,14 @@ jobs:
           path: |
             *.ipa
             *.ipa.sha256
+            *.entitlements
           if-no-files-found: error
           compression-level: 0
       - name: Prepare the simulator app for installation
         if: matrix.sdk == 'iphonesimulator'
         run: |
-          codesign --force --deep --sign - "$APP"
+          set -euo pipefail
+          python3 Apple/sign_auv3_host.py prepare "$APP" apple-build/APEX.entitlements
           codesign --verify --deep --strict "$APP"
           ditto -c -k --keepParent "$APP" APEX-simulator.zip
       - uses: actions/upload-artifact@v4
@@ -270,13 +280,14 @@ jobs:
           path: |
             ${{ runner.temp }}/compile.log
             *.ipa
+            *.entitlements
           if-no-files-found: ignore
   simulate:
     needs: [inputs, build]
     # A failed inline probe must not suppress display or recovery tests.
     if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.outputs.simulator_artifact != '' || needs.inputs.outputs.previous != '') }}
     name: Test ${{ matrix.group }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -299,7 +310,7 @@ jobs:
       - name: Install simulator build
         run: |
           ditto -x -k APEX-simulator.zip .
-          codesign --force --deep --sign - APEX.app
+          codesign --force --deep --preserve-metadata=entitlements --sign - APEX.app
           codesign --verify --deep --strict APEX.app
           xcrun simctl list devices available
       - name: Check project recovery after backgrounding and relaunch

@@ -6,26 +6,56 @@
 #import <UIKit/UIKit.h>
 #import <dispatch/dispatch.h>
 #include "AudioUnitRegistry.h"
+#include "AudioUnitHostSigning.h"
 
 namespace DAW::ios
 {
+HostSigning installedHostSigning()
+{
+   #if TARGET_OS_SIMULATOR
+    return HostSigning::simulator;
+   #else
+    // One read on the first visit to the AUv3 tab, never in paint or DSP.
+    static const auto result = []() -> HostSigning
+    {
+        @autoreleasepool
+        {
+            NSURL* url = NSBundle.mainBundle.executableURL;
+            if (!url) return HostSigning::unknown;
+            NSData* data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedAlways error:nullptr];
+            if (!data.length) return HostSigning::unknown;
+            return detail::inspectHostSigning({static_cast<const char*>(data.bytes), data.length},
+                [](std::string_view payload)
+                {
+                    NSData* xml = [NSData dataWithBytes:payload.data() length:payload.size()];
+                    id plist = [NSPropertyListSerialization propertyListWithData:xml
+                                options:NSPropertyListImmutable format:nullptr error:nullptr];
+                    if (![plist isKindOfClass:[NSDictionary class]]) return HostSigning::unknown;
+                    id value = [plist objectForKey:@"inter-app-audio"];
+                    if (!value) return HostSigning::missing;
+                    if (![value isKindOfClass:[NSNumber class]]) return HostSigning::unknown;
+                    return [value boolValue] ? HostSigning::requested : HostSigning::missing;
+                });
+        }
+    }();
+    return result;
+   #endif
+}
+
 std::vector<AudioUnitRegistration> registeredAudioUnits()
 {
     std::vector<AudioUnitRegistration> components;
     @autoreleasepool
     {
         AVAudioUnitComponentManager* manager = [AVAudioUnitComponentManager sharedAudioUnitComponentManager];
-        for (OSType type : { kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_Panner,
-                              kAudioUnitType_MusicDevice, kAudioUnitType_Generator, kAudioUnitType_MIDIProcessor })
-        {
-            AudioComponentDescription query {};
-            query.componentType = type;
-            for (AVAudioUnitComponent* unit in [manager componentsMatchingDescription:query])
-                components.push_back({unit.audioComponentDescription,
-                                      juce::String::fromUTF8(unit.name.UTF8String).trim(),
-                                      juce::String::fromUTF8(unit.manufacturerName.UTF8String).trim(),
-                                      juce::String::fromUTF8(unit.versionString.UTF8String).trim()});
-        }
+        // Enumerate first, then classify by type in IOSAudioUnitCatalog. Zero
+        // type, subtype, manufacturer and mask match all registered components.
+        AudioComponentDescription query {};
+        for (AVAudioUnitComponent* unit in [manager componentsMatchingDescription:query])
+            components.push_back({unit.audioComponentDescription,
+                                  juce::String::fromUTF8(unit.name.UTF8String).trim(),
+                                  juce::String::fromUTF8(unit.manufacturerName.UTF8String).trim(),
+                                  juce::String::fromUTF8(unit.versionString.UTF8String).trim()});
     }
     return components;
 }
@@ -105,6 +135,7 @@ public:
     {
         stopTimer();
         nativeView.setView(nullptr);
+        [pendingController release];
         [controller release];
     }
 
@@ -128,18 +159,14 @@ public:
 private:
     juce::UIViewComponent nativeView;
     UIViewController* controller = nil;
+    UIViewController* pendingController = nil;
     std::unique_ptr<juce::GenericAudioProcessorEditor> parameters;
 
     bool requestView(AudioUnit unit)
     {
-        UInt32 size = 0;
-        Boolean writable = false;
+        if (!unit) return false;
         constexpr auto property = kAudioUnitProperty_RequestViewController;
         using Callback = void (^)(UIViewController*);
-        if (!unit || AudioUnitGetPropertyInfo(unit, property, kAudioUnitScope_Global, 0,
-                                               &size, &writable) != noErr
-            || size != sizeof(Callback) || !writable)
-            return false;
 
         // Copy only the shared handle on a possible background queue. Both
         // UIKit and the component lifetime check belong on the main queue.
@@ -152,25 +179,46 @@ private:
             });
         };
         return AudioUnitSetProperty(unit, property, kAudioUnitScope_Global, 0,
-                                    &callback, size) == noErr;
+                                    &callback, sizeof(callback)) == noErr;
     }
 
-    void timerCallback() override { finish(nil); }
+    void timerCallback() override
+    {
+        if (pendingController) attachWhenIdle();
+        else finish(nil);
+    }
+
+    void attachWhenIdle()
+    {
+        // A slow extension may reply after the parameter controls appeared.
+        // Leave the current editor in place until any active drag has ended.
+        if (parameters && juce::Desktop::getInstance().getNumDraggingMouseSources() != 0)
+        {
+            startTimer(100);
+            return;
+        }
+        stopTimer();
+        controller = std::exchange(pendingController, nullptr);
+        parameters.reset();
+        UIView* view = controller.view;
+        view.clipsToBounds = YES;
+        nativeView.setView(view);
+        resized();
+        repaint();
+    }
 
     void finish(UIViewController* result)
     {
-        // Resolve once. A stalled extension must not replace the controls
-        // underneath the user if it eventually replies after the timeout.
-        if (!isTimerRunning())
-            return;
+        if (controller || pendingController) return;
         stopTimer();
-        if (auto* view = [result view])
+        if ([result view])
         {
-            controller = [result retain];
-            view.clipsToBounds = YES;
-            nativeView.setView(view);
+            pendingController = [result retain];
+            attachWhenIdle();
+            return;
         }
-        else if (!processor.getParameters().isEmpty())
+        // The timeout supplies a fallback, not a deadline for a vendor UI.
+        if (!parameters && !processor.getParameters().isEmpty())
         {
             parameters = std::make_unique<juce::GenericAudioProcessorEditor>(processor);
             addAndMakeVisible(*parameters);

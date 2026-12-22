@@ -3,6 +3,10 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioToolbox/AUAudioUnitImplementation.h>
 #import <AVFAudio/AVFAudio.h>
+#if AX_FIXTURE_UI
+#import <CoreAudioKit/CoreAudioKit.h>
+#import <UIKit/UIKit.h>
+#endif
 
 enum { AXMaxFrames = 8192 };
 typedef struct {
@@ -86,13 +90,29 @@ typedef struct {
 }
 @end
 
+#if AX_FIXTURE_UI
+@interface AXHalfGainFactory : AUViewController <AUAudioUnitFactory>
+#else
 @interface AXHalfGainFactory : NSObject <AUAudioUnitFactory>
+#endif
 @end
 
 @implementation AXHalfGainFactory
+#if AX_FIXTURE_UI
+- (void)loadView {
+    UILabel *meter = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 360, 200)];
+    meter.backgroundColor = UIColor.systemIndigoColor;
+    meter.textColor = UIColor.whiteColor;
+    meter.textAlignment = NSTextAlignmentCenter;
+    meter.text = @"Xziel Half Gain  50%";
+    meter.accessibilityIdentifier = @"AXHalfGainEditor";
+    self.view = meter;
+}
+#else
 - (void)beginRequestWithExtensionContext:(NSExtensionContext *)context {
     // Non-UI extension. The factory handles all setup on instantiation.
 }
+#endif
 
 - (AUAudioUnit *)createAudioUnitWithComponentDescription:(AudioComponentDescription)desc
                                                   error:(NSError **)error {

@@ -14,6 +14,8 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
     juce::String results;
     int retry = 0;
     const bool lateInstall = juce::SystemStats::getEnvironmentVariable("APEX_AUV3_LATE", {}) == "1";
+    const juce::String fixtureID = lateInstall ? "AudioUnit:Effects/aumf,RgMu,RdgT"
+                                               : "AudioUnit:Effects/aufx,AxHf,Xzil";
     std::unique_ptr<DAW::Track> testTrack;
     std::unique_ptr<DAW::MixerPluginSidePanel> panel;
     bool picked = false;
@@ -39,7 +41,7 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
             if (Chain::isAudioUnit(d))
             {
                 if (!lateInstall) known.removeType(d);
-                else if (d.fileOrIdentifier.endsWith("aufx,AxHf,Xzil"))
+                else if (d.fileOrIdentifier == fixtureID)
                     return status("FAIL fixture present before live registration test");
             }
 
@@ -61,7 +63,7 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
         {
             picked = true;
             if (track != expected || target != -1 || !Chain::isAudioUnit(d)
-                || !d.fileOrIdentifier.endsWith("aufx,AxHf,Xzil"))
+                || d.fileOrIdentifier != fixtureID)
                 return status("FAIL incorrect FX selection");
             status("Picker AUv3 " + d.fileOrIdentifier + " " + d.name);
             insert(d);
@@ -74,7 +76,7 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
     {
         auto* sheet = dynamic_cast<DAW::UI::ApexSelectionSheet*>(juce::Component::getCurrentlyModalComponent());
         if (!sheet) return status("FAIL missing Add Effect sheet");
-        const juce::String query = "APEX Half Gain";
+        const juce::String query = lateInstall ? "Stereo Music Gain" : "APEX Half Gain";
         // The live test enters a search only once, before installation. No
         // further tab taps, forced scans or clearing the query are allowed.
         if (!lateInstall || retry == 0)
@@ -151,8 +153,49 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
                 }
                 self->chain->setSlotBypassed(0, phase == 0);
                 if (phase == 0) return self->checkAudio(1);
+                if (!self->lateInstall) return self->checkEditor(0);
                 self->reopen();
             });
+        });
+    }
+
+    // The host creates a UIViewComponent before the asynchronous AU response.
+    // Its empty placeholder and the generic parameter fallback must not pass.
+    static juce::UIViewComponent* findNativeView(juce::Component& parent)
+    {
+        for (auto* child : parent.getChildren())
+        {
+            if (auto* view = dynamic_cast<juce::UIViewComponent*>(child))
+                if (view->getView() && view->isShowing()) return view;
+            if (auto* nested = findNativeView(*child)) return nested;
+        }
+        return nullptr;
+    }
+
+    void checkEditor(int attempt)
+    {
+        auto* slot = chain->getSlot(0);
+        if (!slot || !daw) return status("FAIL missing AU editor slot");
+        if (attempt == 0) slot->openEditor(daw.getComponent());
+        auto* window = slot->getEditorWindowComponent();
+        if (!window) return status("FAIL missing AU editor window");
+        auto* view = findNativeView(*window);
+        if (view && view->getPeer() && view->getPeer() == window->getPeer()
+            && view->getScreenBounds().intersects(window->getScreenBounds()))
+        {
+            juce::Component::SafePointer<juce::Component> mounted(view);
+            slot->closeEditor();
+            if (mounted || slot->isEditorCreated()) return status("FAIL AU editor did not close");
+            status("PASS native AU editor mounted and closed");
+            return reopen();
+        }
+        if (attempt >= 100)
+        {
+            slot->closeEditor();
+            return status("FAIL native AU editor missing or invisible after 20 seconds");
+        }
+        juce::Timer::callAfterDelay(200, [self = shared_from_this(), attempt] {
+            self->checkEditor(attempt + 1);
         });
     }
 

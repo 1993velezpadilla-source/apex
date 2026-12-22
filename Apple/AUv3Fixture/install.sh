@@ -9,13 +9,19 @@ mkdir -p "$build"
 root=$(mktemp -d "$build/APEX-AUv3.XXXXXX")
 app="$root/AXFixture.app"
 effect="$app/PlugIns/HalfGain.appex"
+live=${APEX_AUV3_LIVE_INSTALL:-0}
 bundle=com.xziel.apex.fixture
+editor=1
+if [[ "$live" == 1 ]]; then
+    bundle=org.example.ridgetest.fixture
+    editor=0
+fi
 mkdir -p "$effect"
 
-python3 - "$app" "$effect" "$bundle" <<'PY'
+python3 - "$app" "$effect" "$bundle" "$editor" <<'PY'
 import pathlib, plistlib, sys
 
-app, extension, bundle = sys.argv[1:]
+app, extension, bundle, editor = sys.argv[1:]
 def emit(path, name, identifier, kind, **details):
     plist = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name,
                  CFBundleIdentifier=identifier, CFBundlePackageType=kind,
@@ -26,11 +32,15 @@ def emit(path, name, identifier, kind, **details):
     (pathlib.Path(path) / "Info.plist").write_bytes(plistlib.dumps(plist))
 
 emit(app, "AXFixture", bundle, "APPL", LSRequiresIPhoneOS=True, UILaunchScreen={})
-component = dict(type="aufx", subtype="AxHf", manufacturer="Xzil", version=65536,
-                 name="Xziel: APEX Half Gain", description="Stereo half gain integration test",
+# Same DSP, independent component metadata. Neither vendor is special to the host.
+if editor == "1":
+    component = dict(type="aufx", subtype="AxHf", manufacturer="Xzil", name="Xziel: APEX Half Gain")
+else:
+    component = dict(type="aumf", subtype="RgMu", manufacturer="RdgT", name="Ridge Test: Stereo Music Gain")
+component.update(version=65536, description="Stereo half gain integration test",
                  sandboxSafe=True, tags=["Effects", "Dynamics"])
 emit(extension, "HalfGain", bundle + ".HalfGain", "XPC!", NSExtension=dict(
-    NSExtensionPointIdentifier="com.apple.AudioUnit",
+    NSExtensionPointIdentifier="com.apple.AudioUnit-UI" if editor == "1" else "com.apple.AudioUnit",
     NSExtensionPrincipalClass="AXHalfGainFactory",
     NSExtensionAttributes=dict(AudioComponents=[component])))
 PY
@@ -40,6 +50,7 @@ compiler=(xcrun --sdk iphonesimulator clang -target "$(uname -m)-apple-ios15.0-s
           -isysroot "$sdk" -O2 -fblocks -fobjc-arc -framework Foundation
           -framework UIKit -framework AudioToolbox)
 "${compiler[@]}" -fapplication-extension -Wl,-e,_NSExtensionMain -framework AVFAudio \
+    -framework CoreAudioKit -DAX_FIXTURE_UI="$editor" \
     "$src/HalfGain.m" -o "$effect/HalfGain"
 "${compiler[@]}" "$src/Container.m" -o "$app/AXFixture"
 codesign --force --sign - "$effect"
@@ -50,8 +61,8 @@ echo "Installing the independent AUv3 container"
 xcrun simctl install "$udid" "$app"
 # The late-registration test must keep APEX in front with a filtered picker
 # already open. Discovery must come from the live registry without another tap.
-if [[ "${APEX_AUV3_LIVE_INSTALL:-0}" == 1 ]]; then
-    echo "Installed without launching the container"
+if [[ "$live" == 1 ]]; then
+    echo "Installed aumf/RgMu/RdgT without launching the container"
     exit 0
 fi
 echo "Checking the installed container"

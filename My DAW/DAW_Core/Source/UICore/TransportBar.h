@@ -262,6 +262,8 @@ public:
         juce::String label;
         std::function<void()> action;
         bool keepOpen = false;
+        bool enabled = true;
+        bool available() const { return enabled && static_cast<bool>(action); }
     };
     void setPhoneZoomButtonsVisible(bool visible)
     {
@@ -982,7 +984,7 @@ private:
             {
                 auto* button = static_cast<phoneui::ToolButton*>(controls_[dynamicStart_+i].component.get());
                 if (button->getButtonText() != entries[i].label) button->setButtonText(entries[i].label);
-                const bool available = static_cast<bool>(entries[i].action);
+                const bool available = entries[i].available();
                 if (button->commandAvailable != available) { button->commandAvailable = available; button->repaint(); }
             }
         }
@@ -996,7 +998,7 @@ private:
                 action();
                 if (safe) safe->refreshDynamicLabels();
             });
-            static_cast<phoneui::ToolButton*>(controls_.back().component.get())->commandAvailable = static_cast<bool>(entry.action);
+            static_cast<phoneui::ToolButton*>(controls_.back().component.get())->commandAvailable = entry.available();
         }
         void add(const juce::String& label, std::function<void(juce::TextButton&)> action)
         {

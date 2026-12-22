@@ -383,9 +383,9 @@ public:
                 g.setColour(juce::Colour(0xA6B3ECFF));
                 g.setFont(11.f);
                #if JUCE_IOS
-                const auto hint = "Double tap or draw with Pencil";
+                const auto hint = drawTool_ ? "Tap to add a point" : "Double tap or draw with Pencil";
                #else
-                const auto hint = "Double tap to add a point";
+                const auto hint = drawTool_ ? "Tap to add a point" : "Double tap to add a point";
                #endif
                 g.drawText(pen_.brushMode() ? "Drag to draw automation" : hint, visible.reduced(10, 2),
                            juce::Justification::centredLeft, true);
@@ -475,7 +475,7 @@ public:
         tensionDragActive_ = false;
 
         const bool canEdit = isDrawingEnabled();
-        if (pencilOwner_ && (!canEdit || (pen_.brushMode() && !eraseTool_ && !canBulkEditCurve())))
+        if (pencilOwner_ && (!canEdit || (pen_.brushMode() && !canBulkEditCurve())))
         {
             pointer_.reset();
             return;
@@ -485,7 +485,7 @@ public:
             pencilToolHold_ = true;
             return;
         }
-        if ((eraseTool_ || (pencilOwner_ && pen_.eraseMode())) && !e.mods.isPopupMenu())
+        if (((eraseTool_ && !pen_.brushMode()) || (pencilOwner_ && pen_.eraseMode())) && !e.mods.isPopupMenu())
         {
             selectedPointIndex_ = nearestPoint(e, *lane);
             eraseOnTap_ = canEdit && selectedPointIndex_ >= 0;
@@ -556,7 +556,7 @@ public:
             selectedPointIndex_ = -1;
             auto point = pencilPoint(e.position);
             if (pen_.brushMode()) point.timeSamples = snapPencil(point.timeSamples);
-            pen_.begin(e, point);
+            pen_.begin(e, point, drawTool_);
             repaint();
             return;
         }
@@ -570,7 +570,7 @@ public:
 
         if ((drawTool_ || ApexPointerPolicy::shouldKineticPan(e)) && canEdit && !e.mods.isPopupMenu())
         {
-            insertOnTap_ = e.getNumberOfClicks() == 2;
+            insertOnTap_ = drawTool_ || e.getNumberOfClicks() == 2;
             return;
         }
 
@@ -619,7 +619,7 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source) return;
-        if (e.getDistanceFromDragStart() >= 5)
+        if (!pen_.withinHoldRadius(e))
         {
             editHold_.cancel();
             insertOnTap_ = false;
@@ -716,7 +716,12 @@ public:
             dragTension(e); // coalesced events can arrive only on release
             tensionDragActive_ = false;
             const auto* point = editedSegment();
-            if (pencilCurveBefore_.isValid())
+            if (point && !tensionDrag_.active && pen_.held(e))
+            {
+                pencilCurveBefore_ = {};
+                showSegmentContextMenu(e, tensionDragSegmentIndex_);
+            }
+            else if (pencilCurveBefore_.isValid())
             {
                 if (point) finishPencilEdit(pencilCurveBefore_, "Bend Automation");
                 pencilCurveBefore_ = {};
@@ -735,9 +740,6 @@ public:
                     helper_, trackId_, parameterId_, (int)tensionDragSegmentIndex_,
                     point->tensionToNext, tensionDrag_.start, std::move(refresh)));
             }
-            else if (point && !tensionDrag_.active && (e.source.isTouch() || pencilOwner_)
-                     && e.getLengthOfMousePress() >= 500)
-                showSegmentContextMenu(e, tensionDragSegmentIndex_);
             repaint();
             return;
         }
@@ -755,7 +757,7 @@ public:
                     deleteSelectedPoint();
                     return;
                 }
-                if ((ApexPointerPolicy::shouldKineticPan(e) || pencilOwner_) && e.getLengthOfMousePress() >= 500)
+                if (pen_.held(e))
                     showPointContextMenu(e, (size_t)selectedPointIndex_);
                 return;
             }
@@ -1457,7 +1459,7 @@ private:
         const auto& a = lane->points[i];
         const auto& b = lane->points[i + 1];
         selectedPointIndex_ = -1;
-        if (e.source.isTouch() || pencilOwner_) editHold_.begin(e,500,5);
+        if (pen_.supportsHold(e)) editHold_.begin(e, pen_.holdMs, pen_.holdRadius);
         if (pencilOwner_ && pen_.curveMode()) pencilCurveBefore_ = lane->getState();
         tensionDragActive_ = true;
         tensionDragSegmentIndex_ = i;
@@ -1471,7 +1473,7 @@ private:
     {
         const auto* point = editedSegment();
         if (!point || !isDrawingEnabled()) return;
-        const auto value = tensionDrag_.update(e.position, e.source.isTouch(), e.mods.isShiftDown());
+        const auto value = tensionDrag_.update(e.position, pen_.supportsHold(e), e.mods.isShiftDown());
         if (pencilCurveBefore_.isValid() && tensionDrag_.active)
         {
             const auto shape = tensionDrag_.horizontal ? AutomationCurveType::DoubleCurve : AutomationCurveType::Linear;
@@ -1494,7 +1496,7 @@ private:
         if (lane == nullptr || pointIndex >= lane->points.size())
             return;
 
-        if (e.source.isTouch() || pencilOwner_) editHold_.begin(e,500,5);
+        if (pen_.supportsHold(e)) editHold_.begin(e, pen_.holdMs, pen_.holdRadius);
         pointDragActive_ = true;
         selectedPointIndex_ = (int)pointIndex;
         pointDragMinTime_ = pointIndex > 0 ? lane->points[pointIndex - 1].timeSamples + 1 : 0;
@@ -1518,7 +1520,7 @@ private:
             return;
 
         const auto delta = e.position - e.mouseDownPosition;
-        if (!pointMoved_ && delta.getDistanceFromOrigin() < (ApexPointerPolicy::shouldKineticPan(e) ? 5.f : 1.f))
+        if (!pointMoved_ && !pen_.startsPointDrag(e))
             return;
         const auto* lane = helper_.findLane(trackId_, parameterId_);
         if (!lane || selectedPointIndex_ >= (int)lane->points.size()) return;

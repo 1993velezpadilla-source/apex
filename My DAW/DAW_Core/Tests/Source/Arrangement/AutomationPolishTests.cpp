@@ -140,7 +140,7 @@ public:
        #endif
         undoManager.clear();
 
-        beginTest("Double-click creates a point and a single Eraser click removes it");
+        beginTest("Draw adds one point on the first tap and Eraser removes it");
         {
             DAW::AutomationManagerCore manager;
             DAW::AutomationUIHelper helper(manager);
@@ -157,7 +157,7 @@ public:
             overlay.setPointTools(true, false);
             overlay.mouseDown(event);
             overlay.mouseUp(event);
-            expect(lane.points.empty());
+            expectEquals((int)lane.points.size(), 1);
             auto twice = juce::MouseEvent(event.source, click, event.mods, 1, 0, 0, 0, 0,
                 &overlay, &overlay, now, click, now, 2, false);
             overlay.mouseDown(twice);
@@ -354,6 +354,13 @@ private:
     }
 
    #if defined(APEX_TEST_CONFIGURATION)
+    void expectPointMenu()
+    {
+        auto* sheet = dynamic_cast<DAW::UI::ApexSelectionSheet*>(juce::Component::getCurrentlyModalComponent());
+        expect(sheet != nullptr, "A stationary Pencil hold must open the point menu");
+        if (sheet) sheet->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+    }
+
     void testLanePencil()
     {
         using Point = juce::Point<float>;
@@ -386,6 +393,31 @@ private:
         expect(lane.points.size() == 1 && lane.points[0].timeSamples == 230);
         if (lane.points.empty()) return;
         expectWithinAbsoluteError(lane.points[0].value, .5f, 1.e-5f);
+        history.clear();
+        const auto held = lane.getState();
+        // Real Pencil contacts can drift between hit-testing and precise
+        // samples. The completion ring must agree with the drag threshold.
+        surface.mouseDown(event(a, a));
+        surface.mouseDrag(event(a, a.translated(2.f, 3.f), 220));
+        surface.mouseUp(event(a, a.translated(4.f, 1.f), 540));
+        expectPointMenu();
+        expect(held.isEquivalentTo(lane.getState()) && !history.canUndo() && !surface.ownsPencilEdit());
+        surface.mouseDown(event(a, a));
+        surface.mouseUp(event(a, a.translated(2.f, 3.f), 499));
+        expect(!juce::Component::getCurrentlyModalComponent() && held.isEquivalentTo(lane.getState()));
+        surface.mouseDown(event(a, a));
+        surface.getProperties().set("apexPencilCancelled", true);
+        surface.mouseUp(event(a, a, 650));
+        surface.getProperties().remove("apexPencilCancelled");
+        expect(!juce::Component::getCurrentlyModalComponent() && held.isEquivalentTo(lane.getState()));
+        surface.setPointTools(true, false);
+        surface.mouseDown(event(b, b));
+        surface.mouseDrag(event(b, {200, 28}, 35));
+        surface.mouseUp(event(b, {180, 40}, 80));
+        expectEquals(int(lane.points.size()), 2);
+        history.undo();
+        expect(held.isEquivalentTo(lane.getState()) && !history.canUndo());
+        surface.setPointTools(false, false);
         surface.mouseDown(event(a, a));
         surface.mouseUp(event(a, {39,107}, 80));
         expect(lane.points.size() == 1 && lane.points[0].timeSamples == 400 && lane.points[0].value == 0.f);
@@ -425,8 +457,9 @@ private:
         expect(before.isEquivalentTo(lane.getState()));
         history.clear();
         // Real mouse, starting on an existing point in the delayed-drag case.
-        // The underlying Pencil eraser must not steal a Brush stroke.
+        // Explicit Brush wins over both the old Pencil mode and the toolbar Eraser.
         surface.getProperties().remove("apexTestPencil");
+        surface.setPointTools(false, true);
         surface.setTrackBrush(true);
         surface.mouseDown(event(b,b));
         surface.mouseDrag(event(b,{154,27},700));
@@ -457,7 +490,8 @@ private:
         history.clear();
         ArrangementEditor::RecordedAutomationLane surface("test", id,
             [](int64_t t) { return t; }, [] { return true; }, true);
-        surface.configure(48000., 120., 100., juce::Colours::cyan, false);
+        // A stale global Eraser must not delete a recorded dot under Brush.
+        surface.configure(48000., 120., 100., juce::Colours::cyan, true);
         surface.setSize(320, 114);
         const auto source = juce::Desktop::getInstance().getMainMouseSource();
         const auto now = juce::Time::getCurrentTime();
@@ -507,10 +541,11 @@ private:
         surface.getProperties().set("apexTestPencil", true);
         const auto input = juce::Desktop::getInstance().getMainMouseSource();
         const auto now = juce::Time::getCurrentTime();
-        auto event = [&](Point down, Point pos)
+        auto event = [&](Point down, Point pos, int ms = 0)
         {
             return juce::MouseEvent(input, pos, juce::ModifierKeys::leftButtonModifier,
-                1, 0, 0, 0, 0, &surface, &surface, now, down, now, 1, pos != down);
+                1, 0, 0, 0, 0, &surface, &surface, now + juce::RelativeTime::milliseconds(ms),
+                down, now, 1, pos != down);
         };
         DAW::UndoManager history;
         history.clear();
@@ -558,6 +593,13 @@ private:
         const auto saved = lane.points;
         history.clear();
         const auto near = centre.translated(4.f, 3.f);
+        surface.handleCommandMessage(Pen::choosePoint);
+        surface.mouseDown(event(near, near));
+        surface.mouseDrag(event(near, near.translated(-2.f, -2.f), 250));
+        surface.mouseUp(event(near, near.translated(1.f, 3.f), 510));
+        expectPointMenu();
+        expect(!history.canUndo() && pointsEqual(saved, lane.points));
+        surface.handleCommandMessage(Pen::chooseAuto);
         surface.mouseDown(event(near, near));
         surface.mouseUp(event(near, near.translated(40.f, -25.f)));
         expect(lane.points.size() == 1 && lane.points.front().timeSamples == 1600

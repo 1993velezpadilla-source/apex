@@ -38,9 +38,10 @@ def test(app, family, profile):
         sim("bootstatus", udid, "-b", timeout=480)
         sim("install", udid, app)
         sim("privacy", udid, "grant", "microphone", BUNDLE)
-        # iPad covers cold discovery + manual refresh of a stale Master list.
-        # iPhone covers an installation while Track FX is open and filtered.
+        # iPad refreshes a stale Master FX list with a preinstalled effect.
+        # iPhone sees a different vendor's music effect arrive during a Track FX search.
         live = family == "phones"
+        component = "aumf,RgMu,RdgT" if live else "aufx,AxHf,Xzil"
         installed = False
         if not live:
             install_fixture(udid)
@@ -59,20 +60,26 @@ def test(app, family, profile):
                 if "FAIL" in result:
                     raise RuntimeError(model + " AUv3 test failed")
                 if not installed and "WAIT Track FX registration" in result:
+                    if "Picker AUv3" in result or "PASS AUv3" in result:
+                        raise RuntimeError(model + " selected an AUv3 before fixture installation")
                     install_fixture(udid, live=True)
                     installed = True
                 if "PASS AUv3" in result:
-                    if not installed or result.count("Picker AUv3 AudioUnit:Effects/aufx,AxHf,Xzil") != 1:
+                    picks = [line.split()[2] for line in result.splitlines() if line.startswith("Picker AUv3 ")]
+                    if not installed or picks != ["AudioUnit:Effects/" + component]:
                         raise RuntimeError(model + " AUv3 didn't pass through the FX picker")
                     if live and result.count("WAIT Track FX registration") != 1:
                         raise RuntimeError(model + " did not verify live AUv3 registration")
+                    if not live and result.count("PASS native AU editor mounted and closed") != 1:
+                        raise RuntimeError(model + " did not verify the vendor editor")
                     return
             time.sleep(0.5)
         raise RuntimeError(model + " AUv3 test timeout")
     except Exception:
         subprocess.run(["xcrun", "simctl", "spawn", udid, "log", "show", "--last", "3m",
                         "--style", "compact", "--predicate",
-                        'process == "APEX" OR process == "HalfGain" OR eventMessage CONTAINS "com.xziel.apex"'])
+                        'process == "APEX" OR process == "HalfGain" OR eventMessage CONTAINS "com.xziel.apex" '
+                        'OR eventMessage CONTAINS "org.example.ridgetest.fixture"'])
         raise
     finally:
         subprocess.run(["xcrun", "simctl", "shutdown", udid])

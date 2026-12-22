@@ -3,15 +3,61 @@ import copy
 from pathlib import Path
 import plistlib
 import struct
+import subprocess
 import tempfile
 import unittest
 import zipfile
 
-from check_device_ipa import ARM64, ROOT, check_archive, check_binary
+from check_device_ipa import ARM64, ROOT, check_archive, check_binary, check_au_request
 
 
 def binary(kind, platform=2):
     return struct.pack("<14I", 0xFEEDFACF, ARM64, 0, kind, 1, 24, 0, 0, 0x32, 24, platform, 0, 0, 0)
+
+
+def signed_fixture(request=None, der=False):
+    # Minimal load command, directory and optional entitlement slots.
+    slots = [(0, 0xfade0c02, b"")]
+    if request is not None:
+        slots.append((5, 0xfade7171, plistlib.dumps(request)))
+    if der:
+        slots.append((7, 0xfade7172, b"stub"))
+    indexes = blobs = b""
+    start = 12 + 8 * len(slots)
+    for slot, magic, content in slots:
+        indexes += struct.pack(">2I", slot, start + len(blobs))
+        blobs += struct.pack(">2I", magic, 8 + len(content)) + content
+    sig = struct.pack(">3I", 0xfade0cc0, start + len(blobs), len(slots)) + indexes + blobs
+    header = struct.pack("<12I", 0xfeedfacf, ARM64, 0, 2, 1, 16, 0, 0, 0x1d, 16, 48, len(sig))
+    return header + sig
+
+
+class HostSigning(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.reader = Path(tmp.name) / "inspect-claims"
+        subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                        str(Path(__file__).with_name("test_host_signing.cpp")), "-o", cls.reader], check=True)
+
+    def test_packaged_request(self):
+        valid = signed_fixture({"inter-app-audio": True}, der=True)
+        check_au_request(valid, self.reader)
+        for claims in ({}, {"inter-app-audio": False}, {"inter-app-audio": "true"},
+                       {"other": "inter-app-audio"}):
+            with self.subTest(claims=claims), self.assertRaises(ValueError):
+                check_au_request(signed_fixture(claims), self.reader)
+
+    def test_missing_and_unknown_are_different(self):
+        self.assertEqual(subprocess.run([self.reader], input=signed_fixture()).returncode, 2)
+        valid = signed_fixture({"inter-app-audio": True})
+        malformed = [b"", binary(2), signed_fixture(der=True), valid[:-1]]
+        for offset in (0, 4, 16, 20, 36, 40, 44, 48, 52, 56, 64, 72, 80, 84, 88):
+            malformed.append(valid[:offset] + b"\xff" * 4 + valid[offset+4:])
+        for i, data in enumerate(malformed):
+            with self.subTest(i=i):
+                self.assertEqual(subprocess.run([self.reader], input=data).returncode, 3)
 
 
 class DeviceIPA(unittest.TestCase):

@@ -3,7 +3,7 @@ from pathlib import Path, PurePosixPath
 import hashlib
 import plistlib
 import struct
-import sys
+import subprocess
 import zipfile
 
 from project_bundle import verify_mobile_app
@@ -52,7 +52,17 @@ def check_binary(data, name, kind):
         raise ValueError(f"{name} is not an iOS device binary, platforms={platforms}")
 
 
-def check_archive(path):
+def check_au_request(executable, inspector):
+    # codesign verifies the signature on macOS before packaging. This checks
+    # what our in-app diagnostic can actually read after packaging, on any OS.
+    result = subprocess.run([inspector], input=executable, capture_output=True)
+    if result.returncode != 0:
+        raise ValueError("The packaged APEX executable has no readable signing request")
+    if plistlib.loads(result.stdout).get("inter-app-audio") is not True:
+        raise ValueError("Missing inter-app-audio in the packaged APEX signature")
+
+
+def check_archive(path, inspector=None):
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
         if len(set(names)) != len(names) or any(
@@ -73,7 +83,11 @@ def check_archive(path):
             raise ValueError("Expected an unprovisioned build")
         if not (z.getinfo(ROOT + "APEX").external_attr >> 16) & 0o111:
             raise ValueError("App executable lost its Unix mode")
-        check_binary(z.read(ROOT + "APEX"), "APEX", 2)
+        executable = z.read(ROOT + "APEX")
+        check_binary(executable, "APEX", 2)
+        if inspector is not None:
+            check_au_request(executable, inspector)
+            print("PASS packaged AUv3 signing request (local provisioning still required)")
         frameworks = {p.split("/")[3] for p in names
                       if p.startswith(ROOT + "Frameworks/") and p.split("/")[3].endswith(".framework")}
         if "Python.framework" not in frameworks or ROOT + "LinkPackages/apex_link_audio.py" not in names:
@@ -88,4 +102,9 @@ def check_archive(path):
 
 
 if __name__ == "__main__":
-    check_archive(Path(sys.argv[1]))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ipa", type=Path)
+    parser.add_argument("--inspector", type=Path)
+    options = parser.parse_args()
+    check_archive(options.ipa, options.inspector)

@@ -4840,6 +4840,12 @@ MainComponent::MainComponent()
                 if (!core) return;
                 core->getToolState().toggleTool(tool);
             }});
+            if (tool == Tool::Draw)
+            {
+                auto& bar = core->getToolbar();
+                entries.push_back({bar.brushLabel(), [core] { if (core) core->getToolbar().toggleBrush(); },
+                                   false, bar.canToggleBrush()});
+            }
         }
         entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split touch: Swipe" : "Split touch: Tap",
             [core] { if (core) { auto& state=core->getToolState(); state.setTouchBladeSwipe(!state.useTouchBladeSwipe()); } }, true});

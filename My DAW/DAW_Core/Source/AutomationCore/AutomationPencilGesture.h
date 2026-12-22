@@ -20,6 +20,27 @@ public:
        #endif
     }
 
+    // The ripple and drag must agree. Pencil location can drift a few points
+    // while pressure changes, even when the tip remains on the same dot.
+    static constexpr int holdMs = 500, holdRadius = 5;
+    static bool supportsHold(const juce::MouseEvent& e) noexcept
+    {
+        return e.source.isTouch() || isPencil(e);
+    }
+    static bool withinHoldRadius(const juce::MouseEvent& e) noexcept
+    {
+        return e.position.getDistanceFrom(e.mouseDownPosition) < holdRadius;
+    }
+    static bool held(const juce::MouseEvent& e) noexcept
+    {
+        return supportsHold(e) && withinHoldRadius(e) && e.getLengthOfMousePress() >= holdMs;
+    }
+    static bool startsPointDrag(const juce::MouseEvent& e) noexcept
+    {
+        return supportsHold(e) ? !withinHoldRadius(e)
+                               : e.position.getDistanceFrom(e.mouseDownPosition) >= 1.f;
+    }
+
     // The track's explicit Brush applies to every input. Keep the Pencil
     // tool underneath it, so turning Brush off restores the prior tool.
     void setTrackBrush(bool enabled) noexcept { trackBrush_ = enabled; }
@@ -39,7 +60,7 @@ public:
         if (!editor.getProperties().contains("apexPencilAutomation"))
             editor.getProperties().set("apexPencilAutomation", true);
     }
-    void begin(const juce::MouseEvent& e, AutomationPoint point)
+    void begin(const juce::MouseEvent& e, AutomationPoint point, bool drawSinglePoint = false)
     {
        #if JUCE_IOS
         // Ask the peer for intermediate samples only during a drawing gesture.
@@ -50,7 +71,7 @@ public:
             if (drawing_) drawing_->getProperties().set("apexPencilSamples", true);
         }
        #endif
-        start(e.position.x, e.position.y, point, pointMode(), brushMode());
+        start(e.position.x, e.position.y, point, pointMode() || (drawSinglePoint && !brushMode()), brushMode());
     }
     void update(const juce::MouseEvent& e, AutomationPoint point)
     {

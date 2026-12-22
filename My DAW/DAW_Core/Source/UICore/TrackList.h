@@ -1125,6 +1125,7 @@ public:
         }
         if (!track_.isMaster() && automationBounds_.contains(e.position))
         {
+            notifySelectionForInteraction(e.mods);
             if (e.mods.isPopupMenu())
                 showAutomationMenu();
             else
@@ -1137,6 +1138,7 @@ public:
 
         if (!track_.isMaster() && automationTargetBounds_.contains(e.position))
         {
+            notifySelectionForInteraction(e.mods);
             showAutomationTargetMenu();
             repaint();
             return;
@@ -1862,7 +1864,7 @@ private:
 
     void addAutomationTools(juce::PopupMenu& menu) const
     {
-        menu.addItem(204, "Brush", true, track_.isAutomationBrushEnabled());
+        menu.addItem(204, "Brush", true, ApexRadialSelection::brushActive(track_));
         menu.addItem(203, "Snap to Grid", true, track_.isAutomationSnapToGrid());
         menu.addSeparator();
     }
@@ -1872,11 +1874,7 @@ private:
         if (result == 203)
             track_.setAutomationSnapToGrid(!track_.isAutomationSnapToGrid());
         else if (result == 204)
-        {
-            track_.setAutomationBrushEnabled(!track_.isAutomationBrushEnabled());
-            if (track_.isAutomationBrushEnabled() && !track_.isAutomationVisible())
-                track_.setAutomationVisible(true);
-        }
+            ApexRadialSelection::toggleBrush(track_);
     }
 
     void showAutomationMenu()

@@ -100,6 +100,17 @@ namespace ArrangementEditor
                                               : m_addTrackBounds + getScreenPosition();
         }
 
+        // Brush is a track preference, separate from the active clip tool.
+        std::function<void()> onToggleAutomationBrush;
+        bool canToggleBrush() const { return m_brushButton.isEnabled(); }
+        juce::String brushLabel() const
+        {
+            if (!canToggleBrush()) return "Brush: Select track";
+            return m_brushButton.getToggleState() ? "Brush: On" : "Brush: Off";
+        }
+        void setBrushState(bool available, bool active);
+        void toggleBrush() { if (onToggleAutomationBrush) onToggleAutomationBrush(); }
+
         // Automation record arm toggle
         void setAutoArmEnabledQuery(std::function<bool()> q) { m_isAutoArmEnabled = std::move(q); repaint(); }
         void setAutoArmToggleAction(std::function<void()> a) { m_toggleAutoArm = std::move(a); }
@@ -134,6 +145,13 @@ namespace ArrangementEditor
             bool hovered = false;
         };
 
+        class BrushButton final : public juce::Button
+        {
+        public:
+            BrushButton() : juce::Button("Automation Brush") {}
+            void paintButton(juce::Graphics&, bool hover, bool down) override;
+        };
+        BrushButton m_brushButton;
         DAW::phoneui::MultipleSelectButton m_multiSelectButton;
         std::vector<ToolButton> m_buttons;
         juce::Rectangle<int> m_snapButtonBounds;

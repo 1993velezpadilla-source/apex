@@ -47,7 +47,7 @@ constexpr ArrangementHeader arrangementHeader(int width, int height, bool upperH
 struct ArrangementStrip
 {
     std::array<PanelBounds, 10> tools{};
-    PanelBounds more{}, add{}, playlist{}, arm{}, snap{}, metro{};
+    PanelBounds brush{}, more{}, add{}, playlist{}, arm{}, snap{}, metro{};
 };
 
 constexpr ArrangementStrip arrangementStrip(int width, int height, bool mobile) noexcept
@@ -70,19 +70,28 @@ constexpr ArrangementStrip arrangementStrip(int width, int height, bool mobile) 
     const int pad = end >= 456 ? 8 : 2;
     const int gap = end >= 456 ? 4 : 2;
     const int count = (int)out.tools.size();
-    const int spare = !mobile && end < 794 ? 44 : 0;
+    // Reserve More on desktop when the complete strip cannot fit.
+    // Brush belongs to the selected track and is independent of editor modes.
+    const int fullWidth = pad + (count+1) * (40+gap) + 6 + 86+64+90+64 + 3*7;
+    const int spare = !mobile && end < fullWidth ? 44 : 0;
     const int available = maxInt(0, end - 2*pad);
+    const bool showBrush = available + gap - spare >= (count+1) * (36+gap);
     const int fit = (available + gap) / (36 + gap);
     const int visible = fit >= count && available + gap - spare >= count * (36 + gap)
         ? count : minInt(count-1, maxInt(0, fit-1));
     const int buttonW = visible == count
-        ? minInt(mobile ? 44 : 40, (available + gap - spare) / count - gap)
+        ? minInt(mobile ? 44 : 40, (available + gap - spare) / (count + (showBrush ? 1 : 0)) - gap)
         : minInt(44, (available + gap) / maxInt(1,fit) - gap);
     int x = pad;
     for (int i = 0; i < visible; ++i)
     {
         out.tools[(unsigned)i] = {x, y, buttonW, h};
         x += buttonW + gap;
+        if (showBrush && i == 4) // immediately after Draw
+        {
+            out.brush = {x, y, buttonW, h};
+            x += buttonW + gap;
+        }
     }
     if (visible < count)
     {

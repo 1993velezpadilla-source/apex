@@ -122,9 +122,9 @@ public:
         if (!before_) return;
         pointer_ = e.source;
         preview_ = *before_;
-        const bool erase = eraser_ || pen_.eraseMode();
+        const bool erase = (eraser_ && !pen_.brushMode()) || pen_.eraseMode();
         DAW::AutomationPointHit hit(e.position.x, e.position.y, false);
-        for (size_t i=0; (erase || !pen_.brushMode()) && i<preview_.size(); ++i)
+        for (size_t i=0; !pen_.brushMode() && i<preview_.size(); ++i)
         {
             const auto p = at(preview_[i]);
             if (!pen_.curveMode() || erase) hit.consider((int)i*2, p.x, p.y);

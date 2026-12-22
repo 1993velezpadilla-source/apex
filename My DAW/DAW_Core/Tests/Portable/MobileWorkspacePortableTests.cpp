@@ -1,6 +1,7 @@
 #include "../../../../Apple/ApexPencilContact.h"
 #include "../../Source/AutomationCore/AutomationPencilPath.h"
 #include "../../Source/UICore/ArrangementHeaderLayout.h"
+#include "../../Source/UICore/ApexRadialSelection.h"
 #include "../../Source/UICore/MobileWorkspace.h"
 #include "../../Source/UICore/BubblegumMatrixLayout.h"
 #include <cstdio>
@@ -64,6 +65,14 @@ static void checkToolbar(int viewport, bool mobile, bool piano)
         add(tool,w);
         if (tool.width) { CHECK(tool.width>=36); ++direct; }
     }
+    add(strip.brush, w);
+    if (strip.brush.width)
+    {
+        CHECK(strip.brush.width >= 36 && strip.brush.height >= 36);
+        CHECK(strip.tools[4].x < strip.brush.x && strip.brush.x < strip.tools[5].x);
+    }
+    if (w >= (mobile ? 420 : 560)) CHECK(strip.brush.width >= 36);
+    if (!mobile && w >= 36 && !strip.brush.width) CHECK(strip.more.width >= 36);
     if (w >= 36 && direct < 10) CHECK(strip.more.width >= 36);
     if (!mobile && w>=36 && !strip.metro.width) CHECK(strip.more.width>=36);
     if (mobile && w >= 382) CHECK(direct==10);
@@ -78,6 +87,34 @@ static void checkToolbar(int viewport, bool mobile, bool piano)
         CHECK(header.lock.x + header.lock.width == header.shield.x + header.shield.width);
         if (header.history.width) CHECK(header.shield.x + header.shield.width <= header.history.x);
     }
+}
+
+static void checkBrushSelection()
+{
+    struct Lane
+    {
+        bool visible = false, brush = false;
+        bool isAutomationVisible() const { return visible; }
+        bool isAutomationBrushEnabled() const { return brush; }
+        void setAutomationVisible(bool v) { visible = v; }
+        void setAutomationBrushEnabled(bool b) { brush = b; }
+    } first, second;
+    using Selection = DAW::ApexRadialSelection;
+    auto* selected = &first;
+    const auto toggle = [&] { Selection::toggleBrush(*selected); };
+    toggle();
+    CHECK(first.visible && Selection::brushActive(first));
+    selected = &second;
+    CHECK(!Selection::brushActive(second));
+    toggle();
+    CHECK(Selection::brushActive(first) && Selection::brushActive(second));
+    toggle();
+    CHECK(second.visible && !Selection::brushActive(second));
+    selected = &first;
+    first.setAutomationVisible(false);
+    CHECK(!Selection::brushActive(first));
+    toggle();
+    CHECK(Selection::brushActive(first) && !Selection::brushActive(second));
 }
 
 static void checkToolbarWidths()
@@ -294,6 +331,34 @@ static void checkAutomationPencilPath()
     std::puts("PASS: 256 repeated Pencil automation sequences and six 5000-event strokes.");
 }
 
+static void checkMatrixHeader()
+{
+    namespace Matrix = DAW::BubblegumMatrix;
+    for (bool mobile : {false, true})
+        for (bool full : {false, true})
+            for (int width = 180; width <= (full ? 1920 : 360); ++width)
+            {
+                const auto hit = Matrix::button(width, true, full, mobile);
+                for (bool pressed : {false, true})
+                {
+                    const auto face = Matrix::buttonFace(hit.x, hit.w, pressed);
+                    if (width < (mobile ? 202 : 184))
+                    {
+                        CHECK(hit.w == 0 && face.w == 0);
+                        continue;
+                    }
+                    CHECK(hit.x > 49 && hit.x + hit.w <= width - (mobile ? 91 : 80));
+                    CHECK(hit.y + hit.h <= 52);
+                    if (mobile) CHECK(hit.w >= 44 && hit.h >= 44);
+                    CHECK(face.x >= hit.x && face.x + face.w <= hit.x + hit.w);
+                    CHECK(face.y >= hit.y && face.y + face.h <= hit.y + hit.h);
+                    // Keep the stroke below the curved glass rim and above the divider.
+                    CHECK(face.y >= 20 && face.y + face.h <= 45);
+                    CHECK(face.w == (width >= (mobile ? 288 : 302) ? 64 : 28));
+                }
+            }
+}
+
 static void checkTabletMatrix()
 {
     namespace Matrix = DAW::BubblegumMatrix;
@@ -330,10 +395,12 @@ static void checkTabletMatrix()
 
 int main()
 {
+    checkMatrixHeader();
     checkTabletMatrix();
     checkPencilRelease();
     checkAutomationPencilPath();
     checkWindowEdges();
+    checkBrushSelection();
     checkToolbarWidths();
     int panels=0;
     for(int w=264;w<=1400;++w)

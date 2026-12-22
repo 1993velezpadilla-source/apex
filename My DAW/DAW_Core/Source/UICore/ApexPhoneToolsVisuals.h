@@ -13,7 +13,7 @@ namespace DAW::phoneui
 enum class Glyph { Select, Split, Razor, Eraser, Draw, Glue, Mute, Stretch, Zoom,
     Scrub, Snap, Lock, Eye, SelectAll, Duplicate, Delete, ZoomIn, ZoomOut, Start,
     Loop, Return, Automation, Meter, Metronome, CountIn, Volume, Arm, Playlist,
-    Fx, Mixer, Sends, Tools, Close, Normalize, Pin, MultiSelect };
+    Fx, Mixer, Sends, Tools, Close, Normalize, Pin, MultiSelect, Brush };
 
 inline Glyph glyphFor(const juce::String& label)
 {
@@ -27,6 +27,7 @@ inline Glyph glyphFor(const juce::String& label)
     if (s.startsWith("razor")) return Glyph::Razor;
     if (s.startsWith("eraser")) return Glyph::Eraser;
     if (s.startsWith("draw")) return Glyph::Draw;
+    if (s.startsWith("brush")) return Glyph::Brush;
     if (s.startsWith("glue")) return Glyph::Glue;
     if (s.startsWith("mute") || s.startsWith("click mute") || s.startsWith("metronome mute")) return Glyph::Mute;
     if (s.startsWith("stretch")) return Glyph::Stretch;
@@ -98,6 +99,16 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> bou
         case Glyph::Razor: chain({{3,15},{15,3},{21,9},{9,21},{3,15}}); line(8,12,12,16); line(12,8,16,12); break;
         case Glyph::Eraser: chain({{3,14},{13,4},{21,12},{13,20},{9,20},{3,14}}); line(8,9,16,17); line(13,20,22,20); break;
         case Glyph::Draw: chain({{4,20},{5,15},{16,4},{20,8},{9,19},{4,20}}); line(14,6,18,10); break;
+        case Glyph::Brush:
+            p.startNewSubPath(9.f, 12.f);
+            p.cubicTo(11.f, 8.f, 18.f, 2.f, 20.f, 3.f);
+            p.cubicTo(22.f, 5.f, 16.f, 11.f, 12.f, 15.f);
+            p.closeSubPath();
+            p.startNewSubPath(9.f, 12.f);
+            p.cubicTo(4.f, 11.f, 6.f, 18.f, 2.f, 19.f);
+            p.cubicTo(7.f, 21.f, 12.f, 20.f, 12.f, 15.f);
+            line(12, 9, 15, 12);
+            break;
         case Glyph::Glue: chain({{9,15},{6,18},{3,15},{9,9},{12,12}}); chain({{12,12},{15,6},{18,3},{21,6},{15,12},{12,12}}); line(8,16,16,8); break;
         case Glyph::Mute: speaker(); line(15,9,21,15); line(21,9,15,15); break;
         case Glyph::Stretch: line(3,5,3,19); line(21,5,21,19); line(5,12,19,12); chain({{8,8},{4,12},{8,16}}); chain({{16,8},{20,12},{16,16}}); break;
@@ -145,6 +156,7 @@ inline juce::String toolHint(const juce::String& label)
         case Glyph::Split: return name.startsWith("split touch") ? "Switch finger input between aim-and-swipe and direct tap. Mouse and pen remain direct." : "Mouse: click to cut. Touch: position the line, lift your finger, then drag the scissors to the bottom of the clip to cut. Snap applies.";
         case Glyph::Eraser: return "Tap or click a clip to delete it. Undo restores the edit.";
         case Glyph::Draw: return "Add points to a visible, unmuted automation lane. Does not create empty audio clips.";
+        case Glyph::Brush: return "Select a track and drag across its automation lane to draw a continuous line. Tap Brush again or choose Draw or Eraser to turn it off.";
         case Glyph::Glue: return "Select two or more loaded audio clips on one track, save the project and stop transport. Glue preserves gaps; unsupported processing is refused.";
         case Glyph::Mute: return name.contains("metronome") || name.contains("click")
             ? "Silence the metronome without changing its playback or recording mode."

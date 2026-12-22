@@ -1,6 +1,9 @@
 #pragma once
 #include <JuceHeader.h>
 #include "PickerTouch.h"
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+ #include "../../../../Apple/AudioUnitHostSigning.h"
+#endif
 #include <vector>
 #include <array>
 #include <functional>
@@ -96,12 +99,22 @@ public:
            #if JUCE_IOS && JUCE_PLUGINHOST_AU
             if (filter_ == 2 && search_.getText().trim().isEmpty())
             {
-                if (external)
-                    message = "No AUv3 audio effects found. Instruments and MIDI plug-ins are not audio inserts.\n"
-                              "Open the effect's app once, then tap AUv3 to refresh.";
-                else
+                if (!external)
                     message = "AUv3 effects are available in Track FX and Master FX.\n"
                               "Open the mixer's FX panel and tap Add Effect, then AUv3.";
+                else if (hostSigning_ == ios::HostSigning::missing)
+                    message = "APEX was signed without Inter-App Audio.\n"
+                              "Enable it in the app and provisioning profile, then sign again.";
+                else
+                {
+                    message = "No compatible AUv3 effects found. Instruments and MIDI plug-ins cannot be inserted here.\n";
+                    if (hostSigning_ == ios::HostSigning::unknown)
+                        message += "Could not read the app's signing permission. Check Inter-App Audio.";
+                    else if (hostSigning_ == ios::HostSigning::requested)
+                        message += "Inter-App Audio is in the signature. Tap AUv3 to rescan.";
+                    else
+                        message += "Tap AUv3 to scan again.";
+                }
             }
            #endif
             g.setFont(juce::Font(juce::FontOptions(14.0f)));
@@ -212,6 +225,9 @@ private:
                 if (i == 2 && refreshExternal_)
                 {
                     // An explicit tap bypasses the metadata refresh interval.
+                   #if JUCE_IOS && JUCE_PLUGINHOST_AU
+                    hostSigning_ = ios::installedHostSigning();
+                   #endif
                     if (switching) search_.setText({},false);
                     refreshEffects(true);
                 }
@@ -313,6 +329,9 @@ private:
     }
     RefreshExternal refreshExternal_;
     juce::String externalSummary_;
+   #if JUCE_IOS && JUCE_PLUGINHOST_AU
+    ios::HostSigning hostSigning_ = ios::HostSigning::unknown;
+   #endif
     juce::String title_;std::vector<Choice> choices_;std::vector<int> visible_;Completion completion_;
     int selected_=0,filter_=0;bool filters_=false,actionMenu_=false,finishing_=false,notifyCancel_=false;
     juce::Component::SafePointer<juce::Component> anchor_;

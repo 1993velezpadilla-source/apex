@@ -39,6 +39,9 @@ namespace ArrangementEditor
             if (onToolChanged) onToolChanged(m_toolState.getActiveTool());
         };
         addAndMakeVisible(m_multiSelectButton);
+        m_brushButton.onClick = [this] { toggleBrush(); };
+        m_brushButton.setEnabled(false);
+        addChildComponent(m_brushButton);
         addChildComponent(m_addTrackBtn);
         setSize(800, 48);
         m_addTrackBtn.onClick = [this]
@@ -53,6 +56,30 @@ namespace ArrangementEditor
     ArrangementToolbarCore::~ArrangementToolbarCore()
     {
         m_toolState.removeListener(this);
+    }
+
+    void ArrangementToolbarCore::BrushButton::paintButton(juce::Graphics& g, bool hover, bool down)
+    {
+        const auto bounds = getLocalBounds().toFloat();
+        const bool active = getToggleState();
+        g.setColour(fromU32(active ? Col::accent : (hover || down) ? Col::btnHover : Col::btnNormal));
+        g.fillRoundedRectangle(bounds, 4.f);
+        g.setColour(fromU32(active ? Col::accent : Col::border));
+        g.drawRoundedRectangle(bounds.reduced(.5f), 4.f, 1.f);
+        const auto ink = fromU32(active ? 0xFFFFFFFF : Col::text).withAlpha(isEnabled() ? 1.f : .45f);
+        DAW::phoneui::drawGlyph(g, DAW::phoneui::Glyph::Brush,
+            bounds.withTrimmedBottom(11.f).withSizeKeepingCentre(20.f, 20.f), ink);
+        g.setColour(ink);
+        g.setFont(juce::Font(juce::FontOptions(10.f)));
+        g.drawText("Brush", getLocalBounds().removeFromBottom(14), juce::Justification::centred);
+    }
+
+    void ArrangementToolbarCore::setBrushState(bool available, bool active)
+    {
+        if (available == m_brushButton.isEnabled() && active == m_brushButton.getToggleState()) return;
+        m_brushButton.setEnabled(available);
+        m_brushButton.setToggleState(active, juce::dontSendNotification);
+        m_brushButton.setTooltip(brushLabel() + "\n" + DAW::phoneui::toolHint("Brush"));
     }
 
     void ArrangementToolbarCore::buildButtons()
@@ -288,6 +315,8 @@ namespace ArrangementEditor
                 m_multiSelectButton.setVisible(!btn.bounds.isEmpty());
             }
         }
+        m_brushButton.setBounds(box(row.brush));
+        m_brushButton.setVisible(row.brush.width > 0);
         m_addTrackBounds = box(row.add);
         m_addTrackBtn.setBounds(m_addTrackBounds);
         m_addTrackBtn.setVisible(!m_addTrackBounds.isEmpty());
@@ -321,6 +350,8 @@ namespace ArrangementEditor
             if (btn.bounds.isEmpty())
                 menu.addItem((int)i + 1, btn.label, true, m_toolState.getActiveTool() == btn.tool);
         }
+        if (!m_brushButton.isVisible())
+            menu.addItem(104, brushLabel(), canToggleBrush(), m_brushButton.getToggleState());
         if (m_autoPlaylistBounds.isEmpty()) menu.addItem(101, "Auto playlist", true, isAutoPlaylistEnabled());
         if (m_autoArmBounds.isEmpty()) menu.addItem(102, "Auto arm", true, isAutoArmEnabled());
         if (m_metronomeBounds.isEmpty()) menu.addItem(103, "Metronome", true, m_isMetronomeEnabled && m_isMetronomeEnabled());
@@ -342,6 +373,7 @@ namespace ArrangementEditor
                 else if (choice == 101) safe->toggleAutoPlaylist();
                 else if (choice == 102) safe->toggleAutoArm();
                 else if (choice == 103 && safe->m_toggleMetronome) safe->m_toggleMetronome();
+                else if (choice == 104) safe->toggleBrush();
                 else if (choice >= 110 && choice <= 118) safe->chooseSnapMode(choice - 110);
                 if (safe) safe->repaint();
             });

@@ -11,6 +11,8 @@ constexpr bool mobileEnabled(bool iPad, bool routingVisible) noexcept
     return iPad || routingVisible;
 }
 
+inline constexpr int labelledButtonWidth = 70;
+
 constexpr Button button(int panelWidth, bool enabled, bool full, bool mobile = false) noexcept
 {
     if (!enabled || panelWidth < 184) return {};
@@ -19,11 +21,20 @@ constexpr Button button(int panelWidth, bool enabled, bool full, bool mobile = f
         // Reserve 47 for Close, 44 for Pin and a gap. The eye also
         // toggles the Matrix in very narrow windows.
         if (panelWidth < 202) return {};
-        const int width = panelWidth >= 288 ? 78 : 44;
-        return {panelWidth - 94 - width, 7, width, 44};
+        const int width = panelWidth >= 288 ? labelledButtonWidth : 44;
+        return {panelWidth - 94 - width, 8, width, 44};
     }
-    const int wide = panelWidth >= 302 ? 78 : 40;
+    const int wide = panelWidth >= 302 ? labelledButtonWidth : 40;
     return { panelWidth - 84 - wide, full ? 13 : 15, wide, 36 };
+}
+
+// Only the face sits below the curved rim. Keep the entire mobile target
+// tappable, including the padding above and below the visible control.
+constexpr Button buttonFace(int hitX, int hitWidth, bool pressed) noexcept
+{
+    if (hitWidth == 0) return {};
+    const int width = hitWidth >= labelledButtonWidth ? 64 : 28;
+    return { hitX + (hitWidth - width) / 2, pressed ? 21 : 20, width, pressed ? 22 : 24 };
 }
 
 // The same grid drives drawing, input, wheel and touch scrolling. The outer
