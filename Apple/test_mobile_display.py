@@ -40,6 +40,11 @@ STAGES = ("portrait-arranger", "portrait-mixer", "landscape-mixer",
           "landscape-audio", "portrait-audio", "portrait-return")
 
 
+EXIT_STAGES = tuple(f"{step}-{action}" for action in ("cancel", "discard")
+                    for step in ("project-before", "exit-before", "exit-after"))
+CAPTURES = (*STAGES, "portrait-startup", "landscape-dismissed", *EXIT_STAGES)
+
+
 def devices():
     inventory = json.loads(sim("list", "--json", timeout=60))
     kinds = {d["name"]: d["identifier"] for d in inventory["devicetypes"]}
@@ -192,7 +197,7 @@ def external(app, bundle, output, profile, models, inventory):
         try:
             container = sim("get_app_container", udid, "com.xziel.rotationdriver.xctrunner", "data",
                             timeout=60)
-            for name in (*STAGES, "portrait-startup", "landscape-dismissed"):
+            for name in CAPTURES:
                 for ext in (".png", ".json"):
                     source = Path(container) / "tmp" / (name + ext)
                     if source.is_file():
@@ -201,7 +206,7 @@ def external(app, bundle, output, profile, models, inventory):
             pass
         # XCTest may clean up the runner's temporary container. Keep copies
         # of the actual UI attachments so the source of every PNG is auditable.
-        if not all((dest / (name + ".png")).is_file() for name in STAGES):
+        if not all((dest / (name + ".png")).is_file() for name in (*STAGES, *EXIT_STAGES)):
             exported = result.with_suffix(".attachments")
             subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
                             "--output-path", str(exported)], check=True, timeout=120)
@@ -210,7 +215,7 @@ def external(app, bundle, output, profile, models, inventory):
             for batch in json.loads(manifest.read_text()):
                 for att in batch.get("attachments", []):
                     title = att["suggestedHumanReadableName"]
-                    for name in (*STAGES, "portrait-startup", "landscape-dismissed"):
+                    for name in CAPTURES:
                         if title.startswith(name):
                             source = exported / att["exportedFileName"]
                             if source.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n":

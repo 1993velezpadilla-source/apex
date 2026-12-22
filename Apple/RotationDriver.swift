@@ -76,6 +76,7 @@ final class RotationDriver: XCTestCase {
             print("Tapped", x, y, "of", f)
             pause(1.5)
         }
+        var returnedLogoY: CGFloat?
         func capture(_ name: String) throws {
             pause(1.0)
             let portrait = name.hasPrefix("portrait")
@@ -115,6 +116,9 @@ final class RotationDriver: XCTestCase {
             if name.hasSuffix("-arranger") || name == "landscape-tracks-reopened"
                 || name == "portrait-return" {
                 let metrics = landmarks(view, scale: format.scale, space: srgb)
+                if name == "portrait-return", let logo = metrics["logoTopPx"], logo >= 0 {
+                    returnedLogoY = CGFloat(logo) / format.scale
+                }
                 print("Full-screen geometry", name, metrics)
                 size.merge(metrics) { _, measured in measured }
                 // These screenshots include the system UI even when a legacy
@@ -217,17 +221,30 @@ final class RotationDriver: XCTestCase {
         try capture("portrait-return")
         XCTAssertEqual(app.state, .runningForeground)
 
-        // Exercise Project > Exit after collecting the rotation evidence. The
-        // Project sheet includes Open Recent, with Exit in its tenth row.
-        // The native JUCE window does not always expose text via XCTest.
-        func exitPromptVisible(_ stage: String) throws -> Bool {
+        // The old status-bar estimate can put the tap below the entire
+        // 44-point toolbar (e.g. iPad Pro with a hidden status bar). Read the
+        // wordmark beside Project in the actual post-rotation screenshot.
+        let headerY = try XCTUnwrap(returnedLogoY, "Missing portrait header")
+        let contentTop = max(CGFloat(0), headerY - 17)
+        let sheetCentre = (ph + contentTop) / 2
+        let dialogCentre = sheetCentre - foot / 2
+        // ApexSelectionSheet: 54pt before the list, 10pt after, 48pt rows.
+        // Open Recent and File Manager are both present.
+        let projectRows: CGFloat = 11
+        let exitRow = sheetCentre + 24 * projectRows - 2
+        func evidence(_ stage: String) throws -> UIImage {
             let shot = XCUIScreen.main.screenshot()
-            let attachment = XCTAttachment(screenshot: shot)
+            let bytes = shot.pngRepresentation
+            try bytes.write(to: temp.appendingPathComponent(stage + ".png"), options: .atomic)
+            let attachment = XCTAttachment(data: bytes, uniformTypeIdentifier: "public.png")
             attachment.name = stage
             attachment.lifetime = .keepAlways
             add(attachment)
-            let image = shot.image
-            let rect = CGRect(x: pw / 2 + 82, y: centre + 32, width: 56, height: 28)
+            return shot.image
+        }
+        func exitPromptVisible(_ stage: String) throws -> Bool {
+            let image = try evidence(stage)
+            let rect = CGRect(x: pw / 2 + 82, y: dialogCentre + 32, width: 56, height: 28)
             let scaled = rect.applying(CGAffineTransform(scaleX: image.scale, y: image.scale))
             let sample = try XCTUnwrap(image.cgImage?.cropping(to: scaled))
             let ctx = try XCTUnwrap(CGContext(data: nil, width: 16, height: 8,
@@ -244,13 +261,14 @@ final class RotationDriver: XCTestCase {
             }
         }
         for discard in [false, true] {
-            tap(110, top + 16)
-            tap(pw / 2, (ph + top) / 2 + 238)
             let action = discard ? "discard" : "cancel"
+            tap(110, headerY + 5)
+            _ = try evidence("project-before-" + action)
+            tap(pw / 2, exitRow)
             let shown = try exitPromptVisible("exit-before-" + action)
             XCTAssertTrue(shown, "Project > Exit must ask before leaving")
             guard shown else { return }
-            tap(pw / 2 + (discard ? 110 : 0), centre + 46)
+            tap(pw / 2 + (discard ? 110 : 0), dialogCentre + 46)
             XCTAssertEqual(app.state, .runningForeground)
             XCTAssertFalse(try exitPromptVisible("exit-after-" + action))
         }
