@@ -1,5 +1,8 @@
 #pragma once
 #include <JuceHeader.h>
+#if JUCE_ANDROID
+ #include "../DeviceCore/AndroidJni.h"
+#endif
 #include "ApexRadialContextMenu.h"
 #include "ApexPointerPolicy.h"
 #include "QuickSwipeGesture.h"
@@ -995,9 +998,11 @@ private:
        #elif JUCE_ANDROID
         // Only check on release. Older hosts fall back to manual promotion.
         auto* env = juce::getEnv();
+        if (!env) return false;
         const auto activity = juce::getMainActivity();
-        if (!activity || !env) return false;
+        if (!activity) return false;
         const juce::LocalRef<jclass> cls(env->GetObjectClass(activity.get()));
+        if (!cls) { env->ExceptionClear(); return false; }
         const auto method = env->GetMethodID(cls.get(), "apexReleasedPointerId", "()I");
         if (!method) { env->ExceptionClear(); return false; }
         const auto released = env->CallIntMethod(activity.get(), method);

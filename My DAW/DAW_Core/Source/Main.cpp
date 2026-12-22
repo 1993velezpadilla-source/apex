@@ -21,8 +21,7 @@ bool DAW::mobile::isIPad() noexcept
 #endif
 
 #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
-#include <jni.h>
-#include <juce_core/native/juce_JNIHelpers_android.h>
+#include "DeviceCore/AndroidJni.h"
 namespace DAW
 {
     inline juce::String androidLaunchExtra(const char* key)

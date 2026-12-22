@@ -3,8 +3,7 @@
 #include <thread>
 
 #if JUCE_ANDROID
-#include <jni.h>
-#include <juce_core/native/juce_JNIHelpers_android.h>
+#include "../DeviceCore/AndroidJni.h"
 #endif
 
 namespace DAW::LinkAudio {
