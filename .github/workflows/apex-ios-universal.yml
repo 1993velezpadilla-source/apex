@@ -61,8 +61,9 @@ jobs:
           for run in runs["workflow_runs"]:
               # Uploaded v4 artifacts are immutable. A native build can have
               # both archives ready while the long simulator checks still run.
-              if (run["path"] != workflow or run["status"] not in ("completed", "in_progress")
-                  or str(run["id"]) == os.environ["GITHUB_RUN_ID"]):
+              # A run returns to "queued" between macOS jobs. Check the two
+              # actual uploaded artifacts below, independent of runner state.
+              if run["path"] != workflow or str(run["id"]) == os.environ["GITHUB_RUN_ID"]:
                   continue
               sha = run["head_sha"]
               if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"]).returncode:
