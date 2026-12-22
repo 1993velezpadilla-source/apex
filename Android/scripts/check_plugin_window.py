@@ -97,13 +97,30 @@ def exercise_editor(identity):
         raise RuntimeError("Outside tap dismissed the editor or changed its contents")
     if np.max(np.abs(np.array(find_close(after,panel))-[x,y]))>3:
         raise RuntimeError("Host X moved after an outside tap")
+    # Bring up the floating Mixer underneath Auto Key. Its first two channel
+    # strips occupy the previously dark area to the left of the editor.
+    mixer_area = np.s_[170:1030,240:485]
+    tap(1558,1242)
+    mixed = frame("editor-outside-mixer",identity,1.5)
+    mixer_changes = changes(after[mixer_area], mixed[mixer_area], 10).mean()
+    print("New mixer channel pixels (%):",round(100*mixer_changes,1),flush=True)
+    if mixer_changes < .12:
+        raise RuntimeError("Mixer did not open behind the editor")
+    if changes(opened[host],mixed[host]).mean()>.08 or changes(opened[body],mixed[body]).mean()>.18:
+        raise RuntimeError("Opening Mixer covered or dismissed the editor")
+    if np.max(np.abs(np.array(find_close(mixed,panel))-[x,y]))>3:
+        raise RuntimeError("Host X moved after opening Mixer")
+    # Close the host while Mixer remains raised. The old FX slot stays loaded.
     tap(x,y)
     closed = frame("editor-closed",identity)
-    if changes(closed[host],after[host],10).mean()<.12 or changes(closed[body],after[body],10).mean()<.25:
+    if changes(closed[host],mixed[host],10).mean()<.12 or changes(closed[body],mixed[body],10).mean()<.25:
         raise RuntimeError("Editor did not close via the host X")
-    if PACKAGE in adb("logcat","-b","events","-d","-s","am_anr:I","am_crash:I"):
+    events = adb("logcat","-b","events","-d","-s","am_anr:I","am_crash:I")
+    (EVIDENCE / "android-editor-events.log").write_text(events)
+    if PACKAGE in events:
+        print(events[-2400:],flush=True)
         raise RuntimeError("APEX crashed or stopped responding")
-    print("PASS real Android touch toggled Loop while native editor stayed visible, then X closed it",flush=True)
+    print("PASS real Android touch toggled Loop and opened Mixer while native editor stayed visible, then X closed it",flush=True)
 
 
 def main():
@@ -126,13 +143,19 @@ def main():
         print(adb("install","--no-incremental","-g",str(apk.resolve())),flush=True)
         undo.callback(adb,"uninstall",PACKAGE)
         time.sleep(8)
+        # Boot on the same compact cover as the adaptive-window test. Avoid a
+        # second rotation and a tablet relaunch of Pixel Launcher during boot.
+        shell("wm","size","720x1500")
+        shell("wm","density","320")
+        shell("wm","user-rotation","lock","0")
+        print(shell("am","start","-W","-n",PACKAGE+"/.ApexImmersiveActivity"),flush=True)
+        identity,_=observe("editor-start",720,1500,None)
+        tap(652,394)  # Welcome close on the cover.
+        time.sleep(1.25)
         shell("wm","size","1280x1792")
         shell("wm","density","240")
         shell("wm","user-rotation","lock","1")
-        time.sleep(2)
-        print(shell("am","start","-W","-n",PACKAGE+"/.ApexImmersiveActivity"),flush=True)
-        identity,_=observe("editor-start",1792,1280,None)
-        tap(190,1100)  # Dismiss the welcome card from the empty area to its left.
+        frame("editor-unfolded",identity,1.5)
         exercise_editor(identity)
 
 
