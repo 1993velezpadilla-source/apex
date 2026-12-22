@@ -2024,7 +2024,12 @@ private:
         menu.addSeparator();
         juce::PopupMenu::Item snapItem("Snap to Grid");
         snapItem.isTicked = track_.isAutomationSnapToGrid();
+       #if JUCE_IOS
+        snapItem.itemID = 203;
+        snapItem.isEnabled = true;
+       #else
         snapItem.isEnabled = false;
+       #endif
         menu.addItem(snapItem);
 
         ApexRadialContextMenu::show(std::move(menu), this,
@@ -2052,6 +2057,7 @@ private:
             else if (result == 104) ApexRadialSelection::toggleTarget(safeThis->track_, "track.tape_stop");
             else if (result == 103) ApexRadialSelection::toggleTarget(safeThis->track_, "instrument.main");
             else if (result >= 1100 && result < 1200) ApexRadialSelection::toggleTarget(safeThis->track_, AutomationManagerCore::makePluginSlotMixId(result - 1100));
+            else if (result == 203) safeThis->track_.setAutomationSnapToGrid(!safeThis->track_.isAutomationSnapToGrid());
             else if (result == 201 || result == 202)
             {
                 auto updated = order;

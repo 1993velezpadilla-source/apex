@@ -20,6 +20,9 @@
 #include "AutomationPointVisual.h"
 #include "../../Builds/VisualStudio2026/ArrangementEditor/AutomationUndoRedoCore.h"
 #include "../AutomationCore/AutomationPointHit.h"
+#include "../AutomationCore/AutomationPencilGesture.h"
+#include "MobilePanelGeometry.h"
+#include "../AutomationCore/AutomationTensionHandleCore.h"
 
 namespace DAW {
 
@@ -317,10 +320,32 @@ public:
     CPWWavePreview()
     {
         setInterceptsMouseClicks(true, true);
+        getProperties().set("apexPencilAutomation", true);
+        pencilTools.onClick = [this]
+        {
+            using Tool = AutomationPencilGesture;
+            juce::PopupMenu menu;
+            menu.addItem(1, "Auto", true, pen_.modeLabel().isEmpty());
+            menu.addItem(2, "Point", true, pen_.pointMode());
+            menu.addItem(3, "Brush", true, pen_.brushMode());
+            menu.addItem(4, "Curve", true, pen_.curveMode());
+            menu.addItem(5, "Erase", true, pen_.eraseMode());
+            ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(&pencilTools),
+                [safe = juce::Component::SafePointer<CPWWavePreview>(this)](int result)
+                {
+                    if (safe == nullptr || result < 1 || result > 5) return;
+                    constexpr int ids[] = {Tool::chooseAuto, Tool::choosePoint, Tool::chooseBrush,
+                                           Tool::toggleCurve, Tool::toggleEraser};
+                    if ((result == 4 && safe->pen_.curveMode()) || (result == 5 && safe->pen_.eraseMode())) return;
+                    safe->handleCommandMessage(ids[result - 1]);
+                });
+        };
     }
 
+    CPWPillBtn pencilTools{"Pencil", CPW::kGold};
+
     void setClip(Clip* c, AudioFileManager* afm, double sr)
-    { if (clip_ != c) { dotHold_.cancel(); pointer_.reset(); } clip_ = c; afm_ = afm; sr_ = sr; repaint(); }
+    { if (clip_ != c) resetEdit(); clip_ = c; afm_ = afm; sr_ = sr; repaint(); }
 
     void setAutomationOverlay(AutomationManagerCore* manager,
                               const TrackID& trackId,
@@ -331,7 +356,7 @@ public:
     {
         if (manager != automationManager_ || trackId != automationTrackId_ || clipId != automationClipId_
             || selectedParameterId != selectedAutomationParameterId_ || !enabled)
-        { dotHold_.cancel(); pointer_.reset(); }
+            resetEdit();
         setViewportIgnoreDragFlag(enabled && selectedParameterId.isNotEmpty());
         automationManager_ = manager;
         automationTrackId_ = trackId;
@@ -526,7 +551,7 @@ private:
                 const float norm = normaliseAutomationForDisplay(lane.parameterId, point.value);
                 const float x = area.getX() + t * area.getWidth();
                 const float y = area.getBottom() - norm * area.getHeight();
-                drawAutomationPoint(g, x, y, colour, pointer_ && point.timeSamples == grabbedPointTime_);
+                drawAutomationPoint(g, x, y, colour, pointer_ && curveEndTime_ < 0 && point.timeSamples == grabbedPointTime_);
             }
         }
     }
@@ -559,14 +584,302 @@ private:
             g.drawHorizontalLine((int)std::round(y), area.getX(), area.getRight());
         }
 
+        if (pencilAim_)
+        {
+            drawPencilGuide(g, area, colour);
+            return;
+        }
         g.setColour(colour.withAlpha(0.92f));
         g.setFont(juce::Font(juce::FontOptions{}.withHeight(9.0f).withStyle("Bold")));
         g.drawText("AUTOMATION: " + selectedAutomationDisplayName_.toUpperCase(),
                    area.withTop(area.getY() + 2.0f).withHeight(12.0f), juce::Justification::topRight, false);
         g.setFont(juce::Font(juce::FontOptions{}.withHeight(8.0f)));
         g.setColour(CPW::C(CPW::kTextDim).withAlpha(0.82f));
-        g.drawText("Double-tap to add   •   Drag to move   •   Hold or right-click to delete", area.withTop(area.getBottom() - 13.f),
-                   juce::Justification::bottomLeft, false);
+        const auto hint = !pencilTools.isVisible() ? "Double-tap to add   •   Drag to move   •   Hold or right-click to delete"
+                        : pen_.pointMode() ? "Tap to add or delete a dot   •   Drag to move"
+                        : pen_.brushMode() ? "Draw over the section to replace"
+                        : pen_.curveMode() ? "Drag up or down to bend   •   Drag sideways for an S-curve"
+                        : pen_.eraseMode() ? "Tap a dot to delete it"
+                        : "Tap to add   •   Drag a dot to move   •   Draw between dots";
+        g.drawText(hint, area.withTop(area.getBottom() - 13.f), juce::Justification::bottomLeft, false);
+    }
+
+    using CurveHandle = AutomationTensionHandleCore;
+    AutomationPencilGesture pen_;
+    CurveHandle::Drag curveDrag_;
+    int64_t curveEndTime_ = -1;
+    std::optional<juce::Point<float>> pencilAim_;
+
+    void resetEdit()
+    {
+        // A target change or a rotation may interrupt an in-progress live edit.
+        // After a normal release finishPointEdit() has consumed this snapshot.
+        if (pencilAim_ && dragged_ && beforePointEdit_.isValid() && automationManager_)
+            AutomationUIHelper(*automationManager_).restoreLaneState(
+                automationTrackId_, selectedAutomationParameterId_, beforePointEdit_);
+        dotHold_.cancel();
+        pointer_.reset();
+        beforePointEdit_ = {};
+        created_ = dragged_ = false;
+        grabbedPointTime_ = curveEndTime_ = -1;
+        pencilAim_.reset();
+        pen_.reset();
+    }
+
+    void resized() override
+    {
+        if (pencilAim_) resetEdit();
+    }
+
+    void handleCommandMessage(int command) override
+    {
+        if (pointer_ || !automationEnabled_ || selectedAutomationParameterId_.isEmpty()) return;
+        if (pen_.handleCommand(command))
+        {
+            pencilTools.active = pen_.modeLabel().isNotEmpty();
+            pencilTools.label = pencilTools.active ? pen_.modeLabel() : juce::String("Pencil");
+            pencilTools.repaint();
+            repaint();
+        }
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        if (pointer_ || !automationEnabled_ || !clip_ || !automationManager_
+            || selectedAutomationParameterId_.isEmpty() || !AutomationPencilGesture::isPencil(e)) return;
+        pen_.focus(*this);
+        pencilAim_ = e.position;
+        repaint();
+    }
+
+    void mouseExit(const juce::MouseEvent& e) override
+    {
+        if (!pointer_ && pencilAim_ && AutomationPencilGesture::isPencil(e))
+        {
+            pencilAim_.reset();
+            repaint();
+        }
+    }
+
+    // Both the hover preview and the committed stroke use the clip's absolute
+    // sample range and the selected parameter's units, including reversed lanes.
+    AutomationPoint pointAt(juce::Point<float> pos) const
+    {
+        const auto area = getLocalBounds().toFloat().reduced(8.f, 10.f);
+        const auto x = juce::jlimit(0.f, 1.f, (pos.x - area.getX()) / juce::jmax(1.f, area.getWidth()));
+        const auto y = (area.getBottom() - pos.y) / juce::jmax(1.f, area.getHeight());
+        const auto time = clip_->getStartPosition() + std::llround(double(clip_->getLength()) * x);
+        return { time, automationValueFromDisplay(selectedAutomationParameterId_, y) };
+    }
+
+    // Only offer handles on segments fully owned by the visible clip. Never
+    // reshape a Hold or the hidden part of a track lane beyond this clip.
+    bool editableSegment(const AutomationPoint& a, const AutomationPoint& b) const
+    {
+        const auto start = clip_->getStartPosition();
+        return a.timeSamples >= start && b.timeSamples <= start + clip_->getLength()
+            && a.curveToNext != AutomationCurveType::Hold && a.value != b.value;
+    }
+
+    int curveAt(const AutomationLaneCore& lane, juce::Point<float> pos) const
+    {
+        if (pen_.eraseMode() || pen_.pointMode() || pen_.brushMode()) return -1;
+        for (size_t i = 0; i + 1 < lane.points.size(); ++i)
+        {
+            const auto& a = lane.points[i];
+            const auto& b = lane.points[i + 1];
+            if (!editableSegment(a, b)) continue;
+            const auto left = pointPosition(a), right = pointPosition(b);
+            if (pos.x < left.x || pos.x > right.x) continue;
+            if (pen_.curveMode() || (right.x - left.x >= 24.f
+                && CurveHandle::position(a, left, right).getDistanceFrom(pos) <= 8.f))
+                return int(i);
+        }
+        return -1;
+    }
+
+    void dragCurve(const juce::MouseEvent& e)
+    {
+        const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_);
+        if (!lane) return;
+        const int i = indexAtTime(*lane, grabbedPointTime_);
+        if (i < 0 || size_t(i + 1) >= lane->points.size()
+            || lane->points[size_t(i + 1)].timeSamples != curveEndTime_) return;
+        auto tension = curveDrag_.update(e.position, false, e.mods.isShiftDown());
+        if (!curveDrag_.active) return;
+        // Only the explicit Curve tool selects a new shape. Grabbing a
+        // handle in Auto preserves the existing preset through redo.
+        if (pen_.curveMode())
+        {
+            curveDrag_.curve = curveDrag_.horizontal ? AutomationCurveType::DoubleCurve : AutomationCurveType::Linear;
+            tension = curveDrag_.update(e.position, false, e.mods.isShiftDown());
+        }
+        const auto& point = lane->points[size_t(i)];
+        if (tension == point.tensionToNext && curveDrag_.curve == point.curveToNext) return;
+        if (!dragged_) capturePointEdit();
+        dragged_ = true;
+        if (curveDrag_.curve != point.curveToNext)
+            automationManager_->getOrCreateLane(automationTrackId_, selectedAutomationParameterId_)
+                .setCurveToNext(i, curveDrag_.curve);
+        automationManager_->setPointTensionToNext(automationTrackId_, selectedAutomationParameterId_, i, tension);
+        repaint();
+    }
+
+    juce::String pencilValue(float value) const
+    {
+        const auto& id = selectedAutomationParameterId_;
+        if (id.endsWith(AutomationLaneCore::clipPitchSuffix)) return juce::String(value, 2) + " st";
+        if (id.endsWith(AutomationLaneCore::clipFadeInSuffix) || id.endsWith(AutomationLaneCore::clipFadeOutSuffix))
+            return juce::String(1000.0 * value / juce::jmax(1.0, sr_), 1) + " ms";
+        if (id.endsWith(AutomationLaneCore::clipPanSuffix) || id == AutomationLaneCore::trackPanParameterId)
+            return std::abs(value) < .005f ? juce::String("C")
+                : juce::String(std::abs(value) * 100.f, 0) + (value < 0.f ? " L" : " R");
+        if (id.endsWith(AutomationLaneCore::clipTapeStopSuffix) || id == AutomationLaneCore::trackTapeStopParameterId)
+            return juce::String(value * 100.f, 1) + "%";
+        return juce::String(value, 3) + " x";
+    }
+
+    void drawPencilGuide(juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour) const
+    {
+        if (!pencilAim_ || area.isEmpty()) return;
+        const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_);
+        const auto time = pointer_ ? grabbedPointTime_
+                        : pen_.brushMode() ? -1 : findAutomationPointTimeAt(*pencilAim_, false);
+        const auto dot = lane && time >= 0 ? indexAtTime(*lane, time) : -1;
+        const int curve = pointer_ ? (curveEndTime_ >= 0 ? dot : -1)
+            : (lane && dot < 0 ? curveAt(*lane, *pencilAim_) : -1);
+        auto p = dot >= 0 ? lane->points[size_t(dot)] : pointAt(*pencilAim_);
+        if (pen_.active() && !pen_.points().empty())
+        {
+            p = pen_.points().back();
+            if (pen_.isStroke())
+            {
+                juce::Path path;
+                path.startNewSubPath(pointPosition(pen_.points().front()));
+                for (const auto& sample : pen_.points()) path.lineTo(pointPosition(sample));
+                g.setColour(colour);
+                g.strokePath(path, juce::PathStrokeType(2.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+        }
+        auto aim = pointPosition(p);
+        if (lane && !pen_.eraseMode() && !pen_.pointMode() && !pen_.brushMode() && !pen_.active())
+        {
+            for (size_t i = 0; i + 1 < lane->points.size(); ++i)
+            {
+                const auto& a = lane->points[i];
+                const auto& b = lane->points[i + 1];
+                if (!editableSegment(a, b)) continue;
+                const auto left = pointPosition(a), right = pointPosition(b);
+                const bool selected = curve == int(i);
+                if (!selected && right.x - left.x < 24.f) continue;
+                const auto handle = CurveHandle::position(a, left, right);
+                if (selected)
+                {
+                    aim = handle;
+                    p.value = AutomationCurveEvalCore::evaluate(a.value, b.value,
+                        CurveHandle::anchor(a.curveToNext, a.tensionToNext), a.curveToNext, a.tensionToNext);
+                }
+                const auto box = juce::Rectangle<float>(8.f, 8.f).withCentre(handle);
+                g.setColour(juce::Colours::black.withAlpha(.8f));
+                g.fillRoundedRectangle(box, 2.f);
+                g.setColour(selected ? juce::Colours::white : colour);
+                g.drawRoundedRectangle(box, 2.f, 1.4f);
+            }
+        }
+        const auto ink = pen_.eraseMode() ? CPW::C(CPW::kPink) : colour;
+        g.setColour(ink.withAlpha(.76f));
+        g.drawLine(aim.x, area.getY(), aim.x, area.getBottom(), 1.f);
+        g.setColour(ink);
+        g.drawEllipse(juce::Rectangle<float>(15.f, 15.f).withCentre(aim), 1.5f);
+        const auto mode = pen_.modeLabel();
+        const auto label = (mode.isEmpty() ? juce::String() : mode + "  ") + pencilValue(p.value);
+        const float width = juce::jmin(mode.isEmpty() ? 88.f : 172.f, area.getWidth());
+        auto box = area.withSize(width, 20.f);
+        if (aim.x < area.getCentreX()) box.setX(area.getRight() - width);
+        if (aim.y < area.getCentreY()) box.setY(area.getBottom() - box.getHeight());
+        g.setColour(CPW::C(CPW::kBg).withAlpha(.94f));
+        g.fillRoundedRectangle(box, 4.f);
+        g.setColour(ink);
+        g.setFont(juce::Font(juce::FontOptions(12.f, juce::Font::bold)));
+        g.drawFittedText(label, box.toNearestInt(), juce::Justification::centred, 1);
+    }
+
+    void beginPencil(const juce::MouseEvent& e)
+    {
+        const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_);
+        if ((lane && !lane->isEnabled()) || clip_->getLength() <= 0) return;
+        pen_.focus(*this);
+        pencilAim_ = e.position;
+        if (pen_.brushMode()) grabbedPointTime_ = -1;
+        if (grabbedPointTime_ >= 0 && lane)
+        {
+            const auto i = indexAtTime(*lane, grabbedPointTime_);
+            if (i < 0) return;
+            anchor_ = pointPosition(lane->points[size_t(i)]);
+        }
+        else
+        {
+            const auto i = lane ? curveAt(*lane, e.position) : -1;
+            if (i >= 0)
+            {
+                const auto& a = lane->points[size_t(i)];
+                const auto& b = lane->points[size_t(i + 1)];
+                grabbedPointTime_ = a.timeSamples;
+                curveEndTime_ = b.timeSamples;
+                curveDrag_ = {e.position, pointPosition(b) - pointPosition(a), a.tensionToNext, a.curveToNext};
+            }
+            else if (!pen_.eraseMode() && !pen_.curveMode())
+                pen_.begin(e, pointAt(e.position));
+            else return;
+        }
+        pointer_ = e.source;
+        dragged_ = created_ = false;
+        repaint();
+    }
+
+    void finishPencil(const juce::MouseEvent& e)
+    {
+        // Pencil can coalesce the last drag with release.
+        mouseDrag(e);
+        juce::String edit;
+        if (pen_.active() && !pen_.points().empty())
+        {
+            capturePointEdit();
+            auto& lane = automationManager_->getOrCreateLane(automationTrackId_, selectedAutomationParameterId_);
+            if (lane.isEnabled() && pen_.isStroke())
+            {
+                if (AutomationFreehandStrokeCore::commit(lane, pen_.points()))
+                    edit = "Draw Clip Automation";
+            }
+            else if (lane.isEnabled())
+            {
+                const auto& p = pen_.points().back();
+                automationManager_->addOrReplacePoint(automationTrackId_, selectedAutomationParameterId_,
+                                                       p.timeSamples, p.value, true);
+                edit = "Add Point";
+            }
+            if (edit.isNotEmpty()) lane.setVisible(true);
+        }
+        else if (!dragged_ && (pen_.eraseMode() || (pen_.pointMode() && e.getLengthOfMousePress() < 320))
+                 && findAutomationPointTimeAt(e.position, false) == grabbedPointTime_)
+        {
+            const auto* lane = automationManager_->findLane(automationTrackId_, selectedAutomationParameterId_);
+            const int i = lane ? indexAtTime(*lane, grabbedPointTime_) : -1;
+            if (i >= 0)
+            {
+                capturePointEdit();
+                automationManager_->removePoint(automationTrackId_, selectedAutomationParameterId_, i);
+                edit = "Delete Point";
+            }
+        }
+        else if (dragged_ && !pen_.eraseMode())
+            edit = curveEndTime_ >= 0 ? "Shape Clip Automation" : "Move Point";
+
+        // MovePointAction::redo publishes the complete result to playback.
+        if (edit.isNotEmpty()) finishPointEdit(edit);
+        resetEdit();
+        repaint();
+        if (edit.isNotEmpty() && onAutomationEdited) onAutomationEdited();
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -586,6 +899,12 @@ private:
         }
 
         beforePointEdit_ = {};
+        if (AutomationPencilGesture::isPencil(e))
+        {
+            beginPencil(e);
+            return;
+        }
+        pencilAim_.reset();
         if (grabbedPointTime_ < 0 && e.getNumberOfClicks() != 2) return;
         pointer_ = e.source;
         dragged_ = false;
@@ -657,8 +976,24 @@ private:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source || grabbedPointTime_ < 0)
-            return;
+        if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source) return;
+        if (pencilAim_)
+        {
+            pencilAim_ = e.position;
+            if (pen_.active())
+            {
+                pen_.update(e, pointAt(e.position));
+                repaint();
+                return;
+            }
+            if (pen_.eraseMode())
+            {
+                dragged_ |= e.getDistanceFromDragStart() >= 5;
+                return;
+            }
+            if (curveEndTime_ >= 0) { dragCurve(e); return; }
+        }
+        if (grabbedPointTime_ < 0) return;
         const auto delta = e.position - e.mouseDownPosition;
         const float slop = ApexPointerPolicy::shouldKineticPan(e) ? 5.f : 1.f;
         if (!dragged_ && delta.getDistanceFromOrigin() < slop)
@@ -671,9 +1006,11 @@ private:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        dotHold_.cancel();
         if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source)
             return;
+        dotHold_.cancel();
+        if (pencilAim_ && pen_.cancelled(*this)) { resetEdit(); repaint(); return; }
+        if (pencilAim_) { finishPencil(e); return; }
         if (created_)
         {
             if (e.mouseWasDraggedSinceMouseDown() || e.getDistanceFromDragStart() >= 5)
@@ -700,6 +1037,8 @@ private:
 
     bool cancelMultiTouchEdit(const juce::MouseEvent& e)
     {
+        if (pointer_ && *pointer_ != e.source && (pencilAim_ || AutomationPencilGesture::isPencil(e)))
+            return true; // Ignore palm contacts without taking the stroke away from the Pencil.
         if (!ApexPointerPolicy::isMultiTouchEdit(e, pointer_)) return false;
         dotHold_.cancel();
         if (pointer_)
@@ -927,6 +1266,10 @@ public:
 
         // ── Waveform ─────────────────────────────────────────────────────────
         addAndMakeVisible(wave_);
+       #if JUCE_IOS
+        if (mobile::isIPad())
+            addChildComponent(wave_.pencilTools);
+       #endif
         wave_.onAutomationEdited = [this]
         {
             refreshAutomationRowStates();
@@ -1284,6 +1627,12 @@ public:
         placeButton(autoVisBtn_.get(), 64);
         placeButton(automationBypassBtn_.get(), 72);
         placeButton(pianoBtn_.get(), 76);
+        if (wave_.pencilTools.getParentComponent() == this)
+        {
+            wave_.pencilTools.setVisible(automationMode_ && selectedAutomationParameterId_.isNotEmpty()
+                                         && bar.getWidth() >= 76);
+            placeButton(&wave_.pencilTools, 76);
+        }
         area.removeFromTop((waveformVisible_ || automationMode_) ? 8 : 0);
 
         // ── Waveform / Automation at the bottom ───────────────────────────────

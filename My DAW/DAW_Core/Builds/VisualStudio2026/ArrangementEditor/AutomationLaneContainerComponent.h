@@ -25,6 +25,20 @@ public:
 
     ~AutomationLaneContainerComponent() override = default;
 
+    void setPencilSnap(std::function<int64_t(int64_t)> snap)
+    {
+        pencilSnap_ = std::move(snap);
+        for (auto& entry : lanes_)
+            entry.second->setPencilSnap(pencilSnap_);
+    }
+
+    bool ownsPencilEdit() const
+    {
+        for (const auto& entry : lanes_)
+            if (entry.second->ownsPencilEdit()) return true;
+        return false;
+    }
+
     void setGroupedCurveCallback(AutomationLaneComponent::GroupedCurveCallback callback)
     {
         groupedCurveCallback_ = std::move(callback);
@@ -87,6 +101,7 @@ public:
         );
 
         auto* lanePtr = laneComponent.get();
+        lanePtr->setPencilSnap(pencilSnap_);
         lanePtr->setGroupedCurveCallback(groupedCurveCallback_);
         lanePtr->setNativeMacroCallback(nativeMacroCallback_);
         lanePtr->setVst3MacroCallback(vst3MacroCallback_);
@@ -307,6 +322,7 @@ private:
 
     AutomationUIHelper& helper_;
     TrackID trackId_;
+    std::function<int64_t(int64_t)> pencilSnap_;
     AutomationLaneComponent::GroupedCurveCallback groupedCurveCallback_;
     AutomationLaneComponent::NativeMacroCallback nativeMacroCallback_;
     AutomationLaneComponent::Vst3MacroCallback vst3MacroCallback_;

@@ -12,7 +12,8 @@
 #if JUCE_IOS
  #import <UIKit/UIKit.h>
 
-bool MainComponent::isIPad() noexcept
+#include "UICore/MobilePanelGeometry.h"
+bool DAW::mobile::isIPad() noexcept
 {
     // Hardware family stays the same in Slide Over, Stage Manager and Split View.
     return [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;

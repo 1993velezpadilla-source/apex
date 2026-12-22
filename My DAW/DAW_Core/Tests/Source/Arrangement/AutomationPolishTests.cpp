@@ -129,6 +129,12 @@ public:
         testHandleGestures();
         beginTest("Clip preview gestures select visible dots in two dimensions and preserve preset shapes");
         testPreviewPointGestures();
+       #if defined(APEX_TEST_CONFIGURATION)
+        beginTest("Clip Pencil edits use the selected units, clip limits and a single undo");
+        testClipPencil();
+        beginTest("Pencil track edits preserve values, grid, undo, handles and cancellation");
+        testLanePencil();
+       #endif
         undoManager.clear();
 
         beginTest("Double-click creates a point and a single Eraser click removes it");
@@ -343,6 +349,196 @@ private:
                 DAW::AutomationCurveEvalCore::shapePosition(p.x / 100.f, type, 0.42f), 1.e-5f);
         }
     }
+
+   #if defined(APEX_TEST_CONFIGURATION)
+    void testLanePencil()
+    {
+        using Point = juce::Point<float>;
+        using Pen = DAW::AutomationPencilGesture;
+        DAW::AutomationManagerCore manager;
+        DAW::AutomationUIHelper helper(manager);
+        DAW::UndoManager history;
+        history.clear();
+        const DAW::TrackID track("pencil-lane");
+        const juce::String parameter("instrument.main");
+        auto& lane = helper.getOrCreateLane(track, parameter);
+        DAW::AutomationLaneComponent surface(helper, track, parameter);
+        surface.setSize(500, 114);
+        surface.setSamplesPerPixel(10);
+        surface.setPencilSnap([](int64_t time) { return ((time + 50) / 100) * 100; });
+        surface.getProperties().set("apexTestPencil", true);
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        auto event = [&](Point down, Point pos, int ms = 0)
+        {
+            return juce::MouseEvent(source, pos, juce::ModifierKeys::leftButtonModifier,
+                1, 0, 0, 0, 0, &surface, &surface, now + juce::RelativeTime::milliseconds(ms),
+                down, now, 1, pos != down);
+        };
+        const Point a(23, 57), b(220, 7);
+        surface.mouseMove(event(a, a));
+        expect(lane.points.empty());
+        surface.mouseDown(event(a, a));
+        surface.mouseUp(event(a, a));
+        expect(lane.points.size() == 1 && lane.points[0].timeSamples == 230);
+        if (lane.points.empty()) return;
+        expectWithinAbsoluteError(lane.points[0].value, .5f, 1.e-5f);
+        surface.mouseDown(event(a, a));
+        surface.mouseUp(event(a, {39,107}, 80));
+        expect(lane.points.size() == 1 && lane.points[0].timeSamples == 400 && lane.points[0].value == 0.f);
+        surface.mouseDown(event(b, b));
+        surface.mouseUp(event(b, b));
+        if (lane.points.size() != 2) { expect(false); return; }
+        const auto before = lane.getState();
+        const Point handle(130,57);
+        surface.mouseDown(event(handle,handle));
+        surface.mouseDrag(event(handle,{130,27},40));
+        surface.mouseUp(event(handle,{130,27},60));
+        expect(lane.points.size() == 2 && lane.points[0].tensionToNext > 0.f);
+        history.undo();
+        expect(before.isEquivalentTo(lane.getState()));
+        history.clear();
+        const Point stroke(183,92);
+        surface.mouseDown(event(stroke,stroke));
+        surface.mouseDrag(event(stroke,{141,27},50));
+        surface.mouseDrag(event(stroke,{110,39},80));
+        expect(before.isEquivalentTo(lane.getState()));
+        surface.mouseUp(event(stroke,{110,39},100));
+        expect(lane.points.size() == 5 && lane.points[1].timeSamples == 1100 && lane.points[3].timeSamples == 1800);
+        history.undo();
+        expect(!history.canUndo() && before.isEquivalentTo(lane.getState()));
+        history.clear();
+        surface.mouseDown(event(stroke,stroke));
+        surface.mouseDrag(event(stroke,{110,39},50));
+        surface.getProperties().set("apexPencilCancelled", true);
+        surface.mouseUp(event(stroke,{110,39},60));
+        surface.getProperties().remove("apexPencilCancelled");
+        expect(!history.canUndo() && before.isEquivalentTo(lane.getState()));
+        surface.handleCommandMessage(Pen::toggleEraser);
+        surface.mouseDown(event(b,b));
+        surface.mouseUp(event(b,b));
+        expect(lane.points.size() == 1);
+        history.undo();
+        expect(before.isEquivalentTo(lane.getState()));
+        history.clear();
+    }
+
+    void testClipPencil()
+    {
+        using Lane = DAW::AutomationLaneCore;
+        using Pen = DAW::AutomationPencilGesture;
+        using Point = juce::Point<float>;
+        DAW::AutomationManagerCore manager;
+        DAW::AudioClip clip("pencil-clip", "Pencil");
+        clip.setStartPosition(1000);
+        clip.setLength(1000);
+        const DAW::TrackID track("pencil-track");
+        DAW::CPWWavePreview preview;
+        preview.setSize(416, 220); // 400 x 200 drawable area at (8,10)
+        preview.setClip(&clip, nullptr, 48000);
+        juce::Component& surface = preview;
+        surface.getProperties().set("apexTestPencil", true);
+        const auto input = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        auto event = [&](Point down, Point pos)
+        {
+            return juce::MouseEvent(input, pos, juce::ModifierKeys::leftButtonModifier,
+                1, 0, 0, 0, 0, &surface, &surface, now, down, now, 1, pos != down);
+        };
+        DAW::UndoManager history;
+        history.clear();
+        const auto id = clip.getID();
+        struct Target { juce::String parameter; float upper, lower; };
+        for (const auto& t : { Target{Lane::makeClipGainParameterId(id), 4.f, 0.f},
+                              Target{Lane::makeClipPanParameterId(id), 1.f, -1.f},
+                              Target{Lane::makeClipFadeInParameterId(id), 1000.f, 0.f},
+                              Target{Lane::makeClipFadeOutParameterId(id), 1000.f, 0.f},
+                              Target{Lane::makeClipPitchParameterId(id), 36.f, -36.f},
+                              Target{Lane::makeClipStretchParameterId(id), 4.f, .1f},
+                              Target{Lane::makeClipTapeStopParameterId(id), 0.f, 1.f} })
+        {
+            auto& lane = manager.getOrCreateLane(track, t.parameter);
+            preview.setAutomationOverlay(&manager, track, id, true, t.parameter, t.parameter);
+            lane.addPoint(900, t.lower);
+            lane.addPoint(2100, t.upper);
+            const auto before = lane.points;
+            const Point down(408, 210);
+            surface.mouseDown(event(down, down));
+            surface.mouseDrag(event(down, {208, 110}));
+            expect(pointsEqual(before, lane.points), "ink remains a preview until release");
+            surface.mouseUp(event(down, {-40, -50}));
+            expectEquals(int(lane.points.size()), 5);
+            if (lane.points.size() == 5)
+            {
+                expect(lane.points[1].timeSamples == 1000 && lane.points[2].timeSamples == 1500
+                       && lane.points[3].timeSamples == 2000);
+                expectWithinAbsoluteError(lane.points[1].value, t.upper, .0001f);
+                expectWithinAbsoluteError(lane.points[2].value, (t.upper+t.lower)*.5f, .0001f);
+                expectWithinAbsoluteError(lane.points[3].value, t.lower, .0001f);
+            }
+            history.undo();
+            expect(pointsEqual(before, lane.points) && !history.canUndo());
+            history.clear();
+        }
+        const auto gain = Lane::makeClipGainParameterId(id);
+        auto& lane = manager.getOrCreateLane(track, gain);
+        lane.clear();
+        preview.setAutomationOverlay(&manager, track, id, true, gain, "Gain");
+        const Point centre(208, 110);
+        surface.mouseDown(event(centre, centre));
+        surface.mouseUp(event(centre, centre));
+        expectEquals(int(lane.points.size()), 1);
+        const auto saved = lane.points;
+        history.clear();
+        const auto near = centre.translated(4.f, 3.f);
+        surface.mouseDown(event(near, near));
+        surface.mouseUp(event(near, near.translated(40.f, -25.f)));
+        expect(lane.points.size() == 1 && lane.points.front().timeSamples == 1600
+               && std::abs(lane.points.front().value - 2.5f) < .0001f);
+        history.undo();
+        expect(!history.canUndo() && pointsEqual(saved, lane.points));
+        surface.handleCommandMessage(Pen::toggleEraser);
+        surface.mouseDown(event(near, near));
+        surface.mouseUp(event(near, near));
+        expect(lane.points.empty());
+        history.undo();
+        expect(!history.canUndo() && pointsEqual(saved, lane.points));
+        lane.clear();
+        lane.addPoint({1000, 0.f, DAW::AutomationCurveType::Smooth, 0.f});
+        lane.addPoint(2000, 4.f);
+        const auto flat = lane.points;
+        surface.handleCommandMessage(Pen::chooseAuto);
+        surface.mouseDown(event(centre, centre));
+        surface.mouseDrag(event(centre, {208, 90}));
+        surface.mouseUp(event(centre, {208, 80}));
+        expect(lane.points.size() == 2 && lane.points.front().curveToNext == DAW::AutomationCurveType::Smooth
+               && lane.points.front().tensionToNext > 0.f);
+        history.undo();
+        expect(pointsEqual(flat, lane.points) && !history.canUndo());
+        surface.handleCommandMessage(Pen::toggleCurve);
+        const Point quarter(108, 160);
+        surface.mouseDown(event(quarter, quarter));
+        surface.mouseUp(event(quarter, {78, 160}));
+        expect(lane.points.size() == 2 && lane.points.front().curveToNext == DAW::AutomationCurveType::DoubleCurve
+               && lane.points.front().tensionToNext > 0.f);
+        history.undo();
+        expect(pointsEqual(flat, lane.points) && !history.canUndo());
+        surface.handleCommandMessage(Pen::choosePoint);
+        surface.mouseDown(event(centre, centre));
+        surface.mouseDrag(event(centre, {208, 150}));
+        surface.mouseUp(event(centre, {308, 110}));
+        expect(lane.points.size() == 3 && lane.points[1].timeSamples == 1750);
+        history.undo();
+        expect(pointsEqual(flat, lane.points) && !history.canUndo());
+        surface.handleCommandMessage(Pen::chooseBrush);
+        surface.mouseDown(event(centre, centre));
+        surface.mouseDrag(event(centre, {308, 20}));
+        preview.setAutomationOverlay(&manager, track, id, false);
+        surface.mouseUp(event(centre, {408, 30}));
+        expect(pointsEqual(flat, lane.points) && !history.canUndo());
+        history.clear();
+    }
+   #endif
 
     void testPreviewPointGestures()
     {

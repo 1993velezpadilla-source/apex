@@ -5180,7 +5180,7 @@ MainComponent::MainComponent()
     bubblegumPanel_->bind(&appCore_.getBubblegumV2(), &appCore_.getTrackManager());
    #if JUCE_ANDROID || JUCE_IOS
    #if JUCE_IOS
-    bubblegumPanel_->setPhonePresentation(true, isIPad());
+    bubblegumPanel_->setPhonePresentation(true, DAW::mobile::isIPad());
    #else
     bubblegumPanel_->setPhonePresentation(true);
    #endif

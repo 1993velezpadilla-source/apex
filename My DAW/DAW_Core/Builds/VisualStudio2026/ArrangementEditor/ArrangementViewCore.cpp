@@ -4,6 +4,7 @@
 #include "../../../Source/UICore/ApexSelectionSheet.h"
 #include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
+#include "RecordedAutomationLane.h"
 #include "../../../Source/UICore/ArrangementHeaderLayout.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "../../../Source/UICore/AutomationPointVisual.h"
@@ -1507,8 +1508,41 @@ namespace ArrangementEditor
         m_previousTouchFrame = 0.0;
     }
 
+    void ArrangementViewCore::AutomationNavigation::mouseDown(const juce::MouseEvent& e)
+    {
+        // The child consumes the original event. Arm the existing viewport
+        // controller only for unclaimed fingers, never a second gesture.
+        if (e.source.isPen())
+        {
+            owner.stopTouchMomentumOnClipPress();
+            return;
+        }
+        if (!e.source.isTouch() || owner.beginClipPinch()) return;
+        if (auto* lane = dynamic_cast<DAW::AutomationLaneComponent*>(e.originalComponent))
+            if (lane->ownsTouchEdit()) return;
+        owner.cancelBackgroundHold();
+        owner.beginTouchPanGesture(e);
+    }
+
+    bool ArrangementViewCore::pencilOwnsArrangement() const
+    {
+        for (const auto& entry : m_automationContainers)
+            if (entry.second->isVisible() && entry.second->ownsPencilEdit()) return true;
+        for (const auto& entry : m_recordedLanes)
+            if (entry.second->isVisible() && entry.second->ownsPencilEdit()) return true;
+        return false;
+    }
+
     bool ArrangementViewCore::applyTouchPanInertia(double frames)
     {
+        // A resting palm cannot change the time/value origin or turn a
+        // Pencil stroke into a pinch. Finger-only gestures still navigate.
+        if (pencilOwnsArrangement())
+        {
+            cancelBackgroundHold();
+            m_holdActive = m_holdDragging = false;
+            return false;
+        }
         auto* viewport = findParentComponentOfClass<juce::Viewport>();
         if (viewport == nullptr || !isShowing() || !isEnabled())
             return false;
@@ -1818,7 +1852,7 @@ namespace ArrangementEditor
     void ArrangementViewCore::beginTouchPanGesture(const juce::MouseEvent& e, bool brakeOnly)
     {
         auto* viewport = findParentComponentOfClass<juce::Viewport>();
-        if (!viewport || !e.source.isTouch()) return;
+        if (!viewport || !e.source.isTouch() || pencilOwnsArrangement()) return;
         const auto down = e.getScreenPosition();
         m_panFinger = e.source.getIndex();
         m_gestureTouchDownTime = e.source.getLastMouseDownTime();
@@ -1874,7 +1908,9 @@ namespace ArrangementEditor
 
         for (auto& [trackId, container] : m_automationContainers)
             if (container != nullptr)
-                container->setInterceptsMouseClicks(! m_viewOnlyMode, false);
+                container->setInterceptsMouseClicks(! m_viewOnlyMode, ! m_viewOnlyMode);
+        for (auto& entry : m_recordedLanes)
+            entry.second->setEditable(!m_viewOnlyMode);
 
         if (m_viewOnlyMode)
         {
@@ -1925,6 +1961,9 @@ namespace ArrangementEditor
 
             if (hasVisibleCoreLane)
                 continue;
+            if (auto it = m_recordedLanes.find(track->getID()); it != m_recordedLanes.end()
+                && it->second->isVisible() && it->second->parameter == activeParameterId)
+                continue; // the PPQ editor already drew the visible snapshot and gesture preview
 
             const auto apexId = apexIdForVisibleTarget(track->getID(), activeParameterId);
             if (!hasApexAutomationLane(apexId))
@@ -2846,6 +2885,7 @@ namespace ArrangementEditor
             return;
         m_tempoBpm = bpm;
         m_ruler.setTempo(bpm);
+        if (!m_recordedLanes.empty() || !m_automationContainers.empty()) updateAutomationLayout(false);
        #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
         if (getCachedComponentImage() != nullptr)
             repaint(); // Regenerate the body grid at the new tempo.
@@ -3571,6 +3611,9 @@ namespace ArrangementEditor
             if (container != nullptr && container->isVisible())
                 container->toFront(false);
 
+        for (auto& entry : m_recordedLanes)
+            if (entry.second->isVisible()) entry.second->toFront(false);
+
         // Keep the occlusion mask below the actual controls, but above every
         // scrollable clip/automation component.
         m_headerClipGuard.toFront(false);
@@ -3703,6 +3746,7 @@ namespace ArrangementEditor
 
     bool ArrangementViewCore::beginClipPinch()
     {
+        if (pencilOwnsArrangement()) return true;
         int contacts = 0;
         for (const auto& source : juce::Desktop::getInstance().getMouseSources())
         {
@@ -3751,6 +3795,7 @@ namespace ArrangementEditor
             if (entry.second)
                 entry.second->setPointTools(newTool == EditorTool::Draw, newTool == EditorTool::Eraser);
         DBG("[ArrangementView] Active tool changed to: " << toolName(newTool));
+        if (!m_recordedLanes.empty()) updateAutomationLayout(false);
         setMouseCursorForActiveTool();
         repaint();
     }
@@ -3988,6 +4033,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::mouseDrag(const juce::MouseEvent& e)
     {
+        if (e.source.isTouch() && pencilOwnsArrangement()) return;
         if (m_menuFinger>=0 && (m_menuFinger!=e.source.getIndex()
             || !TouchNavigationMath::withinTapSlop(e.getMouseDownScreenPosition().x,
                 e.getMouseDownScreenPosition().y,e.getScreenPosition().x,e.getScreenPosition().y)))
@@ -4077,6 +4123,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::mouseUp(const juce::MouseEvent& e)
     {
+        if (e.source.isTouch() && pencilOwnsArrangement()) return;
         DBG("[CRASH TRACE] action=mouseUp file=ArrangementViewCore track=" << trackIndexAt(e.getPosition())
             << " clip=" << formatUuidShort(m_lastMouseDownClipId));
         m_lastMousePos = e.getPosition();
@@ -9668,6 +9715,7 @@ void ArrangementViewCore::setAutomationManager(DAW::AutomationManagerCore* autom
     m_vst3MacroTargets.clear(); // never reuse VST3 targets across sessions
     m_automationManager = automationManager;
     m_automationContainers.clear();
+    m_recordedLanes.clear();
 
     if (m_automationManager)
     {
@@ -9682,6 +9730,20 @@ void ArrangementViewCore::setAutomationManager(DAW::AutomationManagerCore* autom
     {
         m_automationHelper = nullptr;
     }
+}
+
+std::function<int64_t(int64_t)> ArrangementViewCore::pencilGrid(const DAW::TrackID& trackId)
+{
+    return [owner = juce::Component::SafePointer<ArrangementViewCore>(this), trackId](int64_t sample) -> int64_t
+    {
+        if (!owner || owner->m_snapMode == SnapMode::Free) return sample;
+        if (owner->m_engineTrackManager)
+            if (auto* track = owner->m_engineTrackManager->getTrack(trackId))
+                if (!track->isAutomationSnapToGrid()) return sample;
+        const auto rate = owner->m_engineSampleRate;
+        if (!std::isfinite(rate) || rate <= 0.0) return sample;
+        return (int64_t)std::llround(owner->snapTimeToGrid((double)sample / rate) * rate);
+    };
 }
 
 DAW::AutomationLaneContainerComponent* ArrangementViewCore::getOrCreateAutomationContainer(
@@ -9707,6 +9769,9 @@ DAW::AutomationLaneContainerComponent* ArrangementViewCore::getOrCreateAutomatio
         *m_automationHelper, trackId
     );
     juce::Component::SafePointer<ArrangementViewCore> safeOwner(this);
+    container->addMouseListener(&m_automationNavigation, true);
+    container->setPencilSnap(pencilGrid(trackId));
+    container->setInterceptsMouseClicks(!m_viewOnlyMode, !m_viewOnlyMode);
     container->setGroupedCurveCallback(
         [safeOwner](const DAW::TrackID& source, const juce::String& parameter,
                     const std::vector<DAW::AutomationPoint>& points) -> bool
@@ -10462,10 +10527,37 @@ void ArrangementViewCore::showAutomationLane(
             useComponentLane = false;
     }
 
+    m_recordedLanes.erase(trackId);
     if (hasApexData && !useComponentLane)
     {
         if (auto it = m_automationContainers.find(trackId); it != m_automationContainers.end())
             it->second->removeLane(parameterId);
+
+        // Recorded mixer, send and plug-in targets may exist exclusively
+        // in the PPQ store. Opening them must not create a sample lane.
+        if (juce::SystemStats::getOperatingSystemType() == juce::SystemStats::iOS)
+        {
+            const auto epoch = m_groupedAutomationManagerEpoch;
+            juce::Component::SafePointer<ArrangementViewCore> owner(this);
+            auto sameTarget = [owner, epoch, trackId, parameterId, apexId]
+            {
+                if (!owner || owner->m_groupedAutomationManagerEpoch != epoch
+                    || !owner->m_engineTrackManager || !owner->m_engineTrackManager->getTrack(trackId)
+                    || apexIdForVisibleTarget(trackId, parameterId) != apexId) return false;
+                auto* manager = owner->m_automationManager;
+                if (!manager) return false;
+                const auto* core = manager->findLane(trackId, parameterId);
+                return (!core || (core->isEnabled() && core->points.empty()))
+                    && !manager->hasClipRegionsForParameter(trackId, parameterId);
+            };
+            if (sameTarget())
+            {
+                auto lane = std::make_unique<RecordedAutomationLane>(parameterId, apexId, pencilGrid(trackId), sameTarget);
+                lane->addMouseListener(&m_automationNavigation, false);
+                addAndMakeVisible(*lane);
+                m_recordedLanes[trackId] = std::move(lane);
+            }
+        }
 
         updateAutomationLayout();
         repaint();
@@ -10491,6 +10583,13 @@ void ArrangementViewCore::showAutomationLane(
 void ArrangementViewCore::hideAutomationLane(
     const DAW::TrackID& trackId, const juce::String& parameterId)
 {
+    if (auto lane = m_recordedLanes.find(trackId);
+        lane != m_recordedLanes.end() && lane->second->parameter == parameterId)
+    {
+        m_recordedLanes.erase(lane);
+        updateClipAutomationDim();
+        repaint();
+    }
     auto it = m_automationContainers.find(trackId);
     if (it != m_automationContainers.end())
     {
@@ -10504,6 +10603,11 @@ void ArrangementViewCore::hideAutomationLane(
 
 void ArrangementViewCore::clearAutomationLanes(const DAW::TrackID& trackId)
 {
+    if (m_recordedLanes.erase(trackId))
+    {
+        updateClipAutomationDim();
+        repaint();
+    }
     auto it = m_automationContainers.find(trackId);
     if (it != m_automationContainers.end())
     {
@@ -10564,6 +10668,24 @@ void ArrangementViewCore::updateAutomationLayout(bool restack)
 
         DBG("[TIMELINE-RECOVERY] automation lane bounds track=" << trackId
             << " y=" << y << " h=" << height);
+    }
+
+    for (auto& [trackId, lane] : m_recordedLanes)
+    {
+        auto* track = m_engineTrackManager ? m_engineTrackManager->getTrack(trackId) : nullptr;
+        auto bounds = getTrackLaneBounds(trackId);
+        if (!track || bounds.isEmpty() || !track->isAutomationVisible() || track->isAutomationMuted())
+        {
+            lane->setVisible(false);
+            continue;
+        }
+        bounds.removeFromTop(juce::jlimit(0, 16, bounds.getHeight() - 8));
+        lane->configure(m_engineSampleRate, m_tempoBpm, m_zoom.getPixelsPerSecond(),
+            getAutomationLaneColour(lane->parameter, track->getColor()), m_toolState.getActiveTool() == EditorTool::Eraser);
+        lane->setEditable(!m_viewOnlyMode);
+        lane->setBounds(bounds);
+        lane->setVisible(true);
+        lane->repaint();
     }
 
     // Re-front the pinned toolbar/ruler AFTER every container toFront so the

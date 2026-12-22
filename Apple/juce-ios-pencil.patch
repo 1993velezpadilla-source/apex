@@ -55,6 +55,15 @@
  bool MouseInputSource::isUnboundedMouseMovementEnabled() const           { return pimpl->isUnboundedMouseModeOn; }
 --- a/native/juce_UIViewComponentPeer_ios.mm
 +++ b/native/juce_UIViewComponentPeer_ios.mm
+@@ -337,7 +337,7 @@
+
+ @end
+
+-@interface JuceUIView : UIView<CALayerDelegate>
++@interface JuceUIView : UIView<CALayerDelegate, UIPencilInteractionDelegate>
+ {
+ @public
+     UIViewComponentPeer* owner;
 @@ -378,6 +378,8 @@
 
  //==============================================================================
@@ -64,24 +73,47 @@
  namespace juce
  {
 
-@@ -446,7 +448,7 @@
+@@ -446,7 +448,9 @@
 
      void updateScreenBounds();
 
 -    void handleTouches (UIEvent*, MouseEventFlags);
 +    void handleTouches (UIEvent*, NSSet*, MouseEventFlags);
++    Component* automationAt (Point<float>);
++    void onPencilAction (UIPencilPreferredAction, std::optional<Point<float>>);
 
      API_AVAILABLE (ios (13.0)) void onHover (UIHoverGestureRecognizer*);
      void onScroll (UIPanGestureRecognizer*);
-@@ -514,6 +516,7 @@
+@@ -514,6 +518,10 @@
      }
 
      static MultiTouchMapper<UITouch*> currentTouches;
 +    apex_input::PencilContact<UITouch*, Point<float>> pencil;
++    Component::SafePointer<Component> lastAutomation;
++    Point<float> lastAutomationPoint;
++    std::optional<Point<float>> pencilHover;
 
      static UIKeyboardType getUIKeyboardType (TextInputTarget::VirtualKeyboardType type) noexcept
      {
-@@ -797,7 +800,13 @@
+@@ -792,12 +800,31 @@
+
+     [self addSubview: owner->hiddenTextInput.get()];
+
++    // One interaction per peer. UIKit retains the interaction and keeps
++    // its delegate weak. Only a marked automation editor accepts actions.
++   #if JUCE_IOS_API_VERSION_CAN_BE_BUILT (17, 5)
++    if (@available (iOS 17.5, *))
++        [self addInteraction: [[[UIPencilInteraction alloc] initWithDelegate: self] autorelease]];
++    else
++   #endif
++    {
++        auto* interaction = [[[UIPencilInteraction alloc] init] autorelease];
++        interaction.delegate = self;
++        [self addInteraction: interaction];
++    }
++
+     if (@available (iOS 13.4, *))
+     {
          auto hoverRecognizer = [[[UIHoverGestureRecognizer alloc] initWithTarget: self action: @selector (onHover:)] autorelease];
          [hoverRecognizer setCancelsTouchesInView: NO];
          [hoverRecognizer setRequiresExclusiveTouchType: YES];
@@ -95,8 +127,40 @@
 
          auto panRecognizer = [[[UIPanGestureRecognizer alloc] initWithTarget: self action: @selector (onScroll:)] autorelease];
          [panRecognizer setCancelsTouchesInView: NO];
-@@ -880,34 +889,26 @@
+@@ -878,36 +905,58 @@
+ }
+
  //==============================================================================
++// UIKit invokes only the modern tap callback on iPadOS 17.5 and newer.
++- (void) pencilInteractionDidTap: (UIPencilInteraction*) interaction
++{
++    ignoreUnused (interaction);
++    if (owner != nullptr)
++        owner->onPencilAction (UIPencilInteraction.preferredTapAction, owner->pencilHover);
++}
++
++#if JUCE_IOS_API_VERSION_CAN_BE_BUILT (17, 5)
++- (void) pencilInteraction: (UIPencilInteraction*) interaction
++             didReceiveTap: (UIPencilInteractionTap*) tap API_AVAILABLE (ios (17.5))
++{
++    ignoreUnused (interaction);
++    if (owner != nullptr)
++        owner->onPencilAction (UIPencilInteraction.preferredTapAction,
++                               tap.hoverPose != nil ? std::optional { convertToPointFloat (tap.hoverPose.location) }
++                                                    : std::nullopt);
++}
++
++- (void) pencilInteraction: (UIPencilInteraction*) interaction
++         didReceiveSqueeze: (UIPencilInteractionSqueeze*) squeeze API_AVAILABLE (ios (17.5))
++{
++    ignoreUnused (interaction);
++    if (owner != nullptr && squeeze.phase == UIPencilInteractionPhaseEnded)
++        owner->onPencilAction (UIPencilInteraction.preferredSqueezeAction,
++                               squeeze.hoverPose != nil ? std::optional { convertToPointFloat (squeeze.hoverPose.location) }
++                                                        : std::nullopt);
++}
++#endif
++
  - (void) touchesBegan: (NSSet*) touches withEvent: (UIEvent*) event
  {
 -    ignoreUnused (touches);
@@ -134,16 +198,61 @@
  }
 
  - (void) onHover: (UIHoverGestureRecognizer*) gesture API_AVAILABLE (ios (13))
-@@ -2071,7 +2072,7 @@
+@@ -2071,7 +2120,52 @@
      return 0.0f;
  }
 
 -void UIViewComponentPeer::handleTouches (UIEvent* event, MouseEventFlags mouseEventFlags)
++Component* UIViewComponentPeer::automationAt (Point<float> point)
++{
++    // Exclude native controls (including hosted AU views) and honour JUCE's
++    // desktop scale and any transforms between the peer and the editor.
++    if (! contains (point.toInt(), false))
++        return nullptr;
++
++    static const Identifier marker ("apexPencilAutomation");
++    const auto local = detail::ScalingHelpers::unscaledScreenPosToScaled (component, point);
++    for (auto* hit = component.getComponentAt (local); hit != nullptr; hit = hit->getParentComponent())
++        if (static_cast<bool> (hit->getProperties()[marker]))
++            return hit;
++
++    return nullptr;
++}
++
++void UIViewComponentPeer::onPencilAction (UIPencilPreferredAction action, std::optional<Point<float>> hover)
++{
++    // Leave disabled gestures, palettes and system shortcuts to iPadOS.
++    constexpr int switchEraser = 0x41505831, switchPrevious = 0x41505832;
++    const int command = action == UIPencilPreferredActionSwitchEraser ? switchEraser
++                      : action == UIPencilPreferredActionSwitchPrevious ? switchPrevious : 0;
++    if (command == 0 || ! isFocused() || view.window.rootViewController.presentedViewController != nil
++        || currentTouches.areAnyTouchesActive() || ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown())
++        return;
++
++    // A real hover outside the lane takes precedence over the last stroke.
++    // With no hover support, re-check the touched point in case another
++    // window has covered the lane. Never send the command to a different lane.
++    auto* target = hover ? automationAt (*hover) : lastAutomation.getComponent();
++    if (target == nullptr || ! target->isShowing() || ! target->isEnabled()
++        || target->getPeer() != this || target->isCurrentlyBlockedByAnotherModalComponent())
++        return;
++
++    if (! hover)
++    {
++        const auto local = component.getLocalPoint (target, lastAutomationPoint);
++        if (automationAt (detail::ScalingHelpers::scaledScreenPosToUnscaled (component, local)) != target)
++            return;
++    }
++
++    // JUCE queues this on the message thread with a weak component reference.
++    target->postCommandMessage (command);
++}
++
 +void UIViewComponentPeer::handleTouches (UIEvent* event, NSSet* changed, MouseEventFlags mouseEventFlags)
  {
      if (event == nullptr)
          return;
-@@ -2081,17 +2082,40 @@
+@@ -2081,17 +2175,40 @@
          updateModifiers ([event modifierFlags]);
      }
 
@@ -185,7 +294,7 @@
          juce_lastMousePos = pos + getBounds (true).getPosition().toFloat();
 
          auto time = getMouseTime (event);
-@@ -2113,7 +2137,7 @@
+@@ -2113,7 +2230,7 @@
              modsToSend = ModifierKeys::getCurrentModifiers();
 
              // this forces a mouse-enter/up event, in case for some reason we didn't get a mouse-up before
@@ -194,7 +303,7 @@
                                MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
 
              if (! isValidPeer (this)) // (in case this component was deleted by the event)
-@@ -2126,22 +2150,20 @@
+@@ -2126,30 +2243,64 @@
 
              modsToSend = modsToSend.withoutMouseButtons();
              currentTouches.clearTouch (touchIndex);
@@ -220,12 +329,48 @@
                                           : MouseInputSource::defaultPressure;
 
 -        handleMouseEvent (MouseInputSource::InputSourceType::touch,
++        if (isPencil && mouseEventFlags == MouseEventFlags::none && lastAutomation != nullptr
++            && static_cast<bool> (lastAutomation->getProperties()["apexPencilSamples"]))
++        {
++            // The array ends with the very move being delivered below. Bound
++            // work after a UI stall, never predict or re-send the final sample.
++            NSArray* samples = [event coalescedTouchesForTouch: touch];
++            const auto count = [samples count];
++            const auto stride = jmax<NSUInteger> (1, (count + 11) / 12);
++            for (NSUInteger k = 0; k + 1 < count; k += stride)
++            {
++                UITouch* sample = [samples objectAtIndex: k];
++                const auto precise = convertToPointFloat ([sample preciseLocationInView: view]);
++                handleMouseEvent (type, precise, modsToSend, pressure, MouseInputSource::defaultOrientation,
++                                  getMouseTime ([sample timestamp]), {}, touchIndex);
++                if (! isValidPeer (this)) return;
++            }
++        }
++
++        // UIKit can cancel a stroke when another system interaction wins.
++        // Editors must not mistake that for a tap to insert or erase a dot.
++        const bool cancelled = isPencil && mouseEventFlags == MouseEventFlags::upAndCancel;
++        if (cancelled && lastAutomation != nullptr)
++            lastAutomation->getProperties().set ("apexPencilCancelled", true);
 +        handleMouseEvent (type,
                            pos, modsToSend, pressure, MouseInputSource::defaultOrientation, time, { }, touchIndex);
 
          if (! isValidPeer (this)) // (in case this component was deleted by the event)
-@@ -2149,7 +2171,7 @@
+             return;
 
++        if (cancelled && lastAutomation != nullptr)
++            lastAutomation->getProperties().remove ("apexPencilCancelled");
++
++        if (mouseEventFlags == MouseEventFlags::down && (isPencil || ! pencil.inContact()))
++        {
++            // The editor may register itself in the very first mouseDown.
++            pencilHover.reset();
++            lastAutomation = automationAt (pos);
++            if (lastAutomation != nullptr)
++                lastAutomationPoint = lastAutomation->getLocalPoint (&component,
++                    detail::ScalingHelpers::unscaledScreenPosToScaled (component, pos));
++        }
++
          if (isUp (mouseEventFlags))
          {
 -            handleMouseEvent (MouseInputSource::InputSourceType::touch, MouseInputSource::offscreenMousePos, modsToSend,
@@ -233,19 +378,22 @@
                                MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
 
              if (! isValidPeer (this))
-@@ -2160,12 +2182,19 @@
+@@ -2160,12 +2311,22 @@
 
  void UIViewComponentPeer::onHover (UIHoverGestureRecognizer* gesture)
  {
 -    auto pos = convertToPointFloat ([gesture locationInView: view]);
-+    const auto mods = ModifierKeys::getCurrentModifiers();
-+    if (! decltype (pencil)::allowHover (currentTouches.areAnyTouchesActive(), mods.isAnyMouseButtonDown()))
-+        return;
-+
 +    const auto type = [gesture.allowedTouchTypes.firstObject integerValue] == UITouchTypePencil
 +                    ? MouseInputSource::InputSourceType::pen : MouseInputSource::InputSourceType::touch;
 +    const auto live = gesture.state == UIGestureRecognizerStateBegan || gesture.state == UIGestureRecognizerStateChanged;
 +    const auto pos = live ? convertToPointFloat ([gesture locationInView: view]) : MouseInputSource::offscreenMousePos;
++    if (type == MouseInputSource::InputSourceType::pen)
++        pencilHover = live ? std::optional { pos } : std::nullopt;
++
++    const auto mods = ModifierKeys::getCurrentModifiers();
++    if (! decltype (pencil)::allowHover (currentTouches.areAnyTouchesActive(), mods.isAnyMouseButtonDown()))
++        return;
++
      juce_lastMousePos = pos + getBounds (true).getPosition().toFloat();
 
 -    handleMouseEvent (MouseInputSource::InputSourceType::touch,
@@ -256,3 +404,12 @@
                        MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation,
                        UIViewComponentPeer::getMouseTime ([[NSProcessInfo processInfo] systemUptime]),
                        {});
+@@ -2207,6 +2368,8 @@
+
+ void UIViewComponentPeer::viewFocusLoss()
+ {
++    pencilHover.reset();
++    lastAutomation = nullptr;
+     if (iOSGlobals::currentlyFocusedPeer == this)
+     {
+         iOSGlobals::currentlyFocusedPeer = nullptr;

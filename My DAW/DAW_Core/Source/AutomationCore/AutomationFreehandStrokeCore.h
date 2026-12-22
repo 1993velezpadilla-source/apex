@@ -24,6 +24,8 @@ struct AutomationFreehandStrokeCore
             || !lane.isEnabled() || lane.getParameterId().isEmpty())
             return false;
 
+        const auto& parameter = lane.getParameterId();
+        const bool stepped = parameter == "track.mute" || parameter == "track.solo";
         std::vector<AutomationPoint> clean;
         clean.reserve(samples.size());
         for (auto point : samples)
@@ -32,7 +34,8 @@ struct AutomationFreehandStrokeCore
                 return false;
             point.value = AutomationLaneCore::clampValueForParameter(
                 lane.getParameterId(), point.value);
-            point.curveToNext = AutomationCurveType::Linear;
+            if (stepped) point.value = point.value >= 0.5f ? 1.f : 0.f;
+            point.curveToNext = stepped ? AutomationCurveType::Hold : AutomationCurveType::Linear;
             point.tensionToNext = 0.0f;
             clean.push_back(point);
         }

@@ -6,6 +6,9 @@
 // JUCE-independent panel sizing logic (owning component logical units).
 namespace DAW::mobile
 {
+#if defined(JUCE_IOS) && JUCE_IOS
+bool isIPad() noexcept;
+#endif
 struct PanelBounds { int x, y, width, height; };
 
 // Per strip. The owner only passes releases that began on its thumb.

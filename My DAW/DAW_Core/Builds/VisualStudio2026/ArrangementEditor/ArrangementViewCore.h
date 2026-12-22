@@ -77,6 +77,8 @@ namespace juce {
 
 namespace ArrangementEditor
 {
+    class RecordedAutomationLane;
+
     class ArrangementViewCore : public juce::Component,
                                 private EditorToolState::Listener,
                                 public juce::ChangeListener,
@@ -655,7 +657,16 @@ namespace ArrangementEditor
         DAW::AutomationVst3MacroTargetBankCore m_vst3MacroTargets;
         std::unique_ptr<DAW::AutomationManagerCore> m_fallbackAutomationManager; // used when no external manager is wired
         std::unique_ptr<DAW::AutomationUIHelper> m_automationHelper;
+        struct AutomationNavigation final : juce::MouseListener
+        {
+            explicit AutomationNavigation(ArrangementViewCore& view) : owner(view) {}
+            void mouseDown(const juce::MouseEvent&) override;
+            ArrangementViewCore& owner;
+        } m_automationNavigation{*this};
         std::map<DAW::TrackID, std::unique_ptr<DAW::AutomationLaneContainerComponent>> m_automationContainers;
+        std::map<DAW::TrackID, std::unique_ptr<RecordedAutomationLane>> m_recordedLanes;
+        bool pencilOwnsArrangement() const;
+        std::function<int64_t(int64_t)> pencilGrid(const DAW::TrackID& trackId);
         std::unique_ptr<AutomationUpdateTimer> m_automationUpdateTimer;                                                   
 
 

@@ -31,6 +31,8 @@ public:
         return true;
     }
 
+    bool inContact() const noexcept { return active != Token{}; }
+
     static bool allowHover (bool contactsDown, bool buttonDown) noexcept
     {
         return !contactsDown && !buttonDown;

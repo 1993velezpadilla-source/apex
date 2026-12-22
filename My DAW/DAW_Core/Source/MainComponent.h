@@ -348,7 +348,6 @@ private:
     bool quitSafetyDialogOpen_ = false;
     void dismissQuitDialog();
    #if JUCE_IOS
-    static bool isIPad() noexcept;
     uint64_t iosProjectSession_ = 0;
     bool canCloseProjectOnIOS();
     void closeProjectOnIOS();

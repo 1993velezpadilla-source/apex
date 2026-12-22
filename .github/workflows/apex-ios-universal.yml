@@ -30,6 +30,8 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/MobileWorkspacePortableTests.cpp' -o "$RUNNER_TEMP/check-layout"
           "$RUNNER_TEMP/check-layout"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/RecordedAutomationEditTests.cpp' -o "$RUNNER_TEMP/check-automation"
+          "$RUNNER_TEMP/check-automation"
   inputs:
     runs-on: ubuntu-latest
     outputs:
@@ -143,8 +145,9 @@ jobs:
           #include <juce_gui_extra/juce_gui_extra.h>
           namespace ProjectInfo { inline constexpr auto projectName = "APEX", versionString = "1.0.0", companyName = "Xziel"; inline constexpr int versionNumber = 65536; }
           HEADER
+          python3 Apple/prepare_ios_juce.py third_party/JUCE "$RUNNER_TEMP/ios-juce"
           flags=(-std=c++17 -fsyntax-only -w -fblocks -target "$(uname -m)-apple-ios15.0-simulator"
-              -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -Ithird_party/JUCE/modules
+              -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -I"$RUNNER_TEMP/ios-juce/modules"
               -Ithird_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK
               -I"$core" -I"$core/ThirdParty" -I"$core/ThirdParty/signalsmith-stretch"
               -I"$core/ThirdParty/signalsmith-linear" -I"$RUNNER_TEMP" -DJUCE_PLUGINHOST_AU=1
@@ -154,6 +157,7 @@ jobs:
               -DAPEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 -DAPEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1
               -DAPEX_PDC_V2_PRODUCTION_CANDIDATE=1 -DJUCE_PLUGINHOST_VST3=0 -DAPEX_IOS_FILES_DELEGATE=1)
           editor="My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor"
+          xcrun --sdk iphonesimulator clang++ "${flags[@]}" "$RUNNER_TEMP/ios-juce/modules/juce_gui_basics/juce_gui_basics.mm"
           xcrun --sdk iphonesimulator clang++ "${flags[@]}" "$editor/ArrangementToolbarCore.cpp" \
               "$editor/ArrangementViewCore.cpp" "$core/PluginHostCore/PluginChainCore.cpp" \
               "$core/AppCore/ApplicationCore.cpp" "$core/PluginSafetyCore/PluginSehGuardCore.cpp" \
@@ -164,6 +168,9 @@ jobs:
     name: Release ${{ matrix.sdk }}
     strategy:
       fail-fast: false
+      # Start with the installable app. Avoid a queued device build
+      # competing with both the simulator link and the SDK preflight.
+      max-parallel: 1
       matrix:
         sdk: [iphoneos, iphonesimulator]
     runs-on: macos-15
@@ -257,8 +264,9 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        group: [auv3-tablets, compact, pro11, regular, pro13, mini, max, auv3-phones, recovery]
+        group: [auv3-tablets, auv3-phones, compact, pro11, regular, pro13, mini, max, recovery]
     steps:
       - uses: actions/checkout@v4
         with:

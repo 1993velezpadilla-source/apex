@@ -1,4 +1,5 @@
 #include "../../../../Apple/ApexPencilContact.h"
+#include "../../Source/AutomationCore/AutomationPencilPath.h"
 #include "../../Source/UICore/ArrangementHeaderLayout.h"
 #include "../../Source/UICore/MobileWorkspace.h"
 #include "../../Source/UICore/BubblegumMatrixLayout.h"
@@ -208,6 +209,91 @@ static void checkPencilRelease()
     std::puts("PASS: 512 Pencil drags and taps with stale release, hover and foreign contacts.");
 }
 
+struct PencilSample { std::int64_t timeSamples; float value; };
+
+template<std::size_t Limit>
+static void checkLongPencilPath()
+{
+    DAW::AutomationPencilPath<PencilSample, Limit> path;
+    // Large times reveal accidental narrowing of sample indices.
+    constexpr std::int64_t start = std::int64_t(1) << 33;
+    for (int direction : {-1, 1})
+    {
+        path.start(0, 0, {start, .25f}, false);
+        for (int i = 1; i <= 5000; ++i)
+        {
+            const auto t = start + direction * i;
+            const float value = (i % 17) / 16.f;
+            path.feed(direction * i * 3.f, value, i, {t, value});
+            CHECK(path.isStroke() && path.points().size() <= Limit);
+            CHECK(path.points().front().timeSamples == start && path.points().front().value == .25f);
+            CHECK(path.points().back().timeSamples == t && path.points().back().value == value);
+        }
+        for (std::size_t i = 1; i < path.points().size(); ++i)
+            CHECK(direction * (path.points()[i].timeSamples - path.points()[i-1].timeSamples) > 0);
+    }
+}
+
+static void checkAutomationPencilPath()
+{
+    DAW::AutomationPencilPath<PencilSample, 32> path;
+    // A new down replaces any unfinished gesture, and a late move after
+    // cancellation cannot resurrect or append to a completed stroke.
+    for (int i = 0; i < 256; ++i)
+    {
+        path.start(10, 20, {i, .25f}, false);
+        path.feed(12, 21, 80, {i+1, .75f});
+        CHECK(path.active() && !path.moved() && !path.isStroke());
+        CHECK(path.points().size() == 1 && path.points().front().timeSamples == i);
+        CHECK(path.points().front().value == .25f);
+        path.feed(12.5f, 20, 319, {i+2, .5f});
+        CHECK(path.moved() && path.isStroke() && path.points().size() == 2);
+        // A later pause does not turn an existing stroke into a single point.
+        path.feed(15, 22, 800, {i+3, .75f});
+        CHECK(path.isStroke() && path.points().size() == 3);
+
+        for (bool explicitPoint : {false, true})
+        {
+            path.start(10, 20, {i, .25f}, explicitPoint);
+            path.feed(10, 22, 10, {i, .5f});
+            path.feed(10, 23, explicitPoint ? 20 : 320, {i, .75f});
+            CHECK(path.moved() && !path.isStroke() && path.points().size() == 1);
+            CHECK(path.points().front().value == .75f);
+            path.feed(30, 18, 350, {i+20, .125f});
+            CHECK(path.points().size() == 1 && path.points().front().timeSamples == i+20);
+            CHECK(path.points().front().value == .125f);
+        }
+        path.clear();
+        path.feed(30, 19, 360, {i+21, .25f});
+        CHECK(!path.active() && !path.moved() && !path.isStroke() && path.points().empty());
+    }
+
+    for (int direction : {-1, 1})
+    {
+        const auto time = [direction](int x) { return 100 + direction*x; };
+        path.start(0, 0, {time(0), 0.f}, false);
+        for (int x : {10, 20, 30}) path.feed(direction*x, 0, x, {time(x), .25f});
+        // Vertical movement within one snapped slot updates its value only.
+        path.feed(direction*30, 9, 32, {time(30), .75f});
+        CHECK(path.points().size() == 4 && path.points().back().value == .75f);
+        // Crossing an old point on the second and third reverse segment
+        // must remove it even if the first segment crossed nothing.
+        for (int x : {25, 15, 5}) path.feed(direction*x, 10, 45-x, {time(x), .5f});
+        const auto& points = path.points();
+        CHECK(points.size() == 5 && points.front().timeSamples == time(0));
+        CHECK(points[1].timeSamples == time(30) && points[1].value == .75f);
+        CHECK(points[2].timeSamples == time(25) && points[3].timeSamples == time(15));
+        CHECK(points.back().timeSamples == time(5) && points.back().value == .5f);
+        path.feed(direction*30, 15, 50, {time(30), 1.f});
+        CHECK(points.size() == 3 && points[1].timeSamples == time(5));
+        CHECK(points.back().timeSamples == time(30) && points.back().value == 1.f);
+    }
+    checkLongPencilPath<4>();
+    checkLongPencilPath<5>();
+    checkLongPencilPath<4096>();
+    std::puts("PASS: 256 repeated Pencil automation sequences and six 5000-event strokes.");
+}
+
 static void checkTabletMatrix()
 {
     namespace Matrix = DAW::BubblegumMatrix;
@@ -246,6 +332,7 @@ int main()
 {
     checkTabletMatrix();
     checkPencilRelease();
+    checkAutomationPencilPath();
     checkWindowEdges();
     checkToolbarWidths();
     int panels=0;

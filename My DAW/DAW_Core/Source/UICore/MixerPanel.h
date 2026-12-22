@@ -2955,8 +2955,7 @@ private:
             juce::PopupMenu menu;
             menu.addSectionHeader("Recording Mode");
 
-            constexpr int kRecordDry = 1;
-            constexpr int kRecordPostFader = 2;
+            enum { kRecordDry = 1, kRecordPostFader = 2 };
 
             const bool dry = track_.getRecordMode() == TrackRecordMode::Dry;
             menu.addItem(kRecordDry, "Record Dry / Pre-Fader (no effects printed)", !dry, dry);
@@ -2967,8 +2966,9 @@ private:
                          "Monitor Off records dry; Auto/On prints FX. Playback runs FX again",
                          false, false);
 
+            const juce::Component::SafePointer<MixerStrip> safe(this);
             ApexRadialContextMenu::show(std::move(menu), this, e.getScreenPosition(),
-                               [safe = juce::Component::SafePointer<MixerStrip>(this)](int result)
+                               [safe](int result)
                                {
                                    if (!safe || !safe->listenersAttached_) return;
                                    if (result == kRecordDry)

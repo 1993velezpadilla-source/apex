@@ -15,6 +15,7 @@
 #include "../../../Source/AutomationCore/AutomationLaneCurveClipboardCore.h"
 #include "../../../Source/AutomationCore/AutomationMusicalLfoCore.h"
 #include "../../../Source/AutomationCore/AutomationFreehandStrokeCore.h"
+#include "../../../Source/AutomationCore/AutomationPencilGesture.h"
 #include "../../../Source/AutomationCore/AutomationCurveTransformCore.h"
 #include "../../../Source/AutomationCore/AutomationCurveMorphCore.h"
 #include "../../../Source/AutomationCore/AutomationMultiParameterSnapshotCore.h"
@@ -45,6 +46,9 @@ public:
           samplesPerPixel_(100.0), zoomLevel_(1.0),
           sampleRate_(44100.0), tempoBpm_(120.0)
     {
+       #if JUCE_IOS
+        pen_.focus(*this);
+       #endif
         setViewportIgnoreDragFlag(true);
         setWantsKeyboardFocus(true);
         setInterceptsMouseClicks(true, true);
@@ -53,6 +57,36 @@ public:
     }
 
     ~AutomationLaneComponent() override = default;
+
+    void setPencilSnap(std::function<int64_t(int64_t)> snap) { pencilSnap_ = std::move(snap); }
+    bool ownsPencilEdit() const noexcept { return pointer_ && pencilOwner_; }
+
+    void handleCommandMessage(int command) override
+    {
+        if (!pointer_ && !(isSwitch() && command == AutomationPencilGesture::toggleCurve)
+            && pen_.handleCommand(command)) repaint();
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        if (pointer_ || !AutomationPencilGesture::isPencil(e)) return;
+        const auto* lane = helper_.findLane(trackId_, parameterId_);
+        if (!lane || !lane->isEnabled()) return;
+        pencilHover_ = e.position;
+        const auto hit = nearestEditTarget(e, *lane);
+        if (hit >= 0)
+        {
+            const auto* a = &lane->points[(size_t)(hit / 2)];
+            pencilHover_ = (hit & 1) ? AutomationTensionHandleCore::position(*a, screenPoint(*a), screenPoint(a[1]))
+                                     : screenPoint(*a);
+        }
+        repaint();
+    }
+
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        if (pencilHover_) { pencilHover_.reset(); repaint(); }
+    }
 
     void setPointTools(bool draw, bool erase)
     {
@@ -339,7 +373,12 @@ public:
             {
                 g.setColour(juce::Colour(0xA6B3ECFF));
                 g.setFont(11.f);
-                g.drawText("Double tap to add a point", visible.reduced(10, 2),
+               #if JUCE_IOS
+                const auto hint = "Double tap or draw with Pencil";
+               #else
+                const auto hint = "Double tap to add a point";
+               #endif
+                g.drawText(hint, visible.reduced(10, 2),
                            juce::Justification::centredLeft, true);
             }
         }
@@ -360,6 +399,7 @@ public:
         drawTensionIndicators(g);
         drawPoints(g);
         if (tensionDragActive_) drawTensionReadout(g);
+        drawPencilOverlay(g, visibleLane);
 
         // Transient pencil preview; live DSP is untouched until mouseUp.
         if (freehandDrawing_ && !freehandStroke_.empty())
@@ -382,7 +422,13 @@ public:
 
     void resized() override
     {
+        if (ownsPencilEdit()) cancelPointerEdit();
         invalidateCurvePath();
+    }
+
+    void visibilityChanged() override
+    {
+        if (!isShowing() && ownsPencilEdit()) cancelPointerEdit();
     }
 
     void changeListenerCallback(juce::ChangeBroadcaster* source) override
@@ -400,6 +446,9 @@ public:
     {
         if (cancelMultiTouchEdit(e) || pointer_) return;
         if (!e.mods.isPopupMenu()) pointer_ = e.source;
+        pencilHover_.reset();
+        pencilOwner_ = !e.mods.isPopupMenu() && AutomationPencilGesture::isPencil(e);
+        pencilToolHold_ = false;
         pointMoved_ = false;
         insertOnTap_ = false;
         eraseOnTap_ = false;
@@ -417,7 +466,13 @@ public:
         tensionDragActive_ = false;
 
         const bool canEdit = isDrawingEnabled();
-        if (eraseTool_ && !e.mods.isPopupMenu())
+        if (pencilOwner_ && !canEdit) return;
+        if (pencilOwner_ && !eraseTool_ && pen_.eraseMode() && nearestPoint(e, *lane) < 0)
+        {
+            pencilToolHold_ = true;
+            return;
+        }
+        if ((eraseTool_ || (pencilOwner_ && pen_.eraseMode())) && !e.mods.isPopupMenu())
         {
             selectedPointIndex_ = nearestPoint(e, *lane);
             eraseOnTap_ = canEdit && selectedPointIndex_ >= 0;
@@ -440,7 +495,30 @@ public:
         // Resolve both targets BEFORE finger navigation / tap insertion.
         // Even indices are nodes, odd indices are curve handles. A large
         // touch radius must not give an adjacent dot automatic priority.
-        const auto target = nearestEditTarget(e, *lane);
+        const auto target = pencilOwner_ && pen_.brushMode() ? -1 : nearestEditTarget(e, *lane);
+        if (pencilOwner_ && pen_.curveMode() && !isSwitch() && target < 0)
+        {
+            // In Curve mode let the user grab the line anywhere. Evaluate at
+            // the exact pointer time so a long high-zoom segment has no gaps.
+            const auto time = xToTimeSamples(e.position.x);
+            const auto it = std::upper_bound(lane->points.begin(), lane->points.end(), time,
+                [](int64_t t, const AutomationPoint& pt) { return t < pt.timeSamples; });
+            if (it != lane->points.begin() && it != lane->points.end())
+            {
+                const auto& a = it[-1];
+                const auto span = it->timeSamples - a.timeSamples;
+                const float t = float(time - a.timeSamples) / float(juce::jmax<int64_t>(1, span));
+                const float value = AutomationCurveEvalCore::evaluate(a.value, it->value, t, a.curveToNext, a.tensionToNext);
+                if (a.curveToNext != AutomationCurveType::Hold
+                    && std::abs(valueToY(value, getLocalBounds().toFloat()) - e.position.y) <= 10.f)
+                {
+                    startTensionDrag((size_t)(it - lane->points.begin() - 1), e);
+                    return;
+                }
+            }
+            pencilToolHold_ = true;
+            return;
+        }
         if (target >= 0 && (target & 1) != 0)
         {
             const auto segment = (size_t)(target / 2);
@@ -456,6 +534,14 @@ public:
                 showPointContextMenu(e, (size_t)nearest);
             else if (canEdit)
                 startPointDrag((size_t)nearest, e);
+            repaint();
+            return;
+        }
+
+        if (pencilOwner_)
+        {
+            selectedPointIndex_ = -1;
+            pen_.begin(e, pencilPoint(e.position));
             repaint();
             return;
         }
@@ -503,6 +589,7 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
+        if (AutomationPencilGesture::isPencil(e) || ownsPencilEdit()) return;
         grabKeyboardFocus();
         DBG("[AUTO-RECOVERY] lane mouseDoubleClick track=" << trackId_
             << " target=" << parameterId_
@@ -523,6 +610,12 @@ public:
             insertOnTap_ = false;
             eraseOnTap_ = false;
         }
+        if (pen_.active())
+        {
+            updatePencil(e);
+            repaint();
+            return;
+        }
         if (freehandDrawing_)
         {
             appendFreehandPoint(e);
@@ -541,9 +634,30 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        editHold_.cancel();
         if (cancelMultiTouchEdit(e) || !pointer_ || *pointer_ != e.source) return;
+        if (pencilOwner_ && pen_.cancelled(*this)) { cancelPointerEdit(); return; }
+        editHold_.cancel();
         pointer_.reset();
+        if (pencilOwner_)
+        {
+            if (pen_.active()) updatePencil(e);
+            if ((pencilToolHold_ || (pen_.active() && !pen_.moved()))
+                && e.getDistanceFromDragStart() < 3 && e.getLengthOfMousePress() >= 600)
+            {
+                pen_.reset();
+                repaint();
+                showPencilTools();
+                return;
+            }
+            if (pen_.active())
+            {
+                commitPencil();
+                pen_.reset();
+                repaint();
+                return;
+            }
+            repaint();
+        }
         if (eraseOnTap_)
         {
             eraseOnTap_ = false;
@@ -586,7 +700,12 @@ public:
             dragTension(e); // coalesced events can arrive only on release
             tensionDragActive_ = false;
             const auto* point = editedSegment();
-            if (point && point->tensionToNext != tensionDrag_.start)
+            if (pencilCurveBefore_.isValid())
+            {
+                if (point) finishPencilEdit(pencilCurveBefore_, "Bend Automation");
+                pencilCurveBefore_ = {};
+            }
+            else if (point && point->tensionToNext != tensionDrag_.start)
             {
                 // Toolbar undo/redo does not pass through this lane's keyPressed.
                 auto refresh = [safe = juce::Component::SafePointer<AutomationLaneComponent>(this)]
@@ -600,7 +719,7 @@ public:
                     helper_, trackId_, parameterId_, (int)tensionDragSegmentIndex_,
                     point->tensionToNext, tensionDrag_.start, std::move(refresh)));
             }
-            else if (point && !tensionDrag_.active && e.source.isTouch()
+            else if (point && !tensionDrag_.active && (e.source.isTouch() || pencilOwner_)
                      && e.getLengthOfMousePress() >= 500)
                 showSegmentContextMenu(e, tensionDragSegmentIndex_);
             repaint();
@@ -615,7 +734,12 @@ public:
             if (!pointMoved_)
             {
                 pointDragBeforeState_ = {};
-                if (ApexPointerPolicy::shouldKineticPan(e) && e.getLengthOfMousePress() >= 500)
+                if (pencilOwner_ && pen_.pointMode() && e.getLengthOfMousePress() < 320 && isDrawingEnabled())
+                {
+                    deleteSelectedPoint();
+                    return;
+                }
+                if ((ApexPointerPolicy::shouldKineticPan(e) || pencilOwner_) && e.getLengthOfMousePress() >= 500)
                     showPointContextMenu(e, (size_t)selectedPointIndex_);
                 return;
             }
@@ -633,11 +757,7 @@ public:
                     {
                         // ONE logical undo entry for the whole drag gesture,
                         // restoring the exact before/after lane state.
-                        auto action = std::make_unique<MovePointAction>(
-                            helper_, trackId_, parameterId_,
-                            pointDragBeforeState_, lane->getState());
-
-                        undoManager_.doAction(std::move(action));
+                        finishPencilEdit(pointDragBeforeState_, "Move Point");
                     }
                 }
             }
@@ -662,6 +782,11 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
+        if (ownsPencilEdit())
+        {
+            if (key == juce::KeyPress::escapeKey) cancelPointerEdit();
+            return true;
+        }
         // Ctrl+Shift+Z = Redo  (check BEFORE plain Ctrl+Z so Shift variant is reachable)
         if (key.getKeyCode() == 'z' && key.getModifiers().isCtrlDown() && key.getModifiers().isShiftDown())
         {
@@ -718,6 +843,7 @@ public:
     {
         if (std::abs(samplesPerPixel_ - samples) > 0.1)
         {
+            if (ownsPencilEdit()) cancelPointerEdit();
             samplesPerPixel_ = samples;
             invalidateCurvePath();
         }
@@ -884,7 +1010,7 @@ private:
     void visitHandles(const AutomationLaneCore& lane, float firstX, float lastX, Visitor visit) const
     {
         const auto& points = lane.points;
-        if (points.size() < 2) return;
+        if (points.size() < 2 || isSwitch()) return;
         auto it = std::lower_bound(points.begin(), points.end(), firstX,
             [this](const AutomationPoint& p, float x) { return screenPoint(p).x < x; });
         if (it != points.begin()) --it;
@@ -987,6 +1113,7 @@ private:
     int64_t tensionLeftTime_ = 0, tensionRightTime_ = 0;
     bool cancelMultiTouchEdit(const juce::MouseEvent& e)
     {
+        if (ownsPencilEdit()) return e.source != *pointer_;
         if (!ApexPointerPolicy::isMultiTouchEdit(e, pointer_)) return false;
         if (pointer_) cancelPointerEdit();
         return true;
@@ -1000,12 +1127,20 @@ private:
             helper_.restoreLaneState(trackId_, parameterId_, pointDragBeforeState_);
             syncApexLaneFromCoreLane();
         }
-        if (tensionDragActive_ && tensionDrag_.active && editedSegment())
+        if (pencilCurveBefore_.isValid() && editedSegment())
+        {
+            helper_.restoreLaneState(trackId_, parameterId_, pencilCurveBefore_);
+            syncApexLaneFromCoreLane();
+        }
+        else if (tensionDragActive_ && tensionDrag_.active && editedSegment())
         {
             helper_.setSegmentTension(trackId_, parameterId_, (int)tensionDragSegmentIndex_, tensionDrag_.start);
             syncApexLaneFromCoreLane();
         }
         pointer_.reset();
+        pen_.reset();
+        pencilCurveBefore_ = {};
+        pencilHover_.reset();
         pointDragBeforeState_ = freehandBeforeState_ = {};
         freehandStroke_.clear();
         pointMoved_ = pointDragActive_ = tensionDragActive_ = freehandDrawing_ = false;
@@ -1035,6 +1170,175 @@ private:
     bool freehandDrawing_ = false;
     std::vector<AutomationPoint> freehandStroke_;
     juce::ValueTree freehandBeforeState_;
+
+    AutomationPencilGesture pen_;
+    std::function<int64_t(int64_t)> pencilSnap_;
+    std::optional<juce::Point<float>> pencilHover_;
+    juce::ValueTree pencilCurveBefore_;
+    bool pencilOwner_ = false, pencilToolHold_ = false;
+
+    bool isSwitch() const noexcept { return parameterId_ == "track.mute" || parameterId_ == "track.solo"; }
+
+    int64_t snapPencil(int64_t time) const
+    {
+        time = juce::jmax<int64_t>(0, time);
+        return pencilSnap_ ? juce::jmax<int64_t>(0, pencilSnap_(time)) : time;
+    }
+
+    AutomationPoint pencilPoint(juce::Point<float> pos) const
+    {
+        return { xToTimeSamples(juce::jlimit(0.f, float(getWidth()), pos.x)), yToValue(pos.y),
+                 isSwitch() ? AutomationCurveType::Hold : AutomationCurveType::Linear, 0.f };
+    }
+
+    void updatePencil(const juce::MouseEvent& e)
+    {
+        auto next = pencilPoint(e.position);
+        if (std::abs(e.position.x - e.mouseDownPosition.x) >= 1.5f || pen_.isStroke())
+            next.timeSamples = snapPencil(next.timeSamples);
+        if (!canBulkEditCurve())
+        {
+            // A region owns the curve. Never replace unrelated region data.
+            pen_.feed(e.position.x, e.position.y, 320, next);
+            return;
+        }
+        pen_.update(e, next);
+    }
+
+    // Toolbar history also needs to refresh the PPQ mirror after undo/redo.
+    void finishPencilEdit(const juce::ValueTree& before, const juce::String& description)
+    {
+        const auto* lane = helper_.findLane(trackId_, parameterId_);
+        if (!lane || !before.isValid()) return;
+        const auto after = lane->getState();
+        if (before.isEquivalentTo(after)) return;
+        struct LaneEdit final : MovePointAction
+        {
+            using MovePointAction::MovePointAction;
+            juce::Component::SafePointer<AutomationLaneComponent> editor;
+            void refresh()
+            {
+                if (!editor) return;
+                editor->syncApexLaneFromCoreLane();
+                editor->invalidateCurvePath();
+                editor->repaint();
+            }
+            void undo() override { MovePointAction::undo(); refresh(); }
+            void redo() override { MovePointAction::redo(); refresh(); }
+        };
+        auto action = std::make_unique<LaneEdit>(helper_, trackId_, parameterId_, before, after, description);
+        action->editor = this;
+        undoManager_.doAction(std::move(action));
+    }
+
+    void commitPencil()
+    {
+        if (!isDrawingEnabled() || pen_.points().empty()) return;
+        auto* lane = &helper_.getOrCreateLane(trackId_, parameterId_);
+        const auto before = lane->getState();
+        if (pen_.isStroke())
+        {
+            if (!canBulkEditCurve()) return;
+            if (pencilSnap_)
+            {
+                auto snapped = pen_.points();
+                for (auto& dot : snapped) dot.timeSamples = snapPencil(dot.timeSamples);
+                if (!AutomationFreehandStrokeCore::commit(*lane, snapped)) return;
+            }
+            else if (!AutomationFreehandStrokeCore::commit(*lane, pen_.points())) return;
+        }
+        else
+        {
+            const auto& p = pen_.points().back();
+            helper_.addOrReplacePoint(trackId_, parameterId_, p.timeSamples, p.value);
+            if (isSwitch())
+                for (auto& dot : lane->points)
+                    if (dot.timeSamples == p.timeSamples) dot.curveToNext = AutomationCurveType::Hold;
+        }
+        finishPencilEdit(before, pen_.isStroke() ? "Draw Automation" : "Add Point");
+        invalidateCurvePath();
+    }
+
+    void showPencilTools()
+    {
+        using P = AutomationPencilGesture;
+        juce::PopupMenu menu;
+        menu.addSectionHeader("Apple Pencil");
+        menu.addItem(P::chooseAuto, "Auto", true, pen_.modeLabel().isEmpty());
+        menu.addItem(P::choosePoint, "Point", true, pen_.pointMode());
+        menu.addItem(P::chooseBrush, "Brush", canBulkEditCurve(), pen_.brushMode());
+        menu.addItem(P::toggleCurve, "Curve", !isSwitch(), pen_.curveMode());
+        menu.addItem(P::toggleEraser, "Erase", true, pen_.eraseMode());
+        const juce::Component::SafePointer<AutomationLaneComponent> safe(this);
+        UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
+            [safe](int result) { if (safe && result) safe->handleCommandMessage(result); });
+    }
+
+    juce::String pencilReadout(float v) const
+    {
+        if (isSwitch()) return v >= .5f ? "On" : "Off";
+        if (parameterId_ == AutomationLaneCore::trackVolumeParameterId)
+            return juce::Decibels::toString(juce::Decibels::gainToDecibels(v), 1);
+        if (parameterId_ == AutomationLaneCore::trackPanParameterId)
+            return std::abs(v) < .005f ? "C" : juce::String(juce::roundToInt(100.f * std::abs(v))) + (v < 0 ? "% L" : "% R");
+        if (parameterId_.startsWith("plugin.") || parameterId_.startsWith("instrument."))
+            return juce::String(v * 100.f, 1) + "%";
+        return juce::String(v, 3);
+    }
+
+    void drawPencilOverlay(juce::Graphics& g, const AutomationLaneCore* lane) const
+    {
+        if (tensionDragActive_ || !lane || !lane->isEnabled()) return;
+        std::optional<AutomationPoint> active;
+        if (pen_.active())
+        {
+            active = pen_.points().back();
+            juce::Path path;
+            auto last = screenPoint(pen_.points().front());
+            path.startNewSubPath(last);
+            for (size_t i = 1; i < pen_.points().size(); ++i)
+            {
+                const auto pt = screenPoint(pen_.points()[i]);
+                if (isSwitch()) path.lineTo(pt.x, last.y);
+                path.lineTo(pt);
+                last = pt;
+            }
+            g.setColour(juce::Colour(0xffffdc56));
+            g.strokePath(path, juce::PathStrokeType(2.f));
+        }
+        else if (ownsPencilEdit() && pointDragActive_ && selectedPointIndex_ >= 0
+                 && size_t(selectedPointIndex_) < lane->points.size())
+            active = lane->points[size_t(selectedPointIndex_)];
+        else if (pencilHover_) active = pencilPoint(*pencilHover_);
+        const auto mode = pen_.modeLabel();
+        if (!active && mode.isEmpty()) return;
+        auto area = getLocalBounds();
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+            area = area.getIntersection(getLocalArea(vp, vp->getLocalBounds()));
+        const auto ink = pen_.eraseMode() ? juce::Colour(0xffff7794) : juce::Colour(0xffffdc56);
+        if (!active)
+        {
+            g.setColour(ink);
+            g.setFont(11.f);
+            g.drawText(mode, area.reduced(5, 1), juce::Justification::topRight);
+            return;
+        }
+        const auto pos = screenPoint(*active);
+        g.setColour(ink.withAlpha(.55f));
+        g.drawVerticalLine(juce::roundToInt(pos.x), 0.f, float(getHeight()));
+        g.setColour(ink);
+        g.drawEllipse(pos.x - 7.f, pos.y - 7.f, 14.f, 14.f, 1.5f);
+        if (area.getWidth() < 100 || area.getHeight() < 24) return;
+        const auto text = (mode.isEmpty() ? juce::String() : mode + "  ") + pencilReadout(active->value);
+        auto label = juce::Rectangle<int>(mode.isEmpty() ? 78 : 108, 20)
+            .withCentre(pos.toInt().translated(0, pos.y - area.getY() > 30 ? -22 : 22))
+            .constrainedWithin(area.reduced(2));
+        g.setColour(juce::Colour(0xf3091221));
+        g.fillRoundedRectangle(label.toFloat(), 4.f);
+        g.setColour(ink);
+        g.setFont(12.f);
+        g.drawFittedText(text, label, juce::Justification::centred, 1);
+    }
 
     void appendFreehandPoint(const juce::MouseEvent& e)
     {
@@ -1137,7 +1441,8 @@ private:
         const auto& a = lane->points[i];
         const auto& b = lane->points[i + 1];
         selectedPointIndex_ = -1;
-        if (e.source.isTouch()) editHold_.begin(e,500,5);
+        if (e.source.isTouch() || pencilOwner_) editHold_.begin(e,500,5);
+        if (pencilOwner_ && pen_.curveMode()) pencilCurveBefore_ = lane->getState();
         tensionDragActive_ = true;
         tensionDragSegmentIndex_ = i;
         tensionLeftTime_ = a.timeSamples;
@@ -1151,7 +1456,16 @@ private:
         const auto* point = editedSegment();
         if (!point || !isDrawingEnabled()) return;
         const auto value = tensionDrag_.update(e.position, e.source.isTouch(), e.mods.isShiftDown());
-        if (value == point->tensionToNext) return;
+        if (pencilCurveBefore_.isValid() && tensionDrag_.active)
+        {
+            const auto shape = tensionDrag_.horizontal ? AutomationCurveType::DoubleCurve : AutomationCurveType::Linear;
+            if (point->curveToNext != shape)
+            {
+                helper_.setSegmentCurveType(trackId_, parameterId_, (int)tensionDragSegmentIndex_, shape);
+                tensionDrag_.curve = shape;
+            }
+        }
+        else if (value == point->tensionToNext) return;
         helper_.setSegmentTension(trackId_, parameterId_, (int)tensionDragSegmentIndex_, value);
         syncApexLaneFromCoreLane();
         invalidateCurvePath();
@@ -1164,7 +1478,7 @@ private:
         if (lane == nullptr || pointIndex >= lane->points.size())
             return;
 
-        if (e.source.isTouch()) editHold_.begin(e,500,5);
+        if (e.source.isTouch() || pencilOwner_) editHold_.begin(e,500,5);
         pointDragActive_ = true;
         selectedPointIndex_ = (int)pointIndex;
         pointDragMinTime_ = pointIndex > 0 ? lane->points[pointIndex - 1].timeSamples + 1 : 0;
@@ -1194,8 +1508,10 @@ private:
         if (!lane || selectedPointIndex_ >= (int)lane->points.size()) return;
         const auto& p = lane->points[(size_t)selectedPointIndex_];
         const auto bounds = getLocalBounds().toFloat();
-        const auto time = juce::jlimit(pointDragMinTime_, pointDragMaxTime_,
-            pointDragOldTime_ + (int64_t)std::llround(delta.x * samplesPerPixel_));
+        auto requested = pointDragOldTime_ + (int64_t)std::llround(delta.x * samplesPerPixel_);
+        if (pencilOwner_)
+            requested = std::abs(delta.x) < 1.5f ? pointDragOldTime_ : snapPencil(requested);
+        const auto time = juce::jlimit(pointDragMinTime_, pointDragMaxTime_, requested);
         const auto value = yToValue(valueToY(pointDragOldValue_, bounds) + delta.y);
         if (time == p.timeSamples && value == p.value) return;
         pointMoved_ = true;
@@ -1965,8 +2281,12 @@ private:
         const auto bounds = pointValueBounds(getLocalBounds().toFloat());
         const auto normalised = juce::jlimit(0.0f, 1.0f, 1.0f - ((y - bounds.getY()) / juce::jmax(1.0f, bounds.getHeight())));
 
-        if (parameterId_ == AutomationLaneCore::trackPanParameterId)
+        if (isSwitch()) return normalised >= 0.5f ? 1.f : 0.f;
+        if (parameterId_ == AutomationLaneCore::trackPanParameterId
+            || (parameterId_.startsWith("clip.") && parameterId_.endsWith(AutomationLaneCore::clipPanSuffix)))
             return normalised * 2.0f - 1.0f;
+        if (parameterId_.startsWith("clip.") && parameterId_.endsWith(AutomationLaneCore::clipGainSuffix))
+            return normalised * 4.f;
 
         if (parameterId_.startsWith("clip.") && parameterId_.endsWith(AutomationLaneCore::clipPitchSuffix))
             return normalised * 72.0f - 36.0f;
@@ -1986,8 +2306,12 @@ private:
 
     float valueToNormalised(float value) const noexcept
     {
-        if (parameterId_ == AutomationLaneCore::trackPanParameterId)
+        if (isSwitch()) return value >= 0.5f ? 1.f : 0.f;
+        if (parameterId_ == AutomationLaneCore::trackPanParameterId
+            || (parameterId_.startsWith("clip.") && parameterId_.endsWith(AutomationLaneCore::clipPanSuffix)))
             return juce::jlimit(0.0f, 1.0f, (value + 1.0f) * 0.5f);
+        if (parameterId_.startsWith("clip.") && parameterId_.endsWith(AutomationLaneCore::clipGainSuffix))
+            return juce::jlimit(0.f, 1.f, value * 0.25f);
 
         if (parameterId_.startsWith("clip.") && parameterId_.endsWith(AutomationLaneCore::clipPitchSuffix))
             return juce::jlimit(0.0f, 1.0f, (value + 36.0f) / 72.0f);
