@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../GenesisCore/GenesisProcessor.h"
+#include "../VocalTuneCore/ApexTuneProcessor.h"
 #include "../EssentialFX/ApexEssentialProcessors.h"
 #include "../PluginScanCore/IOSAudioUnitCatalog.h"
 #include "../PluginScanCore/PluginBrowserFeedCore.h"
@@ -59,7 +60,12 @@ public:
         for(const auto& design:APEX::Restoration::designs)
             cache_.cacheFromDescription(APEX::Restoration::description(design));
         cache_.cacheFromDescription(APEX::Genesis::description());
+        cache_.cacheFromDescription(apex::vocaltune::ApexTuneProcessor::description());
         browserFeed_.rebuildFromCache(cache_, knownPlugins_);
+
+       #if JUCE_IOS && JUCE_PLUGINHOST_AU
+        iosWatch_ = ios::observeAudioUnitRegistrations([this] { refreshIOSAudioUnits(); });
+       #endif
 
         PluginScanAuditLogCore::appendStartupTrace(
             "PluginScannerCore::PluginScannerCore",
@@ -109,6 +115,7 @@ public:
     /** Synchronous metadata-only refresh. Call on the JUCE message thread. */
     int refreshIOSAudioUnits() { return iosCatalog_.refresh(knownPlugins_, true); }
     juce::String iosAudioUnitSummary() const { return iosCatalog_.summary(); }
+    juce::uint64 iosAudioUnitRevision() const noexcept { return iosCatalog_.revision(); }
 #endif
 
     /** Scan the iOS registry or start the desktop subprocess scan. */
@@ -289,6 +296,10 @@ private:
     PluginBrowserFeedCore          browserFeed_;
     PluginScanHostCoordinatorCore  coordinator_;
     bool                           suppressPersistenceUntilScanCompletes_ = false;
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+    // Unsubscribe before the catalog or live list goes away.
+    std::shared_ptr<ios::AudioUnitRegistrationWatch> iosWatch_;
+#endif
 
     void beginScan(bool forceRescan,
                    std::function<void(float, const juce::String&)> progressCb,
@@ -332,6 +343,7 @@ private:
         for(const auto& design:APEX::Restoration::designs)
             cache_.cacheFromDescription(APEX::Restoration::description(design));
         cache_.cacheFromDescription(APEX::Genesis::description());
+        cache_.cacheFromDescription(apex::vocaltune::ApexTuneProcessor::description());
 
         coordinator_.startScan(
             [progressCb](const PluginScanHostCoordinatorCore::ScanProgress& p)

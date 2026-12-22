@@ -61,6 +61,15 @@ public:
     void setPencilSnap(std::function<int64_t(int64_t)> snap) { pencilSnap_ = std::move(snap); }
     bool ownsPencilEdit() const noexcept { return pointer_ && pencilOwner_; }
 
+    void setTrackBrush(bool enabled)
+    {
+        if (pen_.trackBrush() == enabled) return;
+        if (pointer_) cancelPointerEdit();
+        freehandArmed_ = false;
+        pen_.setTrackBrush(enabled);
+        repaint();
+    }
+
     void handleCommandMessage(int command) override
     {
         if (!pointer_ && !(isSwitch() && command == AutomationPencilGesture::toggleCurve)
@@ -69,11 +78,11 @@ public:
 
     void mouseMove(const juce::MouseEvent& e) override
     {
-        if (pointer_ || !AutomationPencilGesture::isPencil(e)) return;
+        if (pointer_ || !pen_.accepts(e)) return;
         const auto* lane = helper_.findLane(trackId_, parameterId_);
         if (!lane || !lane->isEnabled()) return;
         pencilHover_ = e.position;
-        const auto hit = nearestEditTarget(e, *lane);
+        const auto hit = pen_.brushMode() ? -1 : nearestEditTarget(e, *lane);
         if (hit >= 0)
         {
             const auto* a = &lane->points[(size_t)(hit / 2)];
@@ -378,7 +387,7 @@ public:
                #else
                 const auto hint = "Double tap to add a point";
                #endif
-                g.drawText(hint, visible.reduced(10, 2),
+                g.drawText(pen_.brushMode() ? "Drag to draw automation" : hint, visible.reduced(10, 2),
                            juce::Justification::centredLeft, true);
             }
         }
@@ -447,7 +456,7 @@ public:
         if (cancelMultiTouchEdit(e) || pointer_) return;
         if (!e.mods.isPopupMenu()) pointer_ = e.source;
         pencilHover_.reset();
-        pencilOwner_ = !e.mods.isPopupMenu() && AutomationPencilGesture::isPencil(e);
+        pencilOwner_ = pen_.accepts(e);
         pencilToolHold_ = false;
         pointMoved_ = false;
         insertOnTap_ = false;
@@ -466,7 +475,11 @@ public:
         tensionDragActive_ = false;
 
         const bool canEdit = isDrawingEnabled();
-        if (pencilOwner_ && !canEdit) return;
+        if (pencilOwner_ && (!canEdit || (pen_.brushMode() && !eraseTool_ && !canBulkEditCurve())))
+        {
+            pointer_.reset();
+            return;
+        }
         if (pencilOwner_ && !eraseTool_ && pen_.eraseMode() && nearestPoint(e, *lane) < 0)
         {
             pencilToolHold_ = true;
@@ -541,7 +554,9 @@ public:
         if (pencilOwner_)
         {
             selectedPointIndex_ = -1;
-            pen_.begin(e, pencilPoint(e.position));
+            auto point = pencilPoint(e.position);
+            if (pen_.brushMode()) point.timeSamples = snapPencil(point.timeSamples);
+            pen_.begin(e, point);
             repaint();
             return;
         }
@@ -589,7 +604,7 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (AutomationPencilGesture::isPencil(e) || ownsPencilEdit()) return;
+        if (pen_.accepts(e) || ownsPencilEdit()) return;
         grabKeyboardFocus();
         DBG("[AUTO-RECOVERY] lane mouseDoubleClick track=" << trackId_
             << " target=" << parameterId_
@@ -641,7 +656,8 @@ public:
         if (pencilOwner_)
         {
             if (pen_.active()) updatePencil(e);
-            if ((pencilToolHold_ || (pen_.active() && !pen_.moved()))
+            if (!pen_.trackBrush() && AutomationPencilGesture::isPencil(e)
+                && (pencilToolHold_ || (pen_.active() && !pen_.moved()))
                 && e.getDistanceFromDragStart() < 3 && e.getLengthOfMousePress() >= 600)
             {
                 pen_.reset();
@@ -772,7 +788,7 @@ public:
     bool ownsTouchEdit() const noexcept
     {
         return pointer_ && pointer_->isTouch()
-            && (pointDragActive_ || tensionDragActive_ || freehandDrawing_ || eraseOnTap_);
+            && (pen_.active() || pointDragActive_ || tensionDragActive_ || freehandDrawing_ || eraseOnTap_);
     }
 
     void cancelForPinch()
@@ -1194,7 +1210,7 @@ private:
     void updatePencil(const juce::MouseEvent& e)
     {
         auto next = pencilPoint(e.position);
-        if (std::abs(e.position.x - e.mouseDownPosition.x) >= 1.5f || pen_.isStroke())
+        if (pen_.brushMode() || std::abs(e.position.x - e.mouseDownPosition.x) >= 1.5f || pen_.isStroke())
             next.timeSamples = snapPencil(next.timeSamples);
         if (!canBulkEditCurve())
         {

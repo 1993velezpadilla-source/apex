@@ -51,13 +51,14 @@ class RecordedAutomationLane final : public juce::Component
 
 public:
     RecordedAutomationLane(juce::String target, Id id, std::function<int64_t(int64_t)> grid,
-                           std::function<bool()> sameTarget)
+                           std::function<bool()> sameTarget, bool brush = false)
         : parameter(std::move(target)), id_(id), grid_(std::move(grid)), sameTarget_(std::move(sameTarget)),
           stepped_(parameter.endsWith(".bypass") || parameter.endsWith(".mute") || parameter.endsWith(".solo"))
     {
         setViewportIgnoreDragFlag(true);
         setWantsKeyboardFocus(true);
         pen_.focus(*this);
+        pen_.setTrackBrush(brush);
     }
 
     const juce::String parameter;
@@ -96,7 +97,7 @@ public:
 
     void mouseMove(const juce::MouseEvent& e) override
     {
-        if (!before_ && DAW::AutomationPencilGesture::isPencil(e))
+        if (!before_ && pen_.accepts(e))
         {
             hover_ = e.position;
             repaint();
@@ -110,7 +111,8 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (!DAW::AutomationPencilGesture::isPencil(e) || before_ || !sameTarget_()
+        if (!pen_.accepts(e) || before_ || !sameTarget_()
+            || (e.source.isTouch() && juce::Desktop::getInstance().getNumDraggingMouseSources() > 1)
             || !std::isfinite(rate_) || !std::isfinite(pixels_) || !std::isfinite(bpm_)
             || rate_ <= 0. || pixels_ <= 0. || bpm_ <= 0.) return;
         hover_.reset();
@@ -118,6 +120,7 @@ public:
         pointMoved_ = false;
         before_ = read(id_);
         if (!before_) return;
+        pointer_ = e.source;
         preview_ = *before_;
         const bool erase = eraser_ || pen_.eraseMode();
         DAW::AutomationPointHit hit(e.position.x, e.position.y, false);
@@ -158,17 +161,17 @@ public:
         else
         {
             mode_ = Mode::paint;
-            pen_.begin(e, mapped(e.position, false));
+            pen_.begin(e, mapped(e.position, pen_.brushMode()));
         }
         repaint();
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (!before_ || !DAW::AutomationPencilGesture::isPencil(e)) return;
+        if (!before_ || !pointer_ || e.source != *pointer_) return;
         const auto delta = e.position - e.mouseDownPosition;
         if (mode_ == Mode::paint)
-            pen_.update(e, mapped(e.position, std::abs(delta.x) >= 1.5f || pen_.isStroke()));
+            pen_.update(e, mapped(e.position, pen_.brushMode() || std::abs(delta.x) >= 1.5f || pen_.isStroke()));
         else if (mode_ == Mode::erase)
         {
             if (delta.getDistanceFromOrigin() > 5.f) discard();
@@ -204,11 +207,12 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (!before_ || !DAW::AutomationPencilGesture::isPencil(e)) return;
+        if (!before_ || !pointer_ || e.source != *pointer_) return;
         if (pen_.cancelled(*this)) { discard(); return; }
         mouseDrag(e);
         if (!before_) return;
-        if ((mode_ == Mode::tools || (mode_ == Mode::paint && !pen_.moved()))
+        if (!pen_.trackBrush() && DAW::AutomationPencilGesture::isPencil(e)
+            && (mode_ == Mode::tools || (mode_ == Mode::paint && !pen_.moved()))
             && e.getDistanceFromDragStart() < 3 && e.getLengthOfMousePress() >= 600)
         {
             discard();
@@ -328,6 +332,7 @@ public:
 private:
     enum class Mode { paint, move, shape, erase, tools };
     std::optional<Vec> hover_;
+    std::optional<juce::MouseInputSource> pointer_;
     const Id id_;
     const std::function<int64_t(int64_t)> grid_;
     const std::function<bool()> sameTarget_;
@@ -359,6 +364,7 @@ private:
 
     void discard()
     {
+        pointer_.reset();
         before_.reset();
         preview_.clear();
         pen_.reset();

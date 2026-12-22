@@ -1529,7 +1529,7 @@ namespace ArrangementEditor
     {
         // The child consumes the original event. Arm the existing viewport
         // controller only for unclaimed fingers, never a second gesture.
-        if (e.source.isPen())
+        if (e.source.isPen() || owner.pencilOwnsArrangement())
         {
             owner.stopTouchMomentumOnClipPress();
             return;
@@ -10534,6 +10534,8 @@ void ArrangementViewCore::showAutomationLane(
 {
     const auto apexId = apexIdForVisibleTarget(trackId, parameterId);
     const bool hasApexData = hasApexAutomationLane(apexId);
+    const auto* track = m_engineTrackManager ? m_engineTrackManager->getTrack(trackId) : nullptr;
+    const bool brush = track && track->isAutomationBrushEnabled();
     bool useComponentLane = true;
 
     if (m_automationManager != nullptr)
@@ -10552,7 +10554,7 @@ void ArrangementViewCore::showAutomationLane(
 
         // Recorded mixer, send and plug-in targets may exist exclusively
         // in the PPQ store. Opening them must not create a sample lane.
-        if (juce::SystemStats::getOperatingSystemType() == juce::SystemStats::iOS)
+        if (brush || juce::SystemStats::getOperatingSystemType() == juce::SystemStats::iOS)
         {
             const auto epoch = m_groupedAutomationManagerEpoch;
             juce::Component::SafePointer<ArrangementViewCore> owner(this);
@@ -10569,7 +10571,7 @@ void ArrangementViewCore::showAutomationLane(
             };
             if (sameTarget())
             {
-                auto lane = std::make_unique<RecordedAutomationLane>(parameterId, apexId, pencilGrid(trackId), sameTarget);
+                auto lane = std::make_unique<RecordedAutomationLane>(parameterId, apexId, pencilGrid(trackId), sameTarget, brush);
                 lane->addMouseListener(&m_automationNavigation, false);
                 addAndMakeVisible(*lane);
                 m_recordedLanes[trackId] = std::move(lane);
@@ -10589,6 +10591,8 @@ void ArrangementViewCore::showAutomationLane(
     if (!container->hasLane(parameterId))
         container->addLane(parameterId);
 
+    if (auto* lane = container->getLane(parameterId))
+        lane->setTrackBrush(brush);
     container->setLaneVisible(parameterId, true);
     updateAutomationLayout();
         rebuildClipRenderers();

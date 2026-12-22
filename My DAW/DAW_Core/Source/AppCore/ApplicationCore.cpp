@@ -5,7 +5,8 @@
 #include "../AutoKeyCore/AutoKeySession.h"
 #include "../TransportCore/LoopPlaybackBlock.h"
 #include "../UICore/CrashRecoveryDialogComponent.h"
-#include "../PluginHostCore/AndroidPluginFullscreen.h"
+#include "../PluginHostCore/ApexNativePluginFormat.h"
+#include "../PluginHostCore/PluginInstanceCore.h"
 #include "../VocalTuneCore/IApexTuneEngineAdapter.h"
 #include "../VocalTuneUI/ApexTuneEditorComponent.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
@@ -47,41 +48,6 @@ namespace
             + "ms " + stage + "\n";
         file.appendText(line, false, false, "\n");
     }
-
-   #if JUCE_ANDROID
-    class MobileTuneOverlay final : public juce::Component
-    {
-    public:
-        explicit MobileTuneOverlay(std::unique_ptr<juce::Component> content)
-            : editor(std::move(content))
-        {
-            setAlwaysOnTop(true);
-            setOpaque(true);
-            addAndMakeVisible(*editor);
-
-        }
-        void present(juce::Component& root)
-        {
-            root.addAndMakeVisible(*this);
-            parentSizeChanged();
-            orientation.acquireLandscape();
-            toFront(true);
-        }
-        void parentSizeChanged() override
-        {
-            if (auto* root = getParentComponent()) setBounds(root->getLocalBounds());
-        }
-        void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff10101a)); }
-        void resized() override
-        {
-            editor->setBounds(getLocalBounds());
-        }
-
-    private:
-        AndroidPluginFullscreen orientation;
-        std::unique_ptr<juce::Component> editor;
-    };
-   #endif
 
     class ApplicationCoreVocalTuneAdapter final : public apex::vocaltune::IApexTuneEngineAdapter
     {
@@ -160,46 +126,56 @@ namespace
         void showEditorWindow(std::unique_ptr<juce::Component> editor,
                               const juce::String& title) override
         {
-           #if JUCE_ANDROID
-            auto* window = dynamic_cast<juce::ResizableWindow*>(juce::Desktop::getInstance().getKioskModeComponent());
-            auto* root = window ? window->getContentComponent() : nullptr;
-            if (!root) { showError(title, "The APEX window is unavailable."); return; }
-            if (auto* tune = dynamic_cast<apex::vocaltune::ApexTuneEditorComponent*>(editor->getChildComponent(0)))
-                tune->onCloseEditor = [this] { mobileEditor_.reset(); };
-            mobileEditor_ = std::make_unique<MobileTuneOverlay>(std::move(editor));
-            mobileEditor_->present(*root);
-           #else
-            juce::DialogWindow::LaunchOptions opts;
-            opts.content.setOwned(editor.release());
-            opts.dialogTitle = title;
-            opts.dialogBackgroundColour = juce::Colours::black;
-            opts.escapeKeyTriggersCloseButton = true;
-            opts.useNativeTitleBar = true;
-            opts.resizable = true;
-            desktopEditors_.erase(std::remove_if(desktopEditors_.begin(), desktopEditors_.end(),
-                [](const auto& window) { return window == nullptr; }), desktopEditors_.end());
-            desktopEditors_.emplace_back(opts.launchAsync());
+            juce::Component* parent = nullptr;
+           #if JUCE_ANDROID || JUCE_IOS
+            auto* kiosk = dynamic_cast<juce::ResizableWindow*>(juce::Desktop::getInstance().getKioskModeComponent());
+            parent = kiosk ? kiosk->getContentComponent() : nullptr;
+            if (!parent) { showError(title, "The APEX window is unavailable."); return; }
            #endif
+            if (auto* tune = dynamic_cast<apex::vocaltune::ApexTuneEditorComponent*>(editor->getChildComponent(0)))
+                tune->onCloseEditor = [this, safe = juce::Component::SafePointer<juce::Component>(editor.get())]
+                {
+                    if (safe) dismissEditor(*safe);
+                };
+
+            auto instance = std::make_unique<PluginInstanceCore>(
+                ApexNativePluginFormat::createVocalTuneRegion(std::move(editor)));
+            instance->onEditorClosed = [this, accepting = accepting_]
+            {
+                // Do not destroy the PluginInstanceCore inside its own callback.
+                juce::MessageManager::callAsync([this, accepting]
+                {
+                    if (!accepting->load()) return;
+                    editors_.erase(std::remove_if(editors_.begin(), editors_.end(),
+                        [](const auto& item) { return !item->isEditorCreated(); }), editors_.end());
+                });
+            };
+            instance->openRegionEditor(parent);
+            if (!instance->isEditorCreated()) { showError(title, "Could not open Vocal Tune."); return; }
+            editors_.push_back(std::move(instance));
+        }
+
+        void revealEditor(juce::Component& child) override
+        {
+            if (auto* window = child.findParentComponentOfClass<PluginInstanceCore::PluginEditorWindow>())
+            {
+                window->setVisible(true);
+                window->toFront(true);
+                window->clampToScreen();
+            }
         }
 
         void dismissEditor(juce::Component& child) override
         {
-           #if JUCE_ANDROID
-            if (mobileEditor_ && mobileEditor_->isParentOf(&child)) mobileEditor_.reset();
-           #else
-            IApexTuneEngineAdapter::dismissEditor(child);
-           #endif
+            if (auto* window = child.findParentComponentOfClass<PluginInstanceCore::PluginEditorWindow>())
+                window->closeButtonPressed(); // two-phase asynchronous editor release
         }
 
+        void closeProjectEditors() override { editors_.clear(); }
         void closeForShutdown() override
         {
             accepting_->store(false);
-           #if JUCE_ANDROID
-            mobileEditor_.reset();
-           #else
-            for (auto& window : desktopEditors_) delete window.getComponent();
-            desktopEditors_.clear();
-           #endif
+            closeProjectEditors();
         }
 
         void markProjectDirty() override
@@ -315,11 +291,7 @@ namespace
         }
 
     private:
-       #if JUCE_ANDROID
-        std::unique_ptr<MobileTuneOverlay> mobileEditor_;
-       #else
-        std::vector<juce::Component::SafePointer<juce::DialogWindow>> desktopEditors_;
-       #endif
+        std::vector<std::unique_ptr<PluginInstanceCore>> editors_;
         const std::shared_ptr<std::atomic<bool>> accepting_ = std::make_shared<std::atomic<bool>>(true);
         ApplicationCore& owner_;
     };

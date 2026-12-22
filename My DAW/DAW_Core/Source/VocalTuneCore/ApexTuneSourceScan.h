@@ -22,8 +22,9 @@ struct ApexTuneSourceScan
     // Background worker only. Always validate decoded PCM: different takes can
     // have no file metadata, or reuse a path, length and modification time.
     static Ptr acquire (const juce::File& file, const std::vector<float>& samples,
-                        double rate, const Ptr& prior)
+                        double rate, const Ptr& prior, const std::atomic<bool>* cancel = nullptr)
     {
+        if (cancel && cancel->load (std::memory_order_relaxed)) return {};
         const auto pcm = fingerprint (samples);
         if (prior && prior->source == file && prior->analysis.sampleRate == rate
             && static_cast<size_t> (prior->analysis.numSourceSamples) == samples.size()
@@ -33,8 +34,11 @@ struct ApexTuneSourceScan
         auto scan = std::make_shared<ApexTuneSourceScan>();
         scan->source = file;
         scan->pcmFingerprint = pcm;
+        ApexPitchDetectionCore::Params params;
+        params.cancel = cancel;
         scan->analysis = ApexPitchDetectionCore::analyzeOffline (
-            samples.data(), static_cast<int> (samples.size()), rate);
+            samples.data(), static_cast<int> (samples.size()), rate, params);
+        if (cancel && cancel->load (std::memory_order_relaxed)) return {};
         scan->originalNotes = ApexNoteSegmentationCore::segment (scan->analysis);
         scan->sibilants = ApexSibilantDetectorCore::detect (scan->analysis);
         ApexSibilantDetectorCore::markOverlappingNotes (scan->originalNotes, scan->sibilants);

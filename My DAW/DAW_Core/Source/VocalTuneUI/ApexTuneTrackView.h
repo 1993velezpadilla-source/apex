@@ -13,6 +13,7 @@ public:
     ApexTuneTrackView(const std::vector<TuneTrackClip>& takes, const juce::String& selected)
         : strip(*this)
     {
+        getProperties().set("apexPencilAutomation", true);
         std::vector<double> laneEnds;
         for (const auto& take : takes)
         {
@@ -40,7 +41,8 @@ public:
         fold.onClick=[this]
         {
             if (!current() || !current()->touches_.empty()) return;
-            collapsed=!collapsed;
+            collapsed=!fold.getToggleState();
+            manualFold_ = true;
             resized();
             repaint();
         };
@@ -131,6 +133,11 @@ public:
         if (auto* trace=current()) trace->repaint();
     }
 
+    void handleCommandMessage(int command) override
+    {
+        if (current()) slots[active].session->getEditor().handleCommandMessage(command);
+    }
+
     void mouseDown(const juce::MouseEvent& e) override
     {
         auto* trace=current();
@@ -138,7 +145,7 @@ public:
         auto p=e.getEventRelativeTo(trace).position;
         if (!trace->getLocalBounds().contains(p.toInt())) return;
         userNavigated=true;
-        if (trace->touches_.empty() && !(e.source.isTouch() && trace->isGliding())
+        if (trace->canSwitchPencilTool() && !(e.source.isTouch() && trace->isGliding())
             && p.y>=Trace::rulerHeight && p.y<trace->getHeight()-13)
         {
             const size_t owner=ownerAt(p,e.source.isTouch());
@@ -175,7 +182,7 @@ public:
     {
         auto area = getLocalBounds();
         const bool ready=current()!=nullptr;
-        const bool folded=ready && collapsed;
+        const bool folded=ready && (manualFold_ ? collapsed : getHeight()<285);
         const int stripHeight=std::min(98,28 + laneHeight*lanes);
         viewport.setVisible(!folded);
         power.setVisible(!folded);
@@ -547,6 +554,14 @@ private:
             next.controlsExpanded_=old.controlsExpanded_;
             next.resized();
             next.setTool(old.pitchTrace_->tool_);
+            next.previousTool_ = old.previousTool_;
+            if (old.pitchTrace_->erasingPoints())
+            {
+                next.pitchTrace_->setPointEraser(true);
+                next.tools_.setButtonText("Erase");
+                next.tools_.setTitle(old.tools_.getTitle());
+                next.tools_.setTooltip(old.tools_.getTooltip());
+            }
             if (next.pitchTrace_->boxSelection()!=old.pitchTrace_->boxSelection()) next.toggleBox();
             matchCamera(*next.pitchTrace_,*old.pitchTrace_);
         }
@@ -578,6 +593,7 @@ private:
         repaint();
     }
     std::vector<Slot> slots;
+    bool manualFold_ = false;
     bool retired=false, userNavigated=false, pendingJump=false;
     size_t active=0;
     int lanes=1, finished=0;

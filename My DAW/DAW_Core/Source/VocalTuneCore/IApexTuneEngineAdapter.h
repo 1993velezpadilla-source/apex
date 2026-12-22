@@ -133,6 +133,8 @@ public:
     //  a negative value hides the editor playhead.
     // -------------------------------------------------------------------------
     virtual void closeForShutdown() {}
+    virtual void closeProjectEditors() {}
+    virtual void revealEditor(juce::Component& child) { child.getTopLevelComponent()->toFront(true); }
     virtual void dismissEditor(juce::Component& child)
     {
         if (auto* window = child.findParentComponentOfClass<juce::DialogWindow>()) window->closeButtonPressed();

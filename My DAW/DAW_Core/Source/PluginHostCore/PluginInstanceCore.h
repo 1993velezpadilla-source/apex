@@ -101,18 +101,19 @@ public:
         std::function<void(AutomationWriteMode)> onSetAutomationMode;
         std::function<juce::String()> onGetLastTouchedLabel;
 
-        PluginEditorWindow(const juce::String& name, juce::Component* ownerComponent = nullptr)
+        PluginEditorWindow(const juce::String& name, juce::Component* ownerComponent = nullptr,
+                           bool forRegion = false, juce::Component* embeddedParent = nullptr)
             : juce::DocumentWindow(name,
                                    juce::Colour(0xFF202020),
                                    juce::DocumentWindow::minimiseButton | juce::DocumentWindow::maximiseButton | juce::DocumentWindow::closeButton,
-                                   true),
-              ownerComponent_(ownerComponent)
+                                   embeddedParent == nullptr),
+              ownerComponent_(ownerComponent), regionEditor_(forRegion), embeddedParent_(embeddedParent)
         {
             setUsingNativeTitleBar(false);
             setTitleBarHeight(0);
             setOpaque(true);
             setResizable(true, false);
-            setResizeLimits(kMinWindowW, kMinWindowH, kMaxSafeW, kMaxSafeH);
+            setResizeLimits(kMinWindowW, regionEditor_ ? 300 : kMinWindowH, kMaxSafeW, kMaxSafeH);
             // APEX flow cursor everywhere — including inside plugin editor
             // windows (they are separate top-level surfaces).
             setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
@@ -123,7 +124,7 @@ public:
 
         juce::BorderSize<int> getBorderThickness() const override
         {
-            return isFullScreen() || isKioskMode() ? juce::BorderSize<int>()
+            return (embeddedParent_ && maximized_) || isFullScreen() || isKioskMode() ? juce::BorderSize<int>()
                                                     : juce::BorderSize<int>(10);
         }
 
@@ -248,6 +249,11 @@ public:
 
         bool keyPressed(const juce::KeyPress& key) override
         {
+            if (regionEditor_ && key == juce::KeyPress::escapeKey)
+            {
+                closeButtonPressed();
+                return true;
+            }
             if (DAW::KeyBindingManager::getInstance().handleKeyPress(key))
                 return true;
 
@@ -256,6 +262,15 @@ public:
 
         void maximiseButtonPressed() override
         {
+            if (embeddedParent_)
+            {
+                if (!maximized_) restoreBounds_ = getBounds();
+                maximized_ = !maximized_;
+                setResizable(!maximized_, false);
+                if (!maximized_ && !restoreBounds_.isEmpty()) setBounds(restoreBounds_);
+                clampToScreen();
+                return;
+            }
            #if JUCE_ANDROID
             mobileFullscreen_.toggle (*this);
             return;
@@ -304,7 +319,7 @@ public:
         {
             editorIsResizable_ = r;
             setResizable(true, false);
-            setResizeLimits(kMinWindowW, kMinWindowH, kMaxSafeW, kMaxSafeH);
+            setResizeLimits(kMinWindowW, (regionEditor_ || embeddedParent_) ? 300 : kMinWindowH, kMaxSafeW, kMaxSafeH);
             if (host_ != nullptr)
                 host_->setEditorResizable(editorIsResizable_);
         }
@@ -344,8 +359,10 @@ public:
             if (nativeEditorW_ <= 0 || nativeEditorH_ <= 0)
                 return;
 
+            if (embeddedParent_ && maximized_) maximiseButtonPressed();
             int newW = juce::roundToInt(nativeEditorW_ * scale);
             int newH = juce::roundToInt(nativeEditorH_ * scale) + (host_ != nullptr ? kHostHeaderH : 0);
+            if (regionEditor_) newH = juce::jmax(300, newH);
             clampSizeToScreen(newW, newH);
             setSize(newW, newH);
             currentScale_ = scale;
@@ -384,6 +401,11 @@ public:
 
         void fitToScreen()
         {
+            if (embeddedParent_)
+            {
+                if (!maximized_) maximiseButtonPressed();
+                return;
+            }
             auto displays = juce::Desktop::getInstance().getDisplays();
             auto* display = displays.getDisplayForPoint(getBounds().getCentre());
             if (display == nullptr)
@@ -439,13 +461,17 @@ public:
                      juce::jlimit(area.getY(), juce::jmax(area.getY(), bottom), pos.y) };
         }
 
-       #if JUCE_IOS
-        // Track editors use a separate peer, outside MainWindow's safe inset.
+        // Region editors share the safe content component of the mobile kiosk.
+        // No second peer or global scale conversion between hit testing and paint.
+       #if JUCE_IOS || JUCE_ANDROID
+        // Other iOS editors use a separate peer, outside MainWindow's safe inset.
         // Re-evaluate after rotation even when only the cutout changes sides.
         void parentSizeChanged() override
         {
             juce::DocumentWindow::parentSizeChanged();
             if (host_ == nullptr || !isVisible()) return;
+            if (embeddedParent_) { clampToScreen(); return; }
+           #if JUCE_IOS
             // The iOS peer re-centres a floating window after notifying
             // display listeners. Clamp its final position on the next tick.
             juce::Component::SafePointer<PluginEditorWindow> safe(this);
@@ -453,8 +479,11 @@ public:
             {
                 if (safe != nullptr && safe->isVisible()) safe->clampToScreen();
             });
+           #endif
         }
+       #endif
 
+       #if JUCE_IOS
         static juce::Rectangle<int> fitIosEditor(juce::Rectangle<int> bounds,
                                                  juce::Rectangle<int> area,
                                                  juce::BorderSize<int> insets,
@@ -469,8 +498,32 @@ public:
         }
        #endif
 
+        juce::Rectangle<int> embeddedArea() const
+        {
+            if (!embeddedParent_) return {};
+            const auto local = embeddedParent_->getLocalBounds();
+            if (auto* frame = embeddedParent_->getParentComponent())
+                if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+                {
+                    // MainWindow already removed some of the system margins.
+                    // Intersect in the parent's actual coordinates to charge each once.
+                    const auto screen = display->safeAreaInsets.subtractedFrom(frame->getLocalBounds());
+                    const auto safe = local.getIntersection(embeddedParent_->getLocalArea(frame, screen));
+                    if (!safe.isEmpty()) return safe;
+                }
+            return local;
+        }
+
         void clampToScreen()
         {
+            if (embeddedParent_)
+            {
+                const auto area = embeddedArea();
+                if (area.isEmpty()) return;
+                auto b = maximized_ ? area : getBounds().constrainedWithin(area);
+                if (getBounds() != b) setBounds(b);
+                return;
+            }
            #if JUCE_ANDROID
             if (isFullScreen()) return;
            #endif
@@ -535,6 +588,12 @@ public:
 
         void clampSizeToScreen(int& w, int& h) const
         {
+            if (embeddedParent_)
+            {
+                w = juce::jmin(embeddedParent_->getWidth(), juce::jmax(kMinWindowW, w));
+                h = juce::jmin(embeddedParent_->getHeight(), juce::jmax(300, h));
+                return;
+            }
             auto displays = juce::Desktop::getInstance().getDisplays();
             auto* display = displays.getPrimaryDisplay();
             if (display == nullptr)
@@ -693,11 +752,15 @@ public:
                     editorSurface_.onResize=[this]{
                         if(!fitting_&&editor_){nativeEditorW_=editor_->getWidth();nativeEditorH_=editor_->getHeight();resized();}
                     };
-                    startTimerHz(60);   // 60 Hz — smooth host header UI polling
+                    if (owner_.regionEditor_)
+                        editorViewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+                    else
+                        startTimerHz(60);
             }
 
             void addCompactActions(std::vector<UI::ApexSelectionSheet::Choice>& choices) const
             {
+                if (owner_.regionEditor_) return;
                 if (owner_.factoryBank.count > 0 && !presetButton_.isVisible())
                     choices.push_back({1, "Presets", {}, true});
                 if (!minButton_.isVisible())
@@ -801,6 +864,11 @@ public:
                 if (!dragStart_ || !e.mouseWasDraggedSinceMouseDown() || owner_.isFullScreen()) return;
                 const auto screen = e.getScreenPosition();
                 auto pos = screen + *dragStart_;
+                if (owner_.embeddedParent_)
+                {
+                    owner_.setBounds(owner_.getBounds().withPosition(pos).constrainedWithin(owner_.embeddedArea()));
+                    return;
+                }
                 // Let a floating window move aside without losing the handle
                 // behind the screen edge. Follow the pointer across displays.
                 const auto& displays = juce::Desktop::getInstance().getDisplays();
@@ -874,6 +942,22 @@ public:
 
                 writeButton_.setVisible(false);touchButton_.setVisible(false);
                 latchButton_.setVisible(false);lastTouchedLabel_.setVisible(false);
+                // Region effects have their own clip power, undo and transport.
+                // Do not expose a second, disconnected track mix or automation mode.
+                if (owner_.regionEditor_)
+                {
+                    mixControl_.setVisible(false);
+                    bypassButton_.setVisible(false);
+                    readButton_.setVisible(false);
+                    minButton_.setVisible(false);
+                    const int icon = juce::jmin(48, header.getWidth() / 3);
+                    closeButton_.setBounds(header.removeFromRight(icon));
+                    fsButton_.setBounds(header.removeFromRight(icon));
+                    gearButton_.setBounds(header.removeFromRight(icon));
+                    grip_ = header;
+                    fitEditor(editorArea);
+                    return;
+                }
                 const editorfit::HeaderLayout layout(header.getWidth(), owner_.factoryBank.count > 0);
                 grip_ = header.removeFromLeft(layout.grip);
                 auto place = [&header](juce::Component& c, int width)
@@ -1182,6 +1266,8 @@ public:
 
     private:
         juce::Component::SafePointer<juce::Component> ownerComponent_;
+        const bool regionEditor_;
+        juce::Component::SafePointer<juce::Component> embeddedParent_;
         int nativeEditorW_ = 0;
         int nativeEditorH_ = 0;
         bool editorIsResizable_ = false;
@@ -2326,6 +2412,17 @@ public:
 
     void openEditor(juce::Component* parent = nullptr)
     {
+        openEditorImpl(parent, false);
+    }
+
+    void openRegionEditor(juce::Component* parent)
+    {
+        openEditorImpl(parent, true);
+    }
+
+private:
+    void openEditorImpl(juce::Component* parent, bool region)
+    {
         jassert(juce::MessageManager::existsAndIsCurrentThread());
         DBG("[CRASH TRACE] action=plugin_editor_open plugin=" << getName());
         auto logOpen = [&](const juce::String& stage, const juce::String& detail)
@@ -2412,7 +2509,21 @@ public:
                                                  : juce::TopLevelWindow::getActiveTopLevelWindow();
         auto name = plugin_->getName() + " \u2014 " + desc.manufacturerName;
         logOpen("window_create_start", "safeFallback=1 name=\"" + name + "\"");
-        auto window = std::make_unique<PluginEditorWindow>(name, ownerComponent);
+        juce::Component* embeddedParent = nullptr;
+       #if JUCE_IOS || JUCE_ANDROID
+        if (region) embeddedParent = parent;
+        else if (desc.pluginFormatName == "APEX Native" && desc.fileOrIdentifier == "APEX::VocalTune")
+        {
+            if (auto* frame = dynamic_cast<juce::ResizableWindow*>(juce::Desktop::getInstance().getKioskModeComponent()))
+                embeddedParent = frame->getContentComponent();
+        }
+       #endif
+        auto window = std::make_unique<PluginEditorWindow>(name, ownerComponent, region, embeddedParent);
+        if (embeddedParent)
+        {
+            embeddedParent->addChildComponent(*window);
+            window->setAlwaysOnTop(true);
+        }
         logOpen("window_create_success", "windowValid=" + juce::String(window != nullptr ? 1 : 0));
         std::weak_ptr<void> weak = lifetimeToken_;
         window->onGetSlotMix = [weak, this]() -> float
@@ -2491,6 +2602,16 @@ public:
            #endif
             logOpen("pre_show", "centreAroundParent=1");
         }
+        if (embeddedParent)
+        {
+            const auto safe = window->embeddedArea();
+            window->setBounds(safe.withSizeKeepingCentre(
+                juce::jlimit(juce::jmin(320, safe.getWidth()), safe.getWidth(),
+                             juce::jmin(window->getWidth(), safe.getWidth() * 9 / 10)),
+                juce::jlimit(juce::jmin(300, safe.getHeight()), safe.getHeight(),
+                             juce::jmin(window->getHeight(), safe.getHeight() * 9 / 10))));
+            window->maximiseButtonPressed();
+        }
         window->setVisible(true);
         window->toFront(true);
         logOpen("show_success", "visible=1 front=1");
@@ -2501,6 +2622,7 @@ public:
         juce::ignoreUnused(parent);
     }
 
+public:
     /** Restore a previously minimized editor window. */
     void showEditor()
     {

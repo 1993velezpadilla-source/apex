@@ -7,6 +7,7 @@
 // =============================================================================
 
 #include "ApexTuneEditorComponent.h"
+#include "../AutomationCore/AutomationPencilGesture.h"
 #include "ApexTuneColors.h"
 // Windows RPC headers can define "small" as char before the arranger theme is included.
 #ifdef small
@@ -87,6 +88,7 @@ namespace
 ApexTuneEditorComponent::ApexTuneEditorComponent()
 {
     setWantsKeyboardFocus (true);
+    getProperties().set("apexPencilAutomation", true);
     toolbar_    = std::make_unique<ApexTuneToolBarComponent>();
     pianoGrid_  = std::make_unique<ApexTunePianoGridComponent>();
     pitchTrace_ = std::make_unique<ApexTunePitchTraceComponent>();
@@ -248,6 +250,23 @@ void ApexTuneEditorComponent::toggleBox()
     select_.setToggleState(enabled,juce::dontSendNotification);
 }
 
+void ApexTuneEditorComponent::handleCommandMessage(int command)
+{
+    using Pen = DAW::AutomationPencilGesture;
+    if (!pitchTrace_->canSwitchPencilTool()) return;
+    if (command == Pen::togglePrevious || (command == Pen::toggleEraser && pitchTrace_->erasingPoints()))
+        setTool(previousTool_);
+    else if (command == Pen::toggleEraser)
+    {
+        previousTool_ = tools_.active;
+        setTool(Tool::contour);
+        pitchTrace_->setPointEraser(true);
+        tools_.setButtonText("Erase");
+        tools_.setTitle("Erase curve points");
+        tools_.setTooltip("Tap a solid curve point with the pen to remove it. Switch back to resume editing.");
+    }
+}
+
 void ApexTuneEditorComponent::setTool(Tool mode)
 {
     const char* label = mode == Tool::pan ? "Tools" : nullptr;
@@ -255,6 +274,8 @@ void ApexTuneEditorComponent::setTool(Tool mode)
         if (info.tool == mode) label = info.label;
     if (label == nullptr) return;
 
+    pitchTrace_->setPointEraser(false);
+    if (tools_.active != mode) previousTool_ = tools_.active;
     lastEditingTool = tools_.active = mode;
     tools_.setButtonText(label);
     tools_.setTitle(mode == Tool::pan ? juce::String("Tools") : juce::String("Tools: ") + label);
@@ -731,7 +752,9 @@ bool ApexTuneEditorComponent::keyPressed (const juce::KeyPress& key)
     const bool command = key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown();
     if (key == juce::KeyPress::escapeKey)
     {
-        if (pitchTrace_ != nullptr) pitchTrace_->clearSelectedNotes();
+        if (pitchTrace_ && pitchTrace_->hasSelectedNotes()) pitchTrace_->clearSelectedNotes();
+        else if (onCloseEditor) closeEditor();
+        else return false;
         return true;
     }
 
@@ -795,7 +818,8 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
     g.setGradientFill(juce::ColourGradient(juce::Colour(0xff24182e), header.getTopLeft().toFloat(),
                                            Col::VocalTune::toolbarBg(), header.getTopRight().toFloat(), false));
     g.fillRect(header);
-    auto brand = header.reduced(7, 2).withTrimmedLeft(overviewInset_).withRight(start_.getX()-3);
+    auto brand = header.reduced(7, 2).withTrimmedLeft(overviewInset_).withRight(
+        (hostTransportOnly_ ? tools_.getX() : start_.getX()) - 3);
     if (pianoGrid_->getY()>0)
     {
         auto gutter=juce::Rectangle<int>(0,pianoGrid_->getY()-ApexTunePitchTraceComponent::rulerHeight,
@@ -889,23 +913,27 @@ void ApexTuneEditorComponent::resized()
 
     auto actions = area.removeFromTop(46).reduced(4, 1);
     const bool compact = getWidth() < 880;
-    const bool wrap=getWidth()<540;
+    const bool wrap=getWidth()<540 && !hostTransportOnly_;
     const int unit = wrap ? juce::jlimit(36,64,(getWidth()-42)/6)
                           : juce::jlimit(38,56,(getWidth()-176-overviewInset_)/10);
     const auto transport=actions;
     if (wrap) actions=area.removeFromTop(42).reduced(4,0);
     auto place = [&](juce::Button& button, int width) { button.setBounds(actions.removeFromRight(width).reduced(1, 0)); };
-    place(done_, unit); place(controls_, unit + 14); place(undo_, unit);
+    if (!hostTransportOnly_) place(done_, unit);
+    place(controls_, unit + 14); place(undo_, unit);
     place(all_, unit); place(select_, unit); place(tools_, unit + 20);
     if (wrap) actions=transport;
     else actions.removeFromRight(5);
     const int transportWidth=wrap?juce::jmin(48,unit):unit;
-    place(loop_, transportWidth); place(stop_, transportWidth);
-    place(play_, transportWidth); place(start_, transportWidth);
+    if (!hostTransportOnly_)
+    {
+        place(loop_, transportWidth); place(stop_, transportWidth);
+        place(play_, transportWidth); place(start_, transportWidth);
+    }
     controls_.setToggleState(controlsExpanded_, juce::dontSendNotification);
     toolbar_->setVisible(controlsExpanded_);
     if (controlsExpanded_)
-        toolbar_->setBounds(area.removeFromTop(wrap ? 136 : compact ? 88 : kToolbarHeight));
+        toolbar_->setBounds(area.removeFromTop(getWidth() < 540 ? 136 : compact ? 88 : kToolbarHeight));
     for (auto* b : {&zoomOut_, &zoomIn_, &pitchOut_, &pitchIn_}) b->setVisible(controlsExpanded_);
     if (controlsExpanded_)
     {

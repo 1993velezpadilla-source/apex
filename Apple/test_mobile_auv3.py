@@ -10,12 +10,13 @@ from test_mobile_autosave import sim, BUNDLE
 from test_mobile_display import devices, create, PROFILES
 
 
-def install_fixture(udid):
+def install_fixture(udid, live=False):
     # A cold simulator can spend minutes in LaunchServices even after the
     # app has copied. Stop the helper process group before a fresh attempt.
     command = ["bash", "Apple/AUv3Fixture/install.sh", udid]
+    env = {**os.environ, "APEX_AUV3_LIVE_INSTALL": "1" if live else "0"}
     for attempt in range(2):
-        with subprocess.Popen(command, start_new_session=True) as job:
+        with subprocess.Popen(command, env=env, start_new_session=True) as job:
             try:
                 job.wait(timeout=360)
             except subprocess.TimeoutExpired:
@@ -37,9 +38,16 @@ def test(app, family, profile):
         sim("bootstatus", udid, "-b", timeout=480)
         sim("install", udid, app)
         sim("privacy", udid, "grant", "microphone", BUNDLE)
-        install_fixture(udid)
+        # iPad covers cold discovery + manual refresh of a stale Master list.
+        # iPhone covers an installation while Track FX is open and filtered.
+        live = family == "phones"
+        installed = False
+        if not live:
+            install_fixture(udid)
+            installed = True
         data = Path(sim("get_app_container", udid, BUNDLE, "data"))
-        sim("launch", udid, BUNDLE, env={**os.environ, "SIMCTL_CHILD_APEX_AUV3_TEST": "1"})
+        sim("launch", udid, BUNDLE, env={**os.environ, "SIMCTL_CHILD_APEX_AUV3_TEST": "1",
+                                        "SIMCTL_CHILD_APEX_AUV3_LATE": "1" if live else "0"})
         last = ""
         for _ in range(240):
             marker = next(data.rglob("apex-auv3-result"), None)
@@ -50,9 +58,14 @@ def test(app, family, profile):
                     last = result
                 if "FAIL" in result:
                     raise RuntimeError(model + " AUv3 test failed")
+                if not installed and "WAIT Track FX registration" in result:
+                    install_fixture(udid, live=True)
+                    installed = True
                 if "PASS AUv3" in result:
-                    if result.count("Picker AUv3 AudioUnit:Effects/aufx,AxHf,Xzil") != 1:
-                        raise RuntimeError(model + " AUv3 didn't pass through the Master FX picker")
+                    if not installed or result.count("Picker AUv3 AudioUnit:Effects/aufx,AxHf,Xzil") != 1:
+                        raise RuntimeError(model + " AUv3 didn't pass through the FX picker")
+                    if live and result.count("WAIT Track FX registration") != 1:
+                        raise RuntimeError(model + " did not verify live AUv3 registration")
                     return
             time.sleep(0.5)
         raise RuntimeError(model + " AUv3 test timeout")

@@ -5,25 +5,82 @@
 #import <CoreAudioKit/CoreAudioKit.h>
 #import <UIKit/UIKit.h>
 #import <dispatch/dispatch.h>
+#include "AudioUnitRegistry.h"
 
 namespace DAW::ios
 {
-std::vector<AudioComponent> registeredAudioUnits()
+std::vector<AudioUnitRegistration> registeredAudioUnits()
 {
-    std::vector<AudioComponent> components;
+    std::vector<AudioUnitRegistration> components;
     @autoreleasepool
     {
         AVAudioUnitComponentManager* manager = [AVAudioUnitComponentManager sharedAudioUnitComponentManager];
-        for (OSType type : { kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_MusicDevice,
-                              kAudioUnitType_Generator, kAudioUnitType_MIDIProcessor })
+        for (OSType type : { kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_Panner,
+                              kAudioUnitType_MusicDevice, kAudioUnitType_Generator, kAudioUnitType_MIDIProcessor })
         {
             AudioComponentDescription query {};
             query.componentType = type;
             for (AVAudioUnitComponent* unit in [manager componentsMatchingDescription:query])
-                components.push_back(unit.audioComponent);
+                components.push_back({unit.audioComponentDescription,
+                                      juce::String::fromUTF8(unit.name.UTF8String).trim(),
+                                      juce::String::fromUTF8(unit.manufacturerName.UTF8String).trim(),
+                                      juce::String::fromUTF8(unit.versionString.UTF8String).trim()});
         }
     }
     return components;
+}
+
+// AVFAudio may post on a background queue or while enumerating the registry.
+// Defer work to the UI queue, coalesce notification bursts, and never retain
+// the scanner through either an observer block or an outstanding dispatch.
+class AudioUnitRegistrationWatch final
+{
+public:
+    explicit AudioUnitRegistrationWatch(std::function<void()> refresh)
+        : callback(std::make_shared<Callback>(std::move(refresh)))
+    {
+        const std::weak_ptr<Callback> weak = callback;
+        auto notify = ^(NSNotification*)
+        {
+            const auto current = weak.lock();
+            if (current == nullptr || current->queued.exchange(true)) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (const auto live = weak.lock())
+                {
+                    live->queued.store(false);
+                    live->refresh();
+                }
+            });
+        };
+        auto* center = [NSNotificationCenter defaultCenter];
+        changed = [center addObserverForName:AVAudioUnitComponentManagerRegistrationsChangedNotification
+                                      object:nil queue:nil usingBlock:notify];
+        active = [center addObserverForName:UIApplicationDidBecomeActiveNotification
+                                     object:nil queue:nil usingBlock:notify];
+    }
+
+    ~AudioUnitRegistrationWatch()
+    {
+        callback->refresh = [] {};
+        auto* center = [NSNotificationCenter defaultCenter];
+        [center removeObserver:changed];
+        [center removeObserver:active];
+    }
+
+private:
+    struct Callback
+    {
+        explicit Callback(std::function<void()> fn) : refresh(std::move(fn)) {}
+        std::function<void()> refresh;
+        std::atomic<bool> queued {false};
+    };
+    std::shared_ptr<Callback> callback;
+    id changed = nil, active = nil;
+};
+
+std::shared_ptr<AudioUnitRegistrationWatch> observeAudioUnitRegistrations(std::function<void()> refresh)
+{
+    return std::make_shared<AudioUnitRegistrationWatch>(std::move(refresh));
 }
 
 namespace

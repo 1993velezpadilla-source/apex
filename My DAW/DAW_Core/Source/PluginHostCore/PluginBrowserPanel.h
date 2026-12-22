@@ -18,6 +18,9 @@ namespace DAW {
  * Double-click or drag a plugin to add to selected track.
  */
 class PluginBrowserPanel : public juce::Component
+#if JUCE_IOS && JUCE_PLUGINHOST_AU
+    , private juce::ChangeListener, private juce::Timer
+#endif
 {
 public:
     static constexpr int kPreferredWidth = 240;
@@ -46,7 +49,18 @@ public:
         addAndMakeVisible(viewport_);
 
         rebuildList();
+       #if JUCE_IOS && JUCE_PLUGINHOST_AU
+        scanner_.getKnownPlugins().addChangeListener(this);
+       #endif
     }
+
+   #if JUCE_IOS && JUCE_PLUGINHOST_AU
+    ~PluginBrowserPanel() override
+    {
+        stopTimer();
+        scanner_.getKnownPlugins().removeChangeListener(this);
+    }
+   #endif
 
     /** Only phone presentation enlarges FX search and plugin row hit targets. */
     void setPhonePresentation(bool phone)
@@ -118,6 +132,23 @@ private:
     juce::OwnedArray<juce::Component> rowWidgets_;
     int selectedRowIndex_ = -1;
 
+   #if JUCE_IOS && JUCE_PLUGINHOST_AU
+    void changeListenerCallback(juce::ChangeBroadcaster*) override
+    {
+        // The scanner already updated the list. Never delete a row under a
+        // live touch or re-enumerate the registry from a list notification.
+        startTimer(100);
+    }
+
+    void timerCallback() override
+    {
+        if (juce::Desktop::getInstance().getNumDraggingMouseSources() != 0) return;
+        stopTimer();
+        rebuildList(false);
+        repaint();
+    }
+   #endif
+
     void rebuildList(bool refreshCatalog = true)
     {
         // Search the current snapshot without enumerating extensions per key.
@@ -140,7 +171,7 @@ private:
         auto& known = scanner_.getKnownPlugins();
         const auto& list = known.getTypes();
 
-        const juce::String editorName = "APEX Vocal Tune";
+        const juce::String editorName = "APEX Vocal Tune (Clips)";
         if (filter.isEmpty() || editorName.containsIgnoreCase(filter))
         {
             rows_.push_back({true, "Clip editors", {}});
@@ -162,6 +193,8 @@ private:
             {
                 if (d.manufacturerName != mfr) continue;
                 auto label = d.name + "  [" + d.pluginFormatName + "]";
+                if (d.pluginFormatName == "APEX Native" && d.fileOrIdentifier == "APEX::VocalTune")
+                    label = "APEX Vocal Tune (Transfer)  [APEX Native]";
                #if JUCE_IOS && JUCE_PLUGINHOST_AU
                 if (d.pluginFormatName == "AudioUnit")
                     label = "[AUv3]  " + d.name;

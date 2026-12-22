@@ -76,6 +76,7 @@
 #include "Bubblegum/QuickSendModeCore.h"
 
 namespace DAW { class PianoRollWindow; }
+namespace DAW::UI { class ProjectBrowser; }
 
 // ── Mixer viewport ───────────────────────────────────────────────────────────
 // Refuses JUCE's built-in arrow-key scrolling so mixer arrow navigation stays
@@ -137,7 +138,7 @@ public:
    #if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
     void enableAndroidGpuPresentation();
    #endif
-    void openProjectURL(const juce::URL& url) { openProjectDocument(url); }
+    void openProjectURL(const juce::URL& url);
     MainComponent();
     ~MainComponent() override;
 
@@ -347,9 +348,9 @@ private:
     std::unique_ptr<DAW::QuitSafetyDialog> quitSafetyDialog_;
     bool quitSafetyDialogOpen_ = false;
     void dismissQuitDialog();
+    uint64_t projectSession_ = 0;
+    bool canCloseCurrentProject();
    #if JUCE_IOS
-    uint64_t iosProjectSession_ = 0;
-    bool canCloseProjectOnIOS();
     void closeProjectOnIOS();
    #endif
     std::unique_ptr<DAW::ExportRenderCore> exportRenderCore_;
@@ -601,9 +602,13 @@ private:
     void chooseProjectSaveLocation(std::function<void()> afterSave = {});
     bool saveProjectToFile(const juce::File& file);
     bool saveProjectToDocument(const juce::URL& url);
+    void showProjectBrowser();
+    void openLocalProject(const juce::File& file);
+    void confirmProjectSwitch(std::function<void()> open);
     void openProjectDocument(const juce::URL& url);
     void exportPortableProject();
     juce::ThreadPool projectDocumentWorkers_ { 1 };
+    std::unique_ptr<DAW::UI::ProjectBrowser> projectBrowser_;
     bool projectDocumentBusy_ = false;
     bool applyingPreparedProject_ = false;
     std::unique_ptr<juce::URL> projectDocumentURL_;

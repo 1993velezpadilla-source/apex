@@ -19,6 +19,7 @@
 #pragma once
 
 #include "ApexTuneTypes.h"
+#include <atomic>
 
 namespace apex { namespace vocaltune {
 
@@ -34,6 +35,7 @@ public:
         float yinThreshold      = 0.15f;   // YIN absolute threshold
         float voicedEnergyDb    = -50.0f;  // RMS gate below which frame is unvoiced
         float voicedConfidence  = 0.30f;   // YIN confidence gate
+        const std::atomic<bool>* cancel = nullptr; // Borrowed only during synchronous analysis.
     };
 
     // Offline analysis of a mono buffer.

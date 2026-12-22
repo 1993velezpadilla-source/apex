@@ -33,6 +33,15 @@ public:
 
     // ---- State / data injection (editor does NOT own these) ----------------
     void closeEditor();
+    void setHostTransportOnly(bool hide)
+    {
+        hostTransportOnly_ = hide;
+        for (juce::Button* b : std::array<juce::Button*, 5>{&start_, &play_, &stop_, &loop_, &done_})
+            b->setVisible(!hide);
+        resized();
+        repaint();
+    }
+    void handleCommandMessage(int) override;
     void setProjectKey(const juce::String& key);
     std::function<void()> onSourceStatus;
     void sourceChanged(bool keepPrevious)
@@ -117,6 +126,8 @@ private:
     void restoreRecording();
     void setTool(ApexTunePitchTraceComponent::Tool);
     std::vector<ApexTuneNote> originalNotes_;
+    bool hostTransportOnly_ = false;
+    Tool previousTool_ = Tool::contour;
     bool controlsExpanded_ = false;
     int overviewInset_=0;
     int selectionCount_=0;

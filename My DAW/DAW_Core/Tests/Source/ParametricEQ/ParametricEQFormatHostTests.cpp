@@ -99,10 +99,11 @@ private:
 
         juce::OwnedArray<juce::PluginDescription> descriptions;
         format->findAllTypesForFile (descriptions, Processor::kFileOrIdentifier);
-        expectEquals (descriptions.size(), 20,
-                      "eleven existing processors with four essential effects, Auto Key and three restoration effects plus Genesis visible; C4 hidden");
-        if (descriptions.size() == 20)
+        expectEquals (descriptions.size(), 21,
+                      "eleven existing processors with four essential effects, Auto Key and three restoration effects plus Genesis and Vocal Tune visible, C4 hidden");
+        if (descriptions.size() == 21)
         {
+            expectEquals (descriptions[20]->fileOrIdentifier, juce::String("APEX::VocalTune"));
             expectEquals (descriptions[0]->fileOrIdentifier,
                           juce::String ("APEX::G10"));
             expectEquals (descriptions[1]->fileOrIdentifier,

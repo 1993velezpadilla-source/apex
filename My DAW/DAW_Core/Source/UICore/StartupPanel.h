@@ -68,6 +68,9 @@ public:
         saveRecentFiles();
     }
 
+    // The project catalog validates its own snapshot on the document worker.
+    std::vector<juce::File> recentFilesSnapshot() const { return recentFiles_; }
+
     RecentProjects recentProjects()
     {
         const auto files = recentFiles_;

@@ -75,6 +75,9 @@ public:
     void setRenderInProgress (bool inProgress);
 
     enum class Tool { automatic, pan, pitch, select, cut, modulation, drift, contour };
+    bool canSwitchPencilTool() const { return touches_.empty() && dragMode_ == DragMode::None && !eraserDown_; }
+    void setPointEraser(bool enabled) { pointEraser_ = enabled; eraserDown_ = false; repaint(); }
+    bool erasingPoints() const { return pointEraser_; }
     void setTool(Tool tool)
     {
         if (tool_ == tool) return;
@@ -231,6 +234,7 @@ private:
 
     int findEdgeAt (juce::Point<float> p, bool& isLeft) const;
 
+    bool pointEraser_ = false, eraserDown_ = false;
     std::map<int, juce::Point<float>> touches_;
     bool pinchActive_ = false;
     bool pendingTouch_ = false, allowTouchDoubleClick_ = false, panMoved_ = false;

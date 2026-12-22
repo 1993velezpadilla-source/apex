@@ -157,6 +157,7 @@ public:
     void removeEffect(const juce::String& clipId);
     void toggleEffectBypass(const juce::String& clipId);
     void onClipDeleted (const juce::String& clipId);
+    void clearProject();
 
     // -------------------------------------------------------------------------
     //  Bypass control. When true, getTunedAudioForClip() always returns

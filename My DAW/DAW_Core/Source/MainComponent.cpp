@@ -1,6 +1,7 @@
 #include "UICore/BootAudioHandoff.h"
 #include "UICore/MixerOverlayStackingCore.h"
 #include "UICore/ApexSelectionSheet.h"
+#include "UICore/ProjectBrowser.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "PluginHostCore/PluginInstanceCore.h"
 #include "MainComponent.h"
@@ -1292,7 +1293,7 @@ MainComponent::MainComponent()
         // successful provider AND local publication invokes this continuation.
         if (!quitSafetyDialogOpen_) return;
         dismissQuitDialog();
-        if (!canCloseProjectOnIOS()) return;
+        if (!canCloseCurrentProject()) return;
         saveCurrentProject([safe = juce::Component::SafePointer<MainComponent>(this)]
         {
             if (safe) safe->closeProjectOnIOS();
@@ -1493,6 +1494,7 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectOpen);
     });
+    menuBar_->setMenuAction("File", "File Manager", [this] { showProjectBrowser(); });
     menuBar_->setMenuAction("File", "Save Project", []
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectSave);
@@ -4977,25 +4979,11 @@ MainComponent::MainComponent()
     };
     startupPanel_->onOpenProject = [this]
     {
-        juce::Component::SafePointer<MainComponent> safeThis(this);
-        auto chooser = std::make_shared<juce::FileChooser>(
-            "Open Project",
-            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-           #if JUCE_ANDROID || JUCE_IOS
-            "*"
-           #else
-            "*.dawproj;*.apexzip;*.zip"
-           #endif
-            );
-        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [safeThis, chooser](const juce::FileChooser& fc)
-            {
-                if (auto* self = safeThis.getComponent())
-                {
-                    const auto url = fc.getURLResult();
-                    if (!url.isEmpty()) self->openProjectDocument(url);
-                }
-            });
+       #if JUCE_ANDROID || JUCE_IOS
+        showProjectBrowser();
+       #else
+        DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectOpen);
+       #endif
     };
     startupPanel_->onAudioSettings = [this]
     {
@@ -5006,8 +4994,7 @@ MainComponent::MainComponent()
     };
     startupPanel_->onOpenRecent = [this](const juce::File& file)
     {
-        if (file.existsAsFile())
-            openProjectFileWithOverlay(file, "Open Recent");
+        openLocalProject(file);
     };
     if (menuBar_)
         menuBar_->recentProjects = [this] { return startupPanel_->recentProjects(); };
@@ -5721,14 +5708,11 @@ MainComponent::MainComponent()
            #endif
             );
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [safeThis, chooser](const juce::FileChooser& fc)
+            [safeThis, chooser, session = projectSession_](const juce::FileChooser& fc)
             {
-                if (auto* self = safeThis.getComponent())
-                {
-                    const auto url = fc.getURLResult();
-                    if (!url.isEmpty()) self->openProjectDocument(url);
-    appendMainStartupTrace("ctor.complete");
-                }
+                if (!safeThis || safeThis->projectSession_ != session) return;
+                const auto url = fc.getURLResult();
+                if (!url.isEmpty()) safeThis->openProjectURL(url);
             });
     });
 
@@ -6324,19 +6308,17 @@ void MainComponent::chooseProjectSaveLocation(std::function<void()> afterSave)
     chooser->launchAsync(juce::FileBrowserComponent::saveMode
                          | juce::FileBrowserComponent::canSelectFiles
                          | juce::FileBrowserComponent::warnAboutOverwriting,
-        [safeThis, chooser, afterSave
+        [safeThis, chooser, afterSave, session = projectSession_
         #if JUCE_IOS
-         , staging, session = iosProjectSession_
+         , staging
         #endif
         ](const juce::FileChooser& fc)
         {
             if (auto* self = safeThis.getComponent())
             {
-               #if JUCE_IOS
                 // A Files deep link can replace the song while Save As is open.
                 // The original continuation must never save or close its replacement.
-                if (self->iosProjectSession_ != session || self->projectDocumentBusy_) return;
-               #endif
+                if (self->projectSession_ != session || self->projectDocumentBusy_) return;
                 auto url = fc.getURLResult();
                 if (url.isEmpty()) return;
                #if JUCE_ANDROID || JUCE_IOS
@@ -6412,6 +6394,79 @@ bool MainComponent::saveProjectToDocument(const juce::URL& url)
     else
         DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", pm.getLastSaveError());
     return saved;
+}
+
+void MainComponent::showProjectBrowser()
+{
+    if (!startupPanel_ || (projectBrowser_ && projectBrowser_->isVisible())) return;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    projectBrowser_ = std::make_unique<DAW::UI::ProjectBrowser>(
+        projectDocumentWorkers_, startupPanel_->recentFilesSnapshot(),
+        [safe, session = projectSession_](const juce::File& file)
+        {
+            if (!safe || safe->projectSession_ != session) return;
+            if (file == juce::File())
+                DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectOpen);
+            else
+                safe->openLocalProject(file);
+        });
+    addAndMakeVisible(*projectBrowser_);
+    projectBrowser_->setBounds(mobileSafeBounds());
+    projectBrowser_->toFront(true);
+    projectBrowser_->enterModalState(true);
+}
+
+void MainComponent::confirmProjectSwitch(std::function<void()> open)
+{
+    if (!canCloseCurrentProject() || quitSafetyDialogOpen_) return;
+    if (!appCore_.getProjectManager().isDirty() && !appCore_.getAutosaveManager().isUserDirty()
+        && !appCore_.isRecoveredProject())
+        return open();
+
+    juce::Component::SafePointer<MainComponent> safe(this);
+    auto proceed = [safe, session = projectSession_, open = std::move(open)]
+    {
+        if (safe && safe->projectSession_ == session && safe->canCloseCurrentProject()) open();
+    };
+    DAW::UI::ApexSelectionSheet::show(*this, "Save before opening?",
+        {{1, "Save Project and Open", {}}, {2, "Open Without Saving", {}}, {3, "Cancel", {}}},
+        [safe, session = projectSession_, proceed](int result)
+        {
+            if (!safe || safe->projectSession_ != session) return;
+            if (result == 1 && safe->canCloseCurrentProject()) safe->saveCurrentProject(proceed);
+            else if (result == 2) proceed();
+        }, 0, false, true, startupPanel_ && startupPanel_->isVisible() ? startupPanel_.get() : nullptr);
+}
+
+void MainComponent::openLocalProject(const juce::File& file)
+{
+    juce::Component::SafePointer<MainComponent> safe(this);
+    confirmProjectSwitch([safe, file]
+    {
+        if (!safe) return;
+        safe->projectDocumentBusy_ = true;
+        safe->openProjectFileWithOverlay(file, "Open Local Project", [safe, file](bool loaded)
+        {
+            if (!safe) return;
+            safe->projectDocumentBusy_ = false;
+            // A working copy cannot grant access to its original provider.
+            if (loaded && file != safe->projectDocumentLocalFile_)
+            {
+                safe->projectDocumentURL_.reset();
+                safe->projectDocumentLocalFile_ = juce::File();
+            }
+        });
+    });
+}
+
+// Native Files, shell activation and the in-app picker share the same
+// unsaved-session check, including when a deep link replaces the browser.
+void MainComponent::openProjectURL(const juce::URL& url)
+{
+    if (url.isEmpty()) return;
+    if (projectBrowser_) projectBrowser_->dismiss();
+    juce::Component::SafePointer<MainComponent> safe(this);
+    confirmProjectSwitch([safe, url] { if (safe) safe->openProjectDocument(url); });
 }
 
 void MainComponent::openProjectDocument(const juce::URL& url)
@@ -6797,9 +6852,10 @@ void MainComponent::resetCurrentProjectToRawMix()
 
 void MainComponent::projectLoaded()
 {
+    // An external Files open can replace the project while a picker is up.
+    ++projectSession_;
+    if (projectBrowser_) projectBrowser_->dismiss();
    #if JUCE_IOS
-    // An external Files open can replace the project while the prompt is up.
-    ++iosProjectSession_;
     if (quitSafetyDialogOpen_) dismissQuitDialog();
    #endif
     savedNotice_.dismiss();
@@ -11023,6 +11079,8 @@ void MainComponent::resized()
         scanDialog_->setBounds(area);
     if (startupPanel_)
         startupPanel_->setBounds(safeArea);
+    if (projectBrowser_)
+        projectBrowser_->setBounds(safeArea);
     if (loadingOverlay_)
         loadingOverlay_->setBounds(getLocalBounds());
 
@@ -11551,8 +11609,7 @@ void MainComponent::dismissQuitDialog()
     repaint();
 }
 
-#if JUCE_IOS
-bool MainComponent::canCloseProjectOnIOS()
+bool MainComponent::canCloseCurrentProject()
 {
     if (appCore_.getTransport().isRecording() || appCore_.getRecordingEngine().isRecording()
         || activeExportLifecycleGeneration_ != 0 || projectDocumentBusy_
@@ -11566,11 +11623,12 @@ bool MainComponent::canCloseProjectOnIOS()
     return true;
 }
 
+#if JUCE_IOS
 void MainComponent::closeProjectOnIOS()
 {
     // iOS owns process lifetime. Use the existing project reset gate, which
     // also resets the recovery session via projectLoaded() on success only.
-    if (!canCloseProjectOnIOS()) return;
+    if (!canCloseCurrentProject()) return;
     appCore_.closeAllPluginEditors();
     auto& manager = appCore_.getProjectManager();
     if (!manager.newProject())
@@ -11590,7 +11648,7 @@ bool MainComponent::requestQuitFromWindowClose()
    #if JUCE_IOS
     // Explicit Project > Exit always asks, including after an autosave and
     // for a project with no dirty flag. Never tell JUCE to terminate iOS.
-    if (quitSafetyDialogOpen_ || !quitSafetyDialog_ || !canCloseProjectOnIOS())
+    if (quitSafetyDialogOpen_ || !quitSafetyDialog_ || !canCloseCurrentProject())
         return false;
     quitSafetyDialogOpen_ = true;
     quitSafetyDialog_->setBounds(mobileSafeBounds());

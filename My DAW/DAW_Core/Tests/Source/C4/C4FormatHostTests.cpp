@@ -202,10 +202,11 @@ private:
             juce::OwnedArray<juce::PluginDescription> found;
             formats.findFormatByName ("APEX Native")->findAllTypesForFile (
                 found, "APEX::C4");
-            expectEquals (found.size(), 20,
-                          "eleven existing native identities followed by Halo, Flux, De-click, Bloom, Auto Key, restoration and Genesis");
-            if (found.size() == 20)
+            expectEquals (found.size(), 21,
+                          "eleven existing native identities followed by Halo, Flux, De-click, Bloom, Auto Key, restoration, Genesis and Vocal Tune");
+            if (found.size() == 21)
             {
+                expectEquals (found[20]->fileOrIdentifier, juce::String("APEX::VocalTune"));
                 expectEquals (found[0]->fileOrIdentifier, juce::String ("APEX::G10"));
                 expectEquals (found[1]->fileOrIdentifier, juce::String (
                     APEX::ParametricEQ::Processor::kFileOrIdentifier));

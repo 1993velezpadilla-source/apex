@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "ApexRadialContextMenu.h"
 #include "ApexPointerPolicy.h"
+#include "QuickSwipeGesture.h"
 #include "TouchGlide.h"
 #include "TrackPlaylistInlineLayoutCore.h"
 #include "PlaylistWaveformGeometryCore.h"
@@ -88,6 +89,8 @@ public:
     void visibilityChanged() override
     {
         if (isVisible()) return;
+        swipe_.cancel();
+        quickSwipe_ = false;
         glide_.stop();
         touchTap_.cancel();
         ++contextGeneration_;
@@ -199,6 +202,8 @@ public:
     void showForTrack(const TrackID& id, double engineRate)
     {
         glide_.stop();
+        swipe_.cancel();
+        if (id != trackId_) quickSwipe_ = false;
         // Invalidate delayed context actions and inline rename from the previous view.
         touchTap_.cancel();
         ++contextGeneration_;
@@ -232,6 +237,7 @@ public:
                            * sampleRate_ / pixelsPerSecond;
         if (std::abs(viewStart_ - start) < 0.5 && std::abs(viewEnd_ - end) < 0.5)
             return;
+        swipe_.cancel();
         viewStart_ = start;
         viewEnd_ = end;
         viewMaxEnd_ = juce::jmax(viewMaxEnd_, end);
@@ -255,7 +261,8 @@ public:
                        18, 6, juce::jmax(0, getWidth() - 335), 37, juce::Justification::centredLeft);
             g.setFont(juce::Font(11.f));
             g.setColour(juce::Colour(0xffa9a1be));
-            g.drawText("Drag a phrase in a take lane; press the up arrow to copy it to the target.",
+            g.drawText(quickSwipe_ ? "Quick Swipe is on. Drag within a take to copy a phrase to the target."
+                                   : "Drag a phrase in a take lane and press the up arrow to copy it to the target.",
                        18, 43, juce::jmax(0, getWidth() - 40), 23, juce::Justification::centredLeft);
         }
         if (!track) return;
@@ -359,6 +366,18 @@ public:
                 g.drawLine(xb, (float)y + 2.f,
                     xb, (float)y + rowHeight - 4.f, 1.5f);
             }
+            if (quickSwipe_ && !target && !main && !batch_.mode && batch_.ids.isEmpty()
+                && touchMoveArmedLane_.isEmpty() && track->getAuditionPlaylistId().isEmpty())
+            {
+                // Keep the indicator in view even on a long, scrolled session.
+                auto visible = timeline;
+                if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+                    visible = visible.getIntersection(getLocalArea(viewport, viewport->getLocalBounds()));
+                g.setColour(juce::Colour(0xfffb70bc));
+                g.drawHorizontalLine(timeline.getY(), (float) timeline.getX(), (float) timeline.getRight());
+                g.setFont(juce::Font(juce::FontOptions(10.f, juce::Font::bold)));
+                g.drawText("QUICK SWIPE", visible.reduced(4, 1), juce::Justification::topLeft, true);
+            }
             if (touchMoveArmedLane_==p.id && touchMoveArmedGeneration_==contextGeneration_)
             {
                 g.setColour(juce::Colour(0xff90eeff));
@@ -396,8 +415,11 @@ public:
         }
     }
 
+    void focusLost(FocusChangeType) override { swipe_.cancel(); }
+
     void resized() override
     {
+        swipe_.cancel();
         closeButton_.setBounds(getWidth() - 82, 12, 70, 28);
         duplicateButton_.setBounds(getWidth() - 235, 12, 145, 28);
         newButton_.setBounds(getWidth() - 367, 12, 125, 28);
@@ -408,6 +430,7 @@ public:
         const auto mods = key.getModifiers();
         if (key.getKeyCode() == juce::KeyPress::escapeKey)
         {
+            swipe_.cancel();
             if (moveDrag_.active || touchMoveArmedLane_.isNotEmpty())
             {
                 moveDrag_={};touchMoveArmedLane_.clear();touchTap_.cancel();
@@ -587,6 +610,9 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        const bool ordinaryPress = !swipe_.active() && !selectionDragging_ && !moveDrag_.active
+            && touchMoveArmedLane_.isEmpty() && !touchTap_.active();
+        swipe_.cancel();
         const bool braking = ApexPointerPolicy::shouldKineticPan(e) && glide_.y.active();
         glide_.stop();
         if (moveDrag_.active)
@@ -673,6 +699,15 @@ public:
             if(control!=0) return; // commit controls on release, never on press
         }
         handlePlaylistPress(e);
+        if (ordinaryPress && quickSwipe_ && selectionDragging_)
+        {
+            if (const auto* track = tracks_.getTrack(trackId_))
+            {
+                swipeSource_ = selectedPlaylist_;
+                swipeTarget_ = track->getTargetPlaylistId();
+                swipe_.begin(swipeAllowed(e), swipeContext(e));
+            }
+        }
     }
 
     void handlePlaylistPress(const juce::MouseEvent& e)
@@ -734,6 +769,9 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (swipe_.active())
+            swipe_.drag(swipeContext(e), (float) e.getDistanceFromDragStartX(),
+                        (float) e.getDistanceFromDragStartY(), swipeAllowed(e));
         if (moveDrag_.active)
         {
             if(ApexPointerPolicy::isDirect(e)==moveDrag_.direct && e.source.getIndex()==moveDrag_.pointer
@@ -782,6 +820,9 @@ public:
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
+        const bool copySwipe = swipe_.active()
+            && swipe_.finish(swipeContext(e), (float) e.getDistanceFromDragStartX(),
+                             (float) e.getDistanceFromDragStartY(), swipeAllowed(e), confirmedLift(e));
         if (moveDrag_.active)
         {
             int y=0;
@@ -849,11 +890,21 @@ public:
         }
         if (!selectionDragging_) return;
         selectionDragging_ = false;
+        if (copySwipe)
+        {
+            const auto last = sampleForX(e.x);
+            selectionStart_ = juce::jmin(dragAnchor_, last);
+            selectionEnd_ = juce::jmax(dragAnchor_, last);
+            // Keep manual promotion available for complex highlights. Only a
+            // continuous source interval can be substituted automatically.
+            if (hasContinuousSwipeSource()) promote();
+        }
         if (onSelectionChanged) onSelectionChanged();
         repaint();
     }
     void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& w) override
     {
+        swipe_.cancel();
         glide_.stop();
         auto* track = tracks_.getTrack(trackId_);
         if (!track) return;
@@ -905,6 +956,70 @@ public:
     }
 
 private:
+    QuickSwipeGesture::Context swipeContext(const juce::MouseEvent& e) const
+    {
+        const auto* track = tracks_.getTrack(trackId_);
+        return {e.source.getIndex(), (int) ApexPointerPolicy::kind(e),
+                juce::Desktop::getInstance().getMouseButtonClickCounter(), contextGeneration_,
+                track ? track->playlistVisibilityRevision() : 0};
+    }
+
+    bool swipeAllowed(const juce::MouseEvent& e) const
+    {
+        if (!quickSwipe_ || !selectionDragging_ || !onPromoteChecked || !structureAllowed()
+            || !isShowing() || !isEnabled() || isCurrentlyBlockedByAnotherModalComponent()
+            || batch_.mode || !batch_.ids.isEmpty() || moveDrag_.active || touchMoveArmedLane_.isNotEmpty()
+            || e.mods.isAnyModifierKeyDown() || e.mods.isPopupMenu() || !e.mods.isLeftButtonDown()
+            || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1)
+            return false;
+        if (ApexPointerPolicy::isDirect(e) && (touchTap_.gate.blocked || touchTap_.gate.activeCount != 1
+            || touchTap_.gate.sourceIndex != e.source.getIndex())) return false;
+
+        int y = 0;
+        const auto* lane = playlistAtY(e.y, y);
+        const auto* track = tracks_.getTrack(trackId_);
+        return track && lane && lane->id == swipeSource_ && selectedPlaylist_ == swipeSource_
+            && getTimelineBounds(y).contains(e.getPosition()) && swipeSource_ != swipeTarget_
+            && swipeTarget_.isNotEmpty() && track->getTargetPlaylistId() == swipeTarget_
+            && track->getMainPlaylistId() != swipeSource_ && track->getAuditionPlaylistId().isEmpty();
+    }
+
+    bool confirmedLift(const juce::MouseEvent& e) const
+    {
+       #if JUCE_IOS
+        if (ApexPointerPolicy::isDirect(e))
+        {
+            auto* peer = getPeer();
+            return peer && bool(peer->getComponent().getProperties()["apexContactEnded"]);
+        }
+       #elif JUCE_ANDROID
+        // Only check on release. Older hosts fall back to manual promotion.
+        auto* env = juce::getEnv();
+        const auto activity = juce::getMainActivity();
+        if (!activity || !env) return false;
+        const juce::LocalRef<jclass> cls(env->GetObjectClass(activity.get()));
+        const auto method = env->GetMethodID(cls.get(), "apexReleasedPointerId", "()I");
+        if (!method) { env->ExceptionClear(); return false; }
+        const auto released = env->CallIntMethod(activity.get(), method);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); return false; }
+        return released == e.source.getIndex();
+       #else
+        juce::ignoreUnused(e);
+       #endif
+        return true;
+    }
+
+    bool hasContinuousSwipeSource() const
+    {
+        for (auto* clip : clips_.getClipsOnTrack(trackId_))
+            if (const auto* audio = dynamic_cast<const AudioClip*>(clip))
+                if (audio->getPlaylistId() == swipeSource_ && !audio->isMuted()
+                    && QuickSwipeGesture::covers(audio->getStartPosition(), audio->getProcessedTimelineLength(),
+                                                selectionStart_, selectionEnd_))
+                    return true;
+        return false;
+    }
+
     static bool isBatchEligible(const Track& track,const juce::String& id)
     {
         return id.isNotEmpty() && id!="main" && id!=track.getMainPlaylistId()
@@ -1461,6 +1576,14 @@ private:
                     && weakThis->selectionStart_==startAtOpen && weakThis->selectionEnd_==endAtOpen
                     && t->getTargetPlaylistId()==targetAtOpen) weakThis->transferToNew(duplicate,move);
             });
+        // Append inside this submenu to preserve the fourteen radial slots.
+        navigation.addItem("Quick Swipe to Comp", true, quickSwipe_, [weakThis, validContext]
+        {
+            if (!validContext() || weakThis->selectionDragging_ || weakThis->moveDrag_.active) return;
+            weakThis->swipe_.cancel();
+            weakThis->quickSwipe_ = !weakThis->quickSwipe_;
+            weakThis->repaint();
+        });
         menu.addSubMenu("Navigate / Transfer",navigation,!batch_.mode && batch_.ids.isEmpty());
         const auto mainAtOpen = track->getMainPlaylistId();
         menu.addItem("Duplicate Main", canStructure, false, [weakThis, validContext, mainAtOpen]
@@ -1610,6 +1733,9 @@ private:
     juce::String selectedPlaylist_;
     TrackPlaylistBatchSelection batch_;
     int64_t selectionStart_ = -1, selectionEnd_ = -1, dragAnchor_ = -1;
+    bool quickSwipe_ = false;
+    QuickSwipeGesture swipe_;
+    juce::String swipeSource_, swipeTarget_;
     TrackPlaylistTouchTap touchTap_;
     juce::String touchMoveArmedLane_;
     bool touchTrimArmed_=false;

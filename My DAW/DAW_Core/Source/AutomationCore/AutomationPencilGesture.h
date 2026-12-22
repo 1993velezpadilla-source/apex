@@ -20,6 +20,15 @@ public:
        #endif
     }
 
+    // The track's explicit Brush applies to every input. Keep the Pencil
+    // tool underneath it, so turning Brush off restores the prior tool.
+    void setTrackBrush(bool enabled) noexcept { trackBrush_ = enabled; }
+    bool trackBrush() const noexcept { return trackBrush_; }
+    bool accepts(const juce::MouseEvent& e) const noexcept
+    {
+        return !e.mods.isPopupMenu() && (isPencil(e) || brushMode());
+    }
+
     static bool cancelled(juce::Component& editor)
     {
         return bool(editor.getProperties()["apexPencilCancelled"]);
@@ -35,14 +44,17 @@ public:
        #if JUCE_IOS
         // Ask the peer for intermediate samples only during a drawing gesture.
         // A knob, window or already-selected point still gets one move per event.
-        drawing_ = e.eventComponent;
-        if (drawing_) drawing_->getProperties().set("apexPencilSamples", true);
+        if (isPencil(e))
+        {
+            drawing_ = e.eventComponent;
+            if (drawing_) drawing_->getProperties().set("apexPencilSamples", true);
+        }
        #endif
-        start(e.position.x, e.position.y, point, pointMode());
+        start(e.position.x, e.position.y, point, pointMode(), brushMode());
     }
     void update(const juce::MouseEvent& e, AutomationPoint point)
     {
-        feed(e.position.x, e.position.y, brushMode() ? 0 : e.getLengthOfMousePress(), point);
+        feed(e.position.x, e.position.y, e.getLengthOfMousePress(), point);
     }
     void reset()
     {
@@ -54,7 +66,7 @@ public:
     }
     bool handleCommand(int command)
     {
-        if (active()) return false;
+        if (active() || trackBrush_) return false;
         const auto old = mode_;
         if (command == toggleEraser)
             mode_ = eraseMode() ? previous_ : Mode::erase;
@@ -69,10 +81,10 @@ public:
         if (old != mode_) previous_ = old;
         return true;
     }
-    bool eraseMode() const noexcept { return mode_ == Mode::erase; }
-    bool curveMode() const noexcept { return mode_ == Mode::curve; }
-    bool pointMode() const noexcept { return mode_ == Mode::point; }
-    bool brushMode() const noexcept { return mode_ == Mode::brush; }
+    bool eraseMode() const noexcept { return !trackBrush_ && mode_ == Mode::erase; }
+    bool curveMode() const noexcept { return !trackBrush_ && mode_ == Mode::curve; }
+    bool pointMode() const noexcept { return !trackBrush_ && mode_ == Mode::point; }
+    bool brushMode() const noexcept { return trackBrush_ || mode_ == Mode::brush; }
     juce::String modeLabel() const
     {
         if (eraseMode()) return "Erase";
@@ -87,6 +99,7 @@ private:
    #if JUCE_IOS
     juce::Component::SafePointer<juce::Component> drawing_;
    #endif
+    bool trackBrush_ = false;
     enum class Mode { automatic, point, brush, curve, erase };
     Mode mode_ = Mode::automatic, previous_ = Mode::point;
 };

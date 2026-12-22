@@ -1,5 +1,7 @@
 #pragma once
 #include "../../../Source/VocalTuneCore/ApexTuneAudition.h"
+#include "../../../Source/VocalTuneCore/ApexTuneProcessor.h"
+#include "../../../Source/AutomationCore/AutomationPencilGesture.h"
 #include "../../../Source/StateCore/ProjectKeyName.h"
 #include "../../../Source/VocalTuneUI/ApexTuneColors.h"
 #include "../../../Source/VocalTuneCore/ApexTuneIntegrationCore.h"
@@ -835,6 +837,7 @@ public:
                 void scheduleBackgroundJob(std::function<void()> j) override { workers.push_back(std::move(j)); }
                 void postToMessageThread(std::function<void()> j) override { messages.push_back(std::move(j)); }
                 void showEditorWindow(std::unique_ptr<juce::Component> c,const juce::String&) override { host=std::move(c); }
+                void closeProjectEditors() override { host.reset(); }
                 void markProjectDirty() override {}
                 void showError(const juce::String&,const juce::String&) override { ++errors; }
                 void drain() { for(auto& j:workers) j(); workers.clear(); for(auto& j:messages) j(); messages.clear(); }
@@ -957,7 +960,16 @@ public:
             adapter.host.reset();
             engine.openEditorForClip("outro"); adapter.drain();
             expect(adapter.host && dynamic_cast<ApexTuneTrackView*>(adapter.host.get())==nullptr);
-            adapter.host.reset();
+            engine.clearProject();
+            expect(!adapter.host && !engine.hasEditingState("intro") && !engine.hasEditingState("outro"));
+            engine.openEditorForTrack("track",{intro},"intro");
+            engine.clearProject();
+            adapter.drain();
+            expect(!adapter.host && !engine.hasEditingState("intro"));
+            engine.openEditorForTrack("track",{intro},"intro");
+            adapter.drain();
+            expect(adapter.host && engine.hasEditingState("intro"));
+            engine.clearProject();
         }
 
         beginTest("One track piano roll spans intro, silence and reversed trimmed outro, with independent edits");
@@ -1466,6 +1478,56 @@ public:
                 }
         }
         expect(play == 3 && stop == 3 && rewind == 3 && done == 3);
+
+        beginTest("Vocal Tune native editor refits paint and actual input together after rotation and resize");
+        {
+            auto view = std::make_unique<ApexTuneEditorComponent>();
+            auto* content = view.get();
+            const auto old = content->tools_.active;
+            auto processor = ApexTuneProcessor::create(std::move(view));
+            juce::PluginDescription identity;
+            processor->fillInPluginDescription(identity);
+            expect(identity.pluginFormatName == "APEX Native" && identity.fileOrIdentifier == "APEX::VocalTune");
+            std::unique_ptr<juce::AudioProcessorEditor> host(processor->createEditor());
+            expect(host && host->isResizable());
+            if (!host) return;
+            host->setVisible(true);
+            int plays = 0, closes = 0;
+            content->onPlay = [&] { ++plays; };
+            content->onCloseEditor = [&] { ++closes; };
+            for (auto size : {juce::Point<int>{834,1152}, {1194,745}, {320,526}, {667,244},
+                              {390,760}, {940,470}, {512,353}, {1366,952}, {834,1152}})
+            {
+                host->setBounds(47,23,size.x,size.y);
+                expect(content->getBounds() == host->getLocalBounds() && content->getTransform().isIdentity());
+                for (juce::Button* target : std::array<juce::Button*, 5>{
+                         &content->play_, &content->stop_, &content->loop_, &content->controls_, &content->done_})
+                {
+                    auto point = host->getLocalPoint(target,target->getLocalBounds().getCentre());
+                    auto* hit = host->getComponentAt(point);
+                    expect(hit == target, "Misdirected " + target->getButtonText() + " at " + point.toString());
+                    if (hit == target && (target == &content->play_ || target == &content->done_))
+                        target->onClick();
+                }
+                content->controls_.onClick();
+            }
+            expect(plays == 9 && closes == 9);
+            using Pen = DAW::AutomationPencilGesture;
+            content->setTool(Tool::pitch);
+            content->setTool(Tool::drift);
+            content->handleCommandMessage(Pen::togglePrevious);
+            expect(content->tools_.active == Tool::pitch);
+            content->handleCommandMessage(Pen::toggleEraser);
+            expect(content->pitchTrace_->erasingPoints() && content->tools_.active == Tool::contour);
+            content->handleCommandMessage(Pen::toggleEraser);
+            expect(!content->pitchTrace_->erasingPoints() && content->tools_.active == Tool::pitch);
+            content->setHostTransportOnly(true);
+            expect(!content->play_.isVisible() && !content->done_.isVisible() && content->tools_.isVisible());
+            content->setTool(old);
+            juce::Component::SafePointer<ApexTuneEditorComponent> life(content);
+            host.reset();
+            expect(!life);
+        }
     }
 };
 static VocalTuneInteractionTests vocalTuneInteractionTests;

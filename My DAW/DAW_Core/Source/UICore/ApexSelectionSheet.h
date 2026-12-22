@@ -8,6 +8,18 @@
 
 namespace DAW::UI
 {
+// JUCE keeps ordinary siblings behind always-on-top children, even after
+// toFront(). A modal sheet opened by an embedded FX editor must stay visible.
+inline void matchOverlayLayer(juce::Component& overlay, juce::Component& anchor, juce::Component& root)
+{
+    for (auto* child = &anchor; child != nullptr && child != &root; child = child->getParentComponent())
+        if (child->isAlwaysOnTop())
+        {
+            overlay.setAlwaysOnTop(true);
+            break;
+        }
+}
+
 // One flat, virtualized, bounded choice surface. It stores item identity, never
 // returns a filtered row index, and commits on release rather than touch-down.
 class ApexSelectionSheet final : public juce::Component, private juce::ListBoxModel, private juce::Timer
@@ -15,7 +27,7 @@ class ApexSelectionSheet final : public juce::Component, private juce::ListBoxMo
 public:
     struct Choice { int id=0; juce::String name,detail; bool native=false, enabled=true, ticked=false; };
     using Completion=std::function<void(int)>;
-    using RefreshExternal=std::function<juce::String(std::vector<Choice>&)>;
+    using RefreshExternal=std::function<bool(bool, juce::String&, std::vector<Choice>&)>;
 
     static void show(juce::Component& anchor,juce::String title,
                      std::vector<Choice> choices,Completion completion,
@@ -41,6 +53,7 @@ public:
         sheet->setVisible(true);
        #else
         root->addAndMakeVisible(sheet);
+        matchOverlayLayer(*sheet, anchor, *root);
         sheet->setBounds(root->getLocalBounds());
        #endif
         sheet->toFront(true);sheet->enterModalState(true,nullptr,true);
@@ -120,13 +133,18 @@ public:
     }
 
    #if JUCE_IOS && JUCE_PLUGINHOST_AU && TARGET_OS_SIMULATOR
-    bool chooseExternalForProbe(const juce::String& name)
+    bool searchExternalForProbe(const juce::String& name)
     {
         if (!refreshExternal_ || !filtersButtons_[2].isShowing()) return false;
         filtersButtons_[2].onClick();
         search_.setText(name,false);
         rebuild();
-        if (visible_.size() != 1 || choices_[visible_.front()].native) return false;
+        return true;
+    }
+    bool chooseExternalForProbe(const juce::String& name)
+    {
+        if (filter_ != 2 || search_.getText() != name || visible_.size() != 1
+            || choices_[visible_.front()].native) return false;
         activate(0);
         return true;
     }
@@ -189,6 +207,7 @@ private:
         {
             auto& b=filtersButtons_[i];b.setButtonText(names[i]);
             b.onClick=[this,i]{
+                const bool switching = filter_ != i;
                 filter_ = i;
                 retryTicks_ = 0;
                 if (i == 2 && refreshExternal_)
@@ -196,9 +215,9 @@ private:
                     // Always query on tap, even when the original snapshot
                     // contained only native effects. Retry an empty list while
                     // iOS finishes registration, never during a drag.
-                    search_.setText({},false);
-                    refreshEffects();
-                    if (visible_.empty()) retryTicks_ = 20;
+                    if (switching) search_.setText({},false);
+                    refreshEffects(true);
+                    if (visible_.empty() && search_.getText().isEmpty()) retryTicks_ = 20;
                 }
                 else rebuild();
             };
@@ -214,20 +233,24 @@ private:
         list_.getViewport()->getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId,juce::Colour(0xff785394));
         addAndMakeVisible(list_);rebuild();
     }
-    void refreshEffects()
+    void refreshEffects(bool force)
     {
-        externalSummary_ = refreshExternal_(choices_);
+        const auto position = list_.getViewport()->getViewPosition();
+        if (!refreshExternal_(force, externalSummary_, choices_)) return;
         rebuild();
+        if (!force) list_.getViewport()->setViewPosition(position);
+        if (!visible_.empty()) retryTicks_ = 0;
     }
     void timerCallback() override
     {
         if (!anchor_ || !anchor_->isShowing()) return finish(0);
-        if (retryTicks_ > 0 && --retryTicks_ % 5 == 0 && visible_.empty()
-            && search_.getText().isEmpty() && juce::Desktop::getInstance().getNumDraggingMouseSources() == 0)
-        {
-            refreshEffects();
-            if (!visible_.empty()) retryTicks_ = 0;
-        }
+        if (!refreshExternal_ || juce::Desktop::getInstance().getNumDraggingMouseSources() != 0)
+            return;
+        // Observe live updates on ALL as well as AUv3, including partial lists
+        // and active searches. Never remap a row under a finger or Pencil.
+        const bool retry = retryTicks_ > 0 && --retryTicks_ % 5 == 0
+                         && visible_.empty() && search_.getText().isEmpty();
+        refreshEffects(retry);
     }
     void rebuild()
     {

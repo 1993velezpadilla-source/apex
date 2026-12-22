@@ -55,7 +55,8 @@ jobs:
               return json.loads(subprocess.check_output(["gh", "api", "repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/" + route]))
           workflow = ".github/workflows/apex-ios-universal.yml"
           def compiler(text):
-              return text.split("\n    name: Release ", 1)[-1].split("\n  simulate:", 1)[0]
+              release = text.split("\n    name: Release ", 1)[-1].split("\n  simulate:", 1)[0]
+              return release.split("\n      # Runtime checks", 1)[0]
           native = compiler(Path(workflow).read_text())
           runs = api("runs?branch=" + os.environ["GITHUB_REF_NAME"] + "&event=push&per_page=70")
           for run in runs["workflow_runs"]:
@@ -165,6 +166,8 @@ jobs:
   build:
     needs: inputs
     if: needs.inputs.outputs.previous == ''
+    outputs:
+      simulator_artifact: ${{ steps.sim_upload.outputs.artifact-id }}
     name: Release ${{ matrix.sdk }}
     strategy:
       fail-fast: false
@@ -174,7 +177,7 @@ jobs:
       matrix:
         sdk: [iphoneos, iphonesimulator]
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.sdk == 'iphonesimulator' && 210 || 120 }}
     env:
       SDK: ${{ matrix.sdk }}
     steps:
@@ -240,14 +243,26 @@ jobs:
         if: matrix.sdk == 'iphonesimulator'
         run: |
           codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
           ditto -c -k --keepParent "$APP" APEX-simulator.zip
       - uses: actions/upload-artifact@v4
+        id: sim_upload
         if: matrix.sdk == 'iphonesimulator'
         with:
           name: APEX-iOS-simulator
           path: APEX-simulator.zip
           if-no-files-found: error
           compression-level: 0
+      # Runtime checks use the signed app on this runner after publishing it.
+      # Keep both results even when the first profile fails.
+      - name: Test iPad AUv3 discovery, Master FX, bypass and restore
+        if: ${{ !cancelled() && matrix.sdk == 'iphonesimulator' && steps.sim_upload.outcome == 'success' }}
+        timeout-minutes: 45
+        run: python3 -u Apple/test_mobile_auv3.py "$APP" tablets
+      - name: Test iPhone live AUv3 registration, Track FX, bypass and restore
+        if: ${{ !cancelled() && matrix.sdk == 'iphonesimulator' && steps.sim_upload.outcome == 'success' }}
+        timeout-minutes: 45
+        run: python3 -u Apple/test_mobile_auv3.py "$APP" phones
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -258,7 +273,8 @@ jobs:
           if-no-files-found: ignore
   simulate:
     needs: [inputs, build]
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.inputs.outputs.previous != '') }}
+    # A failed inline probe must not suppress display or recovery tests.
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.outputs.simulator_artifact != '' || needs.inputs.outputs.previous != '') }}
     name: Test ${{ matrix.group }}
     runs-on: macos-15
     timeout-minutes: 45
@@ -266,7 +282,11 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        group: [auv3-tablets, auv3-phones, compact, pro11, regular, pro13, mini, max, recovery]
+        # Reused builds do not run the release job, so exercise both AU profiles here.
+        group: >-
+          ${{ fromJSON(needs.inputs.outputs.previous != ''
+              && '["auv3-tablets","auv3-phones","compact","pro11","regular","pro13","mini","max","recovery"]'
+              || '["compact","pro11","regular","pro13","mini","max","recovery"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -280,6 +300,7 @@ jobs:
         run: |
           ditto -x -k APEX-simulator.zip .
           codesign --force --deep --sign - APEX.app
+          codesign --verify --deep --strict APEX.app
           xcrun simctl list devices available
       - name: Check project recovery after backgrounding and relaunch
         if: matrix.group == 'recovery'

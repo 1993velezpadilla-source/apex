@@ -60,6 +60,7 @@ public:
         auto* overlay = new ApexRadialContextMenu(std::move(menu),
                                                    std::move(completion),std::move(rootTitle));
         top->addAndMakeVisible(overlay);
+        if (target != nullptr) UI::matchOverlayLayer(*overlay, *target, *top);
         overlay->setBounds(top->getLocalBounds());
         overlay->anchor_ = top->getLocalPoint(nullptr, globalScreenPos);
         overlay->computeGeometry();
@@ -71,7 +72,7 @@ public:
         // menu during right-button DOWN, the original JUCE component still
         // owns the mouse capture. Listen to that same captured source
         // (not globally) so a quick drag toward a wedge works on release.
-        if (juce::ModifierKeys::getCurrentModifiersRealtime().isRightButtonDown()
+        if (target != nullptr && juce::ModifierKeys::getCurrentModifiersRealtime().isRightButtonDown()
             && overlay->anchor_.getDistanceFrom(overlay->centre_) <= 8)
         {
             overlay->flickSource_ = target;
@@ -80,6 +81,16 @@ public:
         }
     }
 
+    void parentSizeChanged() override
+    {
+        if (auto* host = getParentComponent()) setBounds(host->getLocalBounds());
+    }
+    void parentHierarchyChanged() override
+    {
+        // A clip editor can close while its wheel is still visible. Discard
+        // the unowned overlay without invoking an action on the stale clip.
+        if (getParentComponent() == nullptr && !disposalScheduled_) closeMenu(false, false);
+    }
     void resized() override { gesture_.cancel(); detachFlickSource(); computeGeometry(); }
     bool keyPressed(const juce::KeyPress& key) override
     {

@@ -208,6 +208,9 @@ public:
     void setAutomationVisible(bool visible) { automationVisible_.store(visible, std::memory_order_relaxed); notifyPropertyChanged(); }
     bool isAutomationMuted() const { return automationMuted_.load(std::memory_order_relaxed); }
     void setAutomationMuted(bool muted) { automationMuted_.store(muted, std::memory_order_relaxed); notifyPropertyChanged(); }
+    // Session-only editor preference, never consumed by playback or saved as automation.
+    bool isAutomationBrushEnabled() const noexcept { return automationBrushEnabled_; }
+    void setAutomationBrushEnabled(bool enabled) noexcept { automationBrushEnabled_ = enabled; }
     bool isAutomationSnapToGrid() const { return automationSnapToGrid_.load(std::memory_order_relaxed); }
     void setAutomationSnapToGrid(bool snap) { automationSnapToGrid_.store(snap, std::memory_order_relaxed); notifyPropertyChanged(); }
     juce::String getActiveAutomationParameterId() const { return activeAutomationParameterId_; }
@@ -398,6 +401,7 @@ private:
     std::atomic<float> pan_{0.0f};    // -1.0 to 1.0
     std::atomic<bool> automationVisible_{false};
     std::atomic<bool> automationMuted_{false};
+    bool automationBrushEnabled_ = false;
     std::atomic<bool> automationSnapToGrid_{true};
     juce::String activeAutomationParameterId_ { "track.volume" };
     juce::StringArray automationParameterOrder_;

@@ -7,6 +7,7 @@
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/AutomationUndoRedoCore.h"
 #include "../../../Source/UICore/ClipPropertiesWindow.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/AutomationLaneComponent.h"
+#include "../../../Builds/VisualStudio2026/ArrangementEditor/RecordedAutomationLane.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/ArrangementRulerCore.h"
 #include "../../../Source/TransportCore/LoopPlaybackBlock.h"
 #include <cmath>
@@ -134,6 +135,8 @@ public:
         testClipPencil();
         beginTest("Pencil track edits preserve values, grid, undo, handles and cancellation");
         testLanePencil();
+        beginTest("Mouse Brush edits a PPQ-only lane atomically and respects newer recordings");
+        testRecordedBrush();
        #endif
         undoManager.clear();
 
@@ -421,6 +424,70 @@ private:
         history.undo();
         expect(before.isEquivalentTo(lane.getState()));
         history.clear();
+        // Real mouse, starting on an existing point in the delayed-drag case.
+        // The underlying Pencil eraser must not steal a Brush stroke.
+        surface.getProperties().remove("apexTestPencil");
+        surface.setTrackBrush(true);
+        surface.mouseDown(event(b,b));
+        surface.mouseDrag(event(b,{154,27},700));
+        expect(surface.ownsPencilEdit() && before.isEquivalentTo(lane.getState()));
+        surface.mouseUp(event(b,{113,79},800));
+        expect(lane.points.size() == 4 && lane.points[1].timeSamples == 1100
+               && lane.points[2].timeSamples == 1500 && lane.points[3].timeSamples == 2200);
+        history.undo();
+        expect(!history.canUndo() && before.isEquivalentTo(lane.getState()));
+        surface.mouseDown(event(b,b));
+        surface.mouseDrag(event(b,{154,27},80));
+        surface.setTrackBrush(false);
+        surface.mouseUp(event(b,{113,79},110));
+        expect(!history.canUndo() && before.isEquivalentTo(lane.getState()));
+        history.clear();
+    }
+
+    void testRecordedBrush()
+    {
+        using namespace apex::automation;
+        using Edit = DAW::RecordedAutomationEdit;
+        auto& store = AutomationLaneStore::getInstance();
+        const auto id = AutomationParameterKeyRegistry::getInstance().getOrCreateID("test.recorded.brush");
+        const Edit::Points original{{.25, .4f}, {1., .3f}, {2., .2f}, {3.5, .1f}};
+        if (!store.replaceOrCreateLanePoints(id, original)) { expect(false); return; }
+        const auto points = [&] { return store.findLane(id)->getSnapshot(); };
+        DAW::UndoManager history;
+        history.clear();
+        ArrangementEditor::RecordedAutomationLane surface("test", id,
+            [](int64_t t) { return t; }, [] { return true; }, true);
+        surface.configure(48000., 120., 100., juce::Colours::cyan, false);
+        surface.setSize(320, 114);
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const juce::Point<float> down(50, 77);
+        auto event = [&](juce::Point<float> pos)
+        {
+            return juce::MouseEvent(source, pos, juce::ModifierKeys::leftButtonModifier,
+                1, 0, 0, 0, 0, &surface, &surface, now, down, now, 1, pos != down);
+        };
+        surface.mouseDown(event(down));
+        surface.mouseDrag(event({75, 7}));
+        expect(surface.ownsPencilEdit() && Edit::same(original, *points()));
+        surface.mouseUp(event({150, 107}));
+        const auto edited = points();
+        expect(!surface.ownsPencilEdit() && edited->size() == 5);
+        if (edited->size() == 5)
+        {
+            expect((*edited)[2].timePPQ == 1.5 && (*edited)[2].normalizedValue == 1.f);
+            expect((*edited)[3].timePPQ == 3. && (*edited)[3].normalizedValue == 0.f);
+        }
+        history.undo();
+        expect(Edit::same(original, *points()) && !history.canUndo());
+        history.redo();
+        expect(Edit::same(*edited, *points()));
+        history.clear();
+        surface.mouseDown(event(down));
+        store.replaceOrCreateLanePoints(id, original);
+        surface.mouseUp(event({150, 107}));
+        expect(Edit::same(original, *points()) && !history.canUndo());
+        store.removeLane(id);
     }
 
     void testClipPencil()
@@ -530,7 +597,16 @@ private:
         expect(lane.points.size() == 3 && lane.points[1].timeSamples == 1750);
         history.undo();
         expect(pointsEqual(flat, lane.points) && !history.canUndo());
+        surface.getProperties().remove("apexTestPencil");
         surface.handleCommandMessage(Pen::chooseBrush);
+        surface.mouseDown(event(centre, centre));
+        surface.mouseDrag(event(centre, {308, 20}));
+        expect(pointsEqual(flat, lane.points));
+        surface.mouseUp(event(centre, {408, 30}));
+        expect(lane.points.size() == 4 && lane.points[1].timeSamples == 1500
+               && lane.points[2].timeSamples == 1750);
+        history.undo();
+        expect(pointsEqual(flat, lane.points) && !history.canUndo());
         surface.mouseDown(event(centre, centre));
         surface.mouseDrag(event(centre, {308, 20}));
         preview.setAutomationOverlay(&manager, track, id, false);

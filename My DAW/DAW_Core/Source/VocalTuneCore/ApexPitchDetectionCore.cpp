@@ -128,6 +128,8 @@ ApexTuneAnalysis ApexPitchDetectionCore::analyzeOffline (const float* mono,
 
     for (int i = 0; i < numFrames; ++i)
     {
+        // A cancelled worker never publishes a partial analysis.
+        if (p.cancel && p.cancel->load (std::memory_order_relaxed)) return {};
         const int    start = juce::jlimit (0, numSamples - p.frameSize, i * p.hopSamples - p.frameSize / 2);
         const float* frame = mono + start;
 

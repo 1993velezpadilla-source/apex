@@ -1,4 +1,5 @@
 #include "../../Source/AutomationCore/RecordedAutomationEdit.h"
+#include "../../Source/AutomationCore/AutomationPencilPath.h"
 #include <cassert>
 #include <cstdio>
 #include <cstdint>
@@ -35,6 +36,27 @@ int main()
         assert(lane[1].timePPQ == 51*unit && lane[3].timePPQ == 150*unit);
         assert(lane[2].normalizedValue == (stepped ? 1.f : .63f));
         assert(lane[3].curveType == (stepped ? Type::Hold : Type::Linear));
+        // A deliberate hold before dragging in Brush must still replace
+        // the painted interval, even with a retrace and snapped duplicates.
+        DAW::AutomationPencilPath<Sample, 4096> path;
+        path.start(150, 24, {150, .1f}, false, true);
+        path.feed(149, 24, 700, {150, .1f});
+        path.feed(120, 44, 800, {120, .7f});
+        path.feed(60, 54, 850, {60, .6f});
+        path.feed(130, 15, 900, {130, .8f});
+        path.feed(130, 33, 950, {130, .3f});
+        assert(path.isStroke() && path.points().size() == 3);
+        lane = original;
+        Edit::paint(lane, path.points(), unit, stepped);
+        assert(lane.size() == 5 && std::is_sorted(lane.begin(), lane.end()));
+        assert(lane[1].timePPQ == 60*unit && lane[2].timePPQ == 130*unit && lane[3].timePPQ == 150*unit);
+        assert(lane[2].normalizedValue == (stepped ? 0.f : .3f));
+        assert(lane[2].curveType == (stepped ? Type::Hold : Type::Linear));
+        assert(Edit::same({lane.front(), lane.back()}, {original.front(), original.back()}));
+        // The next ordinary Auto gesture must regain hold-to-position.
+        path.start(150, 24, {150, .1f}, false);
+        path.feed(120, 44, 800, {120, .7f});
+        assert(!path.isStroke() && path.points().size() == 1);
         const auto saved = lane;
         Edit::paint(lane, std::vector<Sample>{{30,.8f}, {60,NAN}}, unit, stepped);
         Edit::move(lane, 2, NAN, .9f, unit, stepped);

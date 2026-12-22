@@ -14,7 +14,7 @@
 #include "ApexPitchDetectionCore.h"
 #include "ApexNoteSegmentationCore.h"
 #include "ApexSibilantDetectorCore.h"
-#include "ApexTuneRenderCore.h"
+#include "ApexTuneProcessor.h"
 #include "ApexTuneProjectStateCore.h"
 
 namespace apex { namespace vocaltune {
@@ -147,7 +147,7 @@ void ApexTuneIntegrationCore::openEditorForClip (const juce::String& clipId)
     if (active)
     {
         if (auto* track=active->findParentComponentOfClass<ApexTuneTrackView>()) track->focusClip(clipId);
-        active->getTopLevelComponent()->toFront(true);
+        adapter_.revealEditor(*active);
         return;
     }
 
@@ -168,7 +168,7 @@ void ApexTuneIntegrationCore::openEditorForTrack(const juce::String& trackId, st
         auto* track=dynamic_cast<ApexTuneTrackView*>(existing.getComponent());
         if (track && track->matches(takes))
         {
-            existing->getTopLevelComponent()->toFront(true);
+            adapter_.revealEditor(*existing);
             track->focusClip(selected);
             return;
         }
@@ -426,7 +426,7 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
     adapter_.scheduleBackgroundJob (
         [this, clipId, sr, ver, notes, monoPtr, analysisPtr, sibilantsPtr, generation, ticket]
         {
-            auto res = ApexTuneRenderCore::renderClipMono (
+            auto res = ApexTuneProcessor::renderRegion (
                 monoPtr->data(), (int) monoPtr->size(), sr,
                 *analysisPtr, notes, *sibilantsPtr);
 
@@ -719,7 +719,7 @@ void ApexTuneIntegrationCore::scheduleRerenderAfterLoad (const juce::String& cli
                                                         payload.sampleRate, prior);
         ApexSibilantDetectorCore::markOverlappingNotes(notes, scan->sibilants);
 
-        auto res = ApexTuneRenderCore::renderClipMono (
+        auto res = ApexTuneProcessor::renderRegion (
                        payload.samples.data(), (int) payload.samples.size(),
                        payload.sampleRate, scan->analysis, notes, scan->sibilants);
 
@@ -900,15 +900,8 @@ void ApexTuneIntegrationCore::removeTuneSource(const juce::String& id,bool local
 
 void ApexTuneIntegrationCore::removeEffect(const juce::String& clipId)
 {
-    juce::Component::SafePointer<ApexTuneEditorComponent> editor;
-    {
-        std::lock_guard<std::mutex> lock(recordsMutex_);
-        auto* rec = findRecord(clipId);
-        if (!rec) return;
-        if (rec->activeSession) editor = &rec->activeSession->getEditor();
-    }
+    if (!hasEditingState(clipId)) return;
     onClipDeleted(clipId);
-    if (editor) editor->closeEditor();
     adapter_.markProjectDirty();
 }
 
@@ -919,20 +912,34 @@ void ApexTuneIntegrationCore::toggleEffectBypass(const juce::String& clipId)
     adapter_.markProjectDirty();
 }
 
+void ApexTuneIntegrationCore::clearProject()
+{
+    // The project restore gate has suspended live playback. Invalidate old
+    // worker tickets before any session destructor can flush a deferred edit.
+    {
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        records_.clear();
+        missingAvailabilityReasons_.clear();
+    }
+    trackWindows_.clear();
+    adapter_.closeProjectEditors();
+    publishAudioSnapshot();
+}
+
 void ApexTuneIntegrationCore::onClipDeleted (const juce::String& clipId)
 {
+    juce::Component::SafePointer<ApexTuneEditorComponent> editor;
     {
-        std::lock_guard<std::mutex> lock (recordsMutex_);
-        missingAvailabilityReasons_.erase (clipId);
-        auto it = records_.find (clipId);
-        if (it != records_.end())
-        {
-            // Note: if activeSession != nullptr the window is still open. The
-            // session callbacks check the record on close; safe to erase here.
-            records_.erase (it);
-        }
+        std::lock_guard<std::mutex> lock(recordsMutex_);
+        missingAvailabilityReasons_.erase(clipId);
+        auto it = records_.find(clipId);
+        if (it == records_.end()) return;
+        if (auto* session = it->second.activeSession) editor = &session->getEditor();
+        records_.erase(it);
     }
     publishAudioSnapshot();
+    // Closing the view can call handleSessionClosed, which also needs the lock.
+    if (editor) editor->closeEditor();
 }
 
 // -----------------------------------------------------------------------------

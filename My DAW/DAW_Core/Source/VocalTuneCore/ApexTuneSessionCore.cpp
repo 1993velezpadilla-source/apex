@@ -6,6 +6,13 @@
 // =============================================================================
 
 #include "ApexTuneSessionCore.h"
+#include "ApexTuneTransfer.h"
+
+std::unique_ptr<apex::vocaltune::ApexTuneProcessor> apex::vocaltune::ApexTuneProcessor::create(
+    std::unique_ptr<juce::Component> region)
+{
+    return std::make_unique<Transfer>(std::move(region));
+}
 
 namespace apex { namespace vocaltune {
 

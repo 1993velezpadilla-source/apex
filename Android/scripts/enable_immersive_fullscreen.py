@@ -25,6 +25,7 @@ import android.os.Bundle;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.view.View;
+import android.view.MotionEvent;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
@@ -37,6 +38,29 @@ import android.view.WindowInsetsController;
  * system-bar visibility. Android's edge gestures still work normally.
  */
 public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
+    // JUCE normalizes ACTION_CANCEL to mouseUp. Expose a genuine single-touch
+    // lift only while JUCE dispatches it, without intercepting any event.
+    private int apexReleasedPointer = -1;
+    private boolean apexSingleContact;
+    public int apexReleasedPointerId() { return apexReleasedPointer; }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) apexSingleContact = true;
+        if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1)
+            apexSingleContact = false;
+        int previous = apexReleasedPointer;
+        apexReleasedPointer = action == MotionEvent.ACTION_UP && apexSingleContact
+                ? event.getPointerId(0) : -1;
+        if (action == MotionEvent.ACTION_UP) apexSingleContact = false;
+        try {
+            return super.dispatchTouchEvent(event);
+        } finally {
+            apexReleasedPointer = previous;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);

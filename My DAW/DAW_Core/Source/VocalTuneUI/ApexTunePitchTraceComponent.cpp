@@ -781,6 +781,7 @@ void ApexTunePitchTraceComponent::cancelEditGesture()
     panGlide_.stop();
     holdRipple_.cancel();
     holdCandidate_ = false;
+    eraserDown_ = false;
     pinchActive_ = marqueeActive_ = dragUndoStarted_ = false;
     touches_.clear();
     pendingTouch_ = allowTouchDoubleClick_ = false;
@@ -1329,7 +1330,13 @@ void ApexTunePitchTraceComponent::toggleLoop()
 
 void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
 {
-    if (state_ == nullptr) return;
+    if (state_ == nullptr || eraserDown_) return;
+    if (pointEraser_ && e.source.isPen() && canSwitchPencilTool())
+    {
+        panGlide_.stop();
+        eraserDown_ = true;
+        return;
+    }
 
     if (e.source.isTouch())
     {
@@ -1593,6 +1600,7 @@ void ApexTunePitchTraceComponent::beginPointerEdit(const juce::MouseEvent& e, bo
 // -----------------------------------------------------------------------------
 void ApexTunePitchTraceComponent::mouseDrag (const juce::MouseEvent& e)
 {
+    if (eraserDown_) return;
     if (e.source.isTouch() ? touchDrag(e.source.getIndex(), e.position) : !touches_.empty()) return;
     dragPointerEdit(e, e.source.isTouch());
 }
@@ -1853,6 +1861,19 @@ void ApexTunePitchTraceComponent::dragPointerEdit(const juce::MouseEvent& e, boo
 // -----------------------------------------------------------------------------
 void ApexTunePitchTraceComponent::mouseUp (const juce::MouseEvent& e)
 {
+    if (eraserDown_)
+    {
+        if (!e.source.isPen()) return;
+        eraserDown_ = false;
+        if (!state_ || e.getDistanceFromDragStart() > 5 || e.mouseWasDraggedSinceMouseDown()
+            || e.position.y < rulerHeight || e.position.y > getHeight() - 13 || !insideTake(e.position.x)) return;
+        for (auto* c = static_cast<juce::Component*>(this); c; c = c->getParentComponent())
+            if (bool(c->getProperties()["apexPencilCancelled"])) return;
+        int64_t sample = 0;
+        const int note = nearestCurvePoint(e.position, false, sample);
+        if (note >= 0) editCurvePoint(note, sample, true);
+        return;
+    }
     if (e.source.isTouch() ? touchUp(e.source.getIndex()) : !touches_.empty()) return;
     endPointerEdit(e, e.source.isTouch());
 }

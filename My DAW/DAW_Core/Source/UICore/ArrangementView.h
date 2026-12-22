@@ -608,12 +608,15 @@ trackManager_.addListener(this);
         return beginPreparedAudioImport(files, std::move(targetTrackId), insertSample, "Importing audio files...");
     }
 
-   #if JUCE_ANDROID || JUCE_IOS
     bool hasPendingAudioImport() const noexcept
     {
-        return androidImportCopyInFlight_ || isImportingDroppedFiles_;
+       #if JUCE_ANDROID || JUCE_IOS
+        if (androidImportCopyInFlight_) return true;
+       #endif
+        return isImportingDroppedFiles_;
     }
 
+   #if JUCE_ANDROID || JUCE_IOS
     bool queueAndroidAudioURLs(const juce::Array<juce::URL>& urls,
                                TrackID targetTrackId, SamplePosition insertSample)
     {
@@ -2021,19 +2024,21 @@ void trackPropertyChanged(Track* track) override
             auto& last = visibleAutomationTargets_[trackId];
             if (track->isAutomationVisible())
             {
-                if (last != activeParameterId)
+                // The same target can switch between the passive PPQ overlay
+                // and the editable Brush surface without changing its ID.
+                if (last.target != activeParameterId || last.brush != track->isAutomationBrushEnabled())
                 {
-                    if (last.isNotEmpty())
-                        core_->hideAutomationLane(trackId, last);
+                    if (last.target.isNotEmpty() && last.target != activeParameterId)
+                        core_->hideAutomationLane(trackId, last.target);
 
                     core_->showAutomationLane(trackId, activeParameterId);
-                    last = activeParameterId;
+                    last = {activeParameterId, track->isAutomationBrushEnabled()};
                 }
             }
-            else if (last.isNotEmpty())
+            else if (last.target.isNotEmpty())
             {
-                core_->hideAutomationLane(trackId, last);
-                last.clear();
+                core_->hideAutomationLane(trackId, last.target);
+                last = {};
             }
         };
 
@@ -2132,7 +2137,8 @@ std::unordered_map<juce::String, juce::Uuid> engineClipIdsToArrangementIds_;
     std::unordered_set<juce::String> multiSelectedClipIDs_;
     std::unordered_set<TrackID> collapsedFolders_;
     std::unordered_map<TrackID, LiveRecordingVisual> liveRecordingVisuals_;
-    std::unordered_map<TrackID, juce::String> visibleAutomationTargets_;
+    struct VisibleAutomationTarget { juce::String target; bool brush = false; };
+    std::unordered_map<TrackID, VisibleAutomationTarget> visibleAutomationTargets_;
     TrackID pluginDropHoverTrackId_;
     // Last track colour propagated to clips (per track). Guards against
     // recolouring clips on unrelated property changes (arm/mute/volume/pan).

@@ -400,6 +400,8 @@ bool ProjectManager::newProject()
         projectStateUsable_ = false;
         try
         {
+            if (subs_.appCore)
+                if (auto* tuner = subs_.appCore->getVocalTuneIntegrationPtr()) tuner->clearProject();
             if (subs_.folderBus) subs_.folderBus->clear();
             if (subs_.tracks)    subs_.tracks->deleteAllTracks();
             if (subs_.clips)     subs_.clips->deleteAllClips();
@@ -647,6 +649,7 @@ bool ProjectManager::restoreFromState(const juce::ValueTree& state, const AudioF
         reportLoadProgress("Clearing previous plugin state", 0.12, {}, 1, 16);
         try
         {
+            if (auto* tuner = subs_.appCore->getVocalTuneIntegrationPtr()) tuner->clearProject();
             // Old Bubblegum listeners refer to the previous project's
             // RouteIDs and must not outlive a graph/tree replacement.
             subs_.appCore->getBubblegumV2().releaseProjectSendAutomationBindings();

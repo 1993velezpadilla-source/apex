@@ -28,6 +28,7 @@ public:
         menus_ = {
             { "File",     { {"New Project", nullptr, ActionID::ProjectNew},
                              {"Open Project", nullptr, ActionID::ProjectOpen},
+                             {"File Manager", nullptr},
                              {"Save Project", nullptr, ActionID::ProjectSave},
                              {"Save As...", nullptr, ActionID::ProjectSaveAs},
                              {"Notes", nullptr},

@@ -1860,6 +1860,25 @@ private:
             contextScreenPoint_.isOrigin() ? getScreenBounds().getCentre() : contextScreenPoint_);
     }
 
+    void addAutomationTools(juce::PopupMenu& menu) const
+    {
+        menu.addItem(204, "Brush", true, track_.isAutomationBrushEnabled());
+        menu.addItem(203, "Snap to Grid", true, track_.isAutomationSnapToGrid());
+        menu.addSeparator();
+    }
+
+    void selectAutomationTool(int result)
+    {
+        if (result == 203)
+            track_.setAutomationSnapToGrid(!track_.isAutomationSnapToGrid());
+        else if (result == 204)
+        {
+            track_.setAutomationBrushEnabled(!track_.isAutomationBrushEnabled());
+            if (track_.isAutomationBrushEnabled() && !track_.isAutomationVisible())
+                track_.setAutomationVisible(true);
+        }
+    }
+
     void showAutomationMenu()
     {
         juce::PopupMenu menu;
@@ -1952,6 +1971,7 @@ private:
         }
 
         menu.addSeparator();
+        addAutomationTools(menu);
         juce::PopupMenu targets;
         const auto activeTarget = ApexRadialSelection::visibleTarget(track_);
         targets.addItem(101, "Volume", true, activeTarget == "track.volume");
@@ -2021,17 +2041,6 @@ private:
         reorder.addItem(202, "Move Current Down", activeIndex >= 0 && activeIndex < order.size() - 1);
         menu.addSubMenu("Reorder Target List", reorder);
 
-        menu.addSeparator();
-        juce::PopupMenu::Item snapItem("Snap to Grid");
-        snapItem.isTicked = track_.isAutomationSnapToGrid();
-       #if JUCE_IOS
-        snapItem.itemID = 203;
-        snapItem.isEnabled = true;
-       #else
-        snapItem.isEnabled = false;
-       #endif
-        menu.addItem(snapItem);
-
         ApexRadialContextMenu::show(std::move(menu), this,
             localPointToGlobal(automationBounds_.toNearestInt().getCentre()),
             [safeThis, order, clipInfos](int result)
@@ -2057,7 +2066,7 @@ private:
             else if (result == 104) ApexRadialSelection::toggleTarget(safeThis->track_, "track.tape_stop");
             else if (result == 103) ApexRadialSelection::toggleTarget(safeThis->track_, "instrument.main");
             else if (result >= 1100 && result < 1200) ApexRadialSelection::toggleTarget(safeThis->track_, AutomationManagerCore::makePluginSlotMixId(result - 1100));
-            else if (result == 203) safeThis->track_.setAutomationSnapToGrid(!safeThis->track_.isAutomationSnapToGrid());
+            else if (result == 203 || result == 204) safeThis->selectAutomationTool(result);
             else if (result == 201 || result == 202)
             {
                 auto updated = order;
@@ -2485,6 +2494,7 @@ public:
         const auto activeTarget = ApexRadialSelection::visibleTarget(track_);
         auto order = track_.getAutomationParameterOrder();
 
+        addAutomationTools(menu);
         menu.addItem(101, "Volume",     true, activeTarget == "track.volume");
         menu.addItem(102, "Pan",        true, activeTarget == "track.pan");
         menu.addItem(105, "Mute",       true, activeTarget == "track.mute");
@@ -2687,6 +2697,7 @@ public:
             }
             else if (result == 101) ApexRadialSelection::toggleTarget(safeThis->track_, "track.volume");
             else if (result == 102) ApexRadialSelection::toggleTarget(safeThis->track_, "track.pan");
+            else if (result == 203 || result == 204) safeThis->selectAutomationTool(result);
             else if (result == 105) ApexRadialSelection::toggleTarget(safeThis->track_, "track.mute");
             else if (result == 106) ApexRadialSelection::toggleTarget(safeThis->track_, "track.solo");
             else if (result == 104) ApexRadialSelection::toggleTarget(safeThis->track_, "track.tape_stop");

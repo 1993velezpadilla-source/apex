@@ -1,3 +1,5 @@
+#include "VocalTuneProbe.h"
+
 // Included only in the simulator build. The extension is a separate app.
 // Exercise the same scanner, async insert, FX graph and restore as a project,
 // but never connect test audio or a test plugin to the user's live tracks.
@@ -11,6 +13,8 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
     juce::String instanceID;
     juce::String results;
     int retry = 0;
+    const bool lateInstall = juce::SystemStats::getEnvironmentVariable("APEX_AUV3_LATE", {}) == "1";
+    std::unique_ptr<DAW::Track> testTrack;
     std::unique_ptr<DAW::MixerPluginSidePanel> panel;
     bool picked = false;
 
@@ -33,23 +37,32 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
         auto& known = scanner.getKnownPlugins();
         for (const auto& d : known.getTypes())
             if (Chain::isAudioUnit(d))
-                known.removeType(d);
+            {
+                if (!lateInstall) known.removeType(d);
+                else if (d.fileOrIdentifier.endsWith("aufx,AxHf,Xzil"))
+                    return status("FAIL fixture present before live registration test");
+            }
 
-        auto* master = daw->getAppCore().getTrackManager().getMasterTrack();
-        if (!master) return status("FAIL no master track");
+        auto* destination = daw->getAppCore().getTrackManager().getMasterTrack();
+        if (lateInstall)
+        {
+            testTrack = std::make_unique<DAW::Track>("auv3-test", "AUv3 test track");
+            destination = testTrack.get();
+        }
+        if (!destination) return status("FAIL no destination");
         chain = std::make_shared<Chain>();
         chain->prepare(48000.0, 512);
         panel = std::make_unique<DAW::MixerPluginSidePanel>(scanner);
         daw->addAndMakeVisible(*panel);
         panel->setBounds(0, 0, 240, 300);
-        panel->setTrack(master, chain.get());
-        panel->onLoadAudioUnitRequested = [this, expected=master->getID()]
+        panel->setTrack(destination, chain.get());
+        panel->onLoadAudioUnitRequested = [this, expected=destination->getID()]
             (const DAW::TrackID& track, int target, const juce::PluginDescription& d)
         {
             picked = true;
             if (track != expected || target != -1 || !Chain::isAudioUnit(d)
                 || !d.fileOrIdentifier.endsWith("aufx,AxHf,Xzil"))
-                return status("FAIL incorrect Master FX selection");
+                return status("FAIL incorrect FX selection");
             status("Picker AUv3 " + d.fileOrIdentifier + " " + d.name);
             insert(d);
         };
@@ -61,9 +74,17 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
     {
         auto* sheet = dynamic_cast<DAW::UI::ApexSelectionSheet*>(juce::Component::getCurrentlyModalComponent());
         if (!sheet) return status("FAIL missing Add Effect sheet");
-        if (!sheet->chooseExternalForProbe("APEX Half Gain"))
+        const juce::String query = "APEX Half Gain";
+        // The live test enters a search only once, before installation. No
+        // further tab taps, forced scans or clearing the query are allowed.
+        if (!lateInstall || retry == 0)
         {
-            if (++retry == 40) return status("FAIL missing or duplicate AUv3 row");
+            if (!sheet->searchExternalForProbe(query)) return status("FAIL missing AUv3 tab");
+            if (lateInstall) status("WAIT Track FX registration");
+        }
+        if (!sheet->chooseExternalForProbe(query))
+        {
+            if (++retry == (lateInstall ? 1800 : 40)) return status("FAIL missing or duplicate AUv3 row");
             return juce::Timer::callAfterDelay(500, [self = shared_from_this()] { self->selectEffect(); });
         }
         // Keep the panel alive for the picker's deferred selection callback.
@@ -112,7 +133,14 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
                 self->status(juce::String(phase == 0 ? "FX " : (phase == 1 ? "Bypass " : "Restored "))
                     + juce::String(left, 6) + " " + juce::String(right, 6));
                 if (!ok) return self->status("FAIL incorrect stereo signal");
-                if (phase == 2) return self->status("PASS AUv3");
+                if (phase == 2)
+                {
+                    if (!self->daw) return self->status("FAIL missing host");
+                    const auto issue = checkVocalTuneHost(*self->daw);
+                    if (issue.isNotEmpty()) return self->status("FAIL Vocal Tune " + issue);
+                    self->status("PASS Vocal Tune compact/fullscreen controls and close");
+                    return self->status("PASS AUv3");
+                }
                 self->chain->setSlotBypassed(0, phase == 0);
                 if (phase == 0) return self->checkAudio(1);
                 self->reopen();

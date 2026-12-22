@@ -15,7 +15,7 @@ int testEssentialNativeCatalog()
     require(manager.getNumFormats()==1&&format->getName()=="APEX Native","native format registered more than once");
     juce::OwnedArray<juce::PluginDescription> catalog;
     format->findAllTypesForFile(catalog,{});
-    require(catalog.size()==20,"native catalog must expose twenty effects");
+    require(catalog.size()==21,"native catalog must expose twenty-one effects");
     const char* legacy[]={"APEX::G10","APEX::ParametricEQ","APEX::Opto2A","APEX::PrecisionC3",
         "APEX::BubblegumLimiter","APEX::PrecisionG","APEX::BubblegumDelay","APEX::ReverieReverb",
         "APEX::LiveTuneV3","APEX::Preamp","APEX::DeEsser"};
@@ -98,8 +98,21 @@ int testEssentialNativeCatalog()
     require(format->getNameOfPluginFromIdentifier(genesis.fileOrIdentifier)==genesis.name,"Genesis display name mismatch");
     auto wrong=genesis;wrong.uniqueId=0;
     require(!format->doesPluginStillExist(wrong) && !manager.createPluginInstance(wrong,48000,128,error),"incorrect Genesis UID accepted");
+    const auto& vocal=*catalog[++index];
+    require(index==20 && apex::vocaltune::ApexTuneProcessor::matches(vocal), "Vocal Tune must append after Genesis");
+    require(format->fileMightContainThisPluginType(vocal.fileOrIdentifier) && format->doesPluginStillExist(vocal), "Vocal Tune missing from scanner");
+    auto tuner=manager.createPluginInstance(vocal,48000,128,error);
+    require(tuner && tuner->getName()==vocal.name, "Vocal Tune failed native creation");
+    tuner->prepareToPlay(48000,128);
+    juce::AudioBuffer<float> vocalSignal(2,128);
+    juce::MidiBuffer midi;
+    vocalSignal.clear();
+    vocalSignal.setSample(0,17,.4f);
+    tuner->processBlock(vocalSignal,midi);
+    require(vocalSignal.getSample(0,17)==.4f && vocalSignal.getMagnitude(1,0,128)==0.f, "Transfer must begin dry");
+    tuner->releaseResources();
     auto hidden=manager.createPluginInstance(APEX::C4::C4NativePluginFormat::createC4Description(),48000,128,error);
     require(hidden!=nullptr,"hidden legacy C4 no longer restorable");
-    std::cout<<"Unified native catalog: twenty effects with Genesis last, real host DSP/state/editor PASS\n";
+    std::cout<<"Unified native catalog: twenty-one effects with Vocal Tune last, real host DSP/state/editor PASS\n";
     return checks;
 }

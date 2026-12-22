@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "../RestorationCore/RestorationProcessor.h"
 #include "../GenesisCore/GenesisProcessor.h"
+#include "../VocalTuneCore/ApexTuneProcessor.h"
 #include "../AutoKeyCore/ApexAutoKeyProcessor.h"
 #include "../EssentialFX/ApexEssentialProcessors.h"
 
@@ -45,6 +46,15 @@ class ApexNativePluginFormat final : public juce::AudioPluginFormat
 public:
     explicit ApexNativePluginFormat(APEX::AutoKey::Send send = {}, APEX::AutoKey::ApplyTempo tempo = {}, APEX::AutoKey::ApplyKey key = {}, APEX::AutoKey::TrackSetup tracks = {}) : sendAutoKey_(std::move(send)), applyAutoTempo_(std::move(tempo)), applyProjectKey_(std::move(key)), setupTracks_(std::move(tracks)) {}
     static constexpr const char* kFormatName = "APEX Native";
+
+    // Clip entry points provide a resolved session. The FX browser uses
+    // the same processor with an independent Transfer source.
+    static std::unique_ptr<juce::AudioPluginInstance> createVocalTuneRegion(
+        std::unique_ptr<juce::Component> view)
+    {
+        if (!view) return {};
+        return apex::vocaltune::ApexTuneProcessor::create(std::move(view));
+    }
 
     static juce::PluginDescription createTuneLiveDescription (
         APEX::TuneLive::Processor::Engine engine = APEX::TuneLive::Processor::Engine::Studio)
@@ -122,6 +132,7 @@ public:
         for(const auto& design:APEX::Restoration::designs)
             results.add(new juce::PluginDescription(APEX::Restoration::description(design)));
         results.add(new juce::PluginDescription(APEX::Genesis::description()));
+        results.add(new juce::PluginDescription(apex::vocaltune::ApexTuneProcessor::description()));
     }
 
     /** The manager matches on getName() AND this predicate; accept every
@@ -131,6 +142,7 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier) return true;
+        if (fileOrIdentifier == apex::vocaltune::ApexTuneProcessor::identifier) return true;
         return fileOrIdentifier == APEX::Genesis::identifier || APEX::Restoration::find(fileOrIdentifier) || fileOrIdentifier == APEX::AutoKey::identifier || fileOrIdentifier.isEmpty()
             || fileOrIdentifier == APEX::G10::G10NativePluginFormat::createG10Description().fileOrIdentifier
             || fileOrIdentifier == APEX::C4::C4NativePluginFormat::createC4Description().fileOrIdentifier
@@ -154,6 +166,7 @@ public:
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (fileOrIdentifier == APEX::EssentialFX::profile(kind).identifier)
                 return APEX::EssentialFX::profile(kind).name;
+        if (fileOrIdentifier == apex::vocaltune::ApexTuneProcessor::identifier) return apex::vocaltune::ApexTuneProcessor::name;
         if (fileOrIdentifier == APEX::Genesis::identifier) return APEX::Genesis::description().name;
         if(auto* d=APEX::Restoration::find(fileOrIdentifier)) return APEX::Restoration::description(*d).name;
         if (fileOrIdentifier == APEX::AutoKey::identifier) return APEX::AutoKey::description().name;
@@ -198,6 +211,7 @@ public:
         for (auto kind : {APEX::EssentialFX::Kind::Wide, APEX::EssentialFX::Kind::Flanger,
                           APEX::EssentialFX::Kind::DeClick, APEX::EssentialFX::Kind::Chorus})
             if (APEX::EssentialFX::isDescription(desc, kind)) return true;
+        if (apex::vocaltune::ApexTuneProcessor::matches(desc)) return true;
         return APEX::Genesis::matches(desc) || APEX::Restoration::match(desc) || APEX::AutoKey::matches(desc) || APEX::G10::G10NativePluginFormat::isG10Description (desc)
             || APEX::C4::C4NativePluginFormat::isC4Description (desc)
             || APEX::ParametricEQ::NativePluginFormat::isDescription (desc)
@@ -259,7 +273,8 @@ protected:
 
         try
         {
-            if (APEX::Genesis::matches(description)) instance=std::make_unique<APEX::Genesis::Processor>();
+            if (apex::vocaltune::ApexTuneProcessor::matches(description)) instance=apex::vocaltune::ApexTuneProcessor::create();
+            else if (APEX::Genesis::matches(description)) instance=std::make_unique<APEX::Genesis::Processor>();
             else if(auto* d=APEX::Restoration::match(description)) instance=std::make_unique<APEX::Restoration::Processor>(*d);
             else if ((instance = APEX::EssentialFX::create(description)) != nullptr) {}
             else if (APEX::C4::C4NativePluginFormat::isC4Description (description))

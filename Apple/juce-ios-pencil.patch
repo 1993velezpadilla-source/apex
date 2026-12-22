@@ -380,7 +380,7 @@
                                MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
 
              if (! isValidPeer (this)) // (in case this component was deleted by the event)
-@@ -2126,30 +2320,64 @@
+@@ -2126,30 +2320,70 @@
 
              modsToSend = modsToSend.withoutMouseButtons();
              currentTouches.clearTouch (touchIndex);
@@ -429,12 +429,18 @@
 +        const bool cancelled = isPencil && mouseEventFlags == MouseEventFlags::upAndCancel;
 +        if (cancelled && lastAutomation != nullptr)
 +            lastAutomation->getProperties().set ("apexPencilCancelled", true);
++        // A take swipe must distinguish a real lift from cancellation and
++        // JUCE's synthetic releases when a contact is reused.
++        const bool lifted = mouseEventFlags == MouseEventFlags::up && [touch phase] == UITouchPhaseEnded
++                            && [[event allTouches] count] == 1;
++        if (lifted) component.getProperties().set ("apexContactEnded", true);
 +        handleMouseEvent (type,
                            pos, modsToSend, pressure, MouseInputSource::defaultOrientation, time, { }, touchIndex);
 
          if (! isValidPeer (this)) // (in case this component was deleted by the event)
              return;
 
++        if (lifted) component.getProperties().remove ("apexContactEnded");
 +        if (cancelled && lastAutomation != nullptr)
 +            lastAutomation->getProperties().remove ("apexPencilCancelled");
 +
@@ -455,7 +461,7 @@
                                MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
 
              if (! isValidPeer (this))
-@@ -2160,12 +2388,22 @@
+@@ -2160,12 +2394,22 @@
 
  void UIViewComponentPeer::onHover (UIHoverGestureRecognizer* gesture)
  {
@@ -481,7 +487,7 @@
                        MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation,
                        UIViewComponentPeer::getMouseTime ([[NSProcessInfo processInfo] systemUptime]),
                        {});
-@@ -2207,6 +2445,8 @@
+@@ -2207,6 +2451,8 @@
 
  void UIViewComponentPeer::viewFocusLoss()
  {
@@ -490,7 +496,7 @@
      if (iOSGlobals::currentlyFocusedPeer == this)
      {
          iOSGlobals::currentlyFocusedPeer = nullptr;
-@@ -2234,6 +2474,7 @@
+@@ -2234,6 +2480,7 @@
 
  void UIViewComponentPeer::textInputRequired (Point<int>, TextInputTarget&)
  {
@@ -498,7 +504,7 @@
      // We need to restart the text input session so that the keyboard can change types if necessary.
      if ([hiddenTextInput.get() isFirstResponder])
          [hiddenTextInput.get() resignFirstResponder];
-@@ -2255,6 +2496,7 @@
+@@ -2255,6 +2502,7 @@
 
  void UIViewComponentPeer::dismissPendingTextInput()
  {

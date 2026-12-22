@@ -322,6 +322,7 @@ public:
         setInterceptsMouseClicks(true, true);
        #if JUCE_IOS
         getProperties().set("apexPencilAutomation", true);
+       #endif
         pencilTools.onClick = [this]
         {
             using Tool = AutomationPencilGesture;
@@ -342,10 +343,9 @@ public:
                     safe->handleCommandMessage(ids[result - 1]);
                 });
         };
-       #endif
     }
 
-    CPWPillBtn pencilTools{"Pencil", CPW::kGold};
+    CPWPillBtn pencilTools{"Tools", CPW::kGold};
 
     void setClip(Clip* c, AudioFileManager* afm, double sr)
     { if (clip_ != c) resetEdit(); clip_ = c; afm_ = afm; sr_ = sr; repaint(); }
@@ -603,7 +603,7 @@ private:
                         : pen_.brushMode() ? "Draw over the section to replace"
                         : pen_.curveMode() ? "Drag up or down to bend   •   Drag sideways for an S-curve"
                         : pen_.eraseMode() ? "Tap a dot to delete it"
-                        : "Tap to add   •   Drag a dot to move   •   Draw between dots";
+                        : "Double-tap to add   •   Drag a dot to move   •   Tools > Brush to draw";
         g.drawText(hint, area.withTop(area.getBottom() - 13.f), juce::Justification::bottomLeft, false);
     }
 
@@ -640,7 +640,8 @@ private:
         if (pen_.handleCommand(command))
         {
             pencilTools.active = pen_.modeLabel().isNotEmpty();
-            pencilTools.label = pencilTools.active ? pen_.modeLabel() : juce::String("Pencil");
+            pencilTools.label = pencilTools.active ? pen_.modeLabel() : juce::String("Tools");
+            pencilAim_.reset();
             pencilTools.repaint();
             repaint();
         }
@@ -649,7 +650,7 @@ private:
     void mouseMove(const juce::MouseEvent& e) override
     {
         if (pointer_ || !automationEnabled_ || !clip_ || !automationManager_
-            || selectedAutomationParameterId_.isEmpty() || !AutomationPencilGesture::isPencil(e)) return;
+            || selectedAutomationParameterId_.isEmpty() || !pen_.accepts(e)) return;
         pen_.focus(*this);
         pencilAim_ = e.position;
         repaint();
@@ -657,7 +658,7 @@ private:
 
     void mouseExit(const juce::MouseEvent& e) override
     {
-        if (!pointer_ && pencilAim_ && AutomationPencilGesture::isPencil(e))
+        if (!pointer_ && pencilAim_ && pen_.accepts(e))
         {
             pencilAim_.reset();
             repaint();
@@ -902,7 +903,9 @@ private:
         }
 
         beforePointEdit_ = {};
-        if (AutomationPencilGesture::isPencil(e))
+        // Explicit tools work with every pointer. Auto retains the desktop
+        // and finger tap/drag conventions as well as Apple Pencil drawing.
+        if (pen_.accepts(e) || pen_.pointMode() || pen_.eraseMode() || pen_.curveMode())
         {
             beginPencil(e);
             return;
@@ -1040,8 +1043,9 @@ private:
 
     bool cancelMultiTouchEdit(const juce::MouseEvent& e)
     {
-        if (pointer_ && *pointer_ != e.source && (pencilAim_ || AutomationPencilGesture::isPencil(e)))
-            return true; // Ignore palm contacts without taking the stroke away from the Pencil.
+        if (pointer_ && pencilAim_) return *pointer_ != e.source;
+        if (pointer_ && *pointer_ != e.source && AutomationPencilGesture::isPencil(e))
+            return true;
         if (!ApexPointerPolicy::isMultiTouchEdit(e, pointer_)) return false;
         dotHold_.cancel();
         if (pointer_)
@@ -1269,10 +1273,7 @@ public:
 
         // ── Waveform ─────────────────────────────────────────────────────────
         addAndMakeVisible(wave_);
-       #if JUCE_IOS
-        if (mobile::isIPad())
-            addChildComponent(wave_.pencilTools);
-       #endif
+        addChildComponent(wave_.pencilTools);
         wave_.onAutomationEdited = [this]
         {
             refreshAutomationRowStates();
@@ -1573,7 +1574,11 @@ public:
         auto area = getLocalBounds().reduced(P);
 
         // ── Top utility row: SOLO + MUTE (both clip-local) ────────────────────
-        auto hdr = area.removeFromTop(20);
+        // Keep Tools reachable on narrow phones, even when the action bar wraps.
+        const bool showTools = automationMode_ && selectedAutomationParameterId_.isNotEmpty();
+        auto hdr = area.removeFromTop(showTools ? 30 : 20);
+        wave_.pencilTools.setVisible(showTools);
+        wave_.pencilTools.setBounds(showTools ? hdr.removeFromLeft(76).reduced(0, 1) : juce::Rectangle<int>{});
         muteBtn_->setBounds(hdr.removeFromRight(52).reduced(0, 1));
         hdr.removeFromRight(5);
         soloBtn_->setBounds(hdr.removeFromRight(52).reduced(0, 1));
@@ -1630,12 +1635,6 @@ public:
         placeButton(autoVisBtn_.get(), 64);
         placeButton(automationBypassBtn_.get(), 72);
         placeButton(pianoBtn_.get(), 76);
-        if (wave_.pencilTools.getParentComponent() == this)
-        {
-            wave_.pencilTools.setVisible(automationMode_ && selectedAutomationParameterId_.isNotEmpty()
-                                         && bar.getWidth() >= 76);
-            placeButton(&wave_.pencilTools, 76);
-        }
         area.removeFromTop((waveformVisible_ || automationMode_) ? 8 : 0);
 
         // ── Waveform / Automation at the bottom ───────────────────────────────

@@ -30,6 +30,7 @@ class PluginPickerSheet final
             {"APEX::RoomLift", "De-reverb"},
             {"APEX::StillVoice", "Noise reduction"},
             {"APEX::TuneLive", "Real-time pitch correction"},
+            {"APEX::VocalTune", "Capture playback to edit pitch"},
             {"APEX::TuneLiveTracking", "Real-time pitch correction"},
             {"APEX::C4", "Compressor"},
         };
@@ -58,28 +59,38 @@ class PluginPickerSheet final
            #endif
             const auto type = effectType(d);
             if (type.isNotEmpty()) detail += "  /  " + type;
-            const auto name = d.fileOrIdentifier == "APEX::LiveTuneV3" && d.pluginFormatName == "APEX Native"
-                                ? juce::String("APEX Live Tune V3") : d.name;
+            auto name = d.name;
+            if (d.pluginFormatName == "APEX Native")
+            {
+                if (d.fileOrIdentifier == "APEX::LiveTuneV3") name = "APEX Live Tune V3";
+                if (d.fileOrIdentifier == "APEX::VocalTune") name = "APEX Vocal Tune (Transfer)";
+            }
             choices.push_back({(int)i+1,name,detail,
                                d.pluginFormatName.containsIgnoreCase("APEX")});
         }
         if (vocalTune)
-            choices.insert(choices.begin(), {clipEditorId, "APEX Vocal Tune", "APEX  /  APEX Native  /  Clip pitch editor", true});
+            choices.insert(choices.begin(), {clipEditorId, "APEX Vocal Tune (Clips)", "APEX  /  APEX Native  /  Clip pitch editor", true});
         return choices;
     }
 public:
-    using Reload = std::function<juce::Array<juce::PluginDescription>(juce::String&)>;
+    // Return false for an unchanged snapshot. The sheet can follow registrations
+    // without enumerating the system or copying every plugin on each timer tick.
+    using Reload = std::function<bool(bool, juce::String&, Descriptions&)>;
     template<class Scanner>
     static Reload trackReload(juce::Component& owner, Scanner& scanner)
     {
        #if JUCE_IOS && JUCE_PLUGINHOST_AU
-        return [anchor=juce::Component::SafePointer<juce::Component>(&owner), &scanner]
-               (juce::String& summary) -> juce::Array<juce::PluginDescription>
+        return [anchor=juce::Component::SafePointer<juce::Component>(&owner), &scanner,
+                revision=scanner.iosAudioUnitRevision()]
+               (bool force, juce::String& summary, Descriptions& descriptions) mutable
         {
-            if (!anchor) return {};
-            scanner.refreshIOSAudioUnits();
+            if (!anchor || (!force && revision == scanner.iosAudioUnitRevision())) return false;
+            if (force) scanner.refreshIOSAudioUnits();
+            const auto updated = scanner.getKnownPlugins().getTypes();
+            descriptions.assign(updated.begin(), updated.end());
             summary = scanner.iosAudioUnitSummary();
-            return scanner.getKnownPlugins().getTypes();
+            revision = scanner.iosAudioUnitRevision();
+            return true;
         };
        #else
         juce::ignoreUnused(owner, scanner);
@@ -97,12 +108,11 @@ public:
         auto choices = buildChoices(*descriptions, bool(vocalTune));
         UI::ApexSelectionSheet::RefreshExternal refresh;
         if (reload)
-            refresh = [descriptions, reload=std::move(reload), hasVocal=bool(vocalTune)](std::vector<Choice>& rows) {
-                juce::String summary;
-                auto updated = reload(summary);
-                descriptions->assign(updated.begin(), updated.end());
+            refresh = [descriptions, reload=std::move(reload), hasVocal=bool(vocalTune)]
+                (bool force, juce::String& summary, std::vector<Choice>& rows) {
+                if (!reload(force, summary, *descriptions)) return false;
                 rows = buildChoices(*descriptions, hasVocal);
-                return summary;
+                return true;
             };
         UI::ApexSelectionSheet::show(anchor,"ADD EFFECT",std::move(choices),
             [descriptions,selected=std::move(selected),vocalTune=std::move(vocalTune)](int id){

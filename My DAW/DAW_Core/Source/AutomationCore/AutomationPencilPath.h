@@ -12,13 +12,14 @@ class AutomationPencilPath
 {
     static_assert(Limit >= 4);
 public:
-    void start(float x, float y, Point p, bool oneDot)
+    void start(float x, float y, Point p, bool oneDot, bool brush = false)
     {
         clear();
         samples_.push_back(p);
         originX_ = x;
         originY_ = y;
         single_ = oneDot;
+        brush_ = brush;
         low_ = high_ = p.timeSamples;
     }
 
@@ -30,7 +31,8 @@ public:
             const float dx = x - originX_, dy = y - originY_;
             if (dx * dx + dy * dy < 6.25f) return;
             moved_ = true;
-            single_ = single_ || milliseconds >= 320;
+            // Only Auto turns a hold before the first move into one point.
+            single_ = single_ || (!brush_ && milliseconds >= 320);
         }
         if (single_ || samples_.back().timeSamples == p.timeSamples)
         {
@@ -73,6 +75,6 @@ private:
     std::vector<Point> samples_;
     float originX_ = 0, originY_ = 0;
     std::int64_t low_ = 0, high_ = 0;
-    bool single_ = false, moved_ = false;
+    bool single_ = false, moved_ = false, brush_ = false;
 };
 }

@@ -250,9 +250,9 @@ public:
             expect (scanner.getCache().hasCachedEntry ("APEX::Preamp"), "scanner seeded native Preamp");
             expect(scanner.getCache().hasCachedEntry("APEX::DeEsser"));
             for (const auto* id : { "APEX::HaloWide", "APEX::FluxFlanger", "APEX::DeClick", "APEX::BloomChorus",
-                                    "APEX::AutoKey", "APEX::CrestRepair", "APEX::StillVoice", "APEX::RoomLift", "APEX::Genesis" })
+                                    "APEX::AutoKey", "APEX::CrestRepair", "APEX::StillVoice", "APEX::RoomLift", "APEX::Genesis", "APEX::VocalTune" })
                 expect (scanner.getCache().hasCachedEntry (id), juce::String ("scanner seeded ") + id);
-            expectEquals (apexNativeCount, 20, "all twenty native effects appear once");
+            expectEquals (apexNativeCount, 21, "all twenty-one native effects appear once");
             expect (scanner.getCache().getCount() >= 10, "other cached entries preserved");
         }
     }
