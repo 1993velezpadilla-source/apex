@@ -49,7 +49,7 @@ codesign --verify --deep --strict "$app"
 echo "Installing the independent AUv3 container"
 xcrun simctl install "$udid" "$app"
 # The late-registration test must keep APEX in front with a filtered picker
-# already open. Its only signal is the real system registry notification.
+# already open. Discovery must come from the live registry without another tap.
 if [[ "${APEX_AUV3_LIVE_INSTALL:-0}" == 1 ]]; then
     echo "Installed without launching the container"
     exit 0

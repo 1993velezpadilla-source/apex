@@ -209,15 +209,11 @@ private:
             b.onClick=[this,i]{
                 const bool switching = filter_ != i;
                 filter_ = i;
-                retryTicks_ = 0;
                 if (i == 2 && refreshExternal_)
                 {
-                    // Always query on tap, even when the original snapshot
-                    // contained only native effects. Retry an empty list while
-                    // iOS finishes registration, never during a drag.
+                    // An explicit tap bypasses the metadata refresh interval.
                     if (switching) search_.setText({},false);
                     refreshEffects(true);
-                    if (visible_.empty() && search_.getText().isEmpty()) retryTicks_ = 20;
                 }
                 else rebuild();
             };
@@ -239,18 +235,17 @@ private:
         if (!refreshExternal_(force, externalSummary_, choices_)) return;
         rebuild();
         if (!force) list_.getViewport()->setViewPosition(position);
-        if (!visible_.empty()) retryTicks_ = 0;
     }
     void timerCallback() override
     {
         if (!anchor_ || !anchor_->isShowing()) return finish(0);
-        if (!refreshExternal_ || juce::Desktop::getInstance().getNumDraggingMouseSources() != 0)
+        if (!refreshExternal_ || filter_ == 1 || !isShowing()
+            || juce::Desktop::getInstance().getNumDraggingMouseSources() != 0)
             return;
-        // Observe live updates on ALL as well as AUv3, including partial lists
-        // and active searches. Never remap a row under a finger or Pencil.
-        const bool retry = retryTicks_ > 0 && --retryTicks_ % 5 == 0
-                         && visible_.empty() && search_.getText().isEmpty();
-        refreshEffects(retry);
+        // Keep ALL and AUv3 live during searches and partial results. The
+        // catalog limits polling to once per second. An unchanged revision
+        // leaves the rows untouched and never resets the user's scroll.
+        refreshEffects(false);
     }
     void rebuild()
     {
@@ -318,7 +313,6 @@ private:
     }
     RefreshExternal refreshExternal_;
     juce::String externalSummary_;
-    int retryTicks_ = 0;
     juce::String title_;std::vector<Choice> choices_;std::vector<int> visible_;Completion completion_;
     int selected_=0,filter_=0;bool filters_=false,actionMenu_=false,finishing_=false,notifyCancel_=false;
     juce::Component::SafePointer<juce::Component> anchor_;

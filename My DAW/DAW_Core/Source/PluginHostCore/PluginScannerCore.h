@@ -113,7 +113,7 @@ public:
 
 #if JUCE_IOS && JUCE_PLUGINHOST_AU
     /** Synchronous metadata-only refresh. Call on the JUCE message thread. */
-    int refreshIOSAudioUnits() { return iosCatalog_.refresh(knownPlugins_, true); }
+    int refreshIOSAudioUnits(bool force = true) { return iosCatalog_.refresh(knownPlugins_, force); }
     juce::String iosAudioUnitSummary() const { return iosCatalog_.summary(); }
     juce::uint64 iosAudioUnitRevision() const noexcept { return iosCatalog_.revision(); }
 #endif

@@ -84,8 +84,12 @@ public:
                 revision=scanner.iosAudioUnitRevision()]
                (bool force, juce::String& summary, Descriptions& descriptions) mutable
         {
-            if (!anchor || (!force && revision == scanner.iosAudioUnitRevision())) return false;
-            if (force) scanner.refreshIOSAudioUnits();
+            if (!anchor) return false;
+            // LaunchServices may notify us before the AU appears, or omit a
+            // notification when the container has never been launched. Check
+            // the throttled registry before comparing the displayed revision.
+            scanner.refreshIOSAudioUnits(force);
+            if (!force && revision == scanner.iosAudioUnitRevision()) return false;
             const auto updated = scanner.getKnownPlugins().getTypes();
             descriptions.assign(updated.begin(), updated.end());
             summary = scanner.iosAudioUnitSummary();

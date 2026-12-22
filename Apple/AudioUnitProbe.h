@@ -84,6 +84,14 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
         }
         if (!sheet->chooseExternalForProbe(query))
         {
+            // Observe without forcing discovery or touching the filter. These
+            // markers distinguish delayed registration from a stale picker.
+            if (lateInstall && retry % 20 == 0 && daw)
+            {
+                auto& scanner = daw->getAppCore().getPluginScanner();
+                status("Catalog revision " + juce::String(static_cast<juce::int64>(scanner.iosAudioUnitRevision()))
+                       + " / " + scanner.iosAudioUnitSummary());
+            }
             if (++retry == (lateInstall ? 1800 : 40)) return status("FAIL missing or duplicate AUv3 row");
             return juce::Timer::callAfterDelay(500, [self = shared_from_this()] { self->selectEffect(); });
         }
