@@ -860,11 +860,11 @@ namespace
     {
     public:
         ClipRegionPluginWindow(const juce::String& title, DAW::TransportController& transport,
-                               juce::Component* ownerComponent)
+                               juce::Component* ownerComponent, juce::Component* workspace)
             : juce::DocumentWindow(title,
                                    juce::Colour(0xFF202020),
                                    juce::DocumentWindow::minimiseButton | juce::DocumentWindow::maximiseButton | juce::DocumentWindow::closeButton,
-                                   true),
+                                   workspace == nullptr),
               transport_(transport),
               ownerComponent_(ownerComponent)
         {
@@ -880,6 +880,24 @@ namespace
                 limits->setMinimumOnscreenAmounts(0x10000, 0x10000,
                     DAW::editorfit::HeaderLayout::height + 10, DAW::editorfit::HeaderLayout::minGrip + 10);
             setDropShadowEnabled(true);
+            if (workspace) workspace->addChildComponent(*this);
+        }
+
+        void fitWorkspace()
+        {
+            if (auto* workspace = getParentComponent())
+            {
+                const auto area = DAW::PluginInstanceCore::PluginEditorWindow::workspaceArea(*workspace);
+                if (area.isEmpty()) return;
+                const auto b = maximized_ || isFullScreen() ? area : getBounds().constrainedWithin(area);
+                if (getBounds() != b) setBounds(b);
+            }
+        }
+
+        void parentSizeChanged() override
+        {
+            juce::DocumentWindow::parentSizeChanged();
+            if (isVisible()) fitWorkspace();
         }
 
         void paint(juce::Graphics& g) override
@@ -981,8 +999,17 @@ namespace
         {
            #if JUCE_ANDROID
             mobileFullscreen_.toggle (*this);
+            fitWorkspace();
             return;
            #endif
+            if (getParentComponent())
+            {
+                if (!maximized_) restoreBounds_ = getBounds();
+                maximized_ = !maximized_;
+                if (!maximized_) setBounds(restoreBounds_);
+                fitWorkspace();
+                return;
+            }
             if (!maximized_)
             {
                 restoreBounds_ = getBounds();
@@ -3068,7 +3095,8 @@ MainComponent::MainComponent()
             }
 
             auto window = std::make_unique<ClipRegionPluginWindow>(
-                title, appCore_.getTransport(), getTopLevelComponent());
+                title, appCore_.getTransport(), getTopLevelComponent(),
+                DAW::PluginInstanceCore::PluginEditorWindow::mobileWorkspace());
             auto* windowRaw = window.get();
             windowRaw->setComponentID(windowKey);
             windowRaw->setContentOwned(editor.release(), true);
@@ -3076,7 +3104,9 @@ MainComponent::MainComponent()
             // border and title. Do not deduct the header from the editor.
             windowRaw->centreWithSize(juce::jmax(360, windowRaw->getWidth()),
                                       juce::jmax(240, windowRaw->getHeight()));
-            if (auto* screen = juce::Desktop::getInstance().getDisplays().getDisplayForRect(windowRaw->getBounds()))
+            if (windowRaw->getParentComponent())
+                windowRaw->fitWorkspace();
+            else if (auto* screen = juce::Desktop::getInstance().getDisplays().getDisplayForRect(windowRaw->getBounds()))
             {
                 const auto bar = windowRaw->getTitleBarArea();
                 windowRaw->setTopLeftPosition(DAW::PluginInstanceCore::PluginEditorWindow::keepHandleVisible(
@@ -3113,6 +3143,7 @@ MainComponent::MainComponent()
                     bubbleTaskbar_->registerWindow(windowKey, windowRaw->getName(), "Panels",
                         [windowRaw, this, windowKey]
                         {
+                            windowRaw->fitWorkspace();
                             windowRaw->setVisible(true);
                             windowRaw->toFront(true);
                             if (bubbleTaskbar_) bubbleTaskbar_->setWindowMinimized(windowKey, false);

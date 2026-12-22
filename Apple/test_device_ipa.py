@@ -41,6 +41,9 @@ class HostSigning(unittest.TestCase):
         subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
                         str(Path(__file__).with_name("test_host_signing.cpp")), "-o", cls.reader], check=True)
 
+    def test_profile_hints_are_diagnostic_only(self):
+        subprocess.run([self.reader, "--test-profile"], check=True)
+
     def test_packaged_request(self):
         valid = signed_fixture({"inter-app-audio": True}, der=True)
         check_au_request(valid, self.reader)

@@ -32,6 +32,13 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
     void discover()
     {
         if (!daw) return;
+        // Enter the actual workspace before hit-testing its modeless windows.
+        for (auto* child : daw->getChildren())
+            if (auto* startup = dynamic_cast<DAW::StartupPanel*>(child))
+            {
+                startup->dismiss();
+                break;
+            }
         auto& scanner = daw->getAppCore().getPluginScanner();
         // Give the picker a stale native-only snapshot, just as it would
         // receive when an extension registers after the sheet opens.
@@ -183,11 +190,29 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
         if (view && view->getPeer() && view->getPeer() == window->getPeer()
             && view->getScreenBounds().intersects(window->getScreenBounds()))
         {
-            juce::Component::SafePointer<juce::Component> mounted(view);
-            slot->closeEditor();
-            if (mounted || slot->isEditorCreated()) return status("FAIL AU editor did not close");
-            status("PASS native AU editor mounted and closed");
-            return reopen();
+            if (window->getParentComponent() != daw.getComponent() || window->getPeer() != daw->getPeer())
+                return status("FAIL AU editor on a separate mobile window");
+
+            auto outside = std::make_shared<juce::TextButton>("Outside editor");
+            outside->setBounds(0, 0, daw->getWidth(), window->getY());
+            outside->setAlwaysOnTop(true);
+            outside->setWantsKeyboardFocus(true);
+            outside->setClickingTogglesState(true);
+            daw->addAndMakeVisible(*outside);
+            if (outside->getHeight() <= 0 || daw->getComponentAt(outside->getBounds().getCentre()) != outside.get())
+                return status("FAIL outside control blocked");
+            outside->grabKeyboardFocus();
+            outside->triggerClick();
+            juce::Component::SafePointer<juce::UIViewComponent> mounted(view);
+            juce::Timer::callAfterDelay(300, [self = shared_from_this(), outside, mounted] {
+                auto* current = self->chain->getSlot(0);
+                if (!outside->getToggleState() || !current || !current->isEditorOpen()
+                    || !mounted || !mounted->isShowing() || !mounted->getView())
+                    return self->status("FAIL outside tap dismissed AU editor");
+                self->status("PASS outside control active with native editor open");
+                self->checkCloseButton(mounted);
+            });
+            return;
         }
         if (attempt >= 100)
         {
@@ -196,6 +221,27 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
         }
         juce::Timer::callAfterDelay(200, [self = shared_from_this(), attempt] {
             self->checkEditor(attempt + 1);
+        });
+    }
+
+    void checkCloseButton(juce::Component::SafePointer<juce::UIViewComponent> mounted)
+    {
+        using Window = DAW::PluginInstanceCore::PluginEditorWindow;
+        auto* window = dynamic_cast<Window*>(chain->getSlot(0)->getEditorWindowComponent());
+        auto* host = window ? window->getContentComponent() : nullptr;
+        if (!host || !daw) return status("FAIL missing AU editor header");
+        const auto point = daw->getLocalPoint(host, juce::Point<int>{host->getWidth() - 12, Window::kHostHeaderH / 2});
+        auto* button = daw->getComponentAt(point);
+        if (!button || !host->isParentOf(button)) return status("FAIL blocked AU header X");
+        const auto click = button->getLocalPoint(daw.getComponent(), point).toFloat();
+        const auto now = juce::Time::getCurrentTime();
+        button->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), click, {},
+            1, 0, 0, 0, 0, button, button, now, click, now, 1, false));
+        juce::MessageManager::callAsync([self = shared_from_this(), mounted] {
+            auto* current = self->chain->getSlot(0);
+            if (mounted || !current || current->isEditorCreated()) return self->status("FAIL AU editor did not close");
+            self->status("PASS native AU editor mounted and closed");
+            self->reopen();
         });
     }
 

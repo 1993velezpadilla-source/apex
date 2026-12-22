@@ -72,6 +72,8 @@ def test(app, family, profile):
                         raise RuntimeError(model + " did not verify live AUv3 registration")
                     if not live and result.count("PASS native AU editor mounted and closed") != 1:
                         raise RuntimeError(model + " did not verify the vendor editor")
+                    if not live and result.count("PASS outside control active with native editor open") != 1:
+                        raise RuntimeError(model + " did not verify the editor after an outside control gained focus")
                     return
             time.sleep(0.5)
         raise RuntimeError(model + " AUv3 test timeout")

@@ -102,9 +102,15 @@ public:
                 if (!external)
                     message = "AUv3 effects are available in Track FX and Master FX.\n"
                               "Open the mixer's FX panel and tap Add Effect, then AUv3.";
+                else if (hostSigning_ == ios::HostSigning::missingRequestOnly)
+                    message = "Inter-App Audio is listed in the profile but missing from the APEX signature.\n"
+                              "Keep inter-app-audio enabled when signing APEX. Your effects can stay installed.";
+                else if (hostSigning_ == ios::HostSigning::missingBoth)
+                    message = "Inter-App Audio is missing from both APEX and its profile.\n"
+                              "Enable it for the APEX App ID, update the profile and sign APEX again.";
                 else if (hostSigning_ == ios::HostSigning::missing)
-                    message = "APEX was signed without Inter-App Audio.\n"
-                              "Enable it in the app and provisioning profile, then sign again.";
+                    message = "Inter-App Audio is missing from the installed APEX signature.\n"
+                              "Check the final signing profile and enable inter-app-audio for APEX.";
                 else
                 {
                     message = "No compatible AUv3 effects found. Instruments and MIDI plug-ins cannot be inserted here.\n";

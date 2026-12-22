@@ -12,7 +12,11 @@ else
     slice=ios-arm64
 fi
 rsync -a "$PROJECT_DIR/Python.xcframework/$slice/Python.framework/" "$CODESIGNING_FOLDER_PATH/Frameworks/Python.framework/"
-if [[ -n "$EXPANDED_CODE_SIGN_IDENTITY" ]]; then
-    /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$CODESIGNING_FOLDER_PATH/Frameworks/Python.framework"
-fi
+# Python ships both its runtime and native extension frameworks. A development
+# IPA must not mix a real app signature and ad hoc nested signatures. Keep
+# the AU host entitlement and provisioning profile on APEX.app only.
+for binary in "$CODESIGNING_FOLDER_PATH"/Frameworks/*.{framework,dylib}; do
+    [[ -e "$binary" ]] || continue
+    /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$binary"
+done
 rsync -a "$PROJECT_DIR/LinkPackages/" "$CODESIGNING_FOLDER_PATH/LinkPackages/"

@@ -24,18 +24,35 @@ HostSigning installedHostSigning()
             if (!url) return HostSigning::unknown;
             NSData* data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedAlways error:nullptr];
             if (!data.length) return HostSigning::unknown;
-            return detail::inspectHostSigning({static_cast<const char*>(data.bytes), data.length},
-                [](std::string_view payload)
+            const auto permission = [](std::string_view payload, bool fromProfile)
+            {
+                NSData* xml = [NSData dataWithBytes:payload.data() length:payload.size()];
+                id plist = [NSPropertyListSerialization propertyListWithData:xml
+                            options:NSPropertyListImmutable format:nullptr error:nullptr];
+                if (![plist isKindOfClass:[NSDictionary class]]) return HostSigning::unknown;
+                if (fromProfile)
                 {
-                    NSData* xml = [NSData dataWithBytes:payload.data() length:payload.size()];
-                    id plist = [NSPropertyListSerialization propertyListWithData:xml
-                                options:NSPropertyListImmutable format:nullptr error:nullptr];
-                    if (![plist isKindOfClass:[NSDictionary class]]) return HostSigning::unknown;
-                    id value = [plist objectForKey:@"inter-app-audio"];
-                    if (!value) return HostSigning::missing;
-                    if (![value isKindOfClass:[NSNumber class]]) return HostSigning::unknown;
-                    return [value boolValue] ? HostSigning::requested : HostSigning::missing;
-                });
+                    plist = [plist objectForKey:@"Entitlements"];
+                    if (![plist isKindOfClass:[NSDictionary class]]
+                        || ![[plist objectForKey:@"application-identifier"] isKindOfClass:[NSString class]])
+                        return HostSigning::unknown;
+                }
+                id value = [plist objectForKey:@"inter-app-audio"];
+                if (!value) return HostSigning::missing;
+                if (![value isKindOfClass:[NSNumber class]]) return HostSigning::unknown;
+                return [value boolValue] ? HostSigning::requested : HostSigning::missing;
+            };
+            const auto request = detail::inspectHostSigning(
+                {static_cast<const char*>(data.bytes), data.length},
+                [&permission](std::string_view xml) { return permission(xml, false); });
+            if (request != HostSigning::missing) return request;
+            NSURL* profileURL = [NSBundle.mainBundle URLForResource:@"embedded" withExtension:@"mobileprovision"];
+            if (!profileURL) return request;
+            NSData* profile = [NSData dataWithContentsOfURL:profileURL options:NSDataReadingMappedIfSafe error:nullptr];
+            if (!profile.length) return request;
+            return detail::diagnoseProfile(request,
+                {static_cast<const char*>(profile.bytes), profile.length},
+                [&permission](std::string_view xml) { return permission(xml, true); });
         }
     }();
     return result;
@@ -184,8 +201,16 @@ private:
 
     void timerCallback() override
     {
-        if (pendingController) attachWhenIdle();
+        if (controller) syncModalVisibility();
+        else if (pendingController) attachWhenIdle();
         else finish(nil);
+    }
+
+    void syncModalVisibility()
+    {
+        // UIKit draws above JUCE siblings in the same peer. Yield to a real
+        // modal dialog without detaching the vendor view or tracking focus.
+        nativeView.setVisible(!isCurrentlyBlockedByAnotherModalComponent());
     }
 
     void attachWhenIdle()
@@ -204,6 +229,8 @@ private:
         view.clipsToBounds = YES;
         nativeView.setView(view);
         resized();
+        syncModalVisibility();
+        startTimerHz(15);
         repaint();
     }
 

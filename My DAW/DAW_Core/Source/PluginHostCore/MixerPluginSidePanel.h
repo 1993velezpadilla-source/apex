@@ -993,47 +993,21 @@ private:
         repaint(viewport_.getBounds());
     }
 
-    void toggleSlotEditor(int slotIndex)
-    {
-        if (!chain_) return;
-        auto* slot = chain_->getSlot(slotIndex);
-        if (!slot) return;
-
-        if (slot->isEditorOpen())
-        {
-            slot->closeEditor();
-            return;
-        }
-        if (slot->isEditorMinimized())
-        {
-            slot->showEditor();
-            return;
-        }
-        openSlotEditor(slotIndex);
-    }
-
+    // Selecting an already open slot raises the current editor. Closing and
+    // minimizing are explicit header actions, independent of row selection.
     void openSlotEditor(int slotIndex)
     {
         if (!chain_) return;
         auto* slot = chain_->getSlot(slotIndex);
         if (!slot) return;
 
-        if (slot->isEditorOpen())
-        {
-            slot->showEditor();
-            return;
-        }
-        if (slot->isEditorMinimized())
+        if (slot->isEditorOpen() || slot->isEditorMinimized())
         {
             slot->showEditor();
             return;
         }
 
-       #if JUCE_IOS && JUCE_PLUGINHOST_AU
-        slot->openEditor(this);
-       #else
-        slot->openEditor();
-       #endif
+        slot->openEditor(getTopLevelComponent());
         if (slot->isEditorCreated() && onPluginEditorOpened && track_)
             onPluginEditorOpened(slot, track_->getID(), slotIndex);
     }
@@ -1394,7 +1368,7 @@ private:
                 }
                 if (target != fxpanel::Target::Body) return;
                 if (owner_.onSlotClickedWithModifiers) owner_.onSlotClickedWithModifiers(index_, e.mods);
-                owner_.toggleSlotEditor(index_);
+                owner_.openSlotEditor(index_);
                 return;
             }
             if (dragMode_ != DragMode::None)
@@ -1406,7 +1380,7 @@ private:
 
             if (clickedForToggle_ && e.getDistanceFromDragStart() < 8
                 && targetAt(e.position.toInt()) == fxpanel::Target::Body)
-                owner_.toggleSlotEditor(index_);
+                owner_.openSlotEditor(index_);
             clickedForToggle_ = false;
         }
 

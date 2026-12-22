@@ -29,6 +29,8 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/RecordedAutomationEditTests.cpp' -o "$RUNNER_TEMP/check-automation"
           "$RUNNER_TEMP/check-automation"
           python3 Apple/test_device_ipa.py
+          python3 Apple/test_signed_ipa.py
+          python3 Apple/test_build_provisioned.py
   inputs:
     runs-on: ubuntu-latest
     outputs:
@@ -133,26 +135,20 @@ jobs:
           if-no-files-found: error
           compression-level: 0
   build:
-    # Serialize the expensive native jobs, not unrelated simulator checks.
+    # One runner builds both SDKs. Reserving another Mac after the device build
+    # can leave the AUv3 integration tests permanently queued.
     concurrency:
-      group: apex-universal-native-${{ github.ref }}-${{ matrix.sdk }}
+      group: apex-universal-native-${{ github.ref }}
       cancel-in-progress: false
     needs: inputs
     if: needs.inputs.outputs.previous == ''
     outputs:
       simulator_artifact: ${{ steps.sim_upload.outputs.artifact-id }}
-    name: Release ${{ matrix.sdk }}
-    strategy:
-      fail-fast: false
-      # Run SDK preflight on the device builder. A second macOS runner may
-      # time out in the queue before executing any of the build steps.
-      max-parallel: 1
-      matrix:
-        sdk: [iphoneos, iphonesimulator]
+    name: Release iPhoneOS and Simulator
     runs-on: macos-26
-    timeout-minutes: ${{ matrix.sdk == 'iphonesimulator' && 210 || 120 }}
+    timeout-minutes: 280
     env:
-      SDK: ${{ matrix.sdk }}
+      SDK: iphoneos
     steps:
       - uses: actions/checkout@v4
         with:
@@ -160,11 +156,15 @@ jobs:
           persist-credentials: false
       - name: Verify packaging rules
         run: python3 Apple/test_device_ipa.py
-      - name: Configure shared DAW for the selected iOS SDK
+      - name: Fetch pinned JUCE for both SDKs
         run: |
           set -euo pipefail
           xcodebuild -version
           git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+      - &configure_apple
+        name: Configure shared DAW for the selected iOS SDK
+        run: |
+          set -euo pipefail
           arch=arm64
           if [[ "$SDK" == iphonesimulator ]]; then arch="$(uname -m)"; fi
           cmake -S Apple -B apple-build -G Xcode -DCMAKE_SYSTEM_NAME=iOS \
@@ -172,7 +172,6 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
       - name: Check the AUv3 host against the simulator SDK before the full link
-        if: matrix.sdk == 'iphoneos'
         timeout-minutes: 20
         run: |
           set -euo pipefail
@@ -199,7 +198,8 @@ jobs:
               "$editor/ArrangementViewCore.cpp" "$core/PluginHostCore/PluginChainCore.cpp" \
               "$core/AppCore/ApplicationCore.cpp" "$core/PluginSafetyCore/PluginSehGuardCore.cpp" \
               "$core/MainComponent.cpp" -x objective-c++ "$core/Main.cpp" Apple/AudioUnitEditor.mm
-      - name: Type-check the microphone bridge against this SDK and JUCE first
+      - &typecheck_apple
+        name: Type-check the microphone bridge against this SDK and JUCE first
         run: |
           set -euo pipefail
           target="arm64-apple-ios15.0"
@@ -208,7 +208,8 @@ jobs:
             -target "$target" -isysroot "$(xcrun --sdk "$SDK" --show-sdk-path)" \
             -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DNDEBUG=1 \
             -Ithird_party/JUCE/modules -I"My DAW/DAW_Core/Source" Apple/MicrophonePermission.mm
-      - name: Compile APEX and verify document types and orientations
+      - &compile_apple
+        name: Compile APEX and verify document types and orientations
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/compile.log"
@@ -222,7 +223,6 @@ jobs:
           echo "APP=$GITHUB_WORKSPACE/$app" >> "$GITHUB_ENV"
           xcrun vtool -show-build "$app/APEX"
       - name: Package the unprovisioned arm64 device app for local signing
-        if: matrix.sdk == 'iphoneos'
         run: |
           set -euo pipefail
           mkdir -p Payload
@@ -235,7 +235,6 @@ jobs:
           python3 Apple/check_device_ipa.py "$ipa" --inspector "$RUNNER_TEMP/inspect-claims"
           shasum -a 256 "$ipa" > "$ipa.sha256"
       - uses: actions/upload-artifact@v4
-        if: matrix.sdk == 'iphoneos'
         with:
           name: APEX-Magenta-Universal-${{ github.run_number }}-IPA
           path: |
@@ -244,8 +243,15 @@ jobs:
             *.entitlements
           if-no-files-found: error
           compression-level: 0
+      - name: Switch to Simulator after publishing the device IPA
+        run: |
+          set -euo pipefail
+          mv apple-build apple-build-device
+          echo "SDK=iphonesimulator" >> "$GITHUB_ENV"
+      - *configure_apple
+      - *typecheck_apple
+      - *compile_apple
       - name: Prepare the simulator app for installation
-        if: matrix.sdk == 'iphonesimulator'
         run: |
           set -euo pipefail
           # Only the iPhoneOS payload can use a device provisioning profile.
@@ -256,7 +262,6 @@ jobs:
           ditto -c -k --keepParent "$APP" APEX-simulator.zip
       - uses: actions/upload-artifact@v4
         id: sim_upload
-        if: matrix.sdk == 'iphonesimulator'
         with:
           name: APEX-iOS-simulator
           path: APEX-simulator.zip
@@ -265,17 +270,17 @@ jobs:
       # Runtime checks use the signed app on this runner after publishing it.
       # Keep both results even when the first profile fails.
       - name: Test iPad AUv3 discovery, Master FX, bypass and restore
-        if: ${{ !cancelled() && matrix.sdk == 'iphonesimulator' && steps.sim_upload.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.sim_upload.outcome == 'success' }}
         timeout-minutes: 45
         run: python3 -u Apple/test_mobile_auv3.py "$APP" tablets
       - name: Test iPhone live AUv3 registration, Track FX, bypass and restore
-        if: ${{ !cancelled() && matrix.sdk == 'iphonesimulator' && steps.sim_upload.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.sim_upload.outcome == 'success' }}
         timeout-minutes: 45
         run: python3 -u Apple/test_mobile_auv3.py "$APP" phones
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: logs-${{ matrix.sdk }}
+          name: logs-iphoneos
           path: |
             ${{ runner.temp }}/compile.log
             *.ipa

@@ -586,6 +586,9 @@ private:
     void componentBroughtToFront(juce::Component& editor) override
     {
         if (!phoneWorkspace_ || !editor.isShowing()) return;
+        // An embedded editor already shares our workspace. Reparenting the
+        // whole taskbar into its bounds would clip the other minimized items.
+        if (phoneWorkspace_->isParentOf(&editor)) return;
         editor.addChildComponent(this);
         setBounds(editor.getLocalBounds());
         toFront(false);

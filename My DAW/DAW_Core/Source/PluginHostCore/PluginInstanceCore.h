@@ -265,6 +265,14 @@ public:
         {
             if (embeddedParent_)
             {
+               #if JUCE_ANDROID
+                if (useLandscapeFullscreen_)
+                {
+                    mobileFullscreen_.toggle(*this);
+                    clampToScreen();
+                    return;
+                }
+               #endif
                 if (!maximized_) restoreBounds_ = getBounds();
                 maximized_ = !maximized_;
                 setResizable(!maximized_, false);
@@ -303,6 +311,10 @@ public:
 
             clampToScreen();
         }
+
+       #if JUCE_ANDROID
+        void useLandscapeFullscreen() { useLandscapeFullscreen_ = true; }
+       #endif
 
         void setPluginKey(const juce::String& key) { pluginKey_ = key; }
         const juce::String& getPluginKey() const { return pluginKey_; }
@@ -360,7 +372,7 @@ public:
             if (nativeEditorW_ <= 0 || nativeEditorH_ <= 0)
                 return;
 
-            if (embeddedParent_ && maximized_) maximiseButtonPressed();
+            if (embeddedParent_ && (maximized_ || isFullScreen())) maximiseButtonPressed();
             int newW = juce::roundToInt(nativeEditorW_ * scale);
             int newH = juce::roundToInt(nativeEditorH_ * scale) + (host_ != nullptr ? kHostHeaderH : 0);
             if (regionEditor_) newH = juce::jmax(300, newH);
@@ -404,7 +416,7 @@ public:
         {
             if (embeddedParent_)
             {
-                if (!maximized_) maximiseButtonPressed();
+                if (!maximized_ && !isFullScreen()) maximiseButtonPressed();
                 return;
             }
             auto displays = juce::Desktop::getInstance().getDisplays();
@@ -462,10 +474,19 @@ public:
                      juce::jlimit(area.getY(), juce::jmax(area.getY(), bottom), pos.y) };
         }
 
-        // Region editors share the safe content component of the mobile kiosk.
-        // No second peer or global scale conversion between hit testing and paint.
+        // A second mobile window can fall behind the DAW when an outside
+        // tap activates its peer. Use the durable workspace, never an FX row
+        // that disappears on track change. Desktop keeps its owned windows.
+        static juce::Component* mobileWorkspace()
+        {
+           #if JUCE_IOS || JUCE_ANDROID
+            if (auto* frame = dynamic_cast<juce::ResizableWindow*>(juce::Desktop::getInstance().getKioskModeComponent()))
+                return frame->getContentComponent();
+           #endif
+            return nullptr;
+        }
+
        #if JUCE_IOS || JUCE_ANDROID
-        // Other iOS editors use a separate peer, outside MainWindow's safe inset.
         // Re-evaluate after rotation even when only the cutout changes sides.
         void parentSizeChanged() override
         {
@@ -501,15 +522,19 @@ public:
 
         juce::Rectangle<int> embeddedArea() const
         {
-            if (!embeddedParent_) return {};
-            const auto local = embeddedParent_->getLocalBounds();
-            if (auto* frame = embeddedParent_->getParentComponent())
+            return embeddedParent_ ? workspaceArea(*embeddedParent_) : juce::Rectangle<int>();
+        }
+
+        static juce::Rectangle<int> workspaceArea(juce::Component& workspace)
+        {
+            const auto local = workspace.getLocalBounds();
+            if (auto* frame = workspace.getParentComponent())
                 if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
                 {
                     // MainWindow already removed some of the system margins.
                     // Intersect in the parent's actual coordinates to charge each once.
                     const auto screen = display->safeAreaInsets.subtractedFrom(frame->getLocalBounds());
-                    const auto safe = local.getIntersection(embeddedParent_->getLocalArea(frame, screen));
+                    const auto safe = local.getIntersection(workspace.getLocalArea(frame, screen));
                     if (!safe.isEmpty()) return safe;
                 }
             return local;
@@ -521,7 +546,7 @@ public:
             {
                 const auto area = embeddedArea();
                 if (area.isEmpty()) return;
-                auto b = maximized_ ? area : getBounds().constrainedWithin(area);
+                auto b = (maximized_ || isFullScreen()) ? area : getBounds().constrainedWithin(area);
                 if (getBounds() != b) setBounds(b);
                 return;
             }
@@ -1274,6 +1299,7 @@ public:
         bool editorIsResizable_ = false;
         #if JUCE_ANDROID
         DAW::AndroidPluginFullscreen mobileFullscreen_;
+        bool useLandscapeFullscreen_ = false;
        #endif
         bool maximized_ = false;
         bool closeRequestedByUser_ = false;
@@ -2511,20 +2537,22 @@ private:
                                                  : juce::TopLevelWindow::getActiveTopLevelWindow();
         auto name = plugin_->getName() + " \u2014 " + desc.manufacturerName;
         logOpen("window_create_start", "safeFallback=1 name=\"" + name + "\"");
-        juce::Component* embeddedParent = nullptr;
+        auto* embeddedParent = PluginEditorWindow::mobileWorkspace();
        #if JUCE_IOS || JUCE_ANDROID
-        if (region) embeddedParent = parent;
-        else if (desc.pluginFormatName == "APEX Native" && desc.fileOrIdentifier == "APEX::VocalTune")
-        {
-            if (auto* frame = dynamic_cast<juce::ResizableWindow*>(juce::Desktop::getInstance().getKioskModeComponent()))
-                embeddedParent = frame->getContentComponent();
-        }
+        if (region && parent) embeddedParent = parent;
        #endif
+        const bool startMaximized = region ||
+            (desc.pluginFormatName == "APEX Native" && desc.fileOrIdentifier == "APEX::VocalTune");
         auto window = std::make_unique<PluginEditorWindow>(name, ownerComponent, region, embeddedParent);
         if (embeddedParent)
         {
+            // Ordinary floating editors share the layer with Mixer and FX.
+            // A panel brought forward or a sheet can cover them without closing them.
             embeddedParent->addChildComponent(*window);
-            window->setAlwaysOnTop(true);
+            window->setAlwaysOnTop(startMaximized);
+           #if JUCE_ANDROID
+            if (!startMaximized) window->useLandscapeFullscreen();
+           #endif
         }
         logOpen("window_create_success", "windowValid=" + juce::String(window != nullptr ? 1 : 0));
         std::weak_ptr<void> weak = lifetimeToken_;
@@ -2596,7 +2624,7 @@ private:
         logOpen("pre_show", "clampToScreen_start=1");
         window->clampToScreen();
         logOpen("pre_show", "clampToScreen_success=1");
-        if (parent != nullptr)
+        if (!embeddedParent && parent != nullptr)
         {
             window->centreAroundComponent(parent, window->getWidth(), window->getHeight());
            #if JUCE_IOS
@@ -2612,7 +2640,7 @@ private:
                              juce::jmin(window->getWidth(), safe.getWidth() * 9 / 10)),
                 juce::jlimit(juce::jmin(300, safe.getHeight()), safe.getHeight(),
                              juce::jmin(window->getHeight(), safe.getHeight() * 9 / 10))));
-            window->maximiseButtonPressed();
+            if (startMaximized) window->maximiseButtonPressed();
         }
         window->setVisible(true);
         window->toFront(true);

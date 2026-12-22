@@ -31,10 +31,24 @@ set(apex_mobile_orientations
     UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown
     UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight)
 set(apex_au_host FALSE)
+set(apex_identifier "com.xziel.apex")
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(apex_au_host TRUE)
+    set(APEX_IOS_TEAM_ID "" CACHE STRING "Apple development team for local device signing")
+    set(APEX_IOS_BUNDLE_ID "com.xziel.apex" CACHE STRING "App identifier registered with this team")
+    if(APEX_IOS_TEAM_ID)
+        if(NOT CMAKE_GENERATOR STREQUAL "Xcode" OR CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator"
+                OR (DEFINED CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED
+                    AND NOT CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED))
+            message(FATAL_ERROR "A development team requires a signing-enabled Xcode device build")
+        endif()
+        if(NOT APEX_IOS_BUNDLE_ID MATCHES "^[a-zA-Z0-9-]+([.][a-zA-Z0-9-]+)+$")
+            message(FATAL_ERROR "The device app needs an explicit bundle identifier")
+        endif()
+        set(apex_identifier "${APEX_IOS_BUNDLE_ID}")
+    endif()
 endif()
-juce_add_gui_app(APEX PRODUCT_NAME APEX COMPANY_NAME Xziel BUNDLE_ID com.xziel.apex
+juce_add_gui_app(APEX PRODUCT_NAME APEX COMPANY_NAME Xziel BUNDLE_ID "${apex_identifier}"
     PLUGINHOST_AU ${apex_au_host}
     ICON_BIG "${core}/Assets/Brand/Apex.png"
     MICROPHONE_PERMISSION_ENABLED TRUE MICROPHONE_PERMISSION_TEXT "APEX uses the microphone to record audio tracks."
@@ -48,6 +62,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/sign_auv3_host.py"
         request "${host_entitlements}" COMMAND_ERROR_IS_FATAL ANY)
     configure_file("${host_entitlements}" "${CMAKE_CURRENT_BINARY_DIR}/APEX.entitlements" COPYONLY)
+    if(APEX_IOS_TEAM_ID)
+        # Keep the entitlement on the app target only. Ask Xcode to provision
+        # the real host instead of passing its binary through a second signer.
+        set_target_properties(APEX PROPERTIES
+            XCODE_GENERATE_SCHEME TRUE
+            XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${APEX_IOS_TEAM_ID}"
+            XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${apex_identifier}"
+            XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic
+            XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "Apple Development"
+            XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_BINARY_DIR}/APEX.entitlements"
+            XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
+            XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED YES)
+    endif()
 endif()
 # Merge after JUCE creates the SDK-specific template, before Xcode's plist processing and signing.
 get_target_property(bundle_plist APEX MACOSX_BUNDLE_INFO_PLIST)

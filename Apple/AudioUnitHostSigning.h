@@ -5,13 +5,32 @@
 
 namespace DAW::ios
 {
-// This is a diagnostic of the *installed app's* signing request only. iOS
-// alone decides which extensions are visible. Never use this to filter them.
-enum class HostSigning { unknown, requested, missing, simulator };
+// Local diagnostics only. iOS alone decides which extensions are visible.
+// Never use this information to filter units or gate the system query.
+enum class HostSigning { unknown, requested, missing, simulator, missingBoth, missingRequestOnly };
 HostSigning installedHostSigning();
 
 namespace detail
 {
+// The profile's plist describes its permissions. This is a hint, not a
+// trust check. Production App Store builds need not contain any profile.
+template <typename ReadPlist>
+HostSigning diagnoseProfile(HostSigning request, std::string_view profile, ReadPlist read)
+{
+    if (request != HostSigning::missing || profile.empty() || profile.size() > (8u << 20))
+        return request;
+    constexpr std::string_view close = "</plist>";
+    const auto start = profile.find("<plist");
+    if (start == std::string_view::npos || profile.find("<plist", start + 1) != std::string_view::npos)
+        return request;
+    const auto end = profile.find(close, start);
+    if (end == std::string_view::npos) return request;
+    const auto hint = read(profile.substr(start, end + close.size() - start));
+    if (hint == HostSigning::requested) return HostSigning::missingRequestOnly;
+    if (hint == HostSigning::missing) return HostSigning::missingBoth;
+    return request;
+}
+
 // Read the optional XML slot of a thin, little-endian arm64 Mach-O. Use the
 // mapped executable so this doesn't read the entire app into a second buffer.
 // No private Security APIs. Unfamiliar layouts (including DER-only signatures)

@@ -27,3 +27,21 @@ Los casos de simulador usan extensiones independientes de prueba. La prueba de i
 En hardware, comparar en el mismo dispositivo dos o más efectos de fabricantes distintos que ya funcionen en otro host. Verificar el selector sin texto de búsqueda, insertar en una pista y en Master, abrir la interfaz, mover un parámetro durante la reproducción, comprobar bypass y restaurar el proyecto. Repetir tras instalar otro AUv3 y volver a APEX. Anotar por separado cualquier fallo de registro, carga, vista o audio. El simulador no valida los permisos del perfil instalado ni la compatibilidad de esos productos.
 
 En automatización, [Logic Pro para iPad](https://support.apple.com/guide/logicpro-ipad/lpipccc7e9ff/ipados) usa un toque en modo Pencil y arrastre en modo Brush. En APEX, comprobar en la pista seleccionada que Draw añade un punto, Brush permite un trazo y el control se puede desactivar. Al mantener el Pencil 500 ms sobre un punto existente con Brush desactivado, el menú debe abrirse al soltar y el valor debe conservarse. Repetir con el dedo y comprobar que un arrastre deliberado sigue moviendo el punto.
+
+## Generar una IPA de desarrollo con autorización real
+
+Desde la raíz del repositorio en una Mac con Xcode, CMake y el equipo de desarrollo ya configurado, usa el identificador explícito de la instalación que deseas actualizar. Para conservar proyectos, mantén la misma identidad de aplicación y guarda una copia de los proyectos antes de cambiar de método de instalación.
+
+```sh
+python3 Apple/build_provisioned.py --team "$APPLE_TEAM_ID" --bundle "$APEX_BUNDLE_ID" --juce "$JUCE_ROOT" --output APEX-Development.ipa
+```
+
+El destino APEX usa firma automática de Apple y JUCE 8.0.12. Xcode puede actualizar los recursos de firma del equipo. Para comprobar un dispositivo concreto añade `--device` con su identificador local. La inscripción de un dispositivo nuevo requiere además `--register-device`. La herramienta verifica la firma, los permisos, el identificador y el perfil del paquete antes de guardar la IPA. Guarda esa IPA en privado. Instálala directamente con Xcode o Apple Configurator. En Windows, si ya está firmada para el iPad, usa Normal Install de Sideloadly o `ideviceinstaller install APEX-Development.ipa` sin firmarla de nuevo.
+
+En Windows se puede comprobar una IPA ya firmada con `py -3 Apple/check_signed_ipa.py APEX-Development.ipa`. El verificador solo lee metadatos, sin enviarlos a la red. No certifica la validez criptográfica ni la autorización del dispositivo. Se espera que rechace la IPA genérica preparada por CI, que aún necesita la firma de instalación.
+
+Al abrir AUv3, si falta el permiso, APEX intenta distinguir si el perfil incorporado lo menciona. Esta lectura del plist es orientativa. El permiso efectivo lo decide iOS. Ni el aviso ni la ausencia de un perfil bloquean la consulta del catálogo. Apple lo documenta en [WWDC 2017, diapositiva 103](https://devstreaming-cdn.apple.com/videos/wwdc/2017/501fo36iwi2moz2l222/501/501_whats_new_in_audio.pdf#page=103). [JUCE documentó la detección en iOS 16](https://forum.juce.com/t/issues-finding-installed-auv3-plugins-with-audiopluginhost-example-on-ios16/54901).
+
+## Ventana flotante
+
+La prueba del editor AUv3 en iPad exige que la ventana comparta la superficie del DAW. Un control exterior recibe el foco y cambia de estado mientras la vista nativa sigue montada. La X debe cerrar el editor sin eliminar el efecto. En un dispositivo real, repetir con transporte, selección de pistas, mixer, teclado y menús modales. Comprobar el retorno del editor tras cerrar el menú y que se pueda traer al frente desde la misma ranura.

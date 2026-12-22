@@ -155,7 +155,7 @@ private:
         if (chain_.hasPlugin(slotIndex_))
         {
             if (auto* slot = chain_.getSlot(slotIndex_))
-                slot->openEditor();
+                slot->openEditor(getTopLevelComponent());
         }
         else showPluginBrowser();
     }
@@ -236,7 +236,7 @@ private:
                                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                                                                      "AUv3 Load Failed", error);
                             else if (auto* slot = destination->getSlot(index))
-                                slot->openEditor();
+                                slot->openEditor(safeThis->getTopLevelComponent());
                         });
                     return;
                 }
@@ -268,7 +268,7 @@ private:
                 else if (safeThis)
                 {
                     if (auto* slot = chainPtr->getSlot(capturedSlot))
-                        slot->openEditor();
+                        slot->openEditor(safeThis->getTopLevelComponent());
                 }
                 if (safeThis) safeThis->repaint();
             }, {}, PluginPickerSheet::trackReload(*this, scanner_));
@@ -335,7 +335,7 @@ private:
                  // Re-read slot at callback time — avoids dangling pointer if
                 // rebuildInlineSlots() was called while the menu was open.
                 auto* slot = safeThis->chain_.getSlot(safeThis->slotIndex_);
-                if (result == 10) { if (slot) slot->openEditor(); }
+                if (result == 10) { if (slot) slot->openEditor(safeThis->getTopLevelComponent()); }
                 else if (result == 20) { safeThis->chain_.removePlugin(safeThis->slotIndex_); if (safeThis) safeThis->repaint(); }
             });
     }
