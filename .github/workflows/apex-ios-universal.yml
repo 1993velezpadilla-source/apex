@@ -15,7 +15,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: apex-universal-device-${{ github.ref }}
+  group: apex-universal-ios-${{ github.ref }}
   # Let the existing native jobs finish so validation-only runs can reuse their outputs.
   cancel-in-progress: false
 
@@ -57,11 +57,16 @@ jobs:
           workflow = ".github/workflows/apex-ios-universal.yml"
           def compiler(text):
               release = text.split("\n    name: Release ", 1)[-1].split("\n  simulate:", 1)[0]
-              return release.split("\n      # Runtime checks", 1)[0]
+              # Compare through the entire device packaging step. A runner
+              # always re-signs the simulator bundle before installing it.
+              return release.split("\n      - name: Prepare the simulator app for installation", 1)[0]
           native = compiler(Path(workflow).read_text())
           runs = api("runs?branch=" + os.environ["GITHUB_REF_NAME"] + "&event=push&per_page=70")
           for run in runs["workflow_runs"]:
-              if run["status"] != "completed" or run["path"] != workflow:
+              # Uploaded v4 artifacts are immutable. A native build can have
+              # both archives ready while the long simulator checks still run.
+              if (run["path"] != workflow or run["status"] not in ("completed", "in_progress")
+                  or str(run["id"]) == os.environ["GITHUB_RUN_ID"]):
                   continue
               sha = run["head_sha"]
               if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"]).returncode:
@@ -242,7 +247,10 @@ jobs:
         if: matrix.sdk == 'iphonesimulator'
         run: |
           set -euo pipefail
-          python3 Apple/sign_auv3_host.py prepare "$APP" apple-build/APEX.entitlements
+          # Only the iPhoneOS payload can use a device provisioning profile.
+          # Do not copy its restricted entitlement to a macOS simulator process.
+          [[ "$(plutil -extract DTPlatformName raw -o - "$APP/Info.plist")" == iphonesimulator ]]
+          codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict "$APP"
           ditto -c -k --keepParent "$APP" APEX-simulator.zip
       - uses: actions/upload-artifact@v4
@@ -300,7 +308,9 @@ jobs:
       - name: Install simulator build
         run: |
           ditto -x -k APEX-simulator.zip .
-          codesign --force --deep --preserve-metadata=entitlements --sign - APEX.app
+          # This also normalizes older simulator artifacts signed like a device.
+          [[ "$(plutil -extract DTPlatformName raw -o - APEX.app/Info.plist)" == iphonesimulator ]]
+          codesign --force --deep --sign - APEX.app
           codesign --verify --deep --strict APEX.app
           xcrun simctl list devices available
       - name: Check project recovery after backgrounding and relaunch
