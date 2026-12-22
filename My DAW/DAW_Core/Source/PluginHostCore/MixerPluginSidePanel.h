@@ -236,6 +236,11 @@ public:
         updatePollingState();
     }
 
+    void showAddEffectPicker()
+    {
+        showPluginBrowserForSlot(-1, PluginExecutionMode::InProcess, false);
+    }
+
     void clearTrack()
     {
         track_ = nullptr;
@@ -1704,7 +1709,7 @@ private:
                     juce::AlertWindow::showMessageBoxAsync(
                         juce::MessageBoxIconType::WarningIcon,
                         "Plugin Load Error", error);
-            }, std::move(openVocal));
+            }, std::move(openVocal), PluginPickerSheet::trackReload(*this, scanner_));
     }
 
     // ── Add Button ──────────────────────────────────────────────────────
@@ -1735,7 +1740,7 @@ private:
         bool hovered_ = false;
 
         void showPluginBrowser()
-        { owner_.showPluginBrowserForSlot(-1,PluginExecutionMode::InProcess,false); }
+        { owner_.showAddEffectPicker(); }
 
     };
 

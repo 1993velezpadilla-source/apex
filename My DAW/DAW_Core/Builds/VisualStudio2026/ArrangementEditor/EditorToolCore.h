@@ -5,6 +5,7 @@
 // ===========================================================================
 #pragma once
 #include <JuceHeader.h>
+#include "../../../Source/UICore/ApexRadialSelection.h"
 #include <functional>
 #include <string>
 
@@ -86,9 +87,14 @@ namespace ArrangementEditor
 
         juce::Value multipleSelectEnabled { juce::var(false) };
 
+        void toggleTool(EditorTool requested)
+        {
+            setActiveTool(DAW::ApexRadialSelection::toggle(m_active, requested, EditorTool::Select));
+        }
+
         void toggleMultipleSelect()
         {
-            setActiveTool(m_active == EditorTool::MultiSelect ? EditorTool::Select : EditorTool::MultiSelect);
+            toggleTool(EditorTool::MultiSelect);
         }
 
         void setActiveTool(EditorTool t)

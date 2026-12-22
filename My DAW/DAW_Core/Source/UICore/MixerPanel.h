@@ -25,6 +25,7 @@
 #include "../PluginHostCore/PluginSlotUI.h"
 #include "TrackSelectionVisualCore.h"
 #include "ApexRadialContextMenu.h"
+#include "ApexRadialSelection.h"
 #include "BeatMakingFeaturePolicy.h"
 #include "InputTrimFloatingPanel.h"
 #include "MixerHardware.h"
@@ -999,9 +1000,12 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             : currentAutoMode_;
         auto addMode = [&](const char* name, Mode mode)
         {
-            modes.addItem(name, true, mode == liveMode, action([mode](MixerStrip& s)
+            modes.addItem(name, mode != Mode::Off || liveMode != Mode::Off, mode == liveMode, action([mode](MixerStrip& s)
             {
-                s.setAutomationModeForTrack(mode);
+                const auto current = s.volumeParameter_
+                    ? apex::automation::AutomationModeState::getInstance().getMode(s.volumeParameter_->getID())
+                    : s.currentAutoMode_;
+                s.setAutomationModeForTrack(ApexRadialSelection::toggle(current, mode, Mode::Off));
             }));
         };
         addMode("Off", Mode::Off);
@@ -2954,8 +2958,8 @@ private:
             constexpr int kRecordDry = 1;
             constexpr int kRecordPostFader = 2;
 
-            menu.addItem(kRecordDry, "Record Dry / Pre-Fader (no effects printed)", true,
-                         track_.getRecordMode() == TrackRecordMode::Dry);
+            const bool dry = track_.getRecordMode() == TrackRecordMode::Dry;
+            menu.addItem(kRecordDry, "Record Dry / Pre-Fader (no effects printed)", !dry, dry);
             menu.addItem(kRecordPostFader,
                          "Record Wet / Post-Fader (track FX + fader printed)", true,
                          track_.getRecordMode() == TrackRecordMode::PostFader);
@@ -2964,12 +2968,14 @@ private:
                          false, false);
 
             ApexRadialContextMenu::show(std::move(menu), this, e.getScreenPosition(),
-                               [this, kRecordDry, kRecordPostFader](int result)
+                               [safe = juce::Component::SafePointer<MixerStrip>(this)](int result)
                                {
+                                   if (!safe || !safe->listenersAttached_) return;
                                    if (result == kRecordDry)
-                                       track_.setRecordMode(TrackRecordMode::Dry);
+                                       safe->track_.setRecordMode(TrackRecordMode::Dry);
                                    else if (result == kRecordPostFader)
-                                       track_.setRecordMode(TrackRecordMode::PostFader);
+                                       safe->track_.setRecordMode(ApexRadialSelection::toggle(safe->track_.getRecordMode(),
+                                           TrackRecordMode::PostFader, TrackRecordMode::Dry));
                                });
         };
         autoModeBtn_.onClick = [this] { cycleAutomationMode(); };

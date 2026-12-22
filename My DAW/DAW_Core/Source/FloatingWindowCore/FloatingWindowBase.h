@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
+#include <optional>
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexPrimitives.h"
 
@@ -71,7 +72,7 @@ public:
     void setEmbedded(bool e)
     {
         embedded_   = e;
-        isDragging_ = false;
+        dragOwner_.reset();
         snapPreview_= SnapMode::None;
         if (border_) border_->setVisible(!e);
         layoutContent();
@@ -211,7 +212,7 @@ public:
         g.fillRect(tR.getX(), tR.getBottom(), tR.getWidth(), 1.f);
 
         // Snap preview glow overlay
-        if (isDragging_ && snapPreview_ != SnapMode::None)
+        if (dragOwner_ && snapPreview_ != SnapMode::None)
         {
             g.setColour(a.color.violet.withAlpha(0.35f));
             g.fillRoundedRectangle(bounds, corner);
@@ -267,6 +268,10 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (embedded_) return;
+        // A second contact cannot take over a title bar mid-drag.
+        if (dragOwner_ && *dragOwner_ != e.source && dragOwner_->isDragging()) return;
+        dragOwner_.reset();
+        snapPreview_ = SnapMode::None;
         toFront(true);
         grabKeyboardFocus();
 
@@ -306,7 +311,7 @@ public:
                 }
                 setTopLeftPosition(newX, newY);
             }
-            isDragging_ = true;
+            dragOwner_ = e.source;
             dragger_.startDraggingComponent(this, e);
             if (onDragStarted) onDragStarted();
         }
@@ -314,22 +319,22 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (embedded_ || !isDragging_) return;
+        if (embedded_ || !dragOwner_ || *dragOwner_ != e.source) return;
 
         dragger_.dragComponent(this, e, &constrainer_);
 
         if (snapOnDrag_) updateSnapPreview(e.getScreenPosition());
     }
 
-    void mouseUp(const juce::MouseEvent&) override
+    void mouseUp(const juce::MouseEvent& e) override
     {
-        bool wasDragging = isDragging_;
-        if (!embedded_ && isDragging_ && snapPreview_ != SnapMode::None)
+        if (!dragOwner_ || *dragOwner_ != e.source) return;
+        dragOwner_.reset();
+        if (!embedded_ && snapPreview_ != SnapMode::None)
             applySnapMode(snapPreview_);
-        isDragging_  = false;
         snapPreview_ = SnapMode::None;
         repaint();
-        if (wasDragging && onDragEnded) onDragEnded();
+        if (onDragEnded) onDragEnded();
     }
 
     void mouseMove(const juce::MouseEvent& e) override 
@@ -430,7 +435,7 @@ private:
     juce::Rectangle<int> preMaxBounds_;
     juce::Rectangle<int> preSnapBounds_;
     int                  preMiniH_   = 300;
-    bool                 isDragging_  = false;
+    std::optional<juce::MouseInputSource> dragOwner_;
 
     enum class BtnHit { None, Close, Maximize, Minimize };
     struct Btns { juce::Rectangle<float> close, minimize, maximize; }; 

@@ -42,7 +42,7 @@ namespace ArrangementEditor
         {
             auto btn = std::make_unique<EditorToolButtonCore>(tool, m_state);
             btn->onClick = [this](EditorTool t) {
-                m_state.setActiveTool(t);
+                m_state.toggleTool(t);
             };
             addAndMakeVisible(*btn);
             m_buttons.push_back(std::move(btn));

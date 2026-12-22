@@ -212,9 +212,35 @@ private:
         juce::Component::SafePointer<PluginSlotUI> safeThis(this);
         PluginPickerSheet::show(*this,list,
              [safeThis, chainPtr, scannerPtr, capturedSlot,
+             #if JUCE_IOS && JUCE_PLUGINHOST_AU
+              weakChain=chain_.weak_from_this(),
+              original=chain_.getSlot(capturedSlot) ? chain_.getSlot(capturedSlot)->getPluginInstanceId() : juce::String(),
+             #endif
               requestedMode, preserveCurrentMode](const juce::PluginDescription& desc)
              {
                 if (!safeThis) return;
+               #if JUCE_IOS && JUCE_PLUGINHOST_AU
+                if (PluginChainCore::isAudioUnit(desc))
+                {
+                    auto chain = weakChain.lock();
+                    if (!chain) return;
+                    auto* current = chain->getSlot(capturedSlot);
+                    if (current ? current->getPluginInstanceId() != original : original.isNotEmpty()) return;
+                    chain->loadAudioUnitAsync(current ? capturedSlot : -1, desc, scannerPtr->getFormatManager(),
+                        [safeThis, weakChain](int index, juce::String error)
+                        {
+                            auto destination = weakChain.lock();
+                            if (!destination || !safeThis) return;
+                            safeThis->repaint();
+                            if (index < 0)
+                                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                     "AUv3 Load Failed", error);
+                            else if (auto* slot = destination->getSlot(index))
+                                slot->openEditor();
+                        });
+                    return;
+                }
+               #endif
                  juce::String err;
                  PluginInsertOptions insertOptions;
                  insertOptions.executionMode = requestedMode;
@@ -245,7 +271,7 @@ private:
                         slot->openEditor();
                 }
                 if (safeThis) safeThis->repaint();
-            });
+            }, {}, PluginPickerSheet::trackReload(*this, scanner_));
     }
 
     void showContextMenu(juce::Point<int> screenPos = {})

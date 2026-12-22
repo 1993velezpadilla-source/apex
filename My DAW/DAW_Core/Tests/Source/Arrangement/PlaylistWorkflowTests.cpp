@@ -25,6 +25,26 @@ public:
     void runTest() override
     {
         using namespace ArrangementEditor;
+        beginTest("A second tool activation exits editing without changing restore semantics");
+        {
+            EditorToolState state;
+            for (auto tool : {EditorTool::Split, EditorTool::Eraser, EditorTool::Draw, EditorTool::Mute,
+                              EditorTool::Stretch, EditorTool::Zoom, EditorTool::TimeScrub, EditorTool::MultiSelect})
+            {
+                state.toggleTool(tool);
+                state.setActiveTool(tool);
+                expect(state.getActiveTool() == tool);
+                state.toggleTool(tool);
+                expect(state.getActiveTool() == EditorTool::Select);
+                expect(!static_cast<bool>(state.multipleSelectEnabled.getValue()));
+            }
+            DAW::Track track("deselect-automation", "Voice");
+            DAW::ApexRadialSelection::toggleTarget(track, "track.pan");
+            expect(DAW::ApexRadialSelection::visibleTarget(track) == "track.pan");
+            DAW::ApexRadialSelection::toggleTarget(track, "track.pan");
+            expect(DAW::ApexRadialSelection::visibleTarget(track).isEmpty());
+            expect(track.getActiveAutomationParameterId() == "track.pan");
+        }
         beginTest("Multiple Select publishes the whole group and keeps it when switching tools");
         {
             ArrangementViewCore editor;

@@ -17,7 +17,12 @@ public:
 	{
 		setInterceptsMouseClicks(true, true);
 
+	   #if JUCE_IOS
+		setWantsKeyboardFocus(true);
+		title_.setText("Save project before returning to Start?", juce::dontSendNotification);
+	   #else
 		title_.setText("Save project before closing?", juce::dontSendNotification);
+	   #endif
 		title_.setJustificationType(juce::Justification::centred);
 		title_.setColour(juce::Label::textColourId, juce::Colours::white);
 		title_.setInterceptsMouseClicks(false, false);
@@ -46,6 +51,15 @@ public:
 		addAndMakeVisible(dontSaveBtn_);
 	}
 
+   #if JUCE_IOS
+	bool keyPressed(const juce::KeyPress& key) override
+	{
+		if (key != juce::KeyPress::escapeKey) return false;
+		if (callbacks.onCancel) callbacks.onCancel();
+		return true;
+	}
+   #endif
+
 	void paint(juce::Graphics& g) override
 	{
 		auto b = getLocalBounds().toFloat();
@@ -66,7 +80,11 @@ public:
 		title_.setBounds(panel.removeFromTop(54).reduced(14, 14));
 		panel.removeFromTop(4);
 
+	   #if JUCE_IOS
+		auto btnRow = panel.removeFromBottom(68).reduced(10, 10);
+	   #else
 		auto btnRow = panel.removeFromBottom(54).reduced(14, 10);
+	   #endif
 		const int gap = 10;
 		const int w = (btnRow.getWidth() - gap * 2) / 3;
 		saveBtn_.setBounds(btnRow.removeFromLeft(w));

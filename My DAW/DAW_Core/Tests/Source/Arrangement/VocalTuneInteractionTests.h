@@ -1404,6 +1404,27 @@ public:
             }
         }
 
+        beginTest("Tools and Note wheel deselect each editing mode into navigation, even on reopen");
+        {
+            ApexTuneEditorComponent ed;
+            const auto previous = ed.tools_.active;
+            ed.setTool(Tool::pan);
+            for (int id : {2, 12, 3, 4, 5})
+            {
+                ed.applyAction(id);
+                const auto chosen = ed.tools_.active;
+                expect(chosen != Tool::pan && ed.pitchTrace_->tool_ == chosen);
+                ed.applyAction(0);
+                expect(ed.tools_.active == chosen);
+                ed.applyAction(id);
+                expect(ed.tools_.active == Tool::pan && ed.pitchTrace_->tool_ == Tool::pan);
+                expect(ed.tools_.getButtonText() == "Tools");
+            }
+            ApexTuneEditorComponent reopened;
+            expect(reopened.tools_.active == Tool::pan && reopened.pitchTrace_->tool_ == Tool::pan);
+            ed.setTool(previous);
+        }
+
         beginTest("Transport, pitch and time zoom controls fit compact landscape and desktop");
         ApexTuneEditorComponent editor;
         int play = 0, stop = 0, rewind = 0, done = 0;

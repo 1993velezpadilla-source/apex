@@ -919,6 +919,15 @@ struct PhoneChromeTapState
     }
 };
 
+// Keep very short taps visible for a frame, then fade without moving the
+// icon. Elapsed time uses unsigned subtraction so a clock wrap is harmless.
+constexpr float launcherReleaseStrength(std::uint32_t elapsedMs) noexcept
+{
+    if (elapsedMs <= 40) return 1.f;
+    if (elapsedMs >= 180) return 0.f;
+    return static_cast<float>(180 - elapsedMs) / 140.f;
+}
+
 // Four phone Transport launchers (Mixer, Sends, FX, Browser) must
 // activate only after a stationary release on the same launcher. A gesture
 // cancelled during mouseDrag stays cancelled even if it returns to origin.

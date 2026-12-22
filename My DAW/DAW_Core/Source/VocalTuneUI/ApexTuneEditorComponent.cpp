@@ -13,6 +13,7 @@
  #undef small
 #endif
 #include "../UICore/ApexRadialContextMenu.h"
+#include "../UICore/ApexRadialSelection.h"
 #include "../VocalTuneCore/ApexScaleSnapCore.h"
 
 namespace apex { namespace vocaltune {
@@ -28,7 +29,16 @@ namespace
     juce::Path toolGlyph(Tool tool)
     {
         juce::Path p;
-        if (tool == Tool::pitch)
+        if (tool == Tool::pan)
+        {
+            p.startNewSubPath(10,2); p.lineTo(10,18);
+            p.startNewSubPath(2,10); p.lineTo(18,10);
+            p.startNewSubPath(7,5); p.lineTo(10,2); p.lineTo(13,5);
+            p.startNewSubPath(7,15); p.lineTo(10,18); p.lineTo(13,15);
+            p.startNewSubPath(5,7); p.lineTo(2,10); p.lineTo(5,13);
+            p.startNewSubPath(15,7); p.lineTo(18,10); p.lineTo(15,13);
+        }
+        else if (tool == Tool::pitch)
         {
             p.startNewSubPath(10,2); p.lineTo(10,18);
             p.startNewSubPath(5,7); p.lineTo(10,2); p.lineTo(15,7);
@@ -240,24 +250,24 @@ void ApexTuneEditorComponent::toggleBox()
 
 void ApexTuneEditorComponent::setTool(Tool mode)
 {
+    const char* label = mode == Tool::pan ? "Tools" : nullptr;
     for (const auto& info : vocalTools)
-        if (info.tool == mode)
-        {
-            lastEditingTool = tools_.active = mode;
-            tools_.setButtonText(info.label);
-            tools_.setTitle(juce::String("Tools: ") + info.label);
-            const char* guide = mode == Tool::contour
-                ? "Drag a hollow point or the line to shape pitch. Hold a solid point, then release to reset or delete it."
-                : mode == Tool::pitch ? "Drag a note vertically to tune it. Hold and release for note actions. Tap here to change tools."
-                : mode == Tool::cut ? "Tap a note where you want to split it. Choose Edit in Tools to glue selected notes."
-                : mode == Tool::drift ? "Drag a note to adjust slow pitch movement. Tap here to change tools."
-                : "Drag a note to adjust vibrato depth. Tap here to change tools.";
-            tools_.setTooltip(guide);
-            pitchTrace_->setTool(mode);
-            if (pitchTrace_->boxSelection()) toggleBox();
-            tools_.repaint();
-            return;
-        }
+        if (info.tool == mode) label = info.label;
+    if (label == nullptr) return;
+
+    lastEditingTool = tools_.active = mode;
+    tools_.setButtonText(label);
+    tools_.setTitle(mode == Tool::pan ? juce::String("Tools") : juce::String("Tools: ") + label);
+    const char* guide = mode == Tool::pan ? "Drag to pan without editing notes. Tap here to choose a tool."
+        : mode == Tool::contour ? "Drag a hollow point or the line to shape pitch. Hold a solid point, then release to reset or delete it."
+        : mode == Tool::pitch ? "Drag a note vertically to tune it. Hold and release for note actions. Tap here to change tools."
+        : mode == Tool::cut ? "Tap a note where you want to split it. Choose Edit in Tools to glue selected notes."
+        : mode == Tool::drift ? "Drag a note to adjust slow pitch movement. Tap here to change tools."
+        : "Drag a note to adjust vibrato depth. Tap here to change tools.";
+    tools_.setTooltip(guide);
+    pitchTrace_->setTool(mode);
+    if (pitchTrace_->boxSelection()) toggleBox();
+    tools_.repaint();
 }
 
 void ApexTuneEditorComponent::closeEditor()
@@ -308,7 +318,11 @@ void ApexTuneEditorComponent::showNoteOptions(juce::Point<int> at)
 void ApexTuneEditorComponent::applyAction(int action)
 {
     for (const auto& info : vocalTools)
-        if (action == info.id) { setTool(info.tool); return; }
+        if (action == info.id)
+        {
+            setTool(DAW::ApexRadialSelection::toggle(tools_.active, info.tool, Tool::pan));
+            return;
+        }
     switch (action)
     {
         case 14: pitchTrace_->fitZoom(false); break;

@@ -6,6 +6,7 @@
 #include "../FloatingWindowCore/FloatingWindowBase.h"
 #include "GlassMixerLookAndFeel.h"
 #include "FloatingGlass.h"
+#include "ButtonTapFeedback.h"
 #include "MobilePanelGeometry.h"
 
 namespace DAW {
@@ -220,6 +221,7 @@ public:
         snapOnDrag_ = !phone;
         setResizeGripWidth(frameInset());
         pendingPhoneToolbarTap_.invalidate();
+        toolbarFeedback_.clear();
     }
 
     void setMobileRoutingVisualsEnabled(bool enabled)
@@ -306,6 +308,7 @@ protected:
                 }
         }
         paintToolbar(g, zone);
+        toolbarFeedback_.paint(g);
     }
 
     void paintOverChildren(juce::Graphics& g) override
@@ -367,12 +370,14 @@ public:
     void resized() override
     {
         pendingPhoneToolbarTap_.invalidate();
+        toolbarFeedback_.clear();
         FloatingWindowBase::resized();
     }
 
     void visibilityChanged() override
     {
         pendingPhoneToolbarTap_.invalidate();
+        toolbarFeedback_.clear();
         headerDragSource_ = -1;
         FloatingWindowBase::visibilityChanged();
     }
@@ -381,11 +386,13 @@ protected:
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (isEmbedded() || headerDragSource_ >= 0) return;
-        const int id = chromeButtonAt(e.position);
+        const auto [bounds, id] = chromeButtonAt(e.position);
         if (id != 0 || pendingPhoneToolbarTap_.activeCount != 0)
         {
             toFront(true);
             pendingPhoneToolbarTap_.begin(id, e.source.getIndex());
+            if (pendingPhoneToolbarTap_.eligible) toolbarFeedback_.press(bounds);
+            else toolbarFeedback_.clear();
             return;
         }
         headerDragSource_ = e.source.getIndex();
@@ -399,6 +406,7 @@ protected:
             pendingPhoneToolbarTap_.move(e.source.getIndex(),
                                          e.getDistanceFromDragStartX(),
                                          e.getDistanceFromDragStartY());
+            if (!pendingPhoneToolbarTap_.eligible) toolbarFeedback_.clear();
             return;
         }
         if (headerDragSource_ != e.source.getIndex()) return;
@@ -411,8 +419,10 @@ protected:
         if (pendingPhoneToolbarTap_.activeCount != 0)
         {
             const int pressed = pendingPhoneToolbarTap_.pressed;
-            if (pendingPhoneToolbarTap_.release(e.source.getIndex(), chromeButtonAt(e.position),
-                    e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY()))
+            const bool accepted = pendingPhoneToolbarTap_.release(e.source.getIndex(), chromeButtonAt(e.position).id,
+                    e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            toolbarFeedback_.release(accepted);
+            if (accepted)
             {
                 if (pressed >= 100)
                 {
@@ -436,7 +446,7 @@ protected:
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
         if (!phonePresentation_ && !e.source.isTouch() && !isEmbedded()
-            && e.y < dragHeaderHeight_ && chromeButtonAt(e.position) == 0)
+            && e.y < dragHeaderHeight_ && chromeButtonAt(e.position).id == 0)
             FloatingWindowBase::mouseDoubleClick(e.withNewPosition(
                 juce::Point<float>(e.position.x, (float) kTitleH * .5f)));
     }
@@ -450,6 +460,7 @@ private:
     bool phonePresentation_ = false;
     bool mobileRoutingVisualsEnabled_ = false;
     mobile::PhoneTransportTapState pendingPhoneToolbarTap_;
+    ButtonTapFeedback toolbarFeedback_{*this};
     int headerDragSource_ = -1;
     int frameInset() const noexcept { return phonePresentation_ ? 14 : kFrameInset; }
     void repaintHeader() { if (!isEmbedded()) repaint(0, frameInset(), getWidth(), kTitleH); }
@@ -458,12 +469,15 @@ private:
         const float w = phonePresentation_ ? 42.f : 32.f;
         return { (float)frameInset() + (id - 1) * w, (float)frameInset(), w, (float) kTitleH };
     }
-    int chromeButtonAt(juce::Point<float> p) const
+    ToolbarButtonLayout chromeButtonAt(juce::Point<float> p) const
     {
-        if (isEmbedded()) return 0;
-        if (windowButton(1).contains(p)) return 101;
-        if (windowButton(2).contains(p)) return 102;
-        return toolbarButtonAt(p);
+        if (isEmbedded()) return {};
+        for (int id : {1, 2})
+            if (windowButton(id).contains(p)) return {windowButton(id), 100 + id};
+        // +1 reserves zero for no button. kSettings itself has ID zero.
+        for (const auto& btn : buildBtns(getTitleBarRightZone()))
+            if (btn.bounds.contains(p)) return {btn.bounds, btn.id + 1};
+        return {};
     }
     juce::Component* content_ = nullptr;
     void clampTop() { if (!isEmbedded() && getBounds().getY() < kMinTopY) setTopLeftPosition(getBounds().getX(), kMinTopY); }
@@ -652,14 +666,6 @@ case kBG:
                 break;
             }
         }
-    }
-
-    // +1 reserves zero for no button; kSettings itself has ID zero.
-    int toolbarButtonAt(juce::Point<float> p) const
-    {
-        for (const auto& btn : buildBtns(getTitleBarRightZone()))
-            if (btn.bounds.contains(p)) return btn.id + 1;
-        return 0;
     }
 
     bool toolbarHitTest(juce::Point<float> p) const

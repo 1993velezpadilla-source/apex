@@ -1357,7 +1357,7 @@ void ApexTunePitchTraceComponent::beginTouchPress(const juce::MouseEvent& e)
     // Let the second finger claim a pinch before changing the selection,
     // auditioning a note or opening an undo transaction. Navigation starts
     // immediately so the first motion sample is available for a fling.
-    if (e.position.y >= rulerHeight && tool_ != Tool::pan
+    if (e.position.y >= rulerHeight
         && !getScrollbarThumbBounds().expanded(0.f, 7.f).contains(e.position))
     {
         const bool box = boxSelection_ || tool_ == Tool::select;
@@ -1411,9 +1411,16 @@ void ApexTunePitchTraceComponent::beginPointerEdit(const juce::MouseEvent& e, bo
         else if (onNoteOptions) onNoteOptions(e.getScreenPosition());
         return;
     }
-    if (e.mods.isMiddleButtonDown() || tool_ == Tool::pan || (!boxSelection_ && tool_ != Tool::select
-        && hitNote < 0 && (tool_ != Tool::contour || !insideTake(e.position.x))))
+    if (e.mods.isMiddleButtonDown() || (!boxSelection_ && (tool_ == Tool::pan
+        || (tool_ != Tool::select && hitNote < 0 && (tool_ != Tool::contour || !insideTake(e.position.x))))))
     {
+        // With no editing wedge selected, dragging any note navigates.
+        // A stationary hold can still bring back the note wheel.
+        if (tool_ == Tool::pan && hitNote >= 0 && !e.mods.isMiddleButtonDown())
+        {
+            tappedNote_ = hitNote;
+            holdCandidate_ = touch;
+        }
         beginPan(e.position, touch);
         return;
     }

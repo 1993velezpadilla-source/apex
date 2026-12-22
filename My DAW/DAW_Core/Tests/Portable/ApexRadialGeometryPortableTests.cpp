@@ -1,6 +1,8 @@
 // Build: c++ -std=c++17 -Wall -Wextra -Werror ApexRadialGeometryPortableTests.cpp -o radial && ./radial
 #include "../../Source/UICore/ApexRadialGeometry.h"
+#include "../../Source/UICore/ApexRadialSelection.h"
 #include <cassert>
+#include <string>
 #include <iostream>
 
 int main()
@@ -60,6 +62,46 @@ int main()
         gesture.cancel();
         assert(gesture.release(0,3)==G::neutral);
         assert(!gesture.active());
+    }
+    // Rebuild the wheel from model state after each release. Test taps,
+    // centre flicks and cancelled gestures across mouse, finger and pen.
+    using Selection = DAW::ApexRadialSelection;
+    enum class Mode { idle, pitch, cut };
+    for (int pointer : {0, 1, 2})
+    {
+        Mode active = Mode::idle;
+        auto release = [&](int origin, int end)
+        {
+            gesture.begin(pointer, origin);
+            const int slot = gesture.release(pointer, end);
+            if (slot >= 0) active = Selection::toggle(active, slot == 0 ? Mode::pitch : Mode::cut, Mode::idle);
+        };
+        release(0, 0); assert(active == Mode::pitch);
+        release(1, 1); assert(active == Mode::cut);
+        release(1, G::centre); assert(active == Mode::cut);
+        release(1, 1); assert(active == Mode::idle);
+        release(G::centre, 0); assert(active == Mode::pitch);
+        release(G::centre, 0); assert(active == Mode::idle);
+    }
+    struct Lane
+    {
+        std::string key = "track.volume";
+        bool visible = false;
+        std::string getActiveAutomationParameterId() const { return key; }
+        void setActiveAutomationParameterId(const std::string& s) { key = s; }
+        bool isAutomationVisible() const { return visible; }
+        void setAutomationVisible(bool v) { visible = v; }
+    } lane;
+    for (auto* key : {"track.volume", "track.pan", "plugin.mix", "send.level", "clip.pitch"})
+    {
+        assert(Selection::visibleTarget(lane).empty());
+        Selection::toggleTarget(lane, key);
+        assert(Selection::visibleTarget(lane) == key);
+        Selection::toggleTarget(lane, "track.solo");
+        assert(Selection::visibleTarget(lane) == "track.solo");
+        Selection::toggleTarget(lane, key);
+        Selection::toggleTarget(lane, key);
+        assert(Selection::visibleTarget(lane).empty() && lane.key == key);
     }
     // The playlist wheel retains 14 ordered actions even when individual
     // entries are disabled. The same slot maps to the same direction on

@@ -33,10 +33,8 @@ public:
                              {"Notes", nullptr},
                              {"---"}, {"Import Audio...", nullptr, ActionID::ImportFiles},
                              {"---"}, {"Export Audio / Stems...", nullptr},
-                             {"Export to Other Platforms...", nullptr}
-                            #if !JUCE_IOS
-                             , {"Exit APEX", nullptr}
-                            #endif
+                             {"Export to Other Platforms...", nullptr},
+                             {"Exit APEX", nullptr}
                              } },
             { "Edit",     { {"Undo", nullptr, ActionID::EditUndo},
                              {"Redo", nullptr, ActionID::EditRedo},

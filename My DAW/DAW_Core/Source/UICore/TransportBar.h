@@ -14,6 +14,7 @@
 #include "MobileTransportPortrait.h"
 #include "ApexPhoneToolsVisuals.h"
 #include "FloatingGlass.h"
+#include "ButtonTapFeedback.h"
 #include "MobilePanelGeometry.h"
 #include "ArrangementHeaderLayout.h"
 #include "../CommandCore/CommandManager.h"
@@ -292,6 +293,7 @@ public:
         if (leftInset != deckLeft_ || rightInset != deckRight_ || bottomInset != deckBottom_)
         {
             phoneLauncherTap_.invalidate();
+            launcherFeedback_.clear();
             position_.cancelTouch();
             deckLeft_ = leftInset;
             deckRight_ = rightInset;
@@ -609,12 +611,14 @@ public:
             g.drawEllipse(c.x - 5.f, c.y - 5.f, 8.f, 8.f, 1.6f);
             g.drawLine(c.x + 2.f, c.y + 2.f, c.x + 5.5f, c.y + 5.5f, 1.6f);
         }
+        launcherFeedback_.paint(g);
     }
 
     void resized() override
     {
         // A rotation or resized Transport invalidates an in-flight launcher tap.
         phoneLauncherTap_.invalidate();
+        launcherFeedback_.clear();
         if (premiumPhone_ && phoneLayout_)
         {
             layoutPremiumDeck();
@@ -805,47 +809,40 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (phoneLayout_ || e.source.isTouch())
+        const auto hit = phoneLauncherAt(e.position);
+        if (phoneLayout_ || e.source.isTouch() || e.source.isPen())
         {
-            // A swipe over the persistent Transport must not open a floating
-            // panel on mouseDown. Defer all four phone launchers to mouseUp.
-            phoneLauncherTap_.begin(static_cast<int>(phoneLauncherAt(e.position)),
-                                    e.source.getIndex());
+            // The preview is immediate, but swiping the deck must not open a panel.
+            phoneLauncherTap_.begin(static_cast<int>(hit.id), e.source.getIndex());
+            if (phoneLauncherTap_.eligible) launcherFeedback_.press(hit.bounds.toFloat());
+            else launcherFeedback_.clear();
             return;
         }
 
-        // Mouse keeps immediate quick access.
-        if (fxBtnBounds_.toFloat().contains(e.position))
-        {
-            DBG("[TransportBar] Quick access Side Panel clicked");
-            if (onQuickAccessSidePanel) onQuickAccessSidePanel();
-            return;
-        }
-        if (brBtnBounds_.toFloat().contains(e.position))
-        {
-            DBG("[TransportBar] Quick access FX Browser clicked");
-            if (onQuickAccessFxBrowser) onQuickAccessFxBrowser();
-            return;
-        }
+        // Desktop mouse keeps immediate quick access.
+        launcherFeedback_.press(hit.bounds.toFloat());
+        launcherFeedback_.release(true);
+        activatePhoneLauncher(hit.id);
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (phoneLayout_ || e.source.isTouch())
+        if (phoneLayout_ || e.source.isTouch() || e.source.isPen())
+        {
             phoneLauncherTap_.move(e.source.getIndex(),
                 e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            if (!phoneLauncherTap_.eligible) launcherFeedback_.clear();
+        }
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (!phoneLayout_ && !e.source.isTouch())
-            return;
-
-        const int pressed = phoneLauncherTap_.pressed;
-        if (phoneLauncherTap_.release(e.source.getIndex(),
-                static_cast<int>(phoneLauncherAt(e.position)),
-                e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY()))
-            activatePhoneLauncher(static_cast<PhoneLauncher>(pressed));
+        if (!phoneLayout_ && !e.source.isTouch() && !e.source.isPen()) return;
+        const auto hit = phoneLauncherAt(e.position);
+        const bool accepted = phoneLauncherTap_.release(e.source.getIndex(),
+            static_cast<int>(hit.id), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+        launcherFeedback_.release(accepted);
+        if (accepted) activatePhoneLauncher(hit.id);
     }
 
     void mouseMove(const juce::MouseEvent& e) override
@@ -1610,14 +1607,22 @@ private:
     enum class PhoneLauncher { None, Mixer, Sends, SidePanel, Browser };
     mobile::PhoneTransportTapState phoneLauncherTap_;
 
-    PhoneLauncher phoneLauncherAt(juce::Point<float> p) const noexcept
+    ButtonTapFeedback launcherFeedback_{*this};
+    struct LauncherHit { PhoneLauncher id; juce::Rectangle<int> bounds; };
+
+    LauncherHit phoneLauncherAt(juce::Point<float> p) const noexcept
     {
-        if (deckBottom_ > 0 && p.y >= getHeight() - deckBottom_) return PhoneLauncher::None;
-        if (mobileMixerBounds_.toFloat().contains(p)) return PhoneLauncher::Mixer;
-        if (mobileSendsBounds_.toFloat().contains(p)) return PhoneLauncher::Sends;
-        if (fxBtnBounds_.toFloat().contains(p)) return PhoneLauncher::SidePanel;
-        if (brBtnBounds_.toFloat().contains(p)) return PhoneLauncher::Browser;
-        return PhoneLauncher::None;
+        const auto safe = getLocalBounds().withTrimmedBottom(deckBottom_);
+        if (!safe.toFloat().contains(p)) return {};
+        if (phoneLayout_ && mobileMixerBounds_.toFloat().contains(p))
+            return {PhoneLauncher::Mixer, safe.getIntersection(mobileMixerBounds_)};
+        if (phoneLayout_ && mobileSendsBounds_.toFloat().contains(p))
+            return {PhoneLauncher::Sends, safe.getIntersection(mobileSendsBounds_)};
+        if (fxBtnBounds_.toFloat().contains(p))
+            return {PhoneLauncher::SidePanel, safe.getIntersection(fxBtnBounds_)};
+        if (brBtnBounds_.toFloat().contains(p))
+            return {PhoneLauncher::Browser, safe.getIntersection(brBtnBounds_)};
+        return {};
     }
 
     void activatePhoneLauncher(PhoneLauncher target)

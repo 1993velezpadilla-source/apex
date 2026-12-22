@@ -53,6 +53,13 @@ public:
         body.addColour(.46,juce::Colour(0xff130c23));
         g.setGradientFill(body);
         g.fillEllipse(face);
+        if (dragStart_.x >= 0.f && !isDragging_)
+        {
+            g.setColour(juce::Colour(0xffb987ff).withAlpha(.24f));
+            g.fillEllipse(face);
+            g.setColour(juce::Colours::white.withAlpha(.88f));
+            g.drawEllipse(face.reduced(2.f),1.6f);
+        }
         auto halo = floatingglass::spectrum(face);
         halo.multiplyOpacity(inMergeZone_ ? .42f : .16f);
         g.setGradientFill(halo);
@@ -77,6 +84,7 @@ public:
         {
             isDragging_ = false;
             dragStart_  = e.position;
+            repaint(bubbleRect().getSmallestIntegerContainer());
         }
     }
 

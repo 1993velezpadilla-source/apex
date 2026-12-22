@@ -11,6 +11,8 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
     juce::String instanceID;
     juce::String results;
     int retry = 0;
+    std::unique_ptr<DAW::MixerPluginSidePanel> panel;
+    bool picked = false;
 
     explicit ApexAUProbe(MainComponent* parent) : daw(parent) {}
 
@@ -25,23 +27,56 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
     {
         if (!daw) return;
         auto& scanner = daw->getAppCore().getPluginScanner();
+        // Give the picker a stale native-only snapshot, just as it would
+        // receive when an extension registers after the sheet opens.
         scanner.refreshIOSAudioUnits();
-        scanner.refreshIOSAudioUnits();
-        juce::PluginDescription effect;
-        int matches = 0;
-        for (const auto& d : scanner.getKnownPlugins().getTypes())
-            if (Chain::isAudioUnit(d) && d.fileOrIdentifier.endsWith("aufx,AxHf,Xzil"))
-            {
-                effect = d;
-                ++matches;
-            }
-        if (matches == 0 && ++retry < 40)
-            return juce::Timer::callAfterDelay(500, [self = shared_from_this()] { self->discover(); });
-        if (matches != 1)
-            return status("FAIL registered copies " + juce::String(matches));
-        status("Found " + effect.fileOrIdentifier + " " + effect.name);
+        auto& known = scanner.getKnownPlugins();
+        for (const auto& d : known.getTypes())
+            if (Chain::isAudioUnit(d))
+                known.removeType(d);
+
+        auto* master = daw->getAppCore().getTrackManager().getMasterTrack();
+        if (!master) return status("FAIL no master track");
         chain = std::make_shared<Chain>();
         chain->prepare(48000.0, 512);
+        panel = std::make_unique<DAW::MixerPluginSidePanel>(scanner);
+        daw->addAndMakeVisible(*panel);
+        panel->setBounds(0, 0, 240, 300);
+        panel->setTrack(master, chain.get());
+        panel->onLoadAudioUnitRequested = [this, expected=master->getID()]
+            (const DAW::TrackID& track, int target, const juce::PluginDescription& d)
+        {
+            picked = true;
+            if (track != expected || target != -1 || !Chain::isAudioUnit(d)
+                || !d.fileOrIdentifier.endsWith("aufx,AxHf,Xzil"))
+                return status("FAIL incorrect Master FX selection");
+            status("Picker AUv3 " + d.fileOrIdentifier + " " + d.name);
+            insert(d);
+        };
+        panel->showAddEffectPicker();
+        selectEffect();
+    }
+
+    void selectEffect()
+    {
+        auto* sheet = dynamic_cast<DAW::UI::ApexSelectionSheet*>(juce::Component::getCurrentlyModalComponent());
+        if (!sheet) return status("FAIL missing Add Effect sheet");
+        if (!sheet->chooseExternalForProbe("APEX Half Gain"))
+        {
+            if (++retry == 40) return status("FAIL missing or duplicate AUv3 row");
+            return juce::Timer::callAfterDelay(500, [self = shared_from_this()] { self->selectEffect(); });
+        }
+        // Keep the panel alive for the picker's deferred selection callback.
+        juce::Timer::callAfterDelay(2000, [self = shared_from_this()] {
+            if (!self->picked) self->status("FAIL picker selection not delivered");
+        });
+    }
+
+    void insert(const juce::PluginDescription& effect)
+    {
+        auto& scanner = daw->getAppCore().getPluginScanner();
+        panel->clearTrack();
+        panel->setVisible(false);
         chain->loadAudioUnitAsync(-1, effect, scanner.getFormatManager(),
             [self = shared_from_this()](int index, juce::String error)
             {

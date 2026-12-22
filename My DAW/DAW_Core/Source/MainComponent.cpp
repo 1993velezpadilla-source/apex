@@ -1277,12 +1277,28 @@ MainComponent::MainComponent()
 
     quitSafetyDialog_ = std::make_unique<DAW::QuitSafetyDialog>();
     quitSafetyDialog_->setVisible(false);
-    quitSafetyDialog_->callbacks.onCancel = [this]
+    quitSafetyDialog_->callbacks.onCancel = [this] { dismissQuitDialog(); };
+   #if JUCE_IOS
+    quitSafetyDialog_->setAlwaysOnTop(true);
+    quitSafetyDialog_->callbacks.onQuitWithoutSaving = [this]
     {
-        quitSafetyDialogOpen_ = false;
-        if (quitSafetyDialog_) quitSafetyDialog_->setVisible(false);
-        repaint();
+        if (!quitSafetyDialogOpen_) return;
+        dismissQuitDialog();
+        closeProjectOnIOS();
     };
+    quitSafetyDialog_->callbacks.onSaveAndQuit = [this]
+    {
+        // Release the modal before presenting Files or a save error. Only
+        // successful provider AND local publication invokes this continuation.
+        if (!quitSafetyDialogOpen_) return;
+        dismissQuitDialog();
+        if (!canCloseProjectOnIOS()) return;
+        saveCurrentProject([safe = juce::Component::SafePointer<MainComponent>(this)]
+        {
+            if (safe) safe->closeProjectOnIOS();
+        });
+    };
+   #else
     quitSafetyDialog_->callbacks.onQuitWithoutSaving = [this]
     {
         appCore_.getAutosaveManager().onProjectLoaded(); // explicitly discard pending recovery
@@ -1299,6 +1315,7 @@ MainComponent::MainComponent()
             juce::JUCEApplication::getInstance()->quit();
         });
     };
+   #endif
     addChildComponent(quitSafetyDialog_.get());
 
     // Add several demo tracks
@@ -1404,13 +1421,15 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleHistory);
     });
-   #if !JUCE_IOS
     menuBar_->setMenuAction("File", "Exit APEX", [this]
     {
+       #if JUCE_IOS
+        requestQuitFromWindowClose();
+       #else
         if (requestQuitFromWindowClose())
             juce::JUCEApplication::getInstance()->quit();
+       #endif
     });
-   #endif
     menuBar_->setMenuAction("File", "Notes", [this]
     {
         if (!songwriter_)
@@ -4817,8 +4836,7 @@ MainComponent::MainComponent()
             if (active == tool) label += " (Active)";
             entries.push_back({label, [core, tool] {
                 if (!core) return;
-                if (tool == Tool::MultiSelect) core->getToolState().toggleMultipleSelect();
-                else core->getToolState().setActiveTool(tool);
+                core->getToolState().toggleTool(tool);
             }});
         }
         entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split touch: Swipe" : "Split touch: Tap",
@@ -5161,7 +5179,11 @@ MainComponent::MainComponent()
     bubblegumPanel_ = std::make_unique<DAW::BubblegumV2PanelUI>();
     bubblegumPanel_->bind(&appCore_.getBubblegumV2(), &appCore_.getTrackManager());
    #if JUCE_ANDROID || JUCE_IOS
+   #if JUCE_IOS
+    bubblegumPanel_->setPhonePresentation(true, isIPad());
+   #else
     bubblegumPanel_->setPhonePresentation(true);
+   #endif
     bubblegumPanel_->setMobileMatrixEnabled(mixerPanel_->mobileRoutingVisualsEnabled());
    #endif
     bubblegumPanel_->onIsMasterSelected = [this]
@@ -6304,12 +6326,17 @@ void MainComponent::chooseProjectSaveLocation(std::function<void()> afterSave)
                          | juce::FileBrowserComponent::warnAboutOverwriting,
         [safeThis, chooser, afterSave
         #if JUCE_IOS
-         , staging
+         , staging, session = iosProjectSession_
         #endif
         ](const juce::FileChooser& fc)
         {
             if (auto* self = safeThis.getComponent())
             {
+               #if JUCE_IOS
+                // A Files deep link can replace the song while Save As is open.
+                // The original continuation must never save or close its replacement.
+                if (self->iosProjectSession_ != session || self->projectDocumentBusy_) return;
+               #endif
                 auto url = fc.getURLResult();
                 if (url.isEmpty()) return;
                #if JUCE_ANDROID || JUCE_IOS
@@ -6770,6 +6797,11 @@ void MainComponent::resetCurrentProjectToRawMix()
 
 void MainComponent::projectLoaded()
 {
+   #if JUCE_IOS
+    // An external Files open can replace the project while the prompt is up.
+    ++iosProjectSession_;
+    if (quitSafetyDialogOpen_) dismissQuitDialog();
+   #endif
     savedNotice_.dismiss();
    #if JUCE_ANDROID
     takeStart_ = {};
@@ -11314,10 +11346,8 @@ void MainComponent::resized()
         // The Sends panel shares the same header/Transport reservations as
         // the floating Mixer and FX Browser, including after phone rotation.
         bubblegumPanel_->setPhoneSafeInsets(
-            phoneChromeBottom(), getHeight() - area.getBottom());
+            phoneChromeBottom(), phoneBottomReserve(), safeArea.getX());
         bubblegumPanel_->constrainPhonePanelToParent();
-        if (safeArea.getX() > 0 && bubblegumPanel_->isVisible())
-            bubblegumPanel_->setBounds(bubblegumPanel_->getBounds().constrainedWithin(area));
     }
    #endif
 
@@ -11511,8 +11541,62 @@ void MainComponent::mouseMove(const juce::MouseEvent&)
 {
 }
 
+void MainComponent::dismissQuitDialog()
+{
+    quitSafetyDialogOpen_ = false;
+   #if JUCE_IOS
+    quitSafetyDialog_->exitModalState(0);
+   #endif
+    if (quitSafetyDialog_) quitSafetyDialog_->setVisible(false);
+    repaint();
+}
+
+#if JUCE_IOS
+bool MainComponent::canCloseProjectOnIOS()
+{
+    if (appCore_.getTransport().isRecording() || appCore_.getRecordingEngine().isRecording()
+        || activeExportLifecycleGeneration_ != 0 || projectDocumentBusy_
+        || (loadingOverlay_ && loadingOverlay_->hasActiveLoad())
+        || (arrangement_ && arrangement_->hasPendingAudioImport()))
+    {
+        DAW::UI::ApexMessageDialog::show(*this, "Project still in use",
+            "Finish recording, importing or exporting before closing the project.");
+        return false;
+    }
+    return true;
+}
+
+void MainComponent::closeProjectOnIOS()
+{
+    // iOS owns process lifetime. Use the existing project reset gate, which
+    // also resets the recovery session via projectLoaded() on success only.
+    if (!canCloseProjectOnIOS()) return;
+    appCore_.closeAllPluginEditors();
+    auto& manager = appCore_.getProjectManager();
+    if (!manager.newProject())
+    {
+        DAW::UI::ApexMessageDialog::show(*this, "Project Not Closed", manager.getLastLoadError());
+        return;
+    }
+    projectDocumentURL_.reset();
+    projectDocumentLocalFile_ = juce::File();
+    startupPanelMayBeShown_ = true;
+    revealStartupPanel();
+}
+#endif
+
 bool MainComponent::requestQuitFromWindowClose()
 {
+   #if JUCE_IOS
+    // Explicit Project > Exit always asks, including after an autosave and
+    // for a project with no dirty flag. Never tell JUCE to terminate iOS.
+    if (quitSafetyDialogOpen_ || !quitSafetyDialog_ || !canCloseProjectOnIOS())
+        return false;
+    quitSafetyDialogOpen_ = true;
+    quitSafetyDialog_->setBounds(mobileSafeBounds());
+    quitSafetyDialog_->enterModalState(true);
+    quitSafetyDialog_->toFront(true);
+   #else
     if (!appCore_.getProjectManager().isDirty())
         return true;
 
@@ -11522,6 +11606,7 @@ bool MainComponent::requestQuitFromWindowClose()
         quitSafetyDialog_->setVisible(true);
         quitSafetyDialog_->toFront(true);
     }
+   #endif
     return false;
 }
 

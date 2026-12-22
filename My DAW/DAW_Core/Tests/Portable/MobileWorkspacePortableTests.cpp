@@ -1,5 +1,7 @@
+#include "../../../../Apple/ApexPencilContact.h"
 #include "../../Source/UICore/ArrangementHeaderLayout.h"
 #include "../../Source/UICore/MobileWorkspace.h"
+#include "../../Source/UICore/BubblegumMatrixLayout.h"
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -174,8 +176,76 @@ static void checkWindowEdges()
     std::printf("PASS: %d mobile edge partitions without overlap or gaps.\n",cases);
 }
 
+// A stale hover at the press point must not be passed to the current
+// component as the last drag. Exercise the same policy the iOS peer uses.
+static void checkPencilRelease()
+{
+    struct XY { float x, y; };
+    using Contact = apex_input::PencilContact<unsigned, XY>;
+    Contact contact;
+    CHECK(Contact::allowHover(false, false));
+    CHECK(!Contact::allowHover(true, false));
+    CHECK(!Contact::allowHover(false, true));
+    CHECK(!Contact::allowHover(true, true));
+    const XY down {25.5f, 54.25f};
+    for (unsigned id = 1; id <= 512; ++id)
+    {
+        XY up = down;
+        CHECK(!contact.move(id, down));
+        CHECK(contact.begin(id, down));
+        CHECK(!contact.begin(id + 1, down));
+        for (int i = 1; i <= 120; ++i)
+            CHECK(contact.move(id, {down.x + i*5.f, down.y + i*.25f}));
+        CHECK(!contact.move(id + 1, down));
+        CHECK(!contact.finish(id + 1, up));
+        CHECK(contact.finish(id, up));
+        CHECK(up.x == 625.5f && up.y == 84.25f);
+        CHECK(!contact.finish(id, up));
+        CHECK(contact.begin(id, down));
+        CHECK(contact.finish(id, up));
+        CHECK(up.x == down.x && up.y == down.y);
+    }
+    std::puts("PASS: 512 Pencil drags and taps with stale release, hover and foreign contacts.");
+}
+
+static void checkTabletMatrix()
+{
+    namespace Matrix = DAW::BubblegumMatrix;
+    CHECK(Matrix::mobileEnabled(true, false));
+    CHECK(Matrix::mobileEnabled(true, true));
+    CHECK(!Matrix::mobileEnabled(false, false));
+    CHECK(Matrix::mobileEnabled(false, true));
+    int cases = 0;
+    for (int width : {320, 375, 507, 600, 744, 768, 820, 834, 1024, 1194, 1366})
+        for (int height : {320, 430, 600, 768, 834, 1024, 1366})
+        {
+            const auto compact = fitBubblegumSends(width, height, width, height, true, 52, 96);
+            const auto button = Matrix::button(compact.width, true, false, true);
+            const auto close = phoneCloseTouchBounds(compact.width, compact.height);
+            CHECK(button.w >= 44 && button.h >= 44 && button.x > 49);
+            CHECK(button.x + button.w <= close.x - 44 && button.y + button.h <= 52);
+            CHECK(Matrix::button(compact.width, false, false, true).w == 0);
+            const int usableW = width - 2*14 - 20 - 10;
+            const int usableH = height - 52 - 96 - 2*14 - 68;
+            for (int tracks : {1, 2, 8, 16, 32, 64})
+            {
+                const auto grid = Matrix::layout(usableW, usableH, tracks, tracks);
+                CHECK(grid.columns >= 1 && grid.columns <= tracks && grid.rows >= 1);
+                CHECK(grid.left >= 0 && grid.left + grid.columns * grid.width
+                      + (grid.columns - 1) * grid.gap <= usableW);
+                CHECK(grid.height == Matrix::heading + grid.rows * Matrix::rowHeight + Matrix::footer);
+                if (width < 600) CHECK(grid.columns == 1);
+                if (width == 1366 && tracks >= 8) CHECK(grid.columns >= 4);
+                ++cases;
+            }
+        }
+    std::printf("PASS: %d tablet Matrix grids, mobile opt-in and header hit targets.\n",cases);
+}
+
 int main()
 {
+    checkTabletMatrix();
+    checkPencilRelease();
     checkWindowEdges();
     checkToolbarWidths();
     int panels=0;

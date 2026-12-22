@@ -15,10 +15,12 @@ class ApexSelectionSheet final : public juce::Component, private juce::ListBoxMo
 public:
     struct Choice { int id=0; juce::String name,detail; bool native=false, enabled=true, ticked=false; };
     using Completion=std::function<void(int)>;
+    using RefreshExternal=std::function<juce::String(std::vector<Choice>&)>;
 
     static void show(juce::Component& anchor,juce::String title,
                      std::vector<Choice> choices,Completion completion,
-                     int selected=0,bool pluginFilters=false,bool actionMenu=false,juce::Component* overlayParent=nullptr,bool notifyCancel=false)
+                     int selected=0,bool pluginFilters=false,bool actionMenu=false,juce::Component* overlayParent=nullptr,bool notifyCancel=false,
+                     RefreshExternal refreshExternal={})
     {
         auto* root=anchor.getTopLevelComponent();
         if(auto* window=dynamic_cast<juce::ResizableWindow*>(root))
@@ -29,6 +31,7 @@ public:
         auto* sheet=new ApexSelectionSheet(std::move(title),std::move(choices),
                                             std::move(completion),selected,pluginFilters,actionMenu);
         sheet->anchor_=&anchor;
+        sheet->refreshExternal_=std::move(refreshExternal);
         sheet->notifyCancel_=notifyCancel;
        #if JUCE_WINDOWS
         // Native plugin HWND children draw above JUCE siblings. A temporary
@@ -66,15 +69,31 @@ public:
         g.setColour(juce::Colour(0xffff379c));
         g.setFont(juce::Font(juce::FontOptions(17.0f,juce::Font::bold)));
         g.drawText(title_,surface_.reduced(16,8).removeFromTop(30).withTrimmedRight(54),juce::Justification::centredLeft);
-        if (actionMenu_ || surface_.getHeight() < 320) return;
+        if (actionMenu_) return;
         g.setFont(juce::Font(juce::FontOptions(11.0f)));
         g.setColour(juce::Colour(0xff969aaf));
-        g.drawText(juce::String(visible_.size())+" results  /  tap to select",
-                   surface_.withTrimmedTop(surface_.getHeight()-26).reduced(16,0),juce::Justification::centredLeft);
+        const bool external = filter_ == 2 && externalSummary_.isNotEmpty();
+        if (surface_.getHeight() >= 320)
+            g.drawFittedText(external ? externalSummary_ : juce::String(visible_.size())+" results  /  tap to select",
+                             surface_.withTrimmedTop(surface_.getHeight()-26).reduced(16,0),
+                             juce::Justification::centredLeft, 1, 0.85f);
         if(visible_.empty())
         {
+            juce::String message = "No matches. Try another name, vendor or format.";
+           #if JUCE_IOS && JUCE_PLUGINHOST_AU
+            if (filter_ == 2 && search_.getText().trim().isEmpty())
+            {
+                if (external)
+                    message = "No AUv3 audio effects found. Instruments and MIDI plug-ins are not audio inserts.\n"
+                              "Open the effect's app once, then tap AUv3 to refresh.";
+                else
+                    message = "AUv3 effects are available in Track FX and Master FX.\n"
+                              "Open the mixer's FX panel and tap Add Effect, then AUv3.";
+            }
+           #endif
+            g.setFont(juce::Font(juce::FontOptions(14.0f)));
             g.setColour(juce::Colour(0xffa8acbd));
-            g.drawText("No matches. Try another name, vendor or format.",list_.getBounds().reduced(12),juce::Justification::centred);
+            g.drawFittedText(message,list_.getBounds().reduced(12,4),juce::Justification::centred,5);
         }
     }
     void resized() override
@@ -99,6 +118,19 @@ public:
         list_.setBounds(a);
         list_.setRowHeight(actionMenu_ || !compact ? 48 : 44);
     }
+
+   #if JUCE_IOS && JUCE_PLUGINHOST_AU && TARGET_OS_SIMULATOR
+    bool chooseExternalForProbe(const juce::String& name)
+    {
+        if (!refreshExternal_ || !filtersButtons_[2].isShowing()) return false;
+        filtersButtons_[2].onClick();
+        search_.setText(name,false);
+        rebuild();
+        if (visible_.size() != 1 || choices_[visible_.front()].native) return false;
+        activate(0);
+        return true;
+    }
+   #endif
 
     // QA uses this production renderer, not a screenshot painted from a mock.
     static bool writeDiagnosticFrames(const juce::File& folder)
@@ -156,12 +188,24 @@ private:
         for(int i=0;i<3;++i)
         {
             auto& b=filtersButtons_[i];b.setButtonText(names[i]);
-            b.onClick=[this,i]{filter_=i;rebuild();};b.setVisible(filters_);addChildComponent(b);
+            b.onClick=[this,i]{
+                filter_ = i;
+                retryTicks_ = 0;
+                if (i == 2 && refreshExternal_)
+                {
+                    // Always query on tap, even when the original snapshot
+                    // contained only native effects. Retry an empty list while
+                    // iOS finishes registration, never during a drag.
+                    search_.setText({},false);
+                    refreshEffects();
+                    if (visible_.empty()) retryTicks_ = 20;
+                }
+                else rebuild();
+            };
+            b.setVisible(filters_);addChildComponent(b);
         }
        #if JUCE_IOS && JUCE_PLUGINHOST_AU
-        if (filters_ && std::any_of(choices_.begin(), choices_.end(),
-                                    [](const Choice& c) { return !c.native; }))
-            filtersButtons_[2].setButtonText("AUv3");
+        if (filters_) filtersButtons_[2].setButtonText("AUv3");
        #endif
         list_.setRowSelectedOnMouseDown(false);
         list_.setModel(this);list_.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
@@ -170,7 +214,21 @@ private:
         list_.getViewport()->getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId,juce::Colour(0xff785394));
         addAndMakeVisible(list_);rebuild();
     }
-    void timerCallback() override {if(!anchor_||!anchor_->isShowing())finish(0);}
+    void refreshEffects()
+    {
+        externalSummary_ = refreshExternal_(choices_);
+        rebuild();
+    }
+    void timerCallback() override
+    {
+        if (!anchor_ || !anchor_->isShowing()) return finish(0);
+        if (retryTicks_ > 0 && --retryTicks_ % 5 == 0 && visible_.empty()
+            && search_.getText().isEmpty() && juce::Desktop::getInstance().getNumDraggingMouseSources() == 0)
+        {
+            refreshEffects();
+            if (!visible_.empty()) retryTicks_ = 0;
+        }
+    }
     void rebuild()
     {
         touch_.cancel();
@@ -235,6 +293,9 @@ private:
             else if(anchor&&anchor->isShowing())anchor->grabKeyboardFocus();
         });
     }
+    RefreshExternal refreshExternal_;
+    juce::String externalSummary_;
+    int retryTicks_ = 0;
     juce::String title_;std::vector<Choice> choices_;std::vector<int> visible_;Completion completion_;
     int selected_=0,filter_=0;bool filters_=false,actionMenu_=false,finishing_=false,notifyCancel_=false;
     juce::Component::SafePointer<juce::Component> anchor_;

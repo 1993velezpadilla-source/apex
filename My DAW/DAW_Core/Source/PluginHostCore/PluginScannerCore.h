@@ -108,6 +108,7 @@ public:
 #if JUCE_IOS && JUCE_PLUGINHOST_AU
     /** Synchronous metadata-only refresh. Call on the JUCE message thread. */
     int refreshIOSAudioUnits() { return iosCatalog_.refresh(knownPlugins_, true); }
+    juce::String iosAudioUnitSummary() const { return iosCatalog_.summary(); }
 #endif
 
     /** Scan the iOS registry or start the desktop subprocess scan. */

@@ -9,6 +9,16 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/sou
     OUTPUT_VARIABLE sources OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
 string(REPLACE "\n" ";" sources "${sources}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${core}/DAW_Core.jucer")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(ios_juce "${CMAKE_CURRENT_BINARY_DIR}/ios-juce")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/prepare_ios_juce.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/juce-ios-pencil.patch"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ApexPencilContact.h")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare_ios_juce.py"
+        "${JUCE_ROOT}" "${ios_juce}" COMMAND_ERROR_IS_FATAL ANY)
+    set(JUCE_ROOT "${ios_juce}")
+endif()
 add_subdirectory("${JUCE_ROOT}" JUCE)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 add_subdirectory("${core}/Dependencies/AudioImportCodecs" codecs)

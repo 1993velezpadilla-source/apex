@@ -84,6 +84,7 @@ public:
 
 private:
     friend class ApexTuneTrackView;
+    friend class VocalTuneInteractionTests;
     APEX::SpaceUI::LookAndFeel skin_;
     class TransportButton : public TuneHintButton
     {

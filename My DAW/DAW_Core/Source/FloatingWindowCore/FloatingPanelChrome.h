@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <optional>
 #include "../ThemeCore/Theme.h"
 #include "../UICore/MobilePanelGeometry.h"
 
@@ -56,6 +57,7 @@ public:
         phonePresentation_ = phone;
         pendingPhoneButton_.invalidate();
         isDragging_ = false;
+        titleSource_.reset();
         resized();
         repaint();
     }
@@ -189,6 +191,7 @@ public:
         {
             pendingPhoneButton_.invalidate();
             isDragging_ = false;
+            titleSource_.reset();
         }
         if (content_)
             content_->setBounds(getLocalBounds().withTrimmedTop(chromeHeight()));
@@ -196,6 +199,9 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (titleSource_ && *titleSource_ != e.source && titleSource_->isDragging()) return;
+        titleSource_ = e.source;
+        isDragging_ = false;
         toFront(true);
 
         // Hit-test window buttons
@@ -228,6 +234,7 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (!titleSource_ || *titleSource_ != e.source) return;
         // A swipe that returns to its starting button is still a swipe.
         // Cancel the pending phone action permanently once the touch travels
         // beyond the tap slop, even if mouseUp lands on the same button.
@@ -240,6 +247,8 @@ public:
 
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (!titleSource_ || *titleSource_ != e.source) return;
+        titleSource_.reset();
         if (phonePresentation_ && pendingPhoneButton_.pressed != 0)
         {
             const auto pressed = static_cast<BtnHit>(pendingPhoneButton_.pressed);
@@ -296,6 +305,7 @@ private:
     PanelState state_ = PanelState::Open;
     juce::Rectangle<int> preMaxBounds_;
     juce::Rectangle<int> floatingBounds_;
+    std::optional<juce::MouseInputSource> titleSource_;
     bool isDragging_ = false;
     bool phonePresentation_ = false;
     int chromeHeight() const noexcept { return mobile::pluginBrowserChromeHeight(phonePresentation_); }

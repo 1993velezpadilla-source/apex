@@ -307,8 +307,7 @@ namespace ArrangementEditor
             if (onToolChanged) onToolChanged(tool);
             return;
         }
-        if (tool == EditorTool::MultiSelect) m_toolState.toggleMultipleSelect();
-        else m_toolState.setActiveTool(tool);
+        m_toolState.toggleTool(tool);
         if (onToolChanged) onToolChanged(m_toolState.getActiveTool());
         repaint();
     }

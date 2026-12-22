@@ -6,8 +6,18 @@
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <map>
+#include <set>
+#include <tuple>
+#include <vector>
 
 namespace DAW {
+
+namespace ios
+{
+    // AVFAudio enumerates registered extensions without creating instances.
+    // The implementation lives in the iOS host's Objective-C++ translation unit.
+    std::vector<AudioComponent> registeredAudioUnits();
+}
 
 // The iOS component registry is authoritative. Keep extension metadata in the
 // live browser list only so uninstalls cannot leave stale entries on disk.
@@ -29,20 +39,44 @@ public:
             return lastCount_;
 
         std::map<juce::String, juce::PluginDescription> installed;
+        std::set<std::tuple<OSType, OSType, OSType>> seen;
+        instrumentCount_ = midiCount_ = 0;
+        auto collect = [&](AudioComponent component)
+        {
+            AudioComponentDescription info {};
+            if (!component || AudioComponentGetDescription(component, &info) != noErr)
+                return;
+            // iOS exposes third-party Audio Units through extensions. Some
+            // registries return a description without the v3 bit. Exclude the
+            // built-in Apple units, not third-party effects with missing flags.
+            if (info.componentManufacturer == kAudioUnitManufacturer_Apple
+                && (info.componentFlags & kAudioComponentFlag_IsV3AudioUnit) == 0)
+                return;
+            if (!seen.emplace(info.componentType, info.componentSubType, info.componentManufacturer).second)
+                return;
+            switch (info.componentType)
+            {
+                case kAudioUnitType_Effect:
+                case kAudioUnitType_MusicEffect:
+                {
+                    auto d = describe(component, info);
+                    installed.emplace(d.fileOrIdentifier, d);
+                    break;
+                }
+                case kAudioUnitType_MusicDevice:
+                case kAudioUnitType_Generator: ++instrumentCount_; break;
+                case kAudioUnitType_MIDIProcessor: ++midiCount_; break;
+                default: break;
+            }
+        };
+        for (auto component : ios::registeredAudioUnits())
+            collect(component);
+        // Keep the Core Audio path too. Deduplication is by the complete
+        // component identity, not a display name or an XOR of fourCCs.
         AudioComponentDescription query {};
         AudioComponent component = nullptr;
         while ((component = AudioComponentFindNext(component, &query)) != nullptr)
-        {
-            AudioComponentDescription info {};
-            if (AudioComponentGetDescription(component, &info) != noErr
-                || (info.componentFlags & kAudioComponentFlag_IsV3AudioUnit) == 0
-                || (info.componentType != kAudioUnitType_Effect
-                    && info.componentType != kAudioUnitType_MusicEffect))
-                continue;
-
-            auto d = describe(component, info);
-            installed.emplace(d.fileOrIdentifier, d);
-        }
+            collect(component);
 
         // Do not clear the native APEX entries or trigger a browser rebuild
         // every time a search finds the same extensions.
@@ -68,7 +102,14 @@ public:
         return count;
     }
 
+    juce::String summary() const
+    {
+        return juce::String(lastCount_) + " AUv3 FX   /   " + juce::String(instrumentCount_)
+            + " instruments or generators   /   " + juce::String(midiCount_) + " MIDI";
+    }
+
 private:
+    int instrumentCount_ = 0, midiCount_ = 0;
     double nextRefreshMs_ = 0.0;
     int lastCount_ = 0;
 

@@ -11,6 +11,12 @@
 #include "MainComponent.h"
 #if JUCE_IOS
  #import <UIKit/UIKit.h>
+
+bool MainComponent::isIPad() noexcept
+{
+    // Hardware family stays the same in Slide Over, Stage Manager and Split View.
+    return [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
+}
 #endif
 
 #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
@@ -1859,9 +1865,15 @@ public:
     //==============================================================================
     void systemRequestedQuit() override
     {
-        // This is called when the app is being asked to quit: you can ignore this
-        // request and let the app carry on running, or call quit() to allow the app to close.
+       #if JUCE_IOS
+        // JUCE's iOS quit path terminates the process. An explicit close
+        // request belongs to the current project, just like Project > Exit.
+        if (mainWindow)
+            if (auto* main = mainWindow->getMainComponent())
+                main->requestQuitFromWindowClose();
+       #else
         quit();
+       #endif
     }
 
    #if JUCE_MAC || JUCE_IOS

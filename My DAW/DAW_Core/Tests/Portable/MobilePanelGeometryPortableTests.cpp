@@ -10,6 +10,17 @@ constexpr bool inside(DAW::mobile::PanelBounds p, int w, int h)
         && static_cast<long long>(p.x) + p.width <= w
         && static_cast<long long>(p.y) + p.height <= h;
 }
+constexpr bool launcherFeedbackRegression()
+{
+    using DAW::mobile::launcherReleaseStrength;
+    if (launcherReleaseStrength(0) != 1.f || launcherReleaseStrength(40) != 1.f
+        || launcherReleaseStrength(110) != .5f || launcherReleaseStrength(180) != 0.f
+        || launcherReleaseStrength(std::numeric_limits<std::uint32_t>::max()) != 0.f) return false;
+    for (std::uint32_t ms = 41; ms <= 180; ++ms)
+        if (launcherReleaseStrength(ms) >= launcherReleaseStrength(ms - 1)) return false;
+    return true;
+}
+static_assert(launcherFeedbackRegression());
 constexpr bool faderDoubleTapRegression()
 {
     DAW::mobile::FaderTapPair a, b;

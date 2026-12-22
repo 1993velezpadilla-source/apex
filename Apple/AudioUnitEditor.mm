@@ -1,12 +1,31 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <AVFoundation/AVFoundation.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 #import <UIKit/UIKit.h>
 #import <dispatch/dispatch.h>
 
 namespace DAW::ios
 {
+std::vector<AudioComponent> registeredAudioUnits()
+{
+    std::vector<AudioComponent> components;
+    @autoreleasepool
+    {
+        AVAudioUnitComponentManager* manager = [AVAudioUnitComponentManager sharedAudioUnitComponentManager];
+        for (OSType type : { kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_MusicDevice,
+                              kAudioUnitType_Generator, kAudioUnitType_MIDIProcessor })
+        {
+            AudioComponentDescription query {};
+            query.componentType = type;
+            for (AVAudioUnitComponent* unit in [manager componentsMatchingDescription:query])
+                components.push_back(unit.audioComponent);
+        }
+    }
+    return components;
+}
+
 namespace
 {
 // Keep the existing APEX editor window, including its slot mix and bypass.

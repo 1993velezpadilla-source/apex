@@ -4,9 +4,24 @@ namespace DAW::BubblegumMatrix
 {
 struct Button { int x{}, y{}, w{}, h{}; };
 
-constexpr Button button(int panelWidth, bool desktop, bool full) noexcept
+// A tablet does not have to expose mixer cables to use Sends > Matrix.
+// Preserve the existing opt-in on phones and Android.
+constexpr bool mobileEnabled(bool iPad, bool routingVisible) noexcept
 {
-    if (!desktop || panelWidth < 184) return {};
+    return iPad || routingVisible;
+}
+
+constexpr Button button(int panelWidth, bool enabled, bool full, bool mobile = false) noexcept
+{
+    if (!enabled || panelWidth < 184) return {};
+    if (mobile)
+    {
+        // Reserve 47 for Close, 44 for Pin and a gap. The eye also
+        // toggles the Matrix in very narrow windows.
+        if (panelWidth < 202) return {};
+        const int width = panelWidth >= 288 ? 78 : 44;
+        return {panelWidth - 94 - width, 7, width, 44};
+    }
     const int wide = panelWidth >= 302 ? 78 : 40;
     return { panelWidth - 84 - wide, full ? 13 : 15, wide, 36 };
 }

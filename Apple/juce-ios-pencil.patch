@@ -1,0 +1,258 @@
+--- a/detail/juce_MouseInputSourceList.h
++++ b/detail/juce_MouseInputSourceList.h
+@@ -47,6 +47,11 @@
+       #endif
+
+         addSource (0, mainMouseInputType);
++       #if JUCE_IOS
++        // Keep Pencil distinct from the finger IDs (0..99), including the
++        // first stroke. APEX uses the source index to retain drag ownership.
++        addSource (100, MouseInputSource::InputSourceType::pen);
++       #endif
+     }
+
+     MouseInputSource* addSource (int index, MouseInputSource::InputSourceType type)
+--- a/detail/juce_MouseInputSourceImpl.h
++++ b/detail/juce_MouseInputSourceImpl.h
+@@ -96,6 +96,10 @@
+
+     Point<float> getRawScreenPosition() const noexcept
+     {
++       #if JUCE_IOS
++        if (inputType == MouseInputSource::InputSourceType::pen)
++            return lastPointerState.position;
++       #endif
+         return unboundedMouseOffset + (inputType != MouseInputSource::InputSourceType::touch ? MouseInputSource::getCurrentRawMousePosition()
+                                                                                              : lastPointerState.position);
+     }
+@@ -460,6 +464,9 @@
+     //==============================================================================
+     void enableUnboundedMouseMovement (bool enable, bool keepCursorVisibleUntilOffscreen)
+     {
++       #if JUCE_IOS
++        if (inputType == MouseInputSource::InputSourceType::pen) return;
++       #endif
+         enable = enable && isDragging();
+         isCursorVisibleUntilOffscreen = keepCursorVisibleUntilOffscreen;
+
+--- a/mouse/juce_MouseInputSource.cpp
++++ b/mouse/juce_MouseInputSource.cpp
+@@ -72,7 +72,14 @@
+ Point<float> MouseInputSource::getLastMouseDownPosition() const noexcept        { return pimpl->getLastMouseDownPosition(); }
+ bool MouseInputSource::isLongPressOrDrag() const noexcept                       { return pimpl->isLongPressOrDrag(); }
+ bool MouseInputSource::hasMovedSignificantlySincePressed() const noexcept       { return pimpl->hasMovedSignificantlySincePressed(); }
+-bool MouseInputSource::canDoUnboundedMovement() const noexcept                  { return ! isTouch(); }
++bool MouseInputSource::canDoUnboundedMovement() const noexcept
++{
++   #if JUCE_IOS
++    return isMouse();
++   #else
++    return ! isTouch();
++   #endif
++}
+ void MouseInputSource::enableUnboundedMouseMovement (bool isEnabled, bool keepCursorVisibleUntilOffscreen) const
+                                                                          { pimpl->enableUnboundedMouseMovement (isEnabled, keepCursorVisibleUntilOffscreen); }
+ bool MouseInputSource::isUnboundedMouseMovementEnabled() const           { return pimpl->isUnboundedMouseModeOn; }
+--- a/native/juce_UIViewComponentPeer_ios.mm
++++ b/native/juce_UIViewComponentPeer_ios.mm
+@@ -378,6 +378,8 @@
+
+ //==============================================================================
+ //==============================================================================
++#include "ApexPencilContact.h"
++
+ namespace juce
+ {
+
+@@ -446,7 +448,7 @@
+
+     void updateScreenBounds();
+
+-    void handleTouches (UIEvent*, MouseEventFlags);
++    void handleTouches (UIEvent*, NSSet*, MouseEventFlags);
+
+     API_AVAILABLE (ios (13.0)) void onHover (UIHoverGestureRecognizer*);
+     void onScroll (UIPanGestureRecognizer*);
+@@ -514,6 +516,7 @@
+     }
+
+     static MultiTouchMapper<UITouch*> currentTouches;
++    apex_input::PencilContact<UITouch*, Point<float>> pencil;
+
+     static UIKeyboardType getUIKeyboardType (TextInputTarget::VirtualKeyboardType type) noexcept
+     {
+@@ -797,7 +800,13 @@
+         auto hoverRecognizer = [[[UIHoverGestureRecognizer alloc] initWithTarget: self action: @selector (onHover:)] autorelease];
+         [hoverRecognizer setCancelsTouchesInView: NO];
+         [hoverRecognizer setRequiresExclusiveTouchType: YES];
++        [hoverRecognizer setAllowedTouchTypes: @[@(UITouchTypeIndirectPointer)]];
+         [self addGestureRecognizer: hoverRecognizer];
++
++        auto pencilHover = [[[UIHoverGestureRecognizer alloc] initWithTarget: self action: @selector (onHover:)] autorelease];
++        [pencilHover setAllowedTouchTypes: @[@(UITouchTypePencil)]];
++        [pencilHover setCancelsTouchesInView: NO];
++        [self addGestureRecognizer: pencilHover];
+
+         auto panRecognizer = [[[UIPanGestureRecognizer alloc] initWithTarget: self action: @selector (onScroll:)] autorelease];
+         [panRecognizer setCancelsTouchesInView: NO];
+@@ -880,34 +889,26 @@
+ //==============================================================================
+ - (void) touchesBegan: (NSSet*) touches withEvent: (UIEvent*) event
+ {
+-    ignoreUnused (touches);
+-
+     if (owner != nullptr)
+-        owner->handleTouches (event, MouseEventFlags::down);
++        owner->handleTouches (event, touches, MouseEventFlags::down);
+ }
+
+ - (void) touchesMoved: (NSSet*) touches withEvent: (UIEvent*) event
+ {
+-    ignoreUnused (touches);
+-
+     if (owner != nullptr)
+-        owner->handleTouches (event, MouseEventFlags::none);
++        owner->handleTouches (event, touches, MouseEventFlags::none);
+ }
+
+ - (void) touchesEnded: (NSSet*) touches withEvent: (UIEvent*) event
+ {
+-    ignoreUnused (touches);
+-
+     if (owner != nullptr)
+-        owner->handleTouches (event, MouseEventFlags::up);
++        owner->handleTouches (event, touches, MouseEventFlags::up);
+ }
+
+ - (void) touchesCancelled: (NSSet*) touches withEvent: (UIEvent*) event
+ {
+     if (owner != nullptr)
+-        owner->handleTouches (event, MouseEventFlags::upAndCancel);
+-
+-    [self touchesEnded: touches withEvent: event];
++        owner->handleTouches (event, touches, MouseEventFlags::upAndCancel);
+ }
+
+ - (void) onHover: (UIHoverGestureRecognizer*) gesture API_AVAILABLE (ios (13))
+@@ -2071,7 +2072,7 @@
+     return 0.0f;
+ }
+
+-void UIViewComponentPeer::handleTouches (UIEvent* event, MouseEventFlags mouseEventFlags)
++void UIViewComponentPeer::handleTouches (UIEvent* event, NSSet* changed, MouseEventFlags mouseEventFlags)
+ {
+     if (event == nullptr)
+         return;
+@@ -2081,17 +2082,40 @@
+         updateModifiers ([event modifierFlags]);
+     }
+
+-    NSArray* touches = [[event touchesForView: view] allObjects];
++    // Only dispatch the changed contacts. A finger moving cannot replay a
++    // stationary Pencil or terminate a different contact in the same UIEvent.
++    NSArray* touches = [changed allObjects];
+
+     for (unsigned int i = 0; i < [touches count]; ++i)
+     {
+         UITouch* touch = [touches objectAtIndex: i];
++        if ([touch view] != view && [touch phase] != UITouchPhaseCancelled)
++            continue;
++        const bool isPencil = [touch type] == UITouchTypePencil;
++        const auto type = isPencil ? MouseInputSource::InputSourceType::pen
++                                   : MouseInputSource::InputSourceType::touch;
+         auto maximumForce = getMaximumTouchForce (touch);
+
+         if ([touch phase] == UITouchPhaseStationary && maximumForce <= 0)
+             continue;
+
+         auto pos = convertToPointFloat ([touch locationInView: view]);
++        if (isPencil)
++        {
++            // Standard coordinates for hit testing, precise coordinates while
++            // dragging. Commit exactly the last position delivered to the UI.
++            if (mouseEventFlags == MouseEventFlags::down)
++            {
++                if ([touch phase] != UITouchPhaseBegan || ! pencil.begin (touch, pos)) continue;
++            }
++            else if (mouseEventFlags == MouseEventFlags::none)
++            {
++                pos = convertToPointFloat ([touch preciseLocationInView: view]);
++                if ([touch phase] != UITouchPhaseMoved || ! pencil.move (touch, pos)) continue;
++            }
++            else if (! pencil.finish (touch, pos))
++                continue;
++        }
+         juce_lastMousePos = pos + getBounds (true).getPosition().toFloat();
+
+         auto time = getMouseTime (event);
+@@ -2113,7 +2137,7 @@
+             modsToSend = ModifierKeys::getCurrentModifiers();
+
+             // this forces a mouse-enter/up event, in case for some reason we didn't get a mouse-up before
+-            handleMouseEvent (MouseInputSource::InputSourceType::touch, pos, modsToSend.withoutMouseButtons(),
++            handleMouseEvent (type, pos, modsToSend.withoutMouseButtons(),
+                               MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
+
+             if (! isValidPeer (this)) // (in case this component was deleted by the event)
+@@ -2126,22 +2150,20 @@
+
+             modsToSend = modsToSend.withoutMouseButtons();
+             currentTouches.clearTouch (touchIndex);
+-
+             if (! currentTouches.areAnyTouchesActive())
+-                mouseEventFlags = MouseEventFlags::upAndCancel;
+-        }
+-
+-        if (mouseEventFlags == MouseEventFlags::upAndCancel)
+-        {
+-            currentTouches.clearTouch (touchIndex);
+-            modsToSend = ModifierKeys::currentModifiers = ModifierKeys::getCurrentModifiers().withoutMouseButtons();
++                ModifierKeys::currentModifiers = modsToSend;
++        }
++        else
++        {
++            // Contact, not pressure or hover, owns the primary button.
++            modsToSend = ModifierKeys::currentModifiers = modsToSend.withFlags (ModifierKeys::leftButtonModifier);
+         }
+
+         // NB: some devices return 0 or 1.0 if pressure is unknown, so we'll clip our value to a believable range:
+         auto pressure = maximumForce > 0 ? jlimit (0.0001f, 0.9999f, getTouchForce (touch) / maximumForce)
+                                          : MouseInputSource::defaultPressure;
+
+-        handleMouseEvent (MouseInputSource::InputSourceType::touch,
++        handleMouseEvent (type,
+                           pos, modsToSend, pressure, MouseInputSource::defaultOrientation, time, { }, touchIndex);
+
+         if (! isValidPeer (this)) // (in case this component was deleted by the event)
+@@ -2149,7 +2171,7 @@
+
+         if (isUp (mouseEventFlags))
+         {
+-            handleMouseEvent (MouseInputSource::InputSourceType::touch, MouseInputSource::offscreenMousePos, modsToSend,
++            handleMouseEvent (type, MouseInputSource::offscreenMousePos, modsToSend,
+                               MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
+
+             if (! isValidPeer (this))
+@@ -2160,12 +2182,19 @@
+
+ void UIViewComponentPeer::onHover (UIHoverGestureRecognizer* gesture)
+ {
+-    auto pos = convertToPointFloat ([gesture locationInView: view]);
++    const auto mods = ModifierKeys::getCurrentModifiers();
++    if (! decltype (pencil)::allowHover (currentTouches.areAnyTouchesActive(), mods.isAnyMouseButtonDown()))
++        return;
++
++    const auto type = [gesture.allowedTouchTypes.firstObject integerValue] == UITouchTypePencil
++                    ? MouseInputSource::InputSourceType::pen : MouseInputSource::InputSourceType::touch;
++    const auto live = gesture.state == UIGestureRecognizerStateBegan || gesture.state == UIGestureRecognizerStateChanged;
++    const auto pos = live ? convertToPointFloat ([gesture locationInView: view]) : MouseInputSource::offscreenMousePos;
+     juce_lastMousePos = pos + getBounds (true).getPosition().toFloat();
+
+-    handleMouseEvent (MouseInputSource::InputSourceType::touch,
++    handleMouseEvent (type,
+                       pos,
+-                      ModifierKeys::getCurrentModifiers(),
++                      mods.withoutMouseButtons(),
+                       MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation,
+                       UIViewComponentPeer::getMouseTime ([[NSProcessInfo processInfo] systemUptime]),
+                       {});

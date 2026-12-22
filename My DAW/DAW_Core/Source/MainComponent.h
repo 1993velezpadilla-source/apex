@@ -346,6 +346,13 @@ private:
     DAW::SelectedTrackPeakBubbleComponent  peakBubble_;
     std::unique_ptr<DAW::QuitSafetyDialog> quitSafetyDialog_;
     bool quitSafetyDialogOpen_ = false;
+    void dismissQuitDialog();
+   #if JUCE_IOS
+    static bool isIPad() noexcept;
+    uint64_t iosProjectSession_ = 0;
+    bool canCloseProjectOnIOS();
+    void closeProjectOnIOS();
+   #endif
     std::unique_ptr<DAW::ExportRenderCore> exportRenderCore_;
     juce::Component::SafePointer<juce::Component> exportProgressWindow_;
     uint64_t exportLifecycleGeneration_ = 0;

@@ -343,7 +343,9 @@ private:
         auto action = item->action;
         const auto id = item->itemID;
         auto completion = std::move(completion_);
-        closeMenu(false);
+        // A checked leaf is a snapshot. Do not flash the old checkmark
+        // over the new state as the underlying control repaints.
+        closeMenu(false, !item->isTicked);
         if (action) action();
         else if (completion && id > 0) completion(id);
     }

@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "MobilePanelGeometry.h"
+#include "ApexPointerPolicy.h"
 #include "SendTouchGesture.h"
 #include "KineticScroll.h"
 #include "BubblegumMatrixGlass.h"
@@ -49,7 +50,7 @@ public:
 
     juce::Rectangle<float> matrixButtonBounds() const noexcept
     {
-        const auto r = BubblegumMatrix::button(getWidth(), matrixAllowed(), fullScreenMode_);
+        const auto r = BubblegumMatrix::button(getWidth(), matrixAllowed(), fullScreenMode_, phonePresentation_);
         return { float(r.x), float(r.y), float(r.w), float(r.h) };
     }
 
@@ -74,38 +75,43 @@ public:
         ApexPresentationClock::instance().removeReceiver(this);
     }
 
-    bool matrixAllowed() const noexcept { return phonePresentation_ ? mobileMatrixEnabled_ : kDesktop; }
+    bool matrixAllowed() const noexcept
+    {
+        return phonePresentation_ ? BubblegumMatrix::mobileEnabled(iPad_, mobileMatrixEnabled_) : kDesktop;
+    }
     void setMobileMatrixEnabled(bool enabled)
     {
         if (mobileMatrixEnabled_ == enabled) return;
-        if (!enabled && phonePresentation_ && fullScreenMode_) leaveMatrix();
+        if (!BubblegumMatrix::mobileEnabled(iPad_, enabled) && phonePresentation_ && fullScreenMode_) leaveMatrix();
         mobileMatrixEnabled_ = enabled;
         matrixPressed_ = eyeBtnPressed_ = false;
         repaint();
     }
 
-    // Compact mobile Sends remains the default; Matrix is opt-in.
-    void setPhonePresentation(bool isPhone)
+    // Always start compact. The user chooses when to expand into Matrix.
+    void setPhonePresentation(bool isPhone, bool iPad = false)
     {
-        if (phonePresentation_ == isPhone) return;
+        if (phonePresentation_ == isPhone && iPad_ == iPad) return;
         phonePresentation_ = isPhone;
+        iPad_ = iPad;
         resetHeaderPress();
-        if (phonePresentation_ && fullScreenMode_)
-            toggleFullScreenMode();
+        if (!matrixAllowed() && fullScreenMode_)
+            leaveMatrix();
         updateContentSize();
         repaint();
     }
 
     // Updated by MainComponent during every phone layout/orientation change.
     // The Sends window may float, but never across the persistent Transport.
-    void setPhoneSafeInsets(int headerHeight, int transportHeight) noexcept
+    void setPhoneSafeInsets(int headerHeight, int transportHeight, int leading = 0) noexcept
     {
-        if (phonePresentation_ && (phoneSafeTop_ != headerHeight
+        if (phonePresentation_ && (phoneSafeLeft_ != leading || phoneSafeTop_ != headerHeight
                                    || phoneSafeBottom_ != transportHeight))
         {
             phoneCloseTap_.invalidate();
             closeBtnPressed_ = false;
         }
+        phoneSafeLeft_ = leading;
         phoneSafeTop_ = headerHeight;
         phoneSafeBottom_ = transportHeight;
     }
@@ -129,12 +135,12 @@ public:
         {
             // Bounds are valid even when landscape height is below 380.
             const auto fitted = mobile::fitBubblegumSends(
-                parent->getWidth(), parent->getHeight(),
-                anchorCentre.x, anchorCentre.y, phonePresentation_,
+                parent->getWidth() - phoneSafeLeft_, parent->getHeight(),
+                anchorCentre.x - phoneSafeLeft_, anchorCentre.y, phonePresentation_,
                 phoneSafeTop_, phoneSafeBottom_, kPanelW);
             if (fitted.width <= 0 || fitted.height <= 0)
                 return;
-            setBounds(fitted.x, fitted.y, fitted.width, fitted.height);
+            setBounds(phoneSafeLeft_ + fitted.x, fitted.y, fitted.width, fitted.height);
         }
         else
         {
@@ -162,11 +168,11 @@ public:
         {
             const auto old = getBounds();
             const auto fitted = mobile::fitBubblegumSends(
-                parent->getWidth(), parent->getHeight(),
-                old.getRight() + 16, old.getBottom() - 20, true,
+                parent->getWidth() - phoneSafeLeft_, parent->getHeight(),
+                old.getRight() - phoneSafeLeft_ + 16, old.getBottom() - 20, true,
                 phoneSafeTop_, phoneSafeBottom_);
             if (fitted.width > 0 && fitted.height > 0)
-                setBounds(fitted.x, fitted.y, fitted.width, fitted.height);
+                setBounds(phoneSafeLeft_ + fitted.x, fitted.y, fitted.width, fitted.height);
             else
                 setBounds({}); // No safe space: never intercept the Transport.
         }
@@ -305,7 +311,8 @@ public:
         const int titleRight=juce::roundToInt(changeView.isEmpty() ? pin.getX() : changeView.getX()-5.f)-1;
         g.setColour(juce::Colours::white);
         g.setFont(juce::Font(juce::FontOptions(fullScreenMode_ && getWidth()>480?18.f:getWidth()>=292?15.f:13.f,juce::Font::bold)));
-        g.drawFittedText(fullScreenMode_?"BUBBLEGUM MATRIX":titleRight-titleLeft<94?"SENDS":"BUBBLEGUM SENDS",
+        g.drawFittedText(fullScreenMode_ ? (titleRight-titleLeft<145 ? "MATRIX" : "BUBBLEGUM MATRIX")
+                                         : (titleRight-titleLeft<94 ? "SENDS" : "BUBBLEGUM SENDS"),
                          titleLeft,11,juce::jmax(1,titleRight-titleLeft),22,juce::Justification::centredLeft,1,.72f);
         g.setColour(Ink(0xffdfd4ed));
         g.setFont(juce::Font(juce::FontOptions(12.5f)));
@@ -353,6 +360,7 @@ public:
 
     juce::Rectangle<float> pinBounds() const
     {
+        if (phonePresentation_) return {closeBtnHitBounds().getX()-44.f,7.f,44.f,44.f};
         return {closeBtnHitBounds().getX()-38.f,12.f,38.f,38.f};
     }
 
@@ -367,7 +375,7 @@ public:
     {
         if (press_.gesture.active() || headerGesture_.active()) return;
         const auto pt = e.getScreenPosition();
-        headerGesture_.begin(e.source.getIndex(), pt.x, pt.y, false, e.source.isTouch());
+        headerGesture_.begin(e.source.getIndex(), pt.x, pt.y, false, ApexPointerPolicy::isDirect(e));
         scroll_.stop();
         if (phonePresentation_)
             phoneCloseTap_.invalidate();
@@ -406,20 +414,20 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override
     {
         const auto pt = e.getScreenPosition();
-        if (!headerGesture_.owns(e.source.getIndex(), e.source.isTouch())
+        if (!headerGesture_.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))
             || !headerGesture_.move(e.source.getIndex(), pt.x, pt.y)) return;
         if (phonePresentation_ && closeBtnPressed_)
             phoneCloseTap_.move(e.getDistanceFromDragStartX(),
                                 e.getDistanceFromDragStartY());
-        if (isDragging_ && (!e.source.isTouch() || headerGesture_.moved()))
+        if (isDragging_ && (!ApexPointerPolicy::isDirect(e) || headerGesture_.moved()))
             dragger_.dragComponent(this, e, nullptr);
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (!headerGesture_.owns(e.source.getIndex(), e.source.isTouch())) return;
+        if (!headerGesture_.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))) return;
         const auto pt = e.getScreenPosition();
         const auto result = headerGesture_.release(e.source.getIndex(), pt.x, pt.y);
-        const bool tap = e.source.isTouch()
+        const bool tap = ApexPointerPolicy::isDirect(e)
             ? headerGesture_.mayActivate(result, e.mouseWasDraggedSinceMouseDown())
             : !e.mouseWasDraggedSinceMouseDown();
         if (matrixPressed_)
@@ -454,7 +462,7 @@ public:
                 ? phoneCloseTap_.release(releasedInside ? 1 : 0,
                                          e.getDistanceFromDragStartX(),
                                          e.getDistanceFromDragStartY())
-                : releasedInside && (!e.source.isTouch() || tap);
+                : releasedInside && (!ApexPointerPolicy::isDirect(e) || tap);
             if (activate)
             {
                 DBG("[BubblegumV2PanelUI] X close button clicked");
@@ -504,7 +512,7 @@ public:
     }
 
     // ── Content mouse handling ───────────────────────────────────────────
-    // One gesture path handles compact Sends and the desktop matrix. Never
+    // One gesture path handles compact Sends and the Matrix. Never
     // change routing on mouseDown: the press may become a drag or a scroll.
     enum class RouteHit { None, Sidechain, Knob, Remove };
 
@@ -628,7 +636,7 @@ public:
     void contentMouseDown(const juce::MouseEvent& e)
     {
         if (headerGesture_.active()) return;
-        const bool brake = e.source.isTouch() && scroll_.active();
+        const bool brake = ApexPointerPolicy::isDirect(e) && scroll_.active();
         scroll_.stop();
         if (!bgV2_ || e.mods.isMiddleButtonDown()) return;
         if (press_.gesture.active())
@@ -667,7 +675,7 @@ public:
         // A touch on a moving row brakes the list. It can start a new swipe,
         // but must never mute, change gain or delete the route under the finger.
         if (scrollbarDragCardIndex_ < 0 && !brake)
-            p.hit = routeHit(pt, p.row, e.source.isTouch());
+            p.hit = routeHit(pt, p.row, ApexPointerPolicy::isDirect(e));
         if (p.hit != RouteHit::None)
         {
             const auto i = (size_t)p.row;
@@ -683,7 +691,7 @@ public:
             const bool same = pending_.full == p.full && pending_.source == p.source
                 && pending_.target == p.target;
             p.secondTap = same && p.exists && !p.secondary && p.hit == RouteHit::Knob
-                && pending_.row == p.row && pending_.touch == e.source.isTouch()
+                && pending_.row == p.row && pending_.touch == ApexPointerPolicy::isDirect(e)
                 && pending_.active == bgV2_->isSendActiveFromTo(p.source, p.target);
             if (p.secondTap || (same && p.hit == RouteHit::Remove))
                 discardPendingTap();
@@ -691,8 +699,8 @@ public:
                 finishPendingTap();
         }
         p.gesture.begin(e.source.getIndex(), screen.x, screen.y,
-                        p.hit == RouteHit::Knob && p.exists && !p.secondary, e.source.isTouch());
-        if (e.source.isTouch() && !p.secondary && !p.gesture.level() && scrollbarDragCardIndex_ < 0)
+                        p.hit == RouteHit::Knob && p.exists && !p.secondary, ApexPointerPolicy::isDirect(e));
+        if (ApexPointerPolicy::isDirect(e) && !p.secondary && !p.gesture.level() && scrollbarDragCardIndex_ < 0)
         {
             scrollCard_ = p.card;
             scroll_.begin(scrollOffset(), juce::Time::getMillisecondCounterHiRes());
@@ -703,7 +711,7 @@ public:
     {
         auto& p = press_;
         const auto screen = e.getScreenPosition();
-        if (!p.gesture.owns(e.source.getIndex(), e.source.isTouch())
+        if (!p.gesture.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))
             || !p.gesture.move(e.source.getIndex(), screen.x, screen.y) || p.secondary) return;
         const int dy = p.gesture.deltaY(screen.y);
         if (p.gesture.level())
@@ -739,7 +747,7 @@ public:
                 if (travel<=0.f) return;
                 delta=juce::roundToInt(float(dy)*float(card.maxScroll)/travel);
             }
-            else if (!e.source.isTouch()) return;
+            else if (!ApexPointerPolicy::isDirect(e)) return;
             const int proposed=p.scrollStart+delta;
             card.scrollY=juce::jlimit(0,card.maxScroll,proposed);
             if (scrollbarDragCardIndex_<0)
@@ -748,9 +756,9 @@ public:
             layoutFullCardRows(p.card);
             content_.repaint(card.bounds.expanded(2));
         }
-        else if (e.source.isTouch())
+        else if (ApexPointerPolicy::isDirect(e))
             viewport_.setViewPosition(viewport_.getViewPositionX(), p.scrollStart - dy);
-        if (e.source.isTouch() && scrollbarDragCardIndex_ < 0)
+        if (ApexPointerPolicy::isDirect(e) && scrollbarDragCardIndex_ < 0)
             scroll_.sample(scrollOffset(), juce::Time::getMillisecondCounterHiRes());
     }
 
@@ -758,7 +766,7 @@ public:
     {
         const auto screen = e.getScreenPosition();
         auto& g = press_.gesture;
-        if (!g.owns(e.source.getIndex(), e.source.isTouch())) return;
+        if (!g.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))) return;
         const auto release = g.release(e.source.getIndex(), screen.x, screen.y);
         if (release == SendTouchGesture::Release::Ignore) return;
         if (release == SendTouchGesture::Release::None)
@@ -770,7 +778,7 @@ public:
         }
         const bool activate = g.mayActivate(release, e.mouseWasDraggedSinceMouseDown())
             && press_.hit != RouteHit::None && sameRoute()
-            && routeHit(e.getPosition(), press_.row, e.source.isTouch()) == press_.hit;
+            && routeHit(e.getPosition(), press_.row, ApexPointerPolicy::isDirect(e)) == press_.hit;
         const auto p = press_; // topology notifications may synchronously rebuild the rows
         cancelSendGesture();
         if (!activate) return;
@@ -799,7 +807,7 @@ public:
             {
                 if (!p.secondTap)
                 {
-                    rememberTap(p, e.source.isTouch());
+                    rememberTap(p, ApexPointerPolicy::isDirect(e));
                     return;
                 }
                 constexpr float unity = 1.f; // routing gain, 0.0 dB
@@ -816,7 +824,7 @@ public:
             {
                 triggerSendPulse(p.source, p.target, !p.exists);
                 // Double-tapping a hollow ring must leave the new route on.
-                if (!p.exists) rememberTap(p, e.source.isTouch());
+                if (!p.exists) rememberTap(p, ApexPointerPolicy::isDirect(e));
             }
         }
         refresh();
@@ -939,6 +947,8 @@ private:
 
     bool phonePresentation_ = false;
     bool mobileMatrixEnabled_ = false;
+    bool iPad_ = false;
+    int phoneSafeLeft_ = 0;
     int phoneSafeTop_ = 0;
     int phoneSafeBottom_ = 0;
     bool fullScreenMode_ = false;
@@ -1092,6 +1102,7 @@ private:
             auto area = parent->getLocalBounds();
             if (phonePresentation_)
             {
+                area.removeFromLeft(juce::jlimit(0, area.getWidth(), phoneSafeLeft_));
                 area.removeFromTop(juce::jlimit(0, area.getHeight(), phoneSafeTop_));
                 area.removeFromBottom(juce::jlimit(0, area.getHeight(), phoneSafeBottom_));
             }
@@ -1119,6 +1130,8 @@ private:
             restore = restore.constrainedWithin(area);
         }
         if (!restore.isEmpty()) setBounds(restore);
+        // The screen may have rotated or entered Split View while expanded.
+        if (phonePresentation_) constrainPhonePanelToParent();
         resized();
         sourceId_ = {};
         sourceName_ = {};

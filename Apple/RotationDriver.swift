@@ -216,5 +216,43 @@ final class RotationDriver: XCTestCase {
         rotate(.portrait)
         try capture("portrait-return")
         XCTAssertEqual(app.state, .runningForeground)
+
+        // Exercise Project > Exit after collecting the rotation evidence. The
+        // Project sheet includes Open Recent, with Exit in its tenth row.
+        // The native JUCE window does not always expose text via XCTest.
+        func exitPromptVisible(_ stage: String) throws -> Bool {
+            let shot = XCUIScreen.main.screenshot()
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = stage
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let image = shot.image
+            let rect = CGRect(x: pw / 2 + 82, y: centre + 32, width: 56, height: 28)
+            let scaled = rect.applying(CGAffineTransform(scaleX: image.scale, y: image.scale))
+            let sample = try XCTUnwrap(image.cgImage?.cropping(to: scaled))
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 16, height: 8,
+                bitsPerComponent: 8, bytesPerRow: 64, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    | CGBitmapInfo.byteOrder32Big.rawValue))
+            ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 16, height: 8))
+            let pixels = try XCTUnwrap(ctx.data?.assumingMemoryBound(to: UInt8.self))
+            // The red Don't Save button must be present, not just a dim overlay.
+            return withExtendedLifetime(ctx) {
+                stride(from: 0, to: 512, by: 4).filter { i in
+                    pixels[i] > 96 && pixels[i+1] < 70 && pixels[i+2] < 92
+                }.count > 48
+            }
+        }
+        for discard in [false, true] {
+            tap(110, top + 16)
+            tap(pw / 2, (ph + top) / 2 + 238)
+            let action = discard ? "discard" : "cancel"
+            let shown = try exitPromptVisible("exit-before-" + action)
+            XCTAssertTrue(shown, "Project > Exit must ask before leaving")
+            guard shown else { return }
+            tap(pw / 2 + (discard ? 110 : 0), centre + 46)
+            XCTAssertEqual(app.state, .runningForeground)
+            XCTAssertFalse(try exitPromptVisible("exit-after-" + action))
+        }
     }
 }

@@ -51,6 +51,8 @@ def test(app, family, profile):
                 if "FAIL" in result:
                     raise RuntimeError(model + " AUv3 test failed")
                 if "PASS AUv3" in result:
+                    if result.count("Picker AUv3 AudioUnit:Effects/aufx,AxHf,Xzil") != 1:
+                        raise RuntimeError(model + " AUv3 didn't pass through the Master FX picker")
                     return
             time.sleep(0.5)
         raise RuntimeError(model + " AUv3 test timeout")

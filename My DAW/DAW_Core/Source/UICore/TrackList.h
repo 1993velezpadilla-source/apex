@@ -10,6 +10,7 @@
 #include "../ThemeCore/ApexLivingSeal.h"
 #include "CursorThemeCore.h"
 #include "ApexRadialContextMenu.h"
+#include "ApexRadialSelection.h"
 #include "ApexPointerPolicy.h"
 #include "TrackPlaylistInlineLayoutCore.h"
 #include "BeatMakingFeaturePolicy.h"
@@ -1053,13 +1054,14 @@ public:
                             && weak->track_.getPlaylistState().isEquivalentTo(manifestAtOpen)
                             && weak->track_.getAuditionPlaylistId()==auditionAtOpen;
                     };
-                    menu.addItem("Show as Main", true, id == track_.getMainPlaylistId(),
+                    menu.addItem("Show as Main", id != track_.getMainPlaylistId() || auditionAtOpen.isNotEmpty(),
+                        id == track_.getMainPlaylistId(),
                         [weak, id, mayEdit] {
                             if (mayEdit() && weak->track_.showPlaylistAsMain(id))
                                 if (weak->onPlaylistStateChanged)
                                     weak->onPlaylistStateChanged(weak->track_.getID());
                         });
-                    menu.addItem("Set Comp Target", true, id == track_.getTargetPlaylistId(),
+                    menu.addItem("Set Comp Target", id != track_.getTargetPlaylistId(), id == track_.getTargetPlaylistId(),
                         [weak, id, mayEdit] {
                             if (mayEdit() && weak->track_.setTargetPlaylist(id))
                                 if (weak->onPlaylistStateChanged)
@@ -1613,12 +1615,13 @@ private:
         for (const auto& p:track_.getPlaylists())
         {
             const auto id=p.id;
-            mainMenu.addItem(p.name,canEdit,id==track_.getMainPlaylistId(),[weak,mayEdit,id]
+            mainMenu.addItem(p.name,canEdit && (id!=track_.getMainPlaylistId() || track_.getAuditionPlaylistId().isNotEmpty()),
+                id==track_.getMainPlaylistId(),[weak,mayEdit,id]
             {
                 if (mayEdit() && weak->track_.showPlaylistAsMain(id) && weak->onPlaylistStateChanged)
                     weak->onPlaylistStateChanged(weak->track_.getID());
             });
-            targetMenu.addItem(p.name,canEdit,id==track_.getTargetPlaylistId(),[weak,mayEdit,id]
+            targetMenu.addItem(p.name,canEdit && id!=track_.getTargetPlaylistId(),id==track_.getTargetPlaylistId(),[weak,mayEdit,id]
             {
                 if (mayEdit() && weak->track_.setTargetPlaylist(id) && weak->onPlaylistStateChanged)
                     weak->onPlaylistStateChanged(weak->track_.getID());
@@ -1759,6 +1762,7 @@ private:
             {
                 juce::PopupMenu::Item dry("Record Dry / Pre-Fader (no effects printed)");
                 dry.isTicked = track_.getRecordMode() == TrackRecordMode::Dry;
+                dry.isEnabled = !dry.isTicked;
                 dry.action = [safeThis]
                 {
                     if (!safeThis) return;
@@ -1773,7 +1777,8 @@ private:
                 postFader.action = [safeThis]
                 {
                     if (!safeThis) return;
-                    safeThis->track_.setRecordMode(TrackRecordMode::PostFader);
+                    safeThis->track_.setRecordMode(ApexRadialSelection::toggle(safeThis->track_.getRecordMode(),
+                        TrackRecordMode::PostFader, TrackRecordMode::Dry));
                     safeThis->repaint();
                 };
                 menu.addItem(postFader);
@@ -1948,7 +1953,7 @@ private:
 
         menu.addSeparator();
         juce::PopupMenu targets;
-        const auto activeTarget = track_.getActiveAutomationParameterId();
+        const auto activeTarget = ApexRadialSelection::visibleTarget(track_);
         targets.addItem(101, "Volume", true, activeTarget == "track.volume");
         targets.addItem(102, "Pan", true, activeTarget == "track.pan");
         targets.addItem(104, "Tape Stop", true, activeTarget == "track.tape_stop");
@@ -2026,7 +2031,7 @@ private:
             localPointToGlobal(automationBounds_.toNearestInt().getCentre()),
             [safeThis, order, clipInfos](int result)
         {
-            if (!safeThis)
+            if (!safeThis || result == 0)
                 return;
 
             if (result >= 8000 && result < 8000 + (int)clipInfos.size() * 2)
@@ -2039,14 +2044,14 @@ private:
                     // [FUTURE UPDATE] Stretch selection disabled until implemented:
                     if (!isPitch) return; // stretch automation hidden for now
                     const auto paramId = AutomationLaneCore::makeClipPitchParameterId(ce.first);
-                    safeThis->track_.setActiveAutomationParameterId(paramId);
+                    ApexRadialSelection::toggleTarget(safeThis->track_, paramId);
                 }
             }
-            else if (result == 101) safeThis->track_.setActiveAutomationParameterId("track.volume");
-            else if (result == 102) safeThis->track_.setActiveAutomationParameterId("track.pan");
-            else if (result == 104) safeThis->track_.setActiveAutomationParameterId("track.tape_stop");
-            else if (result == 103) safeThis->track_.setActiveAutomationParameterId("instrument.main");
-            else if (result >= 1100 && result < 1200) safeThis->track_.setActiveAutomationParameterId(AutomationManagerCore::makePluginSlotMixId(result - 1100));
+            else if (result == 101) ApexRadialSelection::toggleTarget(safeThis->track_, "track.volume");
+            else if (result == 102) ApexRadialSelection::toggleTarget(safeThis->track_, "track.pan");
+            else if (result == 104) ApexRadialSelection::toggleTarget(safeThis->track_, "track.tape_stop");
+            else if (result == 103) ApexRadialSelection::toggleTarget(safeThis->track_, "instrument.main");
+            else if (result >= 1100 && result < 1200) ApexRadialSelection::toggleTarget(safeThis->track_, AutomationManagerCore::makePluginSlotMixId(result - 1100));
             else if (result == 201 || result == 202)
             {
                 auto updated = order;
@@ -2061,6 +2066,7 @@ private:
                 }
             }
 
+            if (!safeThis) return;
             safeThis->repaint();
             if (safeThis->onAutomationLaneStateChanged)
                 safeThis->onAutomationLaneStateChanged(safeThis->track_.getID());
@@ -2378,6 +2384,7 @@ public:
                 juce::PopupMenu::Item item("Stereo " + juce::String(ch + 1) + "/" + juce::String(ch + 2)
                                            + " \u2014 " + shortName(names[ch]));
                 item.isTicked = (!curMono && curFirst == ch);
+                item.isEnabled = !item.isTicked;
                 const int first = ch;
                 item.action = [safeThis, first]
                 {
@@ -2395,6 +2402,7 @@ public:
                 juce::PopupMenu::Item item("Mono " + juce::String(ch + 1)
                                            + " \u2014 " + shortName(names[ch]));
                 item.isTicked = (curMono && curFirst == ch);
+                item.isEnabled = !item.isTicked;
                 const int first = ch;
                 item.action = [safeThis, first]
                 {
@@ -2468,7 +2476,7 @@ public:
     {
         juce::PopupMenu menu;
         juce::Component::SafePointer<TrackRow> safeThis(this);
-        const auto activeTarget = track_.getActiveAutomationParameterId();
+        const auto activeTarget = ApexRadialSelection::visibleTarget(track_);
         auto order = track_.getAutomationParameterOrder();
 
         menu.addItem(101, "Volume",     true, activeTarget == "track.volume");
@@ -2657,7 +2665,7 @@ public:
             localPointToGlobal(automationTargetBounds_.toNearestInt().getCentre()),
             [safeThis, order, clipInfos, sendKeys, pluginParamKeys](int result)
         {
-            if (!safeThis) return;
+            if (!safeThis || result == 0) return;
             if (result >= 8000 && result < 8000 + (int)clipInfos.size() * 2)
             {
                 const int ci = (result - 8000) / 2;
@@ -2668,18 +2676,18 @@ public:
                     // [FUTURE UPDATE] Stretch selection disabled until implemented:
                     if (!isPitch) return; // stretch automation hidden for now
                     const auto paramId = AutomationLaneCore::makeClipPitchParameterId(ce.first);
-                    safeThis->track_.setActiveAutomationParameterId(paramId);
+                    ApexRadialSelection::toggleTarget(safeThis->track_, paramId);
                 }
             }
-            else if (result == 101) safeThis->track_.setActiveAutomationParameterId("track.volume");
-            else if (result == 102) safeThis->track_.setActiveAutomationParameterId("track.pan");
-            else if (result == 105) safeThis->track_.setActiveAutomationParameterId("track.mute");
-            else if (result == 106) safeThis->track_.setActiveAutomationParameterId("track.solo");
-            else if (result == 104) safeThis->track_.setActiveAutomationParameterId("track.tape_stop");
-            else if (result == 103) safeThis->track_.setActiveAutomationParameterId("instrument.main");
-            else if (result >= 1100 && result < 1200) safeThis->track_.setActiveAutomationParameterId(AutomationManagerCore::makePluginSlotMixId(result - 1100));
-            else if (result >= 1500 && result < 1500 + (int)pluginParamKeys.size()) safeThis->track_.setActiveAutomationParameterId(pluginParamKeys[(size_t)(result - 1500)]);
-            else if (result >= 1400 && result < 1400 + (int)sendKeys.size()) safeThis->track_.setActiveAutomationParameterId(sendKeys[(size_t)(result - 1400)]);
+            else if (result == 101) ApexRadialSelection::toggleTarget(safeThis->track_, "track.volume");
+            else if (result == 102) ApexRadialSelection::toggleTarget(safeThis->track_, "track.pan");
+            else if (result == 105) ApexRadialSelection::toggleTarget(safeThis->track_, "track.mute");
+            else if (result == 106) ApexRadialSelection::toggleTarget(safeThis->track_, "track.solo");
+            else if (result == 104) ApexRadialSelection::toggleTarget(safeThis->track_, "track.tape_stop");
+            else if (result == 103) ApexRadialSelection::toggleTarget(safeThis->track_, "instrument.main");
+            else if (result >= 1100 && result < 1200) ApexRadialSelection::toggleTarget(safeThis->track_, AutomationManagerCore::makePluginSlotMixId(result - 1100));
+            else if (result >= 1500 && result < 1500 + (int)pluginParamKeys.size()) ApexRadialSelection::toggleTarget(safeThis->track_, pluginParamKeys[(size_t)(result - 1500)]);
+            else if (result >= 1400 && result < 1400 + (int)sendKeys.size()) ApexRadialSelection::toggleTarget(safeThis->track_, sendKeys[(size_t)(result - 1400)]);
             else if (result == 1300)
             {
                 const auto last = LastTouchedPluginParameterCore::getInstance().get();
@@ -2709,9 +2717,7 @@ public:
                     safeThis->track_.setAutomationParameterOrder(updated);
                 }
             }
-            // Any lane selection should make automation visible
-            if (result >= 101 && result != 201 && result != 202)
-                safeThis->track_.setAutomationVisible(true);
+            if (!safeThis) return;
             safeThis->repaint();
             if (safeThis->onAutomationLaneStateChanged)
                 safeThis->onAutomationLaneStateChanged(safeThis->track_.getID());

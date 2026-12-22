@@ -609,10 +609,15 @@ trackManager_.addListener(this);
     }
 
    #if JUCE_ANDROID || JUCE_IOS
+    bool hasPendingAudioImport() const noexcept
+    {
+        return androidImportCopyInFlight_ || isImportingDroppedFiles_;
+    }
+
     bool queueAndroidAudioURLs(const juce::Array<juce::URL>& urls,
                                TrackID targetTrackId, SamplePosition insertSample)
     {
-        if (urls.isEmpty() || androidImportCopyInFlight_ || isImportingDroppedFiles_)
+        if (urls.isEmpty() || hasPendingAudioImport())
             return false;
 
         androidImportCopyInFlight_ = true;
