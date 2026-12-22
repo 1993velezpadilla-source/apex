@@ -145,10 +145,13 @@ jobs:
     outputs:
       simulator_artifact: ${{ steps.sim_upload.outputs.artifact-id }}
     name: Release iPhoneOS and Simulator
-    runs-on: macos-26
+    # Build on the macOS 15 pool with the iOS 26 SDK. The display checks
+    # below still use macOS 26 and its current simulator runtime.
+    runs-on: macos-15
     timeout-minutes: 280
     env:
       SDK: iphoneos
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:

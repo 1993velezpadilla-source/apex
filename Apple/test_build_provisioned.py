@@ -72,6 +72,7 @@ class LocalBuild(unittest.TestCase):
         self.assertIn("-DAPEX_IOS_TEAM_ID=" + TEAM, cmake)
         self.assertIn("-DAPEX_IOS_BUNDLE_ID=" + fixture.BUNDLE, cmake)
         self.assertIn("-DJUCE_ROOT=" + str(self.juce), cmake)
+        self.assertIn("-DPython3_EXECUTABLE=" + tool.sys.executable, cmake)
         self.assertIn("generic/platform=iOS", xcode)
         self.assertIn("-allowProvisioningUpdates", xcode)
         self.assertNotIn("-allowProvisioningDeviceRegistration", xcode)
@@ -82,6 +83,11 @@ class LocalBuild(unittest.TestCase):
             self.assertTrue(all(name.startswith("Payload/") for name in z.namelist()))
             self.assertEqual(z.read("Payload/APEX.app/APEX"), self.executable)
         self.assertEqual(set(self.root.iterdir()), {self.output, self.juce})
+
+    def test_incompatible_python_stops_before_xcode(self):
+        with patch.object(tool.sys, "version_info", (3, 10)), self.assertRaisesRegex(SystemExit, "3.11"):
+            self.invoke()
+        self.assertFalse(self.cmds)
 
     def test_registration_opt_in(self):
         for flag in ([], ["--register-device"]):

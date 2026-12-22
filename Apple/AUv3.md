@@ -30,7 +30,7 @@ En automatización, [Logic Pro para iPad](https://support.apple.com/guide/logicp
 
 ## Generar una IPA de desarrollo con autorización real
 
-Desde la raíz del repositorio en una Mac con Xcode, CMake y el equipo de desarrollo ya configurado, usa el identificador explícito de la instalación que deseas actualizar. Para conservar proyectos, mantén la misma identidad de aplicación y guarda una copia de los proyectos antes de cambiar de método de instalación.
+Desde la raíz del repositorio en una Mac con Xcode, CMake, Python 3.11 o posterior con pip y el equipo de desarrollo ya configurado, usa el identificador explícito de la instalación que deseas actualizar. Para conservar proyectos, mantén la misma identidad de aplicación y guarda una copia de los proyectos antes de cambiar de método de instalación.
 
 ```sh
 python3 Apple/build_provisioned.py --team "$APPLE_TEAM_ID" --bundle "$APEX_BUNDLE_ID" --juce "$JUCE_ROOT" --output APEX-Development.ipa

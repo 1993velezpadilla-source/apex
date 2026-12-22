@@ -1,4 +1,4 @@
-"""Build a development IPA locally on a Mac with Xcode, CMake and JUCE 8.0.12.
+"""Build with Xcode, CMake, Python 3.11+ with pip, and JUCE 8.0.12 on macOS.
 
 Use an Xcode account already configured on this Mac. Xcode can update the
 team's signing assets. Only --register-device opts into device registration.
@@ -49,7 +49,10 @@ def options(argv):
 
 
 def build(args, root):
+    if sys.version_info < (3, 11):
+        raise SystemExit("The pinned iOS packages need Python 3.11 or newer with pip")
     subprocess.run(["cmake", "-S", SOURCE, "-B", root, "-G", "Xcode",
+                    f"-DPython3_EXECUTABLE={sys.executable}",
                     "-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
                     "-DCMAKE_OSX_SYSROOT=iphoneos", "-DCMAKE_OSX_ARCHITECTURES=arm64",
                     "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",

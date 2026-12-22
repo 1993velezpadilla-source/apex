@@ -2,6 +2,12 @@
 set -e
 export PROJECT_DIR="$1"
 export CODESIGNING_FOLDER_PATH="$2"
+if [[ "$PLATFORM_NAME" == iphoneos && "${CODE_SIGNING_ALLOWED:-}" == YES && -n "${DEVELOPMENT_TEAM:-}" ]]; then
+    if [[ -z "${EXPANDED_CODE_SIGN_IDENTITY:-}" || "$EXPANDED_CODE_SIGN_IDENTITY" == "-" ]]; then
+        echo "Xcode did not provide an Apple signing identity for the embedded frameworks." >&2
+        exit 1
+    fi
+fi
 export EXPANDED_CODE_SIGN_IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 source "$PROJECT_DIR/Python.xcframework/build/utils.sh"
 install_python Python.xcframework
