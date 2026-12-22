@@ -463,8 +463,8 @@ public:
                          : instance_->getName();
                      editor_->setName(canonicalTitle);
                      editor_->setSize(width, height);
-                     editor_->addToDesktop(juce::ComponentPeer::windowIsTemporary
-                                           | juce::ComponentPeer::windowHasTitleBar
+                     // A modeless editor remains interactive after focus returns to the DAW.
+                     editor_->addToDesktop(juce::ComponentPeer::windowHasTitleBar
                                            | juce::ComponentPeer::windowHasCloseButton);
                      if (auto* peer = editor_->getPeer())
                      {

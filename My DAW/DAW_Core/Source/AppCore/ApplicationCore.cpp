@@ -804,6 +804,18 @@ void ApplicationCore::closeAllPluginEditors()
     }
 }
 
+#if JUCE_WINDOWS
+void ApplicationCore::keepSandboxEditorsAbove(juce::Component& workspace)
+{
+    jassert(juce::MessageManager::existsAndIsCurrentThread());
+    for (auto& entry : pluginChains_)
+        if (auto* chain = entry.second.get())
+            for (int i = 0; i < chain->getNumSlots(); ++i)
+                if (auto* slot = chain->getSlot(i); slot && slot->isSandboxed())
+                    slot->keepSandboxEditorAbove(workspace);
+}
+#endif
+
 void ApplicationCore::syncPluginChainSidechainBusConfig()
 {
     lastSidechainError_.clear();

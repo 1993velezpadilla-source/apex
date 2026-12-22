@@ -26,6 +26,7 @@ on:
       - "Android/scripts/pin_full_exporter_ndk.py"
       - "Android/scripts/run_ui_runtime_benchmark.py"
       - "Android/scripts/test_adaptive_window.py"
+      - "Android/scripts/check_plugin_window.py"
       - "Android/scripts/test_project_cold_open.py"
       - "Android/scripts/tests/test_pin_full_exporter_ndk.py"
       - ".github/workflows/apex-android-ui-runtime.yml"
@@ -72,7 +73,7 @@ jobs:
               sha = run["headSha"]
               if run["status"] != "completed" or subprocess.run(["git","merge-base","--is-ancestor",sha,"HEAD"]).returncode:
                   continue
-              if subprocess.run(["git","diff","--quiet",sha,"HEAD","--",".",":(exclude)Android/scripts/test_project_cold_open.py",":(exclude)Android/scripts/test_adaptive_window.py",":(exclude)"+workflow]).returncode:
+              if subprocess.run(["git","diff","--quiet",sha,"HEAD","--",".",":(exclude)Android/scripts/test_project_cold_open.py",":(exclude)Android/scripts/test_adaptive_window.py",":(exclude)Android/scripts/check_plugin_window.py",":(exclude)"+workflow]).returncode:
                   continue
               previous = subprocess.check_output(["git","show",sha+":"+workflow],text=True)
               if build_steps(previous) != current:
@@ -455,4 +456,47 @@ jobs:
           name: APEX-Android-Original-Release-Compile-Audit
           path: android-full-shell-diagnostics/
           if-no-files-found: warn
+          retention-days: 14
+
+  editor-touch:
+    needs: [find-compiled-preview, ui-runtime-benchmark]
+    if: >-
+      ${{ !cancelled() && github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221'
+      && (needs.ui-runtime-benchmark.result == 'success' || needs.find-compiled-preview.outputs.run != '') }}
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.find-compiled-preview.outputs.run || github.run_id }}
+          path: tested-apk
+      - name: Enable KVM and screenshot checks
+        run: |
+          python3 -m pip install -q pillow numpy
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: python3 Android/scripts/check_plugin_window.py --apk "$(find tested-apk -name '*.apk' -print -quit)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: APEX-Android-editor-evidence
+          path: android-ui-runtime-evidence/
           retention-days: 14

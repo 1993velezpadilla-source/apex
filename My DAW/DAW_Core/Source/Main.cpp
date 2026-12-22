@@ -1923,6 +1923,9 @@ public:
                               juce::Colours::black,
                               DocumentWindow::allButtons)
         {
+           #if JUCE_WINDOWS
+            DAW::markPluginEditorWorkspace(*this);
+           #endif
             // ── Integrated custom title bar ──────────────────────────────────
             // The APEX header (logo + menus, inside MainComponent) IS the title
             // bar. Disable the OS-native white bar and the internal JUCE title
@@ -2035,6 +2038,20 @@ public:
             }
             JUCEApplication::getInstance()->systemRequestedQuit();
         }
+
+       #if JUCE_WINDOWS
+        void activeWindowStatusChanged() override
+        {
+            juce::DocumentWindow::activeWindowStatusChanged();
+            if (!isActiveWindow()) return;
+            juce::MessageManager::callAsync([window = juce::Component::SafePointer<MainWindow>(this)]
+            {
+                if (window && window->isActiveWindow() && !window->isCurrentlyBlockedByAnotherModalComponent())
+                    if (auto* daw = window->getMainComponent())
+                        daw->getAppCore().keepSandboxEditorsAbove(*window);
+            });
+        }
+       #endif
 
         MainComponent* getMainComponent() const noexcept
         {

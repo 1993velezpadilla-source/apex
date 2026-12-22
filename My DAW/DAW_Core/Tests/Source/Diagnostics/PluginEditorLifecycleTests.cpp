@@ -223,6 +223,69 @@ public:
                 expect(::GetWindow(editorHwnd, GW_OWNER) == ownerHwnd);
             }
         }
+
+        beginTest("Other controls and closing another plugin leave parentless and misdirected editors open");
+        {
+            using Shell = DAW::PluginInstanceCore::PluginEditorWindow;
+            juce::DocumentWindow owner("APEX workspace", juce::Colours::black, 0, true);
+            DAW::markPluginEditorWorkspace(owner);
+            juce::TextButton transport("Play");
+            transport.setClickingTogglesState(true);
+            transport.setWantsKeyboardFocus(true);
+            owner.setContentNonOwned(&transport, false);
+            owner.setBounds(50, 50, 720, 440);
+            owner.setVisible(true);
+
+            auto other = std::make_unique<Shell>("Unrelated FX", &owner);
+            other->setBounds(75, 100, 320, 180);
+            other->setVisible(true);
+            other->toFront(true);
+            auto* messages = juce::MessageManager::getInstance();
+            messages->runDispatchLoopUntil(30);
+
+            Shell fromOther("FX opened while another editor is active", other.get());
+            fromOther.setBounds(415, 100, 320, 180);
+            fromOther.setVisible(true);
+            other->toFront(true);
+            messages->runDispatchLoopUntil(30);
+            Shell withoutParent("Region FX", nullptr);
+            withoutParent.setBounds(415, 300, 320, 180);
+            withoutParent.setVisible(true);
+
+            const auto handle = [](juce::Component& component) -> HWND
+            {
+                auto* peer = component.getPeer();
+                return peer ? static_cast<HWND>(peer->getNativeHandle()) : nullptr;
+            };
+            const auto workspace = handle(owner);
+            const auto first = handle(fromOther);
+            const auto second = handle(withoutParent);
+            const auto checkEditor = [&](Shell& editor, HWND original)
+            {
+                expect(original && handle(editor) == original && ::IsWindow(original),
+                       "the editor must keep its original HWND");
+                expect(editor.isShowing() && ::IsWindowVisible(original),
+                       "the editor must stay visible");
+                expect(workspace && ::GetWindow(original, GW_OWNER) == workspace,
+                       "the editor must belong to APEX even when another plugin had focus");
+            };
+            checkEditor(fromOther, first);
+            checkEditor(withoutParent, second);
+
+            owner.toFront(true);
+            transport.grabKeyboardFocus();
+            transport.triggerClick();
+            messages->runDispatchLoopUntil(120);
+            expect(transport.getToggleState(), "the outside control must receive the click");
+            checkEditor(fromOther, first);
+            checkEditor(withoutParent, second);
+
+            other.reset();
+            messages->runDispatchLoopUntil(30);
+            checkEditor(fromOther, first);
+            checkEditor(withoutParent, second);
+            owner.clearContentComponent();
+        }
        #endif
 
         beginTest("Plugin frame and grip leave the editor and header controls untouched");

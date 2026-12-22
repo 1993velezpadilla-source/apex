@@ -26,6 +26,9 @@
 
 namespace DAW {
 // Forward declarations: implemented in PluginEditorWindowWin32Patch.cpp
+#if JUCE_WINDOWS
+void markPluginEditorWorkspace(juce::Component& window);
+#endif
 void patchPluginEditorWindowExStyle(juce::Component* window,
                                     juce::Component* ownerComponent = nullptr);
 // Subclasses the HWND to intercept SC_MINIMIZE and route it to the JUCE
@@ -2546,12 +2549,14 @@ private:
         auto window = std::make_unique<PluginEditorWindow>(name, ownerComponent, region, embeddedParent);
         if (embeddedParent)
         {
-            // Ordinary floating editors share the layer with Mixer and FX.
-            // A panel brought forward or a sheet can cover them without closing them.
             embeddedParent->addChildComponent(*window);
-            window->setAlwaysOnTop(startMaximized);
            #if JUCE_ANDROID
+            // This is a child of the activity. Raising Mixer or the timeline
+            // must not bury its editor. Controls outside the frame still get input.
+            window->setAlwaysOnTop(true);
             if (!startMaximized) window->useLandscapeFullscreen();
+           #else
+            window->setAlwaysOnTop(startMaximized);
            #endif
         }
         logOpen("window_create_success", "windowValid=" + juce::String(window != nullptr ? 1 : 0));
@@ -2653,6 +2658,10 @@ private:
     }
 
 public:
+   #if JUCE_WINDOWS
+    void keepSandboxEditorAbove(juce::Component& workspace) const;
+   #endif
+
     /** Restore a previously minimized editor window. */
     void showEditor()
     {

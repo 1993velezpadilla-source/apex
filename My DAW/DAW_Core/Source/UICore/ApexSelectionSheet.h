@@ -15,12 +15,19 @@ namespace DAW::UI
 // toFront(). A modal sheet opened by an embedded FX editor must stay visible.
 inline void matchOverlayLayer(juce::Component& overlay, juce::Component& anchor, juce::Component& root)
 {
+   #if JUCE_ANDROID
+    // A picker can be launched from the mixer while a separate FX editor
+    // floats above it. A modal sheet must cover both, regardless of its anchor.
+    juce::ignoreUnused(anchor, root);
+    overlay.setAlwaysOnTop(true);
+   #else
     for (auto* child = &anchor; child != nullptr && child != &root; child = child->getParentComponent())
         if (child->isAlwaysOnTop())
         {
             overlay.setAlwaysOnTop(true);
             break;
         }
+   #endif
 }
 
 // One flat, virtualized, bounded choice surface. It stores item identity, never

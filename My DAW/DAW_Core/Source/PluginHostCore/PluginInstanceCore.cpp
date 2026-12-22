@@ -16,8 +16,8 @@ namespace DAW {
 namespace
 {
 #if JUCE_WINDOWS
-bool validateAndPresentSandboxEditorImpl(const SandboxedPluginProxyCore& proxy,
-                                         juce::String& error)
+bool validatedSandboxWindow(const SandboxedPluginProxyCore& proxy,
+                            HWND& hwnd, juce::String& error)
 {
     const auto& info = proxy.editorInfo();
     if (info.nativeWindowHandle == 0)
@@ -26,7 +26,7 @@ bool validateAndPresentSandboxEditorImpl(const SandboxedPluginProxyCore& proxy,
         return false;
     }
 
-    auto* hwnd = reinterpret_cast<HWND>(
+    hwnd = reinterpret_cast<HWND>(
         static_cast<std::uintptr_t>(info.nativeWindowHandle));
     if (hwnd == nullptr || IsWindow(hwnd) == FALSE)
     {
@@ -50,6 +50,15 @@ bool validateAndPresentSandboxEditorImpl(const SandboxedPluginProxyCore& proxy,
         return false;
     }
 
+    return true;
+}
+
+bool validateAndPresentSandboxEditorImpl(const SandboxedPluginProxyCore& proxy,
+                                         juce::String& error)
+{
+    HWND hwnd = nullptr;
+    if (! validatedSandboxWindow(proxy, hwnd, error))
+        return false;
     ShowWindow(hwnd, IsIconic(hwnd) != FALSE ? SW_RESTORE : SW_SHOW);
     BringWindowToTop(hwnd);
     SetForegroundWindow(hwnd);
@@ -59,6 +68,35 @@ bool validateAndPresentSandboxEditorImpl(const SandboxedPluginProxyCore& proxy,
 }
 
 #if JUCE_WINDOWS
+void PluginInstanceCore::keepSandboxEditorAbove(juce::Component& workspace) const
+{
+    // A worker owns its own HWND. Do not attach its input queue to APEX,
+    // restore a minimized window, or send focus back to the plug-in.
+    if (!isSandboxEditorOpen() || !workspace.getPeer()) return;
+    const auto main = static_cast<HWND>(workspace.getPeer()->getNativeHandle());
+    HWND editor = nullptr;
+    juce::String error;
+    if (!main || ::GetForegroundWindow() != main || !::IsWindowEnabled(main)
+        || !validatedSandboxWindow(*sandboxProxy_, editor, error)
+        || !::IsWindowVisible(editor) || ::IsIconic(editor))
+        return;
+
+    // Move only editors behind this workspace. Keep owned popups and other
+    // visible editors in their existing order. Never request global topmost.
+    auto current = main;
+    for (int n = 0; n < 512 && (current = ::GetWindow(current, GW_HWNDNEXT)) != nullptr; ++n)
+    {
+        if (current != editor) continue;
+        auto previous = ::GetWindow(main, GW_HWNDPREV);
+        if (!previous || (::GetWindowLongPtr(previous, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0)
+            previous = HWND_TOP;
+        if (::GetForegroundWindow() == main)
+            ::SetWindowPos(editor, previous, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE
+                           | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+        break;
+    }
+}
+
 bool PluginInstanceCore::validateAndPresentSandboxEditor(
     const SandboxedPluginProxyCore& proxy,
     juce::String& error)

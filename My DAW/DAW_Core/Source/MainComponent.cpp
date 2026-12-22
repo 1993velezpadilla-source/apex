@@ -880,7 +880,13 @@ namespace
                 limits->setMinimumOnscreenAmounts(0x10000, 0x10000,
                     DAW::editorfit::HeaderLayout::height + 10, DAW::editorfit::HeaderLayout::minGrip + 10);
             setDropShadowEnabled(true);
-            if (workspace) workspace->addChildComponent(*this);
+            if (workspace)
+            {
+                workspace->addChildComponent(*this);
+               #if JUCE_ANDROID
+                setAlwaysOnTop(true);
+               #endif
+            }
         }
 
         void fitWorkspace()
@@ -939,6 +945,9 @@ namespace
 
             if (isVisible())
             {
+                // The workspace may have rotated while the clip was minimized.
+                // Restore from either a slot or a bubble with the header in reach.
+                fitWorkspace();
                 // Shown (initial open or restored from minimize): clear intent
                 // flags so the re-show guard below covers the full lifetime.
                 closeRequestedByUser_    = false;
@@ -3143,7 +3152,6 @@ MainComponent::MainComponent()
                     bubbleTaskbar_->registerWindow(windowKey, windowRaw->getName(), "Panels",
                         [windowRaw, this, windowKey]
                         {
-                            windowRaw->fitWorkspace();
                             windowRaw->setVisible(true);
                             windowRaw->toFront(true);
                             if (bubbleTaskbar_) bubbleTaskbar_->setWindowMinimized(windowKey, false);

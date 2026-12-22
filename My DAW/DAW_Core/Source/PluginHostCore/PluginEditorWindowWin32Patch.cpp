@@ -12,6 +12,28 @@
 
 namespace DAW {
 
+#if JUCE_WINDOWS
+// Track, region, and parentless editors (including Vocal Tune) share the
+// durable APEX owner. Never make a transient picker or a sibling FX editor
+// their owner: closing that HWND would also remove its owned windows.
+static const juce::Identifier workspaceKey("apexPluginEditorWorkspace");
+
+void markPluginEditorWorkspace(juce::Component& window)
+{
+    window.getProperties().set(workspaceKey, true);
+}
+
+static juce::Component* workspaceOwner(juce::Component* fallback)
+{
+    auto& desktop = juce::Desktop::getInstance();
+    for (int i = desktop.getNumComponents(); --i >= 0;)
+        if (auto* window = desktop.getComponent(i))
+            if (window->getProperties().contains(workspaceKey))
+                return window;
+    return fallback;
+}
+#endif
+
 void patchPluginEditorWindowExStyle(juce::Component* window,
                                     juce::Component* ownerComponent)
 {
@@ -39,6 +61,7 @@ void patchPluginEditorWindowExStyle(juce::Component* window,
     // Establish a modeless top-level owner. The editor then stays above its
     // APEX window when another DAW panel is clicked without becoming globally
     // topmost over unrelated applications.
+    ownerComponent = workspaceOwner(ownerComponent);
     if (ownerComponent != nullptr)
     {
         auto* ownerTop = ownerComponent->getTopLevelComponent();

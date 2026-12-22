@@ -426,6 +426,10 @@ public:
         BEFORE beginProjectStateRestore(). */
     void closeAllPluginEditors();
 
+   #if JUCE_WINDOWS
+    void keepSandboxEditorsAbove(juce::Component& workspace);
+   #endif
+
     /** C6-sidechain-transaction: deactivate any sidechain connection whose
         plugin aux bus was not actually committed/enabled (negotiation
         rejected, drain timeout, or missing target). Republishes the snapshot
