@@ -14,10 +14,6 @@ on:
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: apex-universal-ios-${{ github.ref }}
-  # Let the existing native jobs finish so validation-only runs can reuse their outputs.
-  cancel-in-progress: false
 
 jobs:
   layout:
@@ -136,6 +132,10 @@ jobs:
           if-no-files-found: error
           compression-level: 0
   build:
+    # Serialize the expensive native jobs, not unrelated simulator checks.
+    concurrency:
+      group: apex-universal-native-${{ github.ref }}-${{ matrix.sdk }}
+      cancel-in-progress: false
     needs: inputs
     if: needs.inputs.outputs.previous == ''
     outputs:
@@ -280,8 +280,42 @@ jobs:
             *.ipa
             *.entitlements
           if-no-files-found: ignore
+  check-existing-au:
+    needs: inputs
+    if: needs.inputs.outputs.previous != ''
+    name: Test iPad and iPhone AUv3 on the archived simulator app
+    runs-on: macos-26
+    timeout-minutes: 95
+    steps:
+      - &sim_checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - &sim_download
+        uses: actions/download-artifact@v4
+        with:
+          name: APEX-iOS-simulator
+          run-id: ${{ needs.inputs.outputs.previous || github.run_id }}
+          github-token: ${{ github.token }}
+      - &sim_install
+        name: Install simulator build
+        run: |
+          ditto -x -k APEX-simulator.zip .
+          # This also normalizes older simulator artifacts signed like a device.
+          [[ "$(plutil -extract DTPlatformName raw -o - APEX.app/Info.plist)" == iphonesimulator ]]
+          codesign --force --deep --sign - APEX.app
+          codesign --verify --deep --strict APEX.app
+          xcrun simctl list devices available
+      - name: Test iPad AUv3 discovery, native editor, bypass and restore
+        id: tablet
+        timeout-minutes: 45
+        run: python3 -u Apple/test_mobile_auv3.py "$PWD/APEX.app" tablets
+      - name: Test iPhone live AUv3 registration, Track FX, bypass and restore
+        if: ${{ !cancelled() && steps.tablet.outcome != 'skipped' }}
+        timeout-minutes: 45
+        run: python3 -u Apple/test_mobile_auv3.py "$PWD/APEX.app" phones
   simulate:
-    needs: [inputs, build]
+    needs: [inputs, build, check-existing-au]
     # A failed inline probe must not suppress display or recovery tests.
     if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.outputs.simulator_artifact != '' || needs.inputs.outputs.previous != '') }}
     name: Test ${{ matrix.group }}
@@ -291,43 +325,21 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        # Reused builds do not run the release job, so exercise both AU profiles here.
-        group: >-
-          ${{ fromJSON(needs.inputs.outputs.previous != ''
-              && '["auv3-tablets","auv3-phones","compact","pro11","regular","pro13","mini","max","recovery"]'
-              || '["compact","pro11","regular","pro13","mini","max","recovery"]') }}
+        group: [compact, pro11, regular, pro13, mini, max, recovery]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: APEX-iOS-simulator
-          run-id: ${{ needs.inputs.outputs.previous || github.run_id }}
-          github-token: ${{ github.token }}
-      - name: Install simulator build
-        run: |
-          ditto -x -k APEX-simulator.zip .
-          # This also normalizes older simulator artifacts signed like a device.
-          [[ "$(plutil -extract DTPlatformName raw -o - APEX.app/Info.plist)" == iphonesimulator ]]
-          codesign --force --deep --sign - APEX.app
-          codesign --verify --deep --strict APEX.app
-          xcrun simctl list devices available
+      - *sim_checkout
+      - *sim_download
+      - *sim_install
       - name: Check project recovery after backgrounding and relaunch
         if: matrix.group == 'recovery'
         run: |
           python3 -u Apple/test_mobile_autosave.py "$PWD/APEX.app" iPhone
           python3 -u Apple/test_mobile_autosave.py "$PWD/APEX.app" iPad
-      - name: Exercise real AUv3 registration, insert, audio, bypass and state restoration
-        if: startsWith(matrix.group, 'auv3-')
-        env:
-          AU_GROUP: ${{ matrix.group }}
-        run: python3 -u Apple/test_mobile_auv3.py "$PWD/APEX.app" "${AU_GROUP#auv3-}"
       - name: Check the arranger and mixer and capture each device
-        if: matrix.group != 'recovery' && !startsWith(matrix.group, 'auv3-')
+        if: matrix.group != 'recovery'
         run: python3 -u Apple/test_mobile_display.py "$PWD/APEX.app" --output display --device "${{ matrix.group }}"
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.group != 'recovery' && !startsWith(matrix.group, 'auv3-')
+        if: always() && matrix.group != 'recovery'
         with:
           name: APEX-Display-${{ matrix.group }}
           path: display/
