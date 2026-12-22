@@ -75,6 +75,7 @@ public:
                         time = static_cast<std::int64_t>(std::llround(sampleTime));
                 }
             }
+        time = sliceClock.position(time);
         position_.store(time);
         // Sequentially consistent entry precedes both pointer loads. The
         // worker reclaims retired objects only after seeing zero readers
@@ -104,7 +105,7 @@ public:
         transfer::State snapshot;
         {
             Lock guard(mutex_);
-            snapshot = state_;
+            snapshot = state_.forSave(capture_.get());
         }
         snapshot.write(block);
     }
@@ -150,6 +151,7 @@ private:
 
     void handleAsyncUpdate() override
     {
+        if (onNativeEdit) onNativeEdit(this);
         updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
     }
 
@@ -205,12 +207,7 @@ private:
             return;
         }
         done->audio.samples.resize(static_cast<size_t>(count));
-        transfer::State next;
-        next.source = std::make_shared<Audio>(std::move(done->audio));
-        next.edit.clipId = "Transfer";
-        next.edit.followProjectScale = false;
-        next.edit.useOriginalAudio = true;
-        replace(std::move(next));
+        replace(transfer::State::fromTake(std::make_shared<Audio>(std::move(done->audio))));
         triggerAsyncUpdate();
     }
 
@@ -284,7 +281,7 @@ private:
     enum class Edit { notes, renderNow, bypass, scale };
     void edit(const Audio* source, const ApexTuneClipState& state, Edit action)
     {
-        Lock guard(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
         if (state_.source.get() != source || !scan_ || capture_) return;
         state_.edit = state;
         bypassed_.store(state.bypassed || state.useOriginalAudio);
@@ -297,7 +294,11 @@ private:
             message_.clear();
             wake_.notify_one();
         }
-        triggerAsyncUpdate();
+        lock.unlock();
+        // This edit originated in the UI. A save or project switch can be
+        // the very next message, so do not defer APEX's dirty flag.
+        if (onNativeEdit) onNativeEdit(this);
+        else triggerAsyncUpdate();
     }
 
     class View final : public juce::Component, private juce::Timer

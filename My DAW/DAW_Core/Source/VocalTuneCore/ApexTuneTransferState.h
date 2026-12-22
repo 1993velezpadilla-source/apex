@@ -16,6 +16,31 @@ struct State
     static constexpr int magic = 0x41565431; // AVT1
     static constexpr int maxMetadata = 16 * 1024 * 1024;
 
+    static State fromTake(std::shared_ptr<const Audio> take)
+    {
+        State next;
+        next.source = std::move(take);
+        next.edit.clipId = "Transfer";
+        next.edit.followProjectScale = false;
+        next.edit.useOriginalAudio = true;
+        return next;
+    }
+
+    // Called under the owner's control mutex. The callback only appends to
+    // the unpublished suffix. An acquire pairs with Capture's release store.
+    State forSave(const Capture* active) const
+    {
+        if (!active || active->discarded) return *this;
+        const int length = active->count.load(std::memory_order_acquire);
+        if (length < 2048) return *this;
+        const auto& audio = active->audio;
+        auto copy = std::make_shared<Audio>();
+        copy->rate = audio.rate;
+        copy->start = audio.start;
+        copy->samples.assign(audio.samples.data(), audio.samples.data() + length);
+        return fromTake(std::move(copy));
+    }
+
     void write(juce::MemoryBlock& dest) const
     {
         juce::MemoryOutputStream out(dest, false);

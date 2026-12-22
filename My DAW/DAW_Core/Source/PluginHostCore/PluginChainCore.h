@@ -1872,7 +1872,7 @@ public:
             processBlockWithSnapshot(automationSliceMainBuffer_, sliceMidi,
                                      sidechainBuffer != nullptr
                                          ? &automationSliceSidechainBuffer_ : nullptr,
-                                     sliceSamples, *snap);
+                                     sliceSamples, *snap, offset);
             for (int ch = 0; ch < mainChannelCount; ++ch)
                 mainBuffer.copyFrom(ch, offset, automationSliceMainBuffer_, ch, 0, sliceSamples);
             offset += sliceSamples;
@@ -2922,7 +2922,8 @@ private:
                                   juce::MidiBuffer* midiIn,
                                   juce::AudioBuffer<float>* sidechainBuffer,
                                   int numSamples,
-                                  const Snapshot& snap)
+                                  const Snapshot& snap,
+                                  int sliceOffset = 0)
     {
         const float chainOutputMix = getChainOutputMix();
         const bool applyChainOutputMix = chainOutputMix < 0.999999f && !snap.slots.empty();
@@ -2943,6 +2944,7 @@ private:
         {
             auto& slot = snap.slots[i];
             if (!slot) continue;
+            const apex::vocaltune::transfer::SliceClock::Scope time(slot->vocalTuneClock(), sliceOffset);
             auto* bypass = i < snap.bypassCores.size() ? snap.bypassCores[i] : nullptr;
 
             if (hasMidiInput)

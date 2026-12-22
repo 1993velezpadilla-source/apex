@@ -303,6 +303,22 @@ ApplicationCore::ApplicationCore()
                      [this](int key) { applyDetectedKey(key); },
                      [this](juce::Component& anchor,int key) { if(onAutoKeyTracks) onAutoKeyTracks(anchor,key); })
 {
+    auto& formats = pluginScanner_.getFormatManager();
+    for (int i = 0; i < formats.getNumFormats(); ++i)
+        if (auto* native = dynamic_cast<ApexNativePluginFormat*>(formats.getFormat(i)))
+            native->onVocalTuneEdited = [this, owner = std::weak_ptr<int>(vocalTuneOwner_)](juce::AudioProcessor* changed)
+            {
+                if (owner.expired()) return;
+                // Ignore a deferred notification from a removed or replaced chain.
+                for (const auto& entry : pluginChains_)
+                    if (auto* chain = entry.second.get())
+                        for (int s = 0; s < chain->getNumSlots(); ++s)
+                            if (auto* slot = chain->getSlot(s); slot && slot->getProcessor() == changed)
+                            {
+                                markProjectDirty("vocal_tune_transfer");
+                                return;
+                            }
+            };
 }
 
 void ApplicationCore::applyDetectedKey(int index)
@@ -605,6 +621,7 @@ void ApplicationCore::shutdown()
         return;
     }
 
+    vocalTuneOwner_.reset();
     DBG("ApplicationCore::shutdown() - Shutting down DAW subsystems");
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
     stopTimer();

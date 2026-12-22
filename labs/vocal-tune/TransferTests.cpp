@@ -55,9 +55,51 @@ static void audioChecks()
     CHECK(out[1] == 0.f); // No bypass tail in an offline bounce.
 }
 
+static void slicedCaptureAndSave()
+{
+    using namespace transfer;
+    SliceClock clock;
+    Capture active(48000.);
+    State previous = State::fromTake(std::make_shared<Audio>(Audio{48000., 8, std::vector<float>(3000, .1f)}));
+    CHECK(previous.forSave(&active).source == previous.source);
+    float samples[64];
+    for (int block = 0; block < 4; ++block)
+    {
+        const auto time = 1000 + 512 * block;
+        for (int offset = 0; offset < 512; offset += 64)
+        {
+            const SliceClock::Scope scope(&clock, offset);
+            CHECK(clock.position(maxPosition) == maxPosition && clock.position(time) == time + offset);
+            std::fill_n(samples, 64, (time + offset) * .0001f);
+            CHECK(active.append(samples, nullptr, 64, clock.position(time), true, 48000.));
+        }
+        CHECK(clock.position(time) == time);
+    }
+    auto snapshot = previous.forSave(&active);
+    CHECK(snapshot.source->start == 1000 && snapshot.source->samples.size() == 2048);
+    CHECK(active.append(samples, nullptr, 64, 3048, true, 48000.));
+    juce::MemoryBlock saved;
+    snapshot.write(saved);
+    State restored;
+    CHECK(State::read(saved.getData(), static_cast<int>(saved.getSize()), restored));
+    CHECK(restored.source->start == 1000 && restored.source->samples.size() == 2048);
+    CHECK(restored.edit.useOriginalAudio && !restored.edit.followProjectScale);
+    Playback playback;
+    for (int offset = 0; offset < 512; offset += 64)
+    {
+        const SliceClock::Scope scope(&clock, offset);
+        std::fill_n(samples, 64, 0.f);
+        playback.process(restored.source.get(), samples, nullptr, 64, clock.position(1000), 48000., false);
+        CHECK(std::abs(samples[0] - (1000 + offset) * .0001f) < 1.e-6f);
+    }
+    active.discarded = true;
+    CHECK(previous.forSave(&active).source == previous.source);
+}
+
 int main()
 {
     audioChecks();
+    slicedCaptureAndSave();
     using namespace transfer;
     for (const int rate : {44100, 48000, 96000})
     {
@@ -118,5 +160,5 @@ int main()
         State{}.write(saved);
         CHECK(saved.getSize() == 8 && State::read(saved.getData(), 8, loaded) && !loaded.source);
     }
-    std::puts("PASS Transfer: contiguous capture, stereo side, click ramp, timeline, cancellation, scan, render, state restore, 3 rates x 4 blocks");
+    std::puts("PASS Transfer: sliced automation, immediate save, contiguous capture, stereo side, click ramp, timeline, cancellation, scan, render, state restore, 3 rates x 4 blocks");
 }

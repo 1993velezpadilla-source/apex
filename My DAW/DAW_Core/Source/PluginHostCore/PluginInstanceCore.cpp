@@ -1,4 +1,5 @@
 #include "PluginInstanceCore.h"
+#include "../VocalTuneCore/ApexTuneProcessor.h"
 
 #include "../PluginSandboxCore/SandboxedPluginProxyCore.h"
 #include "../Automation/AutomationParameterKeyCore.h"
@@ -596,6 +597,8 @@ PluginInstanceCore::PluginInstanceCore(std::unique_ptr<juce::AudioPluginInstance
     , lifetimeToken_(std::make_shared<int>(0))
 {
     jassert(plugin_ != nullptr);
+    if (auto* tune = dynamic_cast<apex::vocaltune::ApexTuneProcessor*>(plugin_.get()))
+        vocalTuneClock_ = &tune->sliceClock;
 }
 
 PluginInstanceCore::PluginInstanceCore(std::unique_ptr<SandboxedPluginProxyCore> proxy)

@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "ApexTuneRenderCore.h"
+#include "ApexTuneTransferAudio.h"
 
 namespace apex::vocaltune
 {
@@ -12,6 +13,11 @@ public:
     ApexTuneProcessor() : AudioPluginInstance(BusesProperties()
         .withInput("Input", juce::AudioChannelSet::stereo(), true)
         .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {}
+
+    transfer::SliceClock sliceClock;
+    // Native project edits are reported on the message thread. External
+    // hosts receive JUCE's non-parameter state notification instead.
+    std::function<void(juce::AudioProcessor*)> onNativeEdit;
 
     static constexpr int uid = 0x4176546e; // AvTn
     static constexpr const char* identifier = "APEX::VocalTune";

@@ -2,6 +2,7 @@
 #include "../ApexHoldRipple.h"
 #include "ApexSelectionSheet.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
+#include "../VocalTuneCore/ApexTuneProcessor.h"
 #include <JuceHeader.h>
 #include "../PluginHostCore/PluginPickerSheet.h"
 #include "../FloatingWindowCore/FloatingWindowBase.h"
@@ -2842,6 +2843,8 @@ private:
         for (int i = 0; i < types.size(); ++i)
         {
             const auto& t = types.getReference(i);
+            // Transfer uses absolute track time. Clips have their own region entry.
+            if (apex::vocaltune::ApexTuneProcessor::matches(t)) continue;
            #if JUCE_IOS && JUCE_PLUGINHOST_AU
             // Clip FX still instantiate synchronously. AUv3 belongs in Track FX.
             if (t.pluginFormatName == "AudioUnit") continue;

@@ -1,5 +1,6 @@
 #pragma once
 #include "AndroidPluginFullscreen.h"
+#include "../VocalTuneCore/ApexTuneTransferAudio.h"
 #include "NativeFactoryPresets.h"
 #include "BypassInputHistory.h"
 #include <JuceHeader.h>
@@ -1718,6 +1719,7 @@ public:
     /** Returns the underlying AudioProcessor. Used by PluginChainCore to
      *  inspect the bus layout for sidechain routing. Audio thread safe —
      *  only reads bus count, does not mutate. */
+    apex::vocaltune::transfer::SliceClock* vocalTuneClock() const noexcept { return vocalTuneClock_; }
     juce::AudioProcessor* getProcessor() const noexcept { return plugin_.get(); }
 
     void configureAutomationContext(const TrackID& trackId,
@@ -2859,6 +2861,7 @@ private:
     }
 
     std::unique_ptr<juce::AudioPluginInstance> plugin_;
+    apex::vocaltune::transfer::SliceClock* vocalTuneClock_ = nullptr;
     // Resolve once at construction, before publication to the audio thread.
     apex::BypassInputHistory* const bypassHistory_ = dynamic_cast<apex::BypassInputHistory*>(plugin_.get());
     std::unique_ptr<SandboxedPluginProxyCore> sandboxProxy_;

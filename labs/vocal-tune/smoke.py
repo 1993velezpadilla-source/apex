@@ -1,10 +1,24 @@
 """Check that a clean host can load the actual VST3, with no transfer armed."""
 from pathlib import Path
+import json5
 import numpy as np
 from pedalboard import load_plugin
 
 module = Path("vocal-build/ApexVocalTune_artefacts/Release/VST3/APEX Vocal Tune.vst3")
-fx = load_plugin(str(module.resolve()))
+binary = module / "Contents" / "x86_64-win" / module.name
+assert binary.is_file(), binary
+metadata = module / "Contents" / "Resources" / "moduleinfo.json"
+manifest = json5.loads(metadata.read_text(encoding="utf-8-sig"))
+assert any(c["Category"] == "Audio Module Class" and c["Name"] == "APEX Vocal Tune"
+           for c in manifest["Classes"]), manifest
+try:
+    fx = load_plugin(str(module.resolve()), initialization_timeout=30)
+    print("Host opened the bundle")
+except ImportError as error:
+    # Windows Pedalboard also accepts a direct module path, as in labs/gate.
+    print("Directory scan:", error)
+    fx = load_plugin(str(binary.resolve()), initialization_timeout=30)
+    print("Host opened the x64 module inside the bundle")
 assert "Vocal Tune" in fx.name, fx.name
 for rate in (44100, 48000, 96000):
     t = np.arange(4101) / rate

@@ -568,6 +568,7 @@ private:
     ClickEngineCore clickEngine_;
     juce::AudioBuffer<float> preservedHardwareInput_;
 
+    std::shared_ptr<int> vocalTuneOwner_ = std::make_shared<int>(0);
     PluginScannerCore pluginScanner_;
     PluginPlayheadInfoCore pluginPlayheadInfoCore_;
     ClipRegionPluginCore clipRegionPluginCore_;

@@ -47,6 +47,8 @@ public:
     explicit ApexNativePluginFormat(APEX::AutoKey::Send send = {}, APEX::AutoKey::ApplyTempo tempo = {}, APEX::AutoKey::ApplyKey key = {}, APEX::AutoKey::TrackSetup tracks = {}) : sendAutoKey_(std::move(send)), applyAutoTempo_(std::move(tempo)), applyProjectKey_(std::move(key)), setupTracks_(std::move(tracks)) {}
     static constexpr const char* kFormatName = "APEX Native";
 
+    std::function<void(juce::AudioProcessor*)> onVocalTuneEdited;
+
     // Clip entry points provide a resolved session. The FX browser uses
     // the same processor with an independent Transfer source.
     static std::unique_ptr<juce::AudioPluginInstance> createVocalTuneRegion(
@@ -273,7 +275,12 @@ protected:
 
         try
         {
-            if (apex::vocaltune::ApexTuneProcessor::matches(description)) instance=apex::vocaltune::ApexTuneProcessor::create();
+            if (apex::vocaltune::ApexTuneProcessor::matches(description))
+            {
+                auto tune = apex::vocaltune::ApexTuneProcessor::create();
+                tune->onNativeEdit = onVocalTuneEdited;
+                instance = std::move(tune);
+            }
             else if (APEX::Genesis::matches(description)) instance=std::make_unique<APEX::Genesis::Processor>();
             else if(auto* d=APEX::Restoration::match(description)) instance=std::make_unique<APEX::Restoration::Processor>(*d);
             else if ((instance = APEX::EssentialFX::create(description)) != nullptr) {}

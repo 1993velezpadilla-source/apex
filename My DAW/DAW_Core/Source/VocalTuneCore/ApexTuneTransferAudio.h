@@ -18,6 +18,33 @@ inline int capacity(double rate) noexcept
     return validRate(rate) ? std::min(maxSamples, static_cast<int>(rate * 240.)) : 0;
 }
 
+// APEX may split a callback for automation. Its shared host clock still
+// refers to sample zero of the original block. Only offset the local insert.
+struct SliceClock
+{
+    int offset = 0;
+
+    std::int64_t position(std::int64_t block) const noexcept
+    {
+        return validPosition(block) ? block + offset : block;
+    }
+
+    struct Scope
+    {
+        explicit Scope(SliceClock* target, int value) noexcept
+            : clock(target), previous(target ? target->offset : 0)
+        {
+            if (clock) clock->offset = value;
+        }
+        ~Scope() { if (clock) clock->offset = previous; }
+        Scope(const Scope&) = delete;
+        Scope& operator=(const Scope&) = delete;
+    private:
+        SliceClock* clock;
+        int previous;
+    };
+};
+
 struct Audio
 {
     double rate = 0.;
