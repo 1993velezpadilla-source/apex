@@ -1,3 +1,6 @@
+#include "../../Source/SelectionCore/TrackSelectionGesture.h"
+#include "../../Source/UICore/MobilePanelGeometry.h"
+#include "../../Builds/VisualStudio2026/ArrangementEditor/EditorToolCore.h"
 #include "../../Source/UICore/CursorThemeCore.h"
 #include "../../Source/ProjectCore/PortableProjectCore.h"
 #include "../../Source/UICore/ApexMessageDialog.h"
@@ -15,6 +18,62 @@ static void frame(juce::Component& c,const juce::File& folder,const juce::String
     require(juce::PNGImageFormat().writeImageToStream(c.createComponentSnapshot(c.getLocalBounds()),png)
         && folder.getChildFile(name+".png").replaceWithData(png.getData(),png.getDataSize()),"frame write failed");
 }
+static void trackGroupTaps()
+{
+    using Gesture = DAW::TrackSelectionGesture;
+    using Target = DAW::SelectionTarget;
+    using Keys = juce::ModifierKeys;
+    constexpr auto tracks = DAW::SelectionKind::Track;
+    DAW::MultiSelectionCore group;
+    ArrangementEditor::EditorToolState tools;
+    const auto a = Target::track("Intro"), b = Target::track("Hook"), c = Target::track("Verse");
+    const std::vector<Target> order {a, b, c};
+    group.add(Target::clip("Intro", "take1"));
+    group.add(Target::clip("Hook", "take2"));
+    tools.toggleMultipleSelect();
+    const auto tap = [&](int zone, int source, const Target& target, int dy = 0)
+    {
+        DAW::mobile::PhoneTransportTapState press;
+        press.begin(zone, source);
+        press.move(source, 0, dy);
+        if (!press.release(source, zone, 0, 0)) return;
+        Keys mods(Keys::leftButtonModifier);
+        if (tools.getActiveTool() == ArrangementEditor::EditorTool::MultiSelect)
+        {
+            mods = Gesture::groupTap(mods);
+            require(mods.isCommandDown() && !mods.isPopupMenu(), "Group tap mistaken for a context click");
+        }
+        Gesture::apply(group, target, mods, order);
+    };
+    tap(6, 0, a); // header
+    tap(5, 1, b); // folded row
+    tap(1, 2, c); // mixer
+    require(group.count(tracks) == 3 && group.getPrimaryTarget(tracks) == c, "Group did not span three rows");
+    tap(1, 2, b, 28);
+    tap(6, 0, a, 32);
+    require(group.count(tracks) == 3, "Scroll out and back toggled a member");
+    tap(6, 1, b);
+    require(!group.contains(b) && group.count(tracks) == 2 && group.getPrimaryTarget(tracks) == c,
+            "Removing a member changed the other tracks");
+    tap(5, 1, c);
+    require(group.count(tracks) == 1 && group.getPrimaryTarget(tracks) == a, "Lost remaining primary");
+    tap(1, 0, a);
+    require(group.isEmpty(tracks) && !group.getPrimaryTarget(tracks).isValid(), "Last track stayed selected");
+    tap(6, 1, a); tap(1, 0, b);
+    Gesture::apply(group, a, Keys(Keys::rightButtonModifier), order);
+    require(group.count(tracks) == 2 && group.getPrimaryTarget(tracks) == a, "Context click changed group");
+    tools.toggleMultipleSelect();
+    tap(6, 0, c);
+    require(group.count(tracks) == 1 && group.contains(c), "Switching MultiSelect off did not restore a normal tap");
+    Gesture::apply(group, b, Keys(Keys::commandModifier), order);
+    require(group.count(tracks) == 2 && group.contains(b), "Keyboard toggle broken");
+    Gesture::apply(group, a, Keys(Keys::shiftModifier), order);
+    require(group.count(tracks) == 2 && group.contains(a) && !group.contains(c), "Shift range broken");
+    Gesture::apply(group, c, Gesture::groupTap(Keys(Keys::shiftModifier)), order);
+    require(group.count(tracks) == 3, "Additive range broken");
+    require(group.count(DAW::SelectionKind::Clip) == 2, "Track taps changed selected clips");
+}
+
 // Provider metadata can be unavailable; EOF must still be checked against
 // a known source length when verifying a completed save.
 static void documentStreams()
@@ -254,6 +313,6 @@ int main(int argc,char** argv)
         catch (const std::exception& e) { std::cerr << e.what() << std::endl; return 1; }
     }
     const auto frames=argc>1?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):root.getChildFile("frames");frames.createDirectory();
-    try {documentStreams();providerReopen(root);archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
+    try {trackGroupTaps();documentStreams();providerReopen(root);archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
     catch(const std::exception& e){std::cerr<<"FAIL after "<<checks<<": "<<e.what()<<"\n";return 1;}
 }

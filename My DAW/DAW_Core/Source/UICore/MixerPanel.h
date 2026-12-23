@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <JuceHeader.h>
+#include "../SelectionCore/TrackSelectionGesture.h"
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
 #include "../ThemeCore/Theme.h"
 #include "FloatingGlass.h"
@@ -908,7 +909,8 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // here so a drag can begin without collapsing the canonical set.
         const bool isTouch = e.source.isTouch();
         const auto target = faderHitTarget(isTouch);
-        if (!target.contains(e.position) && multipleSelectActive && multipleSelectActive())
+        const bool groupMode = multipleSelectActive && multipleSelectActive();
+        if (!target.contains(e.position) && groupMode)
         {
             groupTap_.begin(1, e.source.getIndex());
             groupTapLast_ = e.getScreenPosition();
@@ -917,7 +919,10 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // Touch navigation must not silently change the active FX/Sends
         // source simply because a swipe began on another strip.
         if (!isTouch || target.contains(e.position))
-            notifySelectionForInteraction(e.mods);
+        {
+            // Adjusting a fader must not replace the selected group.
+            if (!groupMode) notifySelectionForInteraction(e.mods);
+        }
         else
         {
             touchBodyTap_ = true;
@@ -1277,7 +1282,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
             const bool tap = groupTap_.release(e.source.getIndex(), getLocalBounds().contains(e.getPosition()) ? 1 : 0,
                                                e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             if (tap && !blockedByPinch(e) && multipleSelectActive && multipleSelectActive())
-                notifySelectionForInteraction(e.mods.withFlags(juce::ModifierKeys::ctrlModifier));
+                notifySelectionForInteraction(TrackSelectionGesture::groupTap(e.mods));
             return;
         }
         if (draggingFader_ && activeFaderPointerIndex_ != e.source.getIndex())
@@ -5039,6 +5044,24 @@ private:
         }
     }
 
+    void bindTrackSelection(MixerStrip& strip)
+    {
+        strip.onSelectedWithModifiers = [this](const TrackID& id,
+                                                 const juce::ModifierKeys& mods)
+        {
+            if (onTrackSelectedWithModifiers)
+                onTrackSelectedWithModifiers(id, mods);
+            else if (onTrackSelected)
+                onTrackSelected(id);
+        };
+        strip.multipleSelectActive = [this] { return multipleSelectActive && multipleSelectActive(); };
+        strip.toggleMultipleSelect = [this] { if (toggleMultipleSelect) toggleMultipleSelect(); };
+        strip.onQueryIsMultiSelected = [this](const TrackID& id) -> bool
+        {
+            return onGetIsMultiSelected ? onGetIsMultiSelected(id) : false;
+        };
+    }
+
     void rebuildStrips()
     {
         masterStrip_ = nullptr;
@@ -5111,20 +5134,7 @@ private:
             strip->onClicked = [this, track] {
                 selectTrack(track->getID());
             };
-            strip->onSelectedWithModifiers = [this](const TrackID& id,
-                                                     const juce::ModifierKeys& mods)
-            {
-                if (onTrackSelectedWithModifiers)
-                    onTrackSelectedWithModifiers(id, mods);
-                else if (onTrackSelected)
-                    onTrackSelected(id);
-            };
-            strip->multipleSelectActive = [this] { return multipleSelectActive && multipleSelectActive(); };
-            strip->toggleMultipleSelect = [this] { if (toggleMultipleSelect) toggleMultipleSelect(); };
-            strip->onQueryIsMultiSelected = [this](const TrackID& id) -> bool
-            {
-                return onGetIsMultiSelected ? onGetIsMultiSelected(id) : false;
-            };
+            bindTrackSelection(*strip);
             strip->onPianoRollRequested = [this, track] {
                 selectTrack(track->getID());
                 if (onOpenTrackPianoRoll) onOpenTrackPianoRoll(track->getID());
@@ -5307,6 +5317,7 @@ strip->onQuickSendToggleRequested = [this, track](const TrackID&)
                 strip->setAlwaysVisible(true);  // pin alpha=1 regardless of selection state
 
                 strip->onClicked = [this, master] { selectTrack(master->getID()); };
+                bindTrackSelection(*strip);
                 strip->onPianoRollRequested = {};
                 strip->onBodyDragBegin = {};
                 strip->onBodyDragMove = {};

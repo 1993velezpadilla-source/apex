@@ -5,6 +5,7 @@
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "PluginHostCore/PluginInstanceCore.h"
 #include "MainComponent.h"
+#include "SelectionCore/TrackSelectionGesture.h"
 #include "DeviceCore/DeviceCapabilityCore.h"
 #if JUCE_IOS
  #include "DeviceCore/IOSMicrophone.h"
@@ -1119,35 +1120,15 @@ void MainComponent::handleTrackSelection(const DAW::TrackID& id,
     if (id.isEmpty())
         return;
 
-    const auto target = DAW::SelectionTarget::track(id);
-    if (mods.isPopupMenu())
+    std::vector<DAW::SelectionTarget> orderedTargets;
+    if (mods.isShiftDown() && !mods.isPopupMenu() && trackList_)
     {
-        // Context-clicking a selected member changes the primary target but
-        // never collapses the canonical selected set.
-        multiSelection_.selectContext(target);
+        const auto ordered = trackList_->getVisibleTrackIds();
+        orderedTargets.reserve(ordered.size());
+        for (const auto& orderedId : ordered)
+            orderedTargets.push_back(DAW::SelectionTarget::track(orderedId));
     }
-    else
-    {
-        const bool ctrl  = mods.isCtrlDown() || mods.isCommandDown();
-        const bool shift = mods.isShiftDown();
-        std::vector<DAW::SelectionTarget> orderedTargets;
-        if (trackList_)
-        {
-            const auto ordered = trackList_->getVisibleTrackIds();
-            orderedTargets.reserve(ordered.size());
-            for (const auto& orderedId : ordered)
-                orderedTargets.push_back(DAW::SelectionTarget::track(orderedId));
-        }
-
-        if (ctrl && shift)
-            multiSelection_.selectRange(target, orderedTargets, true);
-        else if (shift)
-            multiSelection_.selectRange(target, orderedTargets, false);
-        else if (ctrl)
-            multiSelection_.toggle(target);
-        else
-            multiSelection_.selectSingle(target);
-    }
+    DAW::TrackSelectionGesture::apply(multiSelection_, DAW::SelectionTarget::track(id), mods, orderedTargets);
 
     const auto primary = multiSelection_.getPrimaryTarget(DAW::SelectionKind::Track);
     const DAW::TrackID primaryId = primary.isValid() ? primary.trackId : DAW::TrackID{};
@@ -2016,9 +1997,9 @@ MainComponent::MainComponent()
             .withTitle("Delete Selected Tracks")
             .withMessage("Delete " + juce::String(toDelete.size()) + " selected tracks?")
             .withButton("Delete").withButton("Cancel").withAssociatedComponent(this);
-        juce::AlertWindow::showAsync(options, [safeThis, toDelete](int result)
+        juce::AlertWindow::showAsync(options, [safeThis, toDelete, session = projectSession_](int result)
         {
-            if (result != 1 || !safeThis) return;
+            if (result != 1 || !safeThis || safeThis->projectSession_ != session) return;
             safeThis->deleteTracksAsOneTopologyTransaction(toDelete);
         });
     };
@@ -4163,9 +4144,9 @@ MainComponent::MainComponent()
             .withButton("Delete")
             .withButton("Cancel")
             .withAssociatedComponent(this);
-        juce::AlertWindow::showAsync(options, [safeThis, toDelete](int result)
+        juce::AlertWindow::showAsync(options, [safeThis, toDelete, session = projectSession_](int result)
         {
-            if (result == 1 && safeThis)
+            if (result == 1 && safeThis && safeThis->projectSession_ == session)
                 safeThis->deleteTracksAsOneTopologyTransaction(toDelete);
         });
     };
@@ -5988,9 +5969,9 @@ MainComponent::MainComponent()
                     .withTitle("Delete Selected Tracks")
                     .withMessage("Delete " + juce::String(toDelete.size()) + " selected tracks?")
                     .withButton("Delete").withButton("Cancel").withAssociatedComponent(this);
-                juce::AlertWindow::showAsync(options, [safeThis, toDelete](int result)
+                juce::AlertWindow::showAsync(options, [safeThis, toDelete, session = projectSession_](int result)
                 {
-                    if (result != 1 || !safeThis) return;
+                    if (result != 1 || !safeThis || safeThis->projectSession_ != session) return;
                     safeThis->deleteTracksAsOneTopologyTransaction(toDelete);
                 });
             }
@@ -7006,6 +6987,13 @@ void MainComponent::projectLoaded()
         transportBar_->setProjectKeyText(appCore_.getState().projectKey.getValue().toString());
     if (auto* tune = appCore_.getVocalTuneIntegrationPtr())
         tune->setProjectKey(appCore_.getState().projectKey.getValue().toString());
+
+    // Selections belong to one project, even if a Save As copy reuses IDs.
+    multiSelection_.clearKind(DAW::SelectionKind::Track);
+    const auto restoredTrack = appCore_.getState().selectedTrackID.getValue().toString();
+    if (restoredTrack.isNotEmpty() && appCore_.getTrackManager().getTrack(restoredTrack))
+        multiSelection_.selectSingle(DAW::SelectionTarget::track(restoredTrack));
+    syncTrackSelectionVisuals();
 
     // Full UI layout + repaint so tracks, clips, and automation lanes show correctly.
     resized();
@@ -11806,9 +11794,9 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
                     .withAssociatedComponent(this);
 
                 juce::Component::SafePointer<MainComponent> safeThis(this);
-                juce::AlertWindow::showAsync(options, [safeThis, toDelete](int result)
+                juce::AlertWindow::showAsync(options, [safeThis, toDelete, session = projectSession_](int result)
                 {
-                    if (result != 1 || !safeThis) return;
+                    if (result != 1 || !safeThis || safeThis->projectSession_ != session) return;
                     safeThis->deleteTracksAsOneTopologyTransaction(toDelete);
                 });
                 return true;

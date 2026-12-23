@@ -333,6 +333,48 @@ public:
             viewport.setViewedComponent(nullptr, false);
         }
 
+        beginTest("MultiSelect toggles real track headers once per stationary release");
+        {
+            DAW::MultiSelectionCore selected;
+            DAW::Track first("one", "Intro"), second("two", "Hook");
+            DAW::TrackRow intro(first), hook(second);
+            int delivered = 0;
+            bool enabled = true;
+            const auto tap = [&](DAW::TrackRow& row)
+            {
+                const auto event = makeEvent(&row, { 34, 12 });
+                const auto before = delivered;
+                row.mouseDown(event);
+                if (enabled) expectEquals(delivered, before);
+                row.mouseUp(event);
+                expectEquals(delivered, before + 1);
+            };
+            for (auto* row : { &intro, &hook })
+            {
+                row->setSize(250, 84);
+                row->multipleSelectActive = [&] { return enabled; };
+                row->onSelectedWithModifiers = [&](DAW::TrackRow* hit, const juce::ModifierKeys& mods)
+                {
+                    ++delivered;
+                    expect(!mods.isPopupMenu());
+                    DAW::TrackSelectionGesture::apply(selected, DAW::SelectionTarget::track(hit->getTrackID()), mods, {});
+                };
+            }
+            tap(intro);
+            hook.setCompactPhoneRow(true);
+            tap(hook);
+            expectEquals(selected.count(DAW::SelectionKind::Track), 2);
+            intro.setFoldedTrackNumber(1);
+            tap(intro);
+            expectEquals(selected.count(DAW::SelectionKind::Track), 1);
+            expect(selected.contains(DAW::SelectionTarget::track("two")));
+            enabled = false;
+            intro.setFoldedTrackNumber(-1);
+            tap(intro);
+            expectEquals(selected.count(DAW::SelectionKind::Track), 1);
+            expect(selected.contains(DAW::SelectionTarget::track("one")));
+        }
+
         beginTest("TrackListQuickAdd");
         {
             // THE REAL PRODUCTION CONTROL the user clicks: the "+" under the

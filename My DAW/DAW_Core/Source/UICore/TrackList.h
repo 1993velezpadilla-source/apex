@@ -2,6 +2,7 @@
 #include "../ApexHoldRipple.h"
 #include "ApexMessageDialog.h"
 #include <JuceHeader.h>
+#include "../SelectionCore/TrackSelectionGesture.h"
 #include "ApexBrand.h"
 #include <cmath>
 #include <climits>
@@ -1355,7 +1356,7 @@ public:
             phoneRowTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             const auto now = e.getScreenPosition();
             if (!phoneRowTap_.eligible && !phoneRowTap_.blocked
-                && phoneRowTap_.activeCount == 1 && onPhoneRowScroll)
+                && phoneRowTap_.activeCount == 1 && onPhoneRowScroll && ApexPointerPolicy::shouldKineticPan(e))
                 onPhoneRowScroll(phoneRowLastScreen_.y - now.y);
             phoneRowLastScreen_ = now;
             return;
@@ -1465,7 +1466,8 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (foldedNumber_ >= 0 || e.y >= getPrimaryHeight()) return;
+        if (foldedNumber_ >= 0 || e.y >= getPrimaryHeight()
+            || (multipleSelectActive && multipleSelectActive())) return;
         // Double-click on name area — always renames this single track only.
         // Multi-track bulk rename is in the right-click context menu.
         if (isRenamingTrack()) return;
@@ -2219,11 +2221,11 @@ public:
                 break;
             case 6:
                 if (multipleSelectActive && multipleSelectActive())
-                    notifySelectionForInteraction(mods.withFlags(juce::ModifierKeys::ctrlModifier));
+                    notifySelectionForInteraction(TrackSelectionGesture::groupTap(mods));
                 break;
             case 5:
                 notifySelectionForInteraction(multipleSelectActive && multipleSelectActive()
-                    ? mods.withFlags(juce::ModifierKeys::ctrlModifier) : mods);
+                    ? TrackSelectionGesture::groupTap(mods) : mods);
                 break;
             case 4:
                 if (onToggleArm) onToggleArm(track_.getID()); else track_.setArmed(!track_.isArmed());
