@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../UICore/CursorThemeCore.h"
 #include <optional>
 #include "../ThemeCore/Theme.h"
 #include "../UICore/MobilePanelGeometry.h"
@@ -276,8 +277,13 @@ public:
         }
     }
 
-    void mouseMove(const juce::MouseEvent&) override
+    void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
+    void mouseMove(const juce::MouseEvent& e) override
     {
+        const auto bar = getLocalBounds().removeFromTop(chromeHeight()).toFloat();
+        const bool grip = state_ != PanelState::Maximized && bar.contains(e.position)
+            && hitTestButtons(e.position, bar) == BtnHit::None;
+        setMouseCursor(grip ? CursorThemeCore::getHand() : CursorThemeCore::getDefaultArrow());
         // Repaint to show button hover states
         repaint(getLocalBounds().removeFromTop(chromeHeight()));
     }

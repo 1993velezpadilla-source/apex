@@ -329,14 +329,23 @@ int ApexTunePitchTraceComponent::findEdgeAt (juce::Point<float> p, bool& isLeft)
 void ApexTunePitchTraceComponent::mouseMove (const juce::MouseEvent& e)
 {
     if (state_ == nullptr) { setMouseCursor (DAW::CursorThemeCore::getStandard (juce::MouseCursor::NormalCursor)); return; }
+    using C = DAW::CursorThemeCore;
+    if (e.position.y < rulerHeight && sourceLen_ > 0)
+        return setMouseCursor(C::getDefaultArrow());
+    if (getScrollbarThumbBounds().contains(e.position) || e.mods.isMiddleButtonDown())
+        return setMouseCursor(C::getHand());
+    if (boxSelection_ || tool_ == Tool::select)
+        return setMouseCursor(C::getDefaultArrow());
+    if (tool_ == Tool::pan) return setMouseCursor(C::getHand());
+    const bool onNote = findNoteAt(e.position) >= 0;
+    if (tool_ == Tool::contour && insideTake(e.position.x))
+        return setMouseCursor(C::getCrosshair());
+    if (!onNote) return setMouseCursor(C::getHand());
+    if (tool_ == Tool::cut) return setMouseCursor(C::getCrosshair());
+    if (tool_ == Tool::modulation || tool_ == Tool::drift)
+        return setMouseCursor(C::getResizeNS());
     bool isLeft = false;
-    const int edge = findEdgeAt (e.position, isLeft);
-    if (edge >= 0)
-        setMouseCursor (DAW::CursorThemeCore::getStandard (juce::MouseCursor::LeftRightResizeCursor));
-    else if (findNoteAt (e.position) >= 0)
-        setMouseCursor (DAW::CursorThemeCore::getHand ());
-    else
-        setMouseCursor (DAW::CursorThemeCore::getStandard (juce::MouseCursor::NormalCursor));
+    setMouseCursor(findEdgeAt(e.position, isLeft) >= 0 ? C::getResizeWE() : C::getHand());
 }
 
 // -----------------------------------------------------------------------------
@@ -1331,6 +1340,7 @@ void ApexTunePitchTraceComponent::toggleLoop()
 void ApexTunePitchTraceComponent::mouseDown (const juce::MouseEvent& e)
 {
     if (state_ == nullptr || eraserDown_) return;
+    if (!e.source.isTouch()) mouseMove(e);
     if (pointEraser_ && e.source.isPen() && canSwitchPencilTool())
     {
         panGlide_.stop();

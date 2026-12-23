@@ -243,7 +243,19 @@ static void checkPencilRelease()
         CHECK(contact.finish(id, up));
         CHECK(up.x == down.x && up.y == down.y);
     }
-    std::puts("PASS: 512 Pencil drags and taps with stale release, hover and foreign contacts.");
+    // A floating peer follows the tip after each drag. A stale release
+    // cannot apply that window's last translation to the tip a second time.
+    CHECK(contact.begin(513, down, {70.f, 40.f}));
+    CHECK(contact.move(513, {82.5f, 69.25f}, {100.f, 53.f}));
+    XY lift {-900.f, -900.f};
+    CHECK(contact.finish(513, lift, {157.f, 68.f}));
+    CHECK(lift.x == down.x && lift.y == down.y);
+    CHECK(!contact.inContact());
+    // A cancellation without a move keeps the original screen anchor too.
+    CHECK(contact.begin(514, down, {400.f, 60.f}));
+    CHECK(contact.finish(514, lift, {390.f, 80.f}));
+    CHECK(lift.x == down.x + 10.f && lift.y == down.y - 20.f);
+    std::puts("PASS: 512 Pencil drags and taps plus two moving-peer releases, hover and foreign contacts.");
 }
 
 struct PencilSample { std::int64_t timeSamples; float value; };

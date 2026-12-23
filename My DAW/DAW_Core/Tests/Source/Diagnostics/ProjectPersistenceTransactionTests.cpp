@@ -339,14 +339,37 @@ public:
             autosave.prepare(project);
             project.onProjectEdited = [&](const juce::String& reason) { autosave.markDirty(reason); };
             project.setStartupPreview(true);
-            project.markDirty("deferred-template-initialization");
+            project.markDirty("track_property");
             expect(!project.isDirty() && !autosave.isUserDirty());
             autosave.applicationSuspended();
             expect(!autosave.isAutosaveInProgress() && !autosave.getLatestAutosaveFile().existsAsFile());
             autosave.applicationResumed();
             project.setStartupPreview(false);
-            project.markDirty("first-real-edit");
+            project.markDirty("track_property");
             expect(project.isDirty() && autosave.isUserDirty() && autosave.isAutosaveDirty());
+            expect(autosave.shutdown());
+        }
+
+        beginTest("real edits received before startup dismissal are recoverable");
+        for (const auto* reason : { "recording_started", "track_added", "undo_history",
+                                    "recovered_project", "project_edit" })
+        {
+            DAW::ProjectManager project;
+            DAW::AutosaveManagerCore autosave;
+            project.setExternalAutosaveManaged(true);
+            autosave.prepare(project);
+            int notifications = 0;
+            project.onProjectEdited = [&](const juce::String& edit)
+            {
+                ++notifications;
+                autosave.markDirty(edit);
+            };
+            project.setStartupPreview(true);
+            project.markDirty(reason);
+            expect(project.isDirty() && autosave.isUserDirty() && autosave.isAutosaveDirty());
+            project.setStartupPreview(true); // A late panel refresh cannot mute this document.
+            project.markDirty("track_property");
+            expectEquals(notifications, 2);
             expect(autosave.shutdown());
         }
 

@@ -1223,7 +1223,22 @@ MainComponent::MainComponent()
         juce::Component::SafePointer<MainComponent> safe(this);
         openProjectFileWithOverlay(file, "Session Recovery", [safe, recovered, file](bool loaded)
         {
-            if (!safe || !loaded || !recovered) return;
+            if (!safe || !loaded) return;
+            if (!recovered)
+            {
+                // Open Original was explicitly chosen and successfully loaded.
+                // A second interruption must not repeat the same offer. The
+                // checkpoint itself stays on disk, and failed opens keep it indexed.
+                safe->appCore_.getRecoverySession().dismissPreviousRecovery();
+               #if JUCE_ANDROID || JUCE_IOS
+                if (auto origin = DAW::ProjectDocumentIO::recallOrigin(file))
+                {
+                    safe->projectDocumentURL_ = std::make_unique<juce::URL>(std::move(*origin));
+                    safe->projectDocumentLocalFile_ = file;
+                }
+               #endif
+                return;
+            }
             safe->appCore_.adoptRecoveredProject(file);
             safe->recoveryBannerVisible_ = true;
             safe->repaint();
@@ -5005,25 +5020,10 @@ MainComponent::MainComponent()
         }
        #endif
     };
-    startupPanel_->onNewProject = [this]
+    startupPanel_->onNewProject = []
     {
-        DAW::BootAudioHandoff::finish();
-        startupPanel_->dismiss();
-        // C6-plugin-registry: the scanned-plugin registry is APPLICATION-GLOBAL
-        // state and must NEVER be cleared by a project operation. Clearing it
-        // here caused "New Project → all plugins disappear" and persisted the
-        // empty list over the valid plugin database.
-        if (!appCore_.getProjectManager().newProject())
-        {
-            juce::Logger::writeToLog("[PROJECT] New Project failed: "
-                + appCore_.getProjectManager().getLastLoadError());
-            return;
-        }
-        updateWindowTitle();
-        resized();
-        if (bubblegumPanel_ && bubblegumPanel_->isVisible()) bubblegumPanel_->refresh();
-        refreshBubblegumOffscreenState();
-        cableOverlay_.repaint();
+        // Use the same recording and unsaved-work checks as the menu and keyboard.
+        DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ProjectNew);
     };
     startupPanel_->onOpenProject = [this]
     {
@@ -5732,17 +5732,24 @@ MainComponent::MainComponent()
 
     regProjectNew_ = am.scoped(DAW::ActionID::ProjectNew, [this]
     {
-        if (!appCore_.getProjectManager().newProject())
+        confirmProjectSwitch([this]
         {
-            juce::Logger::writeToLog("[PROJECT] New Project failed: "
-                + appCore_.getProjectManager().getLastLoadError());
-            return;
-        }
-        updateWindowTitle();
-        resized();
-        if (bubblegumPanel_ && bubblegumPanel_->isVisible()) bubblegumPanel_->refresh();
-        refreshBubblegumOffscreenState();
-        cableOverlay_.repaint();
+            // New Project clears the session only. The plug-in registry is
+            // application-global and must survive this transition.
+            DAW::BootAudioHandoff::finish();
+            if (!appCore_.getProjectManager().newProject())
+            {
+                juce::Logger::writeToLog("[PROJECT] New Project failed: "
+                    + appCore_.getProjectManager().getLastLoadError());
+                return;
+            }
+            // projectLoaded() dismisses the startup page after success.
+            updateWindowTitle();
+            resized();
+            if (bubblegumPanel_ && bubblegumPanel_->isVisible()) bubblegumPanel_->refresh();
+            refreshBubblegumOffscreenState();
+            cableOverlay_.repaint();
+        });
     });
 
     regProjectOpen_ = am.scoped(DAW::ActionID::ProjectOpen, [this]
@@ -6236,13 +6243,13 @@ MainComponent::MainComponent()
     // The factory tracks behind the startup page are a preview, not a
     // user-edited document. Deferred UI/audio initialization cannot create
     // a recoverable song while that page is still awaiting a choice.
-    appCore_.getProjectManager().setStartupPreview(true);
     appCore_.getProjectManager().markInitialDocumentClean();
+    appCore_.getProjectManager().setStartupPreview(true);
     appCore_.getAutosaveManager().onProjectLoaded();
    #if JUCE_IOS && TARGET_OS_SIMULATOR
     if (juce::SystemStats::getEnvironmentVariable("APEX_AUTOSAVE_TEST_EDIT", {}) == "1")
     {
-        appCore_.getProjectManager().setStartupPreview(false);
+        // Use the normal edit path without explicitly ending preview mode.
         appCore_.getTrackManager().createTrack("Autosave simulator take");
         juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-autosave-edit-ready").create();
     }
@@ -6318,6 +6325,7 @@ void MainComponent::saveCurrentProject(std::function<void()> afterSave)
 
 void MainComponent::chooseProjectSaveLocation(std::function<void()> afterSave)
 {
+    if (projectDocumentBusy_) return;
     savedNotice_.dismiss();
     auto currentFile = appCore_.getProjectManager().getProjectFile();
     juce::Component::SafePointer<MainComponent> safeThis(this);
@@ -6439,7 +6447,9 @@ bool MainComponent::saveProjectToDocument(const juce::URL& url)
     {
         projectDocumentURL_ = std::make_unique<juce::URL>(url);
         projectDocumentLocalFile_ = local;
-        DAW::ProjectDocumentIO::rememberOrigin(local, url);
+        // A regular Save passes *projectDocumentURL_ by reference. The
+        // previous owner was replaced above, so only use the retained URL.
+        DAW::ProjectDocumentIO::rememberOrigin(local, *projectDocumentURL_);
         projectOpenedFromArchive_ = false;
     }
     else
@@ -6504,11 +6514,13 @@ void MainComponent::openLocalProject(const juce::File& file)
             {
                 safe->projectDocumentURL_.reset();
                 safe->projectDocumentLocalFile_ = juce::File();
+               #if JUCE_ANDROID || JUCE_IOS
                 if (auto origin = DAW::ProjectDocumentIO::recallOrigin(file))
                 {
                     safe->projectDocumentURL_ = std::make_unique<juce::URL>(std::move(*origin));
                     safe->projectDocumentLocalFile_ = file;
                 }
+               #endif
             }
         });
     });
@@ -6564,6 +6576,20 @@ void MainComponent::openProjectDocument(const juce::URL& url)
             }
             else if (file.getSize() == 0)
             { error = "The selected project is empty (0 bytes). Try Recover Previous Session or an autosave."; file = juce::File(); }
+           #if JUCE_ANDROID || JUCE_IOS
+            else
+            {
+                in.reset();
+                const auto existing = DAW::ProjectDocumentIO::matchingWorkingCopy(file, url);
+                if (existing != juce::File())
+                {
+                    // Only discard this new import, never the user's provider file.
+                    file.deleteFile();
+                    folder.deleteFile();
+                    file = existing;
+                }
+            }
+           #endif
         }
         else if (error.isEmpty()) error = "The selected project could not be read.";
         juce::MessageManager::callAsync([safe, url, file, error, package, name, documentGeneration]

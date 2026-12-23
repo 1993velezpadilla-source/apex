@@ -451,7 +451,12 @@ protected:
                 juce::Point<float>(e.position.x, (float) kTitleH * .5f)));
     }
 
-    void mouseMove(const juce::MouseEvent&) override { repaintHeader(); }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        const bool grip = !isEmbedded() && e.y <= dragHeaderHeight_ && chromeButtonAt(e.position).id == 0;
+        setMouseCursor(grip ? CursorThemeCore::getHand() : CursorThemeCore::getDefaultArrow());
+        repaintHeader();
+    }
     void mouseExit(const juce::MouseEvent&) override { repaintHeader(); }
 
 private:

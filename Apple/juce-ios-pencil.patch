@@ -246,7 +246,20 @@
  }
 
  - (void) onHover: (UIHoverGestureRecognizer*) gesture API_AVAILABLE (ios (13))
-@@ -2071,7 +2168,81 @@
+@@ -1850,7 +1947,12 @@
+     if (iOSGlobals::currentlyFocusedPeer == this)
+         iOSGlobals::currentlyFocusedPeer = nullptr;
+
++    // Dismissing a peer in mouseDown can prevent the corresponding
++    // touchesEnded. Do not leave hover blocked by a phantom press.
++    const auto hadContacts = currentTouches.areAnyTouchesActive();
+     currentTouches.deleteAllTouchesForPeer (this);
++    if (hadContacts && ! currentTouches.areAnyTouchesActive())
++        ModifierKeys::currentModifiers = ModifierKeys::getCurrentModifiers().withoutMouseButtons();
+
+     view->owner = nullptr;
+     [view removeFromSuperview];
+@@ -2071,7 +2173,81 @@
      return 0.0f;
  }
 
@@ -329,7 +342,7 @@
  {
      if (event == nullptr)
          return;
-@@ -2081,17 +2252,40 @@
+@@ -2081,18 +2257,55 @@
          updateModifiers ([event modifierFlags]);
      }
 
@@ -351,27 +364,43 @@
          if ([touch phase] == UITouchPhaseStationary && maximumForce <= 0)
              continue;
 
++        if (! isPencil && mouseEventFlags == MouseEventFlags::down && pencilHover
++            && ! currentTouches.areAnyTouchesActive())
++        {
++            // Retire the hover before a finger takes over. A later hover at
++            // the exact same position must generate enter/move again.
++            pencilHover.reset();
++            handleMouseEvent (MouseInputSource::InputSourceType::pen, MouseInputSource::offscreenMousePos,
++                              ModifierKeys::getCurrentModifiers().withoutMouseButtons(),
++                              MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation,
++                              getMouseTime (event), {});
++            if (! isValidPeer (this)) return;
++        }
++
          auto pos = convertToPointFloat ([touch locationInView: view]);
+-        juce_lastMousePos = pos + getBounds (true).getPosition().toFloat();
++        const auto peerOrigin = getBounds (true).getPosition().toFloat();
 +        if (isPencil)
 +        {
 +            // Standard coordinates for hit testing, precise coordinates while
 +            // dragging. Commit exactly the last position delivered to the UI.
 +            if (mouseEventFlags == MouseEventFlags::down)
 +            {
-+                if ([touch phase] != UITouchPhaseBegan || ! pencil.begin (touch, pos)) continue;
++                if ([touch phase] != UITouchPhaseBegan || ! pencil.begin (touch, pos, peerOrigin)) continue;
 +            }
 +            else if (mouseEventFlags == MouseEventFlags::none)
 +            {
 +                pos = convertToPointFloat ([touch preciseLocationInView: view]);
-+                if ([touch phase] != UITouchPhaseMoved || ! pencil.move (touch, pos)) continue;
++                if ([touch phase] != UITouchPhaseMoved || ! pencil.move (touch, pos, peerOrigin)) continue;
 +            }
-+            else if (! pencil.finish (touch, pos))
++            else if (! pencil.finish (touch, pos, peerOrigin))
 +                continue;
 +        }
-         juce_lastMousePos = pos + getBounds (true).getPosition().toFloat();
++        juce_lastMousePos = pos + peerOrigin;
 
          auto time = getMouseTime (event);
-@@ -2113,7 +2307,7 @@
+         auto touchIndex = currentTouches.getIndexOfTouch (this, touch);
+@@ -2113,7 +2326,7 @@
              modsToSend = ModifierKeys::getCurrentModifiers();
 
              // this forces a mouse-enter/up event, in case for some reason we didn't get a mouse-up before
@@ -380,7 +409,7 @@
                                MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
 
              if (! isValidPeer (this)) // (in case this component was deleted by the event)
-@@ -2126,30 +2320,70 @@
+@@ -2126,30 +2339,70 @@
 
              modsToSend = modsToSend.withoutMouseButtons();
              currentTouches.clearTouch (touchIndex);
@@ -461,7 +490,7 @@
                                MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, time, {}, touchIndex);
 
              if (! isValidPeer (this))
-@@ -2160,12 +2394,22 @@
+@@ -2160,12 +2413,30 @@
 
  void UIViewComponentPeer::onHover (UIHoverGestureRecognizer* gesture)
  {
@@ -469,13 +498,21 @@
 +    const auto type = [gesture.allowedTouchTypes.firstObject integerValue] == UITouchTypePencil
 +                    ? MouseInputSource::InputSourceType::pen : MouseInputSource::InputSourceType::touch;
 +    const auto live = gesture.state == UIGestureRecognizerStateBegan || gesture.state == UIGestureRecognizerStateChanged;
-+    const auto pos = live ? convertToPointFloat ([gesture locationInView: view]) : MouseInputSource::offscreenMousePos;
-+    if (type == MouseInputSource::InputSourceType::pen)
-+        pencilHover = live ? std::optional { pos } : std::nullopt;
-+
 +    const auto mods = ModifierKeys::getCurrentModifiers();
 +    if (! decltype (pencil)::allowHover (currentTouches.areAnyTouchesActive(), mods.isAnyMouseButtonDown()))
 +        return;
++
++    auto pos = live ? convertToPointFloat ([gesture locationInView: view]) : MouseInputSource::offscreenMousePos;
++    if (type == MouseInputSource::InputSourceType::pen)
++    {
++        pencilHover = live ? std::optional { pos } : std::nullopt;
++        // A recognizer on the parent also sees native subviews. Suppress
++        // JUCE hover over AU editors and presented UIKit sheets, and send a
++        // real exit to any APEX control underneath. Keep the physical hover
++        // above for the automation shortcut's independent hit test.
++        if (live && (! contains (pos.toInt(), false) || view.window.rootViewController.presentedViewController != nil))
++            pos = MouseInputSource::offscreenMousePos;
++    }
 +
      juce_lastMousePos = pos + getBounds (true).getPosition().toFloat();
 
@@ -487,7 +524,7 @@
                        MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation,
                        UIViewComponentPeer::getMouseTime ([[NSProcessInfo processInfo] systemUptime]),
                        {});
-@@ -2207,6 +2451,8 @@
+@@ -2207,6 +2478,8 @@
 
  void UIViewComponentPeer::viewFocusLoss()
  {
@@ -496,7 +533,7 @@
      if (iOSGlobals::currentlyFocusedPeer == this)
      {
          iOSGlobals::currentlyFocusedPeer = nullptr;
-@@ -2234,6 +2480,7 @@
+@@ -2234,6 +2507,7 @@
 
  void UIViewComponentPeer::textInputRequired (Point<int>, TextInputTarget&)
  {
@@ -504,7 +541,7 @@
      // We need to restart the text input session so that the keyboard can change types if necessary.
      if ([hiddenTextInput.get() isFirstResponder])
          [hiddenTextInput.get() resignFirstResponder];
-@@ -2255,6 +2502,7 @@
+@@ -2255,6 +2529,7 @@
 
  void UIViewComponentPeer::dismissPendingTextInput()
  {

@@ -249,7 +249,7 @@ namespace ArrangementEditor
         bool         m_showTrimTooltip = false;
 
         Zone    hitTestZone(juce::Point<int> pos, bool direct = false) const;
-        void    updateCursorForZone(Zone z);
+        void    updateCursorForZone(Zone z, const juce::MouseEvent&);
 
         // Geometry helpers (computed from current bounds + name bar)
         juce::Rectangle<int> fadeInHandleRect()  const;

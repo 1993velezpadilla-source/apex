@@ -45,6 +45,36 @@ static void documentStreams()
             if (hover.getPixelAt(x,y)!=grab.getPixelAt(x,y)) ++changed;
     require(changed>50, "Open and closed hands lack distinct silhouettes");
 
+    require(Theme::imageForDisplay(Theme::CursorKind::Hand).getWidth()==64 &&
+            Theme::imageForDisplay(Theme::CursorKind::DragHand).getWidth()==64,
+            "High-DPI cursor images missing");
+    require(Theme::kindForCursor(Theme::getHand())==Theme::CursorKind::Hand &&
+            Theme::kindForCursor(Theme::getDraggingHand())==Theme::CursorKind::DragHand,
+            "Pencil lost the grab state");
+    require(Theme::getStandard(juce::MouseCursor::TopLeftCornerResizeCursor)==Theme::getResizeNWSE() &&
+            Theme::getStandard(juce::MouseCursor::TopRightCornerResizeCursor)==Theme::getResizeNESW() &&
+            Theme::getStandard(juce::MouseCursor::UpDownResizeCursor)==Theme::getResizeNS(),
+            "Custom resize cursor directions lost");
+    DAW::ApexCursorLookAndFeel look;
+    juce::Component grip;
+    grip.setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+    require(look.getMouseCursorFor(grip)==Theme::getHand(), "Idle grip starts clenched");
+    grip.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    require(look.getMouseCursorFor(grip)==Theme::getDefaultArrow(), "Button gained the hand cursor");
+    for (bool vertical : {false,true})
+    {
+        juce::ScrollBar bar(vertical);
+        bar.setLookAndFeel(&look);
+        bar.setSize(vertical ? 16 : 240,vertical ? 240 : 16);
+        bar.setRangeLimits(0.,100.);
+        bar.setCurrentRange(40.,20.);
+        auto hits=[&](int p){return look.thumbAt(bar, vertical ? juce::Point<int>(8,p) : juce::Point<int>(p,8));};
+        require(hits(120) && !hits(18) && !hits(220),"Scrollbar track incorrectly identified as draggable");
+        bar.setCurrentRange(0.,100.);
+        require(!hits(120),"Disabled scrollbar has grab cursor");
+        bar.setLookAndFeel(nullptr);
+    }
+
     struct UnknownLength : juce::MemoryInputStream
     {
         UnknownLength() : juce::MemoryInputStream("audio",5,false) {}
@@ -63,6 +93,46 @@ static void documentStreams()
         int read(void*,int) override { return 0; }
     } left,right;
     require(!DAW::ProjectDocumentIO::equal(left,right),"failed source and provider reads falsely passed verification");
+}
+
+static void providerReopen(const juce::File& root)
+{
+    using IO = DAW::ProjectDocumentIO;
+    const auto apex = root.getChildFile("private");
+    const auto projects = apex.getChildFile("Projects");
+    const auto provider = root.getChildFile("Files").getChildFile("Session 1.DAWPROJ");
+    const auto local = projects.getChildFile(juce::Uuid().toString()).getChildFile(provider.getFileName());
+    const auto imported = projects.getChildFile(juce::Uuid().toString()).getChildFile(provider.getFileName());
+    juce::String error;
+    require(provider.getParentDirectory().createDirectory().wasOk() && provider.replaceWithText("<DAWProject/>"),
+            "provider setup failed");
+    const juce::URL origin(provider);
+    require(IO::importDocument(origin, local, error), "initial provider open failed");
+    IO::rememberOrigin(local, origin, apex);
+    for (int n = 1; n <= 3; ++n)
+    {
+        const auto restored = IO::recallOrigin(local, apex);
+        require(restored && restored->toString(true) == origin.toString(true), "Recent lost the original provider destination");
+        const auto revision = "<DAWProject take=\"" + juce::String(n) + "\"/>";
+        require(local.replaceWithText(revision) && IO::publish(local, *restored, error), "repeat save failed");
+        IO::rememberOrigin(local, *restored, apex);
+        require(provider.loadFileAsString() == revision, "repeat save missed the selected file");
+        require(IO::importDocument(origin, imported, error), "repeat provider open failed");
+        require(IO::matchingWorkingCopy(imported, origin, apex) == local, "reopening duplicated the private project");
+    }
+    require(provider.getParentDirectory().getNumberOfChildFiles(juce::File::findFiles) == 1,
+            "Save created a duplicate provider project");
+    const auto other = juce::URL(root.getChildFile("Other").getChildFile(provider.getFileName()));
+    require(IO::matchingWorkingCopy(imported, other, apex) == juce::File(), "same-name project inherited a different origin");
+    require(imported.replaceWithText("<DAWProject take=\"4\"/>") && imported.getSize() == local.getSize()
+            && IO::matchingWorkingCopy(imported, origin, apex) == juce::File(), "different revision replaced a private copy");
+    require(!IO::recallOrigin(local.getSiblingFile("Session 1.unsent.dawproj"), apex),
+            "a recovery copy inherited the original provider");
+    require(!IO::recallOrigin(provider, apex), "non-private project inherited the original provider");
+    const juce::URL content("content://com.example.documents/session1?account=alpha");
+    IO::rememberOrigin(imported, content, apex);
+    const auto grant = IO::recallOrigin(imported, apex);
+    require(grant && grant->toString(true) == content.toString(true), "content URI was converted to a file path or stripped");
 }
 
 static void archive(const juce::File& root)
@@ -184,6 +254,6 @@ int main(int argc,char** argv)
         catch (const std::exception& e) { std::cerr << e.what() << std::endl; return 1; }
     }
     const auto frames=argc>1?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):root.getChildFile("frames");frames.createDirectory();
-    try {documentStreams();archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
+    try {documentStreams();providerReopen(root);archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
     catch(const std::exception& e){std::cerr<<"FAIL after "<<checks<<": "<<e.what()<<"\n";return 1;}
 }

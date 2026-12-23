@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../UICore/CursorThemeCore.h"
 
 namespace DAW {
 
@@ -89,12 +90,15 @@ public:
         paintCloseButton(g);
     }
 
+    void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
     void mouseMove(const juce::MouseEvent& e) override
     {
         const auto pos = e.position;
         HoveredButton h = HoveredButton::None;
         if (getCloseButtonBounds().contains(pos))    h = HoveredButton::Close;
         else if (getMinimizeButtonBounds().contains(pos)) h = HoveredButton::Minimize;
+        setMouseCursor(h == HoveredButton::None && onDragStarted
+            ? DAW::CursorThemeCore::getHand() : DAW::CursorThemeCore::getDefaultArrow());
         if (h != hoveredButton_) { hoveredButton_ = h; repaint(); }
     }
 

@@ -502,28 +502,33 @@ namespace ArrangementEditor
         return Zone::None;
     }
 
-    void ClipRenderCore::updateCursorForZone(Zone z)
+    void ClipRenderCore::updateCursorForZone(Zone z, const juce::MouseEvent& e)
     {
-        switch (z)
-        {
-            case Zone::FadeIn:
-            case Zone::FadeOut:     setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::LeftRightResizeCursor)); break;
-            case Zone::ResizeLeft:
-            case Zone::ResizeRight: setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::LeftRightResizeCursor)); break;
-            case Zone::VolumeBtn:
-            case Zone::MuteBtn:
-            case Zone::SoloBtn:     setMouseCursor(DAW::CursorThemeCore::getDefaultArrow()); break;
-            default:                setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::NormalCursor));          break;
-        }
+        using C = DAW::CursorThemeCore;
+        if (!m_model || s_viewOnlyMode.load(std::memory_order_relaxed)
+            || z == Zone::MuteBtn || z == Zone::SoloBtn || z == Zone::VolumeBtn)
+            return setMouseCursor(C::getDefaultArrow());
+        auto* view = findParentComponentOfClass<ArrangementViewCore>();
+        const auto tool = view ? view->getToolState().getActiveTool() : EditorTool::Select;
+        if (tool == EditorTool::Zoom) return setMouseCursor(C::getHand());
+        if (tool == EditorTool::TimeScrub) return setMouseCursor(C::getResizeWE());
+        if (tool == EditorTool::Draw || tool == EditorTool::Split) return setMouseCursor(C::getCrosshair());
+        if ((tool != EditorTool::Select && tool != EditorTool::Stretch) || !m_selected || m_model->locked)
+            return setMouseCursor(C::getDefaultArrow());
+        if (z != Zone::None) return setMouseCursor(C::getResizeWE());
+        if (e.y < clipHeaderHeight() && !moveGripRect().contains(e.getPosition()))
+            return setMouseCursor(C::getDefaultArrow());
+        // Selected body and title both forward to handleSelectTool. Ctrl
+        // toggles the selection instead of moving it. The buttons won above.
+        const bool move = !e.mods.isCtrlDown() && !e.mods.isCommandDown() && !e.mods.isRightButtonDown();
+        setMouseCursor(move ? C::getHand() : C::getDefaultArrow());
     }
 
     void ClipRenderCore::mouseEnter(const juce::MouseEvent& e)
     {
         m_hovered = true;
         m_hoveredZone = hitTestZone(e.getPosition(), e.source.isTouch());
-        updateCursorForZone(m_hoveredZone);
-        if (m_hoveredZone == Zone::None && isMoveHandle(e.getPosition()) && m_model && !m_model->locked)
-            setMouseCursor(DAW::CursorThemeCore::getHand());
+        updateCursorForZone(m_hoveredZone, e);
         repaint();
     }
 
@@ -538,10 +543,7 @@ namespace ArrangementEditor
     void ClipRenderCore::mouseMove(const juce::MouseEvent& e)
     {
         const Zone z = hitTestZone(e.getPosition(), e.source.isTouch());
-        if (z == Zone::None && isMoveHandle(e.getPosition()) && m_model && !m_model->locked)
-            setMouseCursor(DAW::CursorThemeCore::getHand());
-        else
-            updateCursorForZone(z);
+        updateCursorForZone(z, e);
         if (z != m_hoveredZone)
         {
             m_hoveredZone = z;
@@ -636,6 +638,8 @@ namespace ArrangementEditor
         }
 
         const Zone z = hitTestZone(e.getPosition(), e.source.isTouch());
+
+        if (!e.source.isTouch()) updateCursorForZone(z, e);
 
         // Explicit tools take precedence over the Select tool's first-tap
         // selection and edge handles. Destructive touch edits wait for release.
@@ -1105,6 +1109,7 @@ namespace ArrangementEditor
     void ClipRenderCore::mouseUp(const juce::MouseEvent& e)
     {
         if (m_cancelledPointerEdit) return;
+        if (!e.source.isTouch()) updateCursorForZone(hitTestZone(e.getPosition()), e);
         if (m_delegatesTouchPan)
         {
             m_delegatesTouchPan = false;

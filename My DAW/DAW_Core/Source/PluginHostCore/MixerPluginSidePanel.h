@@ -1,6 +1,7 @@
 #pragma once
 #include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
+#include "../UICore/CursorThemeCore.h"
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexPrimitives.h"
 #include "../ThemeCore/ApexLivingSeal.h"
@@ -581,11 +582,17 @@ public:
         }
     }
 
+    void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
     void mouseMove(const juce::MouseEvent& e) override
     {
         bool newCloseHover = closeBtnBounds_.contains(e.position.toInt());
         bool newDetachHover = detachBtnBounds_.contains(e.position.toInt());
         const auto action = headerActionAt(e.position.toInt());
+        const auto* panel = findParentComponentOfClass<SlimeSidePanel>();
+        const bool grip = e.y < headerHeight() && action == HeaderAction::none
+            && panel != nullptr && !panel->isAttached();
+        const bool scroll = hasRows() && railBounds_.contains(e.getPosition()) && eyeRail().scrollable();
+        setMouseCursor(grip || scroll ? DAW::CursorThemeCore::getHand() : DAW::CursorThemeCore::getDefaultArrow());
         if (action != hoverAction_ || newCloseHover != closeHovered_ || newDetachHover != detachHovered_)
         {
             hoverAction_ = action;
@@ -1292,7 +1299,13 @@ private:
            #endif
         }
 
-        void mouseEnter(const juce::MouseEvent&) override { hovered_ = true;  repaint(); }
+        void mouseMove(const juce::MouseEvent& e) override
+        {
+            const auto target = targetAt(e.getPosition());
+            const bool handle = target == fxpanel::Target::Handle && owner_.chain_ && owner_.chain_->hasPlugin(index_);
+            setMouseCursor(handle ? DAW::CursorThemeCore::getHand() : DAW::CursorThemeCore::getDefaultArrow());
+        }
+        void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); hovered_ = true; repaint(); }
         void mouseExit (const juce::MouseEvent&) override { hovered_ = false; repaint(); }
 
         void mouseDown(const juce::MouseEvent& e) override
@@ -1343,6 +1356,7 @@ private:
 
         void mouseUp(const juce::MouseEvent& e) override
         {
+            mouseMove(e);
             // Release before dispatch. Opening an editor can destroy the row
             // before JUCE sends the matching event to the parent listener.
             if (!owner_.swipe_.end(e)) return;
@@ -1431,6 +1445,7 @@ private:
             if (!owner_.track_) return;
 
             auto* slot = chain->getSlot(index_);
+            setMouseCursor(DAW::CursorThemeCore::getDraggingHand());
             juce::String pluginName = slot ? slot->getName() : "Plugin";
 
             juce::String dragDesc = juce::String(kPluginDragDesc) + ":" +

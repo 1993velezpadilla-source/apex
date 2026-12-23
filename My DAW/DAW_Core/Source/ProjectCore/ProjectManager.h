@@ -74,7 +74,11 @@ public:
     }
     void markDirty(const juce::String& reason = "project_edit")
     {
-        if (startupPreview_) return;
+        // Only the factory tracks' deferred property notifications are
+        // incidental. A shortcut can add a track or start recording while
+        // the panel is still up. Never swallow the first real edit.
+        if (startupPreview_ && reason == "track_property") return;
+        startupPreview_ = false;
         dirty_ = true;
         if (onProjectEdited) onProjectEdited(reason);
     }
@@ -82,7 +86,10 @@ public:
     void markInitialDocumentClean() noexcept { dirty_ = false; }
     // Only while the untouched factory document is hidden by the initial
     // startup panel. Opening or dismissing that panel ends preview mode.
-    void setStartupPreview(bool preview) noexcept { startupPreview_ = preview; }
+    void setStartupPreview(bool preview) noexcept
+    {
+        startupPreview_ = preview && !dirty_ && projectFile_ == juce::File();
+    }
 
     /** Optional message-thread-only augmentation for one manual-save snapshot.
      *  The callback runs after the complete state is built and before XML is
@@ -224,6 +231,7 @@ public:
 
         projectFile_ = file;
         projectName_ = file.getFileNameWithoutExtension();
+        startupPreview_ = false;
         dirty_        = false;
         listeners_.call([](Listener& l) { l.projectSaved(); });
         return true;

@@ -1094,6 +1094,8 @@ public:
         mainWindow.reset (new MainWindow (getApplicationName(), splashScreen_ == nullptr));
        #if JUCE_IOS
         pencilCursor_ = std::make_unique<DAW::PencilCursorOverlay>();
+       #else
+        grabCursorRefresh_ = std::make_unique<DAW::GrabCursorRefresh>();
        #endif
        #if JUCE_WINDOWS
         const auto executable = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
@@ -1852,6 +1854,8 @@ public:
        #endif
        #if JUCE_IOS
         pencilCursor_.reset();
+       #else
+        grabCursorRefresh_.reset();
        #endif
         mainWindow = nullptr; // (deletes our window)
        #if JUCE_IOS && TARGET_OS_SIMULATOR
@@ -2563,6 +2567,8 @@ private:
     std::unique_ptr<MainWindow> mainWindow;
    #if JUCE_IOS
     std::unique_ptr<DAW::PencilCursorOverlay> pencilCursor_;
+   #else
+    std::unique_ptr<DAW::GrabCursorRefresh> grabCursorRefresh_;
    #endif
     DAWSplashScreen* splashScreen_ = nullptr;
     std::unique_ptr<DAW::MessageBoxSuppressorCore> msgBoxSuppressor_;

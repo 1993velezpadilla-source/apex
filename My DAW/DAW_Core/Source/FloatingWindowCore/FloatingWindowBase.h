@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
+#include "../UICore/CursorThemeCore.h"
 #include <optional>
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexPrimitives.h"
@@ -337,8 +338,13 @@ public:
         if (onDragEnded) onDragEnded();
     }
 
-    void mouseMove(const juce::MouseEvent& e) override 
+    void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
+    void mouseMove(const juce::MouseEvent& e) override
     {
+        const bool grip = !embedded_ && e.y <= dragHeaderHeight_
+            && hitTestBtns(e.position) == BtnHit::None
+            && !(titleBarRightHitTest && titleBarRightHitTest(e.position));
+        setMouseCursor(grip ? CursorThemeCore::getHand() : CursorThemeCore::getDefaultArrow());
         // Triggers repaint when moving over Mac buttons to show X/-/+ icons
         repaint(0, 0, kBtnPadL + 3 * (kBtnSize + kBtnGap), kTitleH);
         // Forward to custom right-zone for hover effects

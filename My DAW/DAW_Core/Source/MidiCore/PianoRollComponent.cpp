@@ -34,6 +34,7 @@ void PianoRollComponent::GridViewportComponent::paint(juce::Graphics& g)
 
 void PianoRollComponent::GridViewportComponent::mouseDown(const juce::MouseEvent& e)
 {
+    owner_.handleGridMouseMove(e);
     owner_.handleGridMouseDown(e);
 }
 
@@ -45,6 +46,7 @@ void PianoRollComponent::GridViewportComponent::mouseDrag(const juce::MouseEvent
 void PianoRollComponent::GridViewportComponent::mouseUp(const juce::MouseEvent& e)
 {
     owner_.handleGridMouseUp(e);
+    owner_.handleGridMouseMove(e);
 }
 
 void PianoRollComponent::GridViewportComponent::mouseMove(const juce::MouseEvent& e)

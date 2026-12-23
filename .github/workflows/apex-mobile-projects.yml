@@ -32,8 +32,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-latest, macos-15]
-    timeout-minutes: 25
+        os: [windows-2022, ubuntu-latest, macos-26-intel]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux GUI dependencies
@@ -81,7 +81,7 @@ jobs:
 
   apple-mobile:
     needs: project-ui
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -170,11 +170,11 @@ jobs:
 
   desktop-reopen:
     needs: [apple-mobile, android-document]
-    if: always() && needs.apple-mobile.result != 'cancelled' && needs.android-document.result != 'cancelled'
+    # A complete exchange requires both mobile producers and their desktop fixtures.
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-15]
+        os: [windows-2022, macos-26-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/download-artifact@v4
@@ -189,6 +189,6 @@ jobs:
           chmod +x "$reader"
           for sender in Windows macOS Android iPhone iPad; do
             package=$(find exchange -name "$sender.apexzip")
-            test -f "$package"
+            test -f "$package" || { echo "::error::Missing exchange package from $sender"; exit 1; }
             "$reader" --exchange "$package" "verified-$sender.apexzip"
           done

@@ -478,6 +478,7 @@ public:
             constrainPhonePanelToParent();
         isDragging_ = false;
     }
+    void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
     void mouseMove(const juce::MouseEvent& e) override
     {
         // Repaint header for close button hover state
@@ -491,7 +492,8 @@ public:
             eyeBtnHovered_ = overEye;
             repaint(juce::Rectangle<int>(0, 0, getWidth(), kHeaderH));
         }
-        setMouseCursor(!overClose && !overEye && !overMatrix && !fullScreenMode_ && e.y <= kHeaderH
+        setMouseCursor(!overClose && !overEye && !overMatrix && !pinBounds().contains(e.position)
+            && !fullScreenMode_ && e.y <= kHeaderH
             ? DAW::CursorThemeCore::getHand() : DAW::CursorThemeCore::getDefaultArrow());
     }
 
@@ -1596,7 +1598,14 @@ private:
         void mouseDown(const juce::MouseEvent& e) override { owner->contentMouseDown(e); }
         void mouseDrag(const juce::MouseEvent& e) override { owner->contentMouseDrag(e); }
         void mouseUp(const juce::MouseEvent& e) override { owner->contentMouseUp(e); }
-        void mouseMove(const juce::MouseEvent& e) override { if (owner) owner->contentMouseMove(e); }
+        void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
+        void mouseMove(const juce::MouseEvent& e) override
+        {
+            if (!owner) return;
+            setMouseCursor(owner->fullScreenMode_ && owner->fullScrollbarCardAt(e.getPosition()) >= 0
+                ? CursorThemeCore::getHand() : CursorThemeCore::getDefaultArrow());
+            owner->contentMouseMove(e);
+        }
         void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override { if (owner) owner->contentMouseWheelMove(e, wheel); }
         void mouseExit(const juce::MouseEvent&) override { if (owner) owner->contentMouseExit(); }
     };

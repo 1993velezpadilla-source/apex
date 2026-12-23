@@ -78,6 +78,13 @@ public:
         outHotY  = a.hotY;
         return true;
     }
+    // Logical bounds and the hotspot stay at 32 points on a Retina surface.
+    static juce::Image imageForDisplay(CursorKind kind)
+    {
+        auto& a = artworkFor(kind);
+        return a.retina.isValid() ? a.retina : a.img;
+    }
+
     /** Decode our cached image cursors for a platform that has no native
      * custom-cursor drawing (iPad Pencil). Never substitute system artwork. */
     static CursorKind kindForCursor(juce::MouseCursor cursor)
@@ -193,7 +200,7 @@ private:
 
     struct CursorArtwork
     {
-        juce::Image img;
+        juce::Image img, retina;
         int hotX = 0;
         int hotY = 0;
     };
@@ -324,87 +331,107 @@ private:
         }, 16, 16);
     }
 
-    // One articulated silhouette per pose. Outlined fingers are integrated
-    // into the palm, not overlapping capsules. The shared hotspot is the
-    // palm centre, so closing the glove never moves the drag anchor.
-    static juce::Path handPath(bool open, bool deep = false)
+    // Both poses pivot at the centre of the palm. The wrist and its
+    // signal light stay aligned as the thumb closes across the fingers.
+    static void drawGlove(juce::Graphics& g, bool open, bool deep)
     {
-        juce::Path h;
+        juce::Path h, creases, thumb;
         if (open)
         {
-            h.startNewSubPath(11.2f, 28.f);
-            h.cubicTo(9.f, 25.f, 7.f, 23.f, 4.f, 19.f);
-            h.cubicTo(1.f, 15.f, 5.f, 13.f, 8.f, 16.f);
-            h.lineTo(10.f, 18.f);
-            h.lineTo(8.5f, 8.f);
-            h.cubicTo(8.f, 5.f, 12.f, 4.f, 13.f, 7.f);
-            h.lineTo(14.f, 13.f);
-            h.lineTo(14.f, 4.6f);
-            h.cubicTo(14.f, 1.4f, 18.2f, 1.4f, 18.4f, 4.6f);
-            h.lineTo(18.8f, 13.f);
-            h.lineTo(19.8f, 6.2f);
-            h.cubicTo(20.3f, 3.4f, 24.2f, 4.f, 23.8f, 7.f);
-            h.lineTo(22.9f, 14.f);
-            h.lineTo(25.f, 10.f);
-            h.cubicTo(26.5f, 7.6f, 29.5f, 9.4f, 28.3f, 12.f);
-            h.lineTo(26.8f, 19.f);
-            h.cubicTo(26.f, 24.f, 23.7f, 26.f, 22.f, 28.f);
-            h.closeSubPath();
+            h.startNewSubPath(11.2f, 26.1f);
+            h.cubicTo(9.8f, 23.9f, 6.4f, 21.5f, 3.3f, 17.1f);
+            h.cubicTo(1.6f, 14.6f, 4.2f, 12.6f, 6.4f, 14.3f);
+            h.lineTo(9.7f, 17.1f);
+            h.lineTo(7.3f, 7.7f);
+            h.cubicTo(6.6f, 4.8f, 10.2f, 4.1f, 11.f, 6.6f);
+            h.lineTo(13.2f, 13.2f);
+            h.lineTo(13.1f, 4.4f);
+            h.cubicTo(13.1f, 1.4f, 17.1f, 1.4f, 17.2f, 4.4f);
+            h.lineTo(17.6f, 12.6f);
+            h.lineTo(19.4f, 5.5f);
+            h.cubicTo(20.2f, 2.9f, 23.9f, 3.8f, 23.3f, 6.6f);
+            h.lineTo(21.8f, 14.1f);
+            h.lineTo(25.1f, 9.3f);
+            h.cubicTo(26.7f, 7.1f, 29.6f, 8.9f, 28.4f, 11.4f);
+            h.lineTo(25.7f, 18.2f);
+            h.cubicTo(24.7f, 21.7f, 23.4f, 23.4f, 22.1f, 26.1f);
+            creases.startNewSubPath(9.7f, 17.1f);
+            creases.quadraticTo(13.9f, 16.1f, 15.f, 20.6f);
+            creases.startNewSubPath(17.7f, 16.4f);
+            creases.lineTo(21.f, 16.8f);
         }
         else
         {
-            const float y = deep ? 1.f : 0.f;
-            h.startNewSubPath(10.5f, 27.f);
-            h.cubicTo(8.f, 24.f, 7.f, 23.f, 5.f, 19.f);
-            h.cubicTo(2.5f, 16.f, 4.f, 12.f, 7.5f, 12.f);
-            h.lineTo(9.f, 12.f);
-            h.cubicTo(8.f, 7.5f+y, 12.f, 5.5f+y, 14.f, 7.9f+y);
-            h.cubicTo(15.3f, 4.5f+y, 19.6f, 5.1f+y, 20.5f, 8.5f+y);
-            h.cubicTo(22.4f, 6.5f+y, 25.4f, 8.3f+y, 25.4f, 11.2f+y);
-            h.cubicTo(29.f, 10.f+y, 30.f, 14.f+y, 28.f, 18.5f+y);
-            h.cubicTo(26.f, 24.f, 24.f, 25.f, 22.f, 27.f);
-            h.closeSubPath();
+            const float y = deep ? 0.8f : 0.f;
+            h.startNewSubPath(11.2f, 26.1f);
+            h.cubicTo(10.f, 23.1f, 6.1f, 21.9f, 5.5f, 17.f);
+            h.cubicTo(5.1f, 14.5f, 5.9f, 12.8f, 8.8f, 12.9f);
+            h.lineTo(8.5f, 11.f+y);
+            h.cubicTo(8.3f, 7.6f+y, 11.9f, 6.3f+y, 13.7f, 8.6f+y);
+            h.cubicTo(14.8f, 5.1f+y, 19.2f, 5.8f+y, 19.6f, 8.8f+y);
+            h.cubicTo(21.2f, 6.8f+y, 24.5f, 8.1f+y, 24.3f, 11.f+y);
+            h.cubicTo(27.6f, 9.7f+y, 29.2f, 12.6f+y, 27.7f, 16.6f+y);
+            h.cubicTo(26.3f, 21.8f, 23.1f, 22.6f, 22.1f, 26.1f);
+            creases.startNewSubPath(13.7f, 8.6f+y);
+            creases.lineTo(14.2f, 13.3f+y);
+            creases.startNewSubPath(19.6f, 8.8f+y);
+            creases.lineTo(19.4f, 14.3f+y);
+            creases.quadraticTo(19.f, 16.6f+y, 16.8f, 16.5f+y);
+            creases.startNewSubPath(24.3f, 11.f+y);
+            creases.lineTo(23.7f, 15.5f+y);
+            creases.quadraticTo(23.f, 18.3f+y, 19.7f, 16.3f+y);
+            thumb.startNewSubPath(8.8f, 12.9f);
+            thumb.cubicTo(11.6f, 13.1f, 16.4f, 14.5f, 16.5f, 16.3f);
+            thumb.cubicTo(16.8f, 18.6f, 14.7f, 19.3f, 11.7f, 18.f);
         }
-        return h;
+        h.quadraticTo(21.4f, 27.4f, 20.f, 27.4f);
+        h.lineTo(13.1f, 27.4f);
+        h.quadraticTo(11.7f, 27.4f, 11.2f, 26.1f);
+        h.closeSubPath();
+        using Stroke = juce::PathStrokeType;
+        // A dark outside keyline preserves contrast over bright waveforms.
+        g.setColour(col(kDeepestB).withAlpha(.93f));
+        g.strokePath(h, Stroke(3.2f, Stroke::curved));
+        juce::ColourGradient shell(col(0xff69214e), 10.f, open ? 3.f : 7.f,
+                                    col(kDeepestB), 17.f, 26.f, false);
+        shell.addColour(.48, col(0xff29142e));
+        shell.addColour(.72, col(kPanelC));
+        g.setGradientFill(shell);
+        g.fillPath(h);
+        juce::ColourGradient edge(col(0xffffb7db), 12.f, open ? 3.f : 6.f,
+                                   col(0xffba46fb), 21.f, 27.f, false);
+        edge.addColour(.38, col(kPink));
+        edge.addColour(.74, col(kMagentaBright));
+        g.setGradientFill(edge);
+        g.strokePath(h, Stroke(1.52f, Stroke::curved));
+        g.strokePath(creases, Stroke(1.13f, Stroke::curved, Stroke::rounded));
+        if (!open)
+        {
+            g.setColour(col(kDeepestB));
+            g.strokePath(thumb, Stroke(2.7f, Stroke::curved, Stroke::rounded));
+            g.setColour(col(0xffff72b8));
+            g.strokePath(thumb, Stroke(1.3f, Stroke::curved, Stroke::rounded));
+        }
+        g.setColour(col(kCyan).withAlpha(.20f));
+        g.fillRoundedRectangle(11.2f, 22.6f, 10.7f, 3.9f, 1.9f);
+        g.setColour(col(kCyan));
+        g.fillRoundedRectangle(12.6f, 23.6f, 7.9f, 1.8f, .9f);
+        g.setColour(col(0xffbcf7ff));
+        g.fillRoundedRectangle(13.1f, 23.7f, 4.f, .7f, .35f);
     }
 
     static juce::MouseCursor buildHandPose(CursorKind kind, bool open, bool deep = false)
     {
-        return makeCursor(kind, [open, deep](juce::Graphics& g)
+        auto& a = artworkFor(kind);
+        a.retina = juce::Image(juce::Image::ARGB, kSize * 2, kSize * 2, true);
         {
-            auto hand = handPath(open, deep);
-            const auto transform = juce::AffineTransform::scale(0.88f, 0.88f, 16.f, 16.f);
-            hand.applyTransform(transform);
-            fillFlowBody(g, hand, 7.f, 4.f, 25.f, 28.f);
-            edgeFlow(g, hand, col(kMagentaBright), 1.25f);
-            juce::Path details;
-            if (open)
-            {
-                details.startNewSubPath(10.f,18.f);
-                details.quadraticTo(14.f,17.f,15.5f,22.f);
-                details.startNewSubPath(13.f,13.f);
-                details.quadraticTo(18.f,15.f,23.f,14.f);
-            }
-            else
-            {
-                const float y = deep ? 1.f : 0.f;
-                details.startNewSubPath(9.f,12.f);
-                details.cubicTo(12.f,14.f,17.f,18.f,15.f,20.f);
-                details.quadraticTo(12.f,19.f,10.f,17.f);
-                details.startNewSubPath(14.f,8.5f+y);
-                details.lineTo(15.f,13.f+y);
-                details.startNewSubPath(20.5f,9.f+y);
-                details.lineTo(21.f,14.f+y);
-                details.startNewSubPath(25.4f,11.5f+y);
-                details.lineTo(25.f,15.5f+y);
-            }
-            details.applyTransform(transform);
-            g.setColour(col(kPink).withAlpha(0.75f));
-            g.strokePath(details, juce::PathStrokeType(1.f,
-                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour(col(kCyan).withAlpha(open ? 0.8f : 1.f));
-            g.fillRoundedRectangle(13.f, 24.f, 7.f, 1.6f, 0.8f);
-        }, 16, 16);
+            juce::Graphics g(a.retina);
+            g.addTransform(juce::AffineTransform::scale(2.f));
+            drawGlove(g, open, deep);
+        }
+        a.img = a.retina.rescaled(kSize, kSize, juce::Graphics::highResamplingQuality);
+        a.hotX = a.hotY = 16;
+        return juce::MouseCursor(a.retina, a.hotX, a.hotY, 2.f);
     }
 
     static juce::MouseCursor buildHand(bool open)
@@ -567,6 +594,37 @@ public:
         if (!separator) height=juce::jmax(height,38);
     }
 
+    // Mirror ScrollBar::updateThumbPosition, excluding the track that
+    // performs page jumps and the buttons at either end.
+    static bool thumbAt(juce::ScrollBar& bar, juce::Point<int> point)
+    {
+        const int length = bar.isVertical() ? bar.getHeight() : bar.getWidth();
+        auto& laf = bar.getLookAndFeel();
+        const int minSize = laf.getMinimumScrollbarThumbSize(bar);
+        const int inset = laf.areScrollbarButtonsVisible() ? juce::jmin(laf.getScrollbarButtonSize(bar), length / 2) : 0;
+        const int room = length - 2 * inset;
+        const auto range = bar.getRangeLimit();
+        const auto current = bar.getCurrentRange();
+        if (length < 32 + minSize || room <= minSize || range.getLength() <= current.getLength()) return false;
+        const int size = juce::jmax(minSize, juce::roundToInt(room * current.getLength() / range.getLength()));
+        if (size >= room) return false;
+        const int start = inset + juce::roundToInt((current.getStart() - range.getStart())
+            * (room - size) / (range.getLength() - current.getLength()));
+        const int p = bar.isVertical() ? point.y : point.x;
+        return p >= start && p < start + size;
+    }
+
+    static bool grabDown(const juce::Component& component)
+    {
+        for (const auto& source : juce::Desktop::getInstance().getMouseSources())
+        {
+            if (!source.isMouse() || !source.isDragging() || source.getComponentUnderMouse() != &component) continue;
+            const auto mods = source.getCurrentModifiers();
+            if (mods.isLeftButtonDown() || mods.isMiddleButtonDown()) return true;
+        }
+        return false;
+    }
+
     juce::MouseCursor getMouseCursorFor(juce::Component& component) override
     {
         auto cursor = juce::LookAndFeel::getMouseCursorFor(component);
@@ -575,12 +633,16 @@ public:
         // component. Do not close the hand on unrelated buttons or touch.
         if (cursor == CursorThemeCore::getHand() || cursor == CursorThemeCore::getDraggingHand()
             || cursor == juce::MouseCursor::DraggingHandCursor)
-            return component.isMouseButtonDown() ? CursorThemeCore::getDraggingHand() : CursorThemeCore::getHand();
+            return grabDown(component) ? CursorThemeCore::getDraggingHand() : CursorThemeCore::getHand();
 
         if (cursor == juce::MouseCursor::NormalCursor)
         {
-            if (dynamic_cast<juce::ScrollBar*>(&component) != nullptr)
-                return component.isMouseButtonDown() ? CursorThemeCore::getDraggingHand() : CursorThemeCore::getHand();
+            if (auto* bar = dynamic_cast<juce::ScrollBar*>(&component))
+            {
+                if (grabDown(component))
+                    return pressedThumb_ == bar ? CursorThemeCore::getDraggingHand() : CursorThemeCore::getDefaultArrow();
+                if (thumbAt(*bar, bar->getMouseXYRelative())) return CursorThemeCore::getHand();
+            }
             return CursorThemeCore::getDefaultArrow();
         }
 
@@ -592,12 +654,45 @@ public:
         return cursor;
     }
 
+    // Capture the press zone, not the thumb's moving bounds, for the
+    // entire drag. A page click must not become a grab as the thumb moves.
+    inline static juce::Component::SafePointer<juce::ScrollBar> pressedThumb_;
+
     /** Process-wide singleton. Leaked on purpose: it is stored raw by
      *  Desktop as the default LAF and must outlive the message thread. */
     static ApexCursorLookAndFeel& instance()
     {
         static ApexCursorLookAndFeel* inst = new ApexCursorLookAndFeel();
         return *inst;
+    }
+};
+
+// JUCE does not re-evaluate an unchanged position on every button
+// transition. Refresh immediately, even for a stationary press or release.
+class GrabCursorRefresh final : private juce::MouseListener
+{
+public:
+    GrabCursorRefresh() { juce::Desktop::getInstance().addGlobalMouseListener(this); }
+    ~GrabCursorRefresh() override
+    {
+        juce::Desktop::getInstance().removeGlobalMouseListener(this);
+        ApexCursorLookAndFeel::pressedThumb_ = nullptr;
+    }
+private:
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (!e.source.isMouse()) return;
+        auto* bar = dynamic_cast<juce::ScrollBar*>(e.eventComponent);
+        ApexCursorLookAndFeel::pressedThumb_ = bar && ApexCursorLookAndFeel::thumbAt(*bar, e.getPosition()) ? bar : nullptr;
+        auto source = e.source;
+        if (!source.isUnboundedMouseMovementEnabled()) source.forceMouseCursorUpdate();
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (!e.source.isMouse()) return;
+        ApexCursorLookAndFeel::pressedThumb_ = nullptr;
+        auto source = e.source;
+        if (!source.isUnboundedMouseMovementEnabled()) source.forceMouseCursorUpdate();
     }
 };
 
@@ -630,7 +725,11 @@ private:
         if (root == nullptr || !root->isShowing() || target == this)
         { hide(); return; }
 
-        const auto position = root->getLocalPoint(nullptr, event.getScreenPosition());
+        // The drag handler may have moved its own window by now. Reusing
+        // target-relative coordinates would apply that displacement twice.
+        const auto screen = event.source.isDragging() ? event.source.getScreenPosition().roundToInt()
+                                                       : event.getScreenPosition();
+        const auto position = root->getLocalPoint(nullptr, screen);
         if (!root->getLocalBounds().contains(position)) { hide(); return; }
 
         // Evaluate after the target handled the event, using its own
@@ -642,6 +741,13 @@ private:
             { cursor = CursorThemeCore::getStandard((juce::MouseCursor::StandardCursorType) t); break; }
 
         auto kind = CursorThemeCore::kindForCursor(cursor);
+        if (auto* bar = dynamic_cast<juce::ScrollBar*>(target);
+            bar && bar->getMouseCursor() == juce::MouseCursor::NormalCursor)
+        {
+            if (!event.source.isDragging())
+                penThumb_ = ApexCursorLookAndFeel::thumbAt(*bar, event.getPosition()) ? bar : nullptr;
+            kind = penThumb_ == bar ? CursorThemeCore::CursorKind::Hand : CursorThemeCore::CursorKind::Arrow;
+        }
         if (kind == CursorThemeCore::CursorKind::Hand || kind == CursorThemeCore::CursorKind::DragHand)
             kind = event.source.isDragging() ? CursorThemeCore::CursorKind::DragHand : CursorThemeCore::CursorKind::Hand;
 
@@ -649,17 +755,24 @@ private:
         if (!CursorThemeCore::getCursorArtwork(kind, image_, hotX, hotY)) { hide(); return; }
         if (getParentComponent() != root) root->addChildComponent(this);
         setBounds(position.x - hotX, position.y - hotY, image_.getWidth(), image_.getHeight());
+        image_ = CursorThemeCore::imageForDisplay(kind);
         setVisible(true);
         toFront(false);
         repaint();
     }
-    void paint(juce::Graphics& g) override { g.drawImageAt(image_, 0, 0); }
+    void paint(juce::Graphics& g) override { g.drawImage(image_, getLocalBounds().toFloat()); }
     void mouseEnter(const juce::MouseEvent& e) override { update(e); }
     void mouseMove(const juce::MouseEvent& e) override { update(e); }
-    void mouseDown(const juce::MouseEvent& e) override { update(e); }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        auto* bar = dynamic_cast<juce::ScrollBar*>(e.eventComponent);
+        penThumb_ = bar && e.source.isPen() && ApexCursorLookAndFeel::thumbAt(*bar, e.getPosition()) ? bar : nullptr;
+        update(e);
+    }
     void mouseDrag(const juce::MouseEvent& e) override { update(e); }
     void mouseUp(const juce::MouseEvent&) override { hide(); }
     void mouseExit(const juce::MouseEvent&) override { hide(); }
+    juce::Component::SafePointer<juce::ScrollBar> penThumb_;
     juce::Image image_;
 };
 

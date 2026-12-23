@@ -8,25 +8,27 @@ template <typename Token, typename Point>
 class PencilContact
 {
 public:
-    bool begin (Token id, Point pos) noexcept
+    bool begin (Token id, Point pos, Point peerOrigin = {}) noexcept
     {
         if (id == Token{} || active != Token{}) return false;
         active = id;
-        last = pos;
+        lastScreen = {pos.x + peerOrigin.x, pos.y + peerOrigin.y};
         return true;
     }
 
-    bool move (Token id, Point pos) noexcept
+    bool move (Token id, Point pos, Point peerOrigin = {}) noexcept
     {
         if (id == Token{} || active != id) return false;
-        last = pos;
+        lastScreen = {pos.x + peerOrigin.x, pos.y + peerOrigin.y};
         return true;
     }
 
-    bool finish (Token id, Point& pos) noexcept
+    bool finish (Token id, Point& pos, Point peerOrigin = {}) noexcept
     {
         if (id == Token{} || active != id) return false;
-        pos = last;
+        // mouseDrag may have moved the containing window since the last
+        // sample. Project the same physical tip into its *current* bounds.
+        pos = {lastScreen.x - peerOrigin.x, lastScreen.y - peerOrigin.y};
         active = {};
         return true;
     }
@@ -40,6 +42,6 @@ public:
 
 private:
     Token active{};
-    Point last{};
+    Point lastScreen{};
 };
 }

@@ -27,19 +27,22 @@ struct ProjectDocumentIO final
 
     // Origin records are stored in a private catalog outside the project
     // and archive. A transferred project cannot grant access to a file.
-    static juce::File originRecord(const juce::File& local)
+    static juce::File storageRoot()
     {
-        const auto apex = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("APEX");
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("APEX");
+    }
+
+    static juce::File originRecord(const juce::File& local, const juce::File& apex = storageRoot())
+    {
         const auto projects = apex.getChildFile("Projects");
         const auto parent = local.getParentDirectory();
-        if (parent.getParentDirectory() != projects || local.getFileExtension() != ".dawproj") return {};
+        if (parent.getParentDirectory() != projects || !local.hasFileExtension("dawproj")) return {};
         return apex.getChildFile("DocumentOrigins").getChildFile(parent.getFileName() + ".xml");
     }
 
-    static void rememberOrigin(const juce::File& local, const juce::URL& url)
+    static void rememberOrigin(const juce::File& local, const juce::URL& url, const juce::File& apex = storageRoot())
     {
-       #if JUCE_ANDROID || JUCE_IOS
-        const auto record = originRecord(local);
+        const auto record = originRecord(local, apex);
         if (record == juce::File() || (!url.isLocalFile() && url.getScheme() != "content")) return;
         juce::XmlElement xml("APEX_DOCUMENT_ORIGIN");
         xml.setAttribute("project", local.getFileName());
@@ -52,15 +55,11 @@ struct ProjectDocumentIO final
        #endif
         if (!record.getParentDirectory().createDirectory().wasOk() || !xml.writeTo(record))
             juce::Logger::writeToLog("[PROJECT] Could not remember the external document origin");
-       #else
-        juce::ignoreUnused(local, url);
-       #endif
     }
 
-    static std::optional<juce::URL> recallOrigin(const juce::File& local)
+    static std::optional<juce::URL> recallOrigin(const juce::File& local, const juce::File& apex = storageRoot())
     {
-       #if JUCE_ANDROID || JUCE_IOS
-        const auto record = originRecord(local);
+        const auto record = originRecord(local, apex);
         if (record == juce::File() || !record.existsAsFile() || record.getSize() > 1024 * 1024) return {};
         const auto xml = juce::XmlDocument::parse(record);
         if (!xml || !xml->hasTagName("APEX_DOCUMENT_ORIGIN") || xml->getStringAttribute("project") != local.getFileName()) return {};
@@ -74,10 +73,35 @@ struct ProjectDocumentIO final
         // permission. Publication then reports failure instead of silently
         // creating another provider document or overwriting another file.
         return url;
-       #else
-        juce::ignoreUnused(local);
+    }
+
+    // On the document worker only. Reopening the same provider document
+    // should reuse its existing Projects entry, including its favourites.
+    // A different provider, or a version changed elsewhere, must not replace
+    // the last good local copy simply because the display name matches.
+    static juce::File matchingWorkingCopy(const juce::File& imported, const juce::URL& url,
+                                           const juce::File& apex = storageRoot())
+    {
+        const auto origins = apex.getChildFile("DocumentOrigins");
+        if (!origins.isDirectory() || origins.isSymbolicLink() || !imported.existsAsFile()) return {};
+        const auto size = imported.getSize();
+        for (const auto& entry : juce::RangedDirectoryIterator(origins, false, "*.xml",
+                juce::File::findFiles | juce::File::ignoreHiddenFiles, juce::File::FollowSymlinks::no))
+        {
+            const auto& record = entry.getFile();
+            const auto key = record.getFileNameWithoutExtension();
+            if (record.isSymbolicLink() || key.length() != 32 || !key.containsOnly("0123456789abcdefABCDEF")) continue;
+            const auto folder = apex.getChildFile("Projects").getChildFile(key);
+            const auto candidate = folder.getChildFile(imported.getFileName());
+            if (candidate == imported || folder.isSymbolicLink() || candidate.isSymbolicLink()
+                || !candidate.existsAsFile() || candidate.getSize() != size) continue;
+            const auto known = recallOrigin(candidate, apex);
+            if (!known || known->toString(true) != url.toString(true)) continue;
+            auto previous = candidate.createInputStream();
+            auto selected = imported.createInputStream();
+            if (previous && selected && equal(*previous, *selected)) return candidate;
+        }
         return {};
-       #endif
     }
 
     static std::unique_ptr<juce::InputStream> read(const juce::URL& url)

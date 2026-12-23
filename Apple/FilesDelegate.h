@@ -84,6 +84,9 @@ juce::String encodeProjectBookmark(juce::URL url)
 
 bool restoreProjectBookmark(juce::URL& url, const juce::String& base64)
 {
+    const auto length = base64.upToFirstOccurrenceOf(".", false, false);
+    if (length.isEmpty() || length.length() > 6 || !length.containsOnly("0123456789")
+        || length.getIntValue() <= 0 || length.getIntValue() > 512 * 1024) return false;
     juce::MemoryBlock bytes;
     if (!bytes.fromBase64Encoding(base64) || bytes.getSize() == 0 || bytes.getSize() > 512 * 1024) return false;
     NSData* bookmark = [[NSData alloc] initWithBytes:bytes.getData() length:bytes.getSize()];
