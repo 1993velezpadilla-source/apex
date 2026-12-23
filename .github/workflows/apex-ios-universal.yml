@@ -2,7 +2,7 @@ name: APEX Universal iOS
 on:
   workflow_dispatch:
   push:
-    branches: [feature/ios-magenta-universal-20261221, feature/android-port-genesis-20-20261221, feature/android-port-universal-genesis-tuner-20261221]
+    branches: [feature/ios-magenta-universal-20261221, feature/android-port-genesis-20-20261221, feature/android-port-universal-genesis-tuner-20261221, feature/android-port-mint-polish-20261223]
     paths:
       - '.github/workflows/apex-ios-universal.yml'
       - 'Apple/**'

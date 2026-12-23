@@ -491,10 +491,8 @@ public:
             eyeBtnHovered_ = overEye;
             repaint(juce::Rectangle<int>(0, 0, getWidth(), kHeaderH));
         }
-        setMouseCursor(DAW::CursorThemeCore::getStandard(
-            overClose || overEye || overMatrix || (!fullScreenMode_ && e.y <= kHeaderH)
-                ? juce::MouseCursor::PointingHandCursor
-                : juce::MouseCursor::NormalCursor));
+        setMouseCursor(!overClose && !overEye && !overMatrix && !fullScreenMode_ && e.y <= kHeaderH
+            ? DAW::CursorThemeCore::getHand() : DAW::CursorThemeCore::getDefaultArrow());
     }
 
     void mouseExit(const juce::MouseEvent&) override

@@ -40,6 +40,31 @@ def main():
         sim("privacy", device, "grant" if allow else "revoke", "microphone", BUNDLE)
         for old in data.rglob("apex-microphone-check"):
             old.unlink()
+        # No edit: a clean startup preview must not become recovery data.
+        # This test has a dedicated simulator; prior cases can leave a
+        # deliberately recoverable checkpoint, so start with a fresh app.
+        sim("uninstall", device, BUNDLE)
+        sim("install", device, args.app)
+        data = Path(sim("get_app_container", device, BUNDLE, "data"))
+        sim("privacy", device, "grant" if allow else "revoke", "microphone", BUNDLE)
+        sim("launch", device, BUNDLE)
+        lock = wait(lambda: next(data.rglob("session.lock"), None), "Startup did not create a session", 120)
+        # The session index is written before the workspace is constructed.
+        trace = wait(lambda: next(data.rglob("startup_trace.log"), None), "Missing startup trace", 120)
+        wait(lambda: "ctor.complete" in trace.read_text(encoding="utf-8-sig"), "Startup preview not initialized", 120)
+        # Allow deferred startup callbacks to run before backgrounding.
+        time.sleep(5)
+        sim("launch", device, "com.apple.Preferences")
+        time.sleep(5)
+        assert not ET.parse(lock).find("SESSION/PROJECT").get("latestAutosave"), "Untouched template was autosaved"
+        sim("terminate", device, BUNDLE)
+        sim("launch", device, BUNDLE)
+        time.sleep(5)
+        previous = lock.with_name("session.lock.previous")
+        if previous.exists():
+            assert not ET.parse(previous).find("SESSION/PROJECT").get("latestAutosave"), "Clean launch indexed a fake recovery"
+        print(f"PASS {args.family}: untouched startup preview, suspend and relaunch")
+        sim("terminate", device, BUNDLE)
         sim("launch", device, BUNDLE, env={**os.environ, "SIMCTL_CHILD_APEX_AUTOSAVE_TEST_EDIT": "1"})
         wait(lambda: next(data.rglob("apex-autosave-edit-ready"), None), "APEX did not finish the track edit", 120)
         check = wait(lambda: next(data.rglob("apex-microphone-check"), None), "Audio startup timed out", 60)

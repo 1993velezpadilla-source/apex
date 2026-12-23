@@ -334,7 +334,7 @@ void ApexTunePitchTraceComponent::mouseMove (const juce::MouseEvent& e)
     if (edge >= 0)
         setMouseCursor (DAW::CursorThemeCore::getStandard (juce::MouseCursor::LeftRightResizeCursor));
     else if (findNoteAt (e.position) >= 0)
-        setMouseCursor (DAW::CursorThemeCore::getStandard (juce::MouseCursor::DraggingHandCursor));
+        setMouseCursor (DAW::CursorThemeCore::getHand ());
     else
         setMouseCursor (DAW::CursorThemeCore::getStandard (juce::MouseCursor::NormalCursor));
 }

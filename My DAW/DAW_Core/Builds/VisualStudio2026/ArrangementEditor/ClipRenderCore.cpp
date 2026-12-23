@@ -512,7 +512,7 @@ namespace ArrangementEditor
             case Zone::ResizeRight: setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::LeftRightResizeCursor)); break;
             case Zone::VolumeBtn:
             case Zone::MuteBtn:
-            case Zone::SoloBtn:     setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::PointingHandCursor));    break;
+            case Zone::SoloBtn:     setMouseCursor(DAW::CursorThemeCore::getDefaultArrow()); break;
             default:                setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::NormalCursor));          break;
         }
     }
@@ -522,8 +522,8 @@ namespace ArrangementEditor
         m_hovered = true;
         m_hoveredZone = hitTestZone(e.getPosition(), e.source.isTouch());
         updateCursorForZone(m_hoveredZone);
-        if (isMoveHandle(e.getPosition()))
-            setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::DraggingHandCursor));
+        if (m_hoveredZone == Zone::None && isMoveHandle(e.getPosition()) && m_model && !m_model->locked)
+            setMouseCursor(DAW::CursorThemeCore::getHand());
         repaint();
     }
 
@@ -538,13 +538,13 @@ namespace ArrangementEditor
     void ClipRenderCore::mouseMove(const juce::MouseEvent& e)
     {
         const Zone z = hitTestZone(e.getPosition(), e.source.isTouch());
-        if (z == Zone::None)
-            setMouseCursor(DAW::CursorThemeCore::getStandard(isMoveHandle(e.getPosition())
-                ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor));
+        if (z == Zone::None && isMoveHandle(e.getPosition()) && m_model && !m_model->locked)
+            setMouseCursor(DAW::CursorThemeCore::getHand());
+        else
+            updateCursorForZone(z);
         if (z != m_hoveredZone)
         {
             m_hoveredZone = z;
-            if (z != Zone::None) updateCursorForZone(z);
             repaint();
         }
     }

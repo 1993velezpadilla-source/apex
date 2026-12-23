@@ -65,7 +65,7 @@ public:
     {
         if (motion_.getState() != BubblegumOrbMotionCore::State::Active)
             motion_.setHover();
-        setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::PointingHandCursor));
+        setMouseCursor(DAW::CursorThemeCore::getHand());
     }
 
     void mouseExit(const juce::MouseEvent&) override

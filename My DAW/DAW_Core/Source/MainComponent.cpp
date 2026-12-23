@@ -349,12 +349,13 @@ private:
     {
         if (dragMode_ == DragMode::StartEdgeZoom || dragMode_ == DragMode::EndEdgeZoom)
         { setMouseCursor(edgeCursor()); return; }
-
+        if (dragMode_ == DragMode::ThumbMove)
+        { setMouseCursor(DAW::CursorThemeCore::getDraggingHand()); return; }
         const int p = axisPos(e);
         if (isEdgePoint(p))
             setMouseCursor(edgeCursor());
         else if (isBodyPoint(p))
-            setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::DraggingHandCursor));
+            setMouseCursor(DAW::CursorThemeCore::getHand());
         else
             setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::NormalCursor));
     }
@@ -405,6 +406,7 @@ private:
             return;
         }
 
+        refreshCursor(e);
         juce::ScrollBar::mouseDown(e);
     }
 
@@ -4990,6 +4992,7 @@ MainComponent::MainComponent()
     // must never resurrect it over an active user session.
     startupPanel_->onDismissed = [this]
     {
+        appCore_.getProjectManager().setStartupPreview(false);
         DAW::BootAudioHandoff::finish();
         startupPanelMayBeShown_ = false;
        #if JUCE_ANDROID || JUCE_IOS
@@ -5032,6 +5035,8 @@ MainComponent::MainComponent()
     };
     startupPanel_->onAudioSettings = [this]
     {
+        // Hiding the page exposes the editable workspace.
+        appCore_.getProjectManager().setStartupPreview(false);
         DAW::BootAudioHandoff::finish();
         if (startupPanel_)
             startupPanel_->setVisible(false);
@@ -6228,12 +6233,16 @@ MainComponent::MainComponent()
         DAW::BootAudioHandoff::whenFree(openStartupAudio);
     });
 
-    // The factory tracks form the initial document; user mutations start here.
+    // The factory tracks behind the startup page are a preview, not a
+    // user-edited document. Deferred UI/audio initialization cannot create
+    // a recoverable song while that page is still awaiting a choice.
+    appCore_.getProjectManager().setStartupPreview(true);
     appCore_.getProjectManager().markInitialDocumentClean();
     appCore_.getAutosaveManager().onProjectLoaded();
    #if JUCE_IOS && TARGET_OS_SIMULATOR
     if (juce::SystemStats::getEnvironmentVariable("APEX_AUTOSAVE_TEST_EDIT", {}) == "1")
     {
+        appCore_.getProjectManager().setStartupPreview(false);
         appCore_.getTrackManager().createTrack("Autosave simulator take");
         juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("apex-autosave-edit-ready").create();
     }
@@ -6288,29 +6297,23 @@ bool MainComponent::augmentProjectStateForSave(juce::ValueTree& state,
 
 void MainComponent::saveCurrentProject(std::function<void()> afterSave)
 {
+    if (projectDocumentBusy_) return;
     savedNotice_.dismiss();
-    if (appCore_.isRecoveredProject())
-    {
-        chooseProjectSaveLocation(std::move(afterSave));
-        return;
-    }
     const auto file = appCore_.getProjectManager().getProjectFile();
-    if (projectDocumentURL_ && projectDocumentLocalFile_ == file)
-    {
-        if (saveProjectToDocument(*projectDocumentURL_) && afterSave) afterSave();
-        return;
-    }
-   #if JUCE_ANDROID || JUCE_IOS
-    const auto privateProjects = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("APEX/Projects");
-    const bool needsDestination = file == juce::File() || file.isAChildOf(privateProjects);
-   #else
-    const bool needsDestination = file == juce::File();
-   #endif
-    if (needsDestination)
+    const auto target = DAW::ProjectDocumentIO::targetForSave(file != juce::File(),
+        projectDocumentURL_ && projectDocumentLocalFile_ == file,
+        projectOpenedFromArchive_, appCore_.isRecoveredProject());
+    using SaveTarget = DAW::ProjectDocumentIO::SaveTarget;
+    // Recent and the local browser reopen an existing durable document.
+    // A provider grant, when present, additionally synchronises that origin.
+    if (target == SaveTarget::chooseLocation)
         chooseProjectSaveLocation(std::move(afterSave));
-    else if (saveProjectToFile(file) && afterSave)
-        afterSave();
+    else
+    {
+        const bool saved = target == SaveTarget::existingProvider
+            ? saveProjectToDocument(*projectDocumentURL_) : saveProjectToFile(file);
+        if (saved && afterSave) afterSave();
+    }
 }
 
 void MainComponent::chooseProjectSaveLocation(std::function<void()> afterSave)
@@ -6396,6 +6399,7 @@ bool MainComponent::saveProjectToFile(const juce::File& file)
             error.isEmpty() ? juce::String("Could not save this project.") : error);
     }
 
+    if (saved) projectOpenedFromArchive_ = false;
     return saved;
 }
 
@@ -6406,7 +6410,7 @@ bool MainComponent::saveProjectToDocument(const juce::URL& url)
     // Same private project path for repeated saves; autosave/recovery always
     // have a local, reopenable document even when a provider is unavailable.
     auto local = projectDocumentURL_ && projectDocumentLocalFile_ == pm.getProjectFile()
-        && projectDocumentURL_->toString(false) == url.toString(false)
+        && projectDocumentURL_->toString(true) == url.toString(true)
         ? projectDocumentLocalFile_ : juce::File();
     if (local == juce::File())
     {
@@ -6435,6 +6439,8 @@ bool MainComponent::saveProjectToDocument(const juce::URL& url)
     {
         projectDocumentURL_ = std::make_unique<juce::URL>(url);
         projectDocumentLocalFile_ = local;
+        DAW::ProjectDocumentIO::rememberOrigin(local, url);
+        projectOpenedFromArchive_ = false;
     }
     else
         DAW::UI::ApexMessageDialog::show(*this, "Project Not Saved", pm.getLastSaveError());
@@ -6494,11 +6500,15 @@ void MainComponent::openLocalProject(const juce::File& file)
         {
             if (!safe) return;
             safe->projectDocumentBusy_ = false;
-            // A working copy cannot grant access to its original provider.
             if (loaded && file != safe->projectDocumentLocalFile_)
             {
                 safe->projectDocumentURL_.reset();
                 safe->projectDocumentLocalFile_ = juce::File();
+                if (auto origin = DAW::ProjectDocumentIO::recallOrigin(file))
+                {
+                    safe->projectDocumentURL_ = std::make_unique<juce::URL>(std::move(*origin));
+                    safe->projectDocumentLocalFile_ = file;
+                }
             }
         });
     });
@@ -6575,6 +6585,8 @@ void MainComponent::openProjectDocument(const juce::URL& url)
                 safe->projectDocumentBusy_ = false;
                 if (!loaded) return;
                 safe->projectDocumentURL_.reset();
+                safe->projectDocumentLocalFile_ = juce::File();
+                safe->projectOpenedFromArchive_ = package;
                #if JUCE_ANDROID || JUCE_IOS
                 // A transferred archive opens as a new editable local project;
                 // saving must not overwrite the archive with plain XML.
@@ -6582,6 +6594,7 @@ void MainComponent::openProjectDocument(const juce::URL& url)
                 {
                     safe->projectDocumentURL_ = std::make_unique<juce::URL>(url);
                     safe->projectDocumentLocalFile_ = file;
+                    DAW::ProjectDocumentIO::rememberOrigin(file, url);
                 }
                #endif
             }, documentGeneration);
@@ -6899,6 +6912,8 @@ void MainComponent::projectLoaded()
 {
     // An external Files open can replace the project while a picker is up.
     ++projectSession_;
+    projectOpenedFromArchive_ = false;
+    appCore_.getProjectManager().setStartupPreview(false);
     if (projectBrowser_) projectBrowser_->dismiss();
    #if JUCE_IOS
     if (quitSafetyDialogOpen_) dismissQuitDialog();

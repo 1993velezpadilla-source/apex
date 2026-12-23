@@ -401,7 +401,7 @@ void PianoRollComponent::handleGridMouseMove(const juce::MouseEvent& e)
     else if (hit.zone == PianoRollNoteRenderer::HitZone::Velocity)
         gridViewport_.setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::UpDownResizeCursor));
     else if (hit.zone == PianoRollNoteRenderer::HitZone::Body)
-        gridViewport_.setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::DraggingHandCursor));
+        gridViewport_.setMouseCursor(DAW::CursorThemeCore::getHand());
     else
         gridViewport_.setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::NormalCursor));
 }

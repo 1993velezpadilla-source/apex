@@ -3832,16 +3832,16 @@ namespace ArrangementEditor
             setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
             break;
         case EditorTool::Eraser:
-            setMouseCursor(DAW::CursorThemeCore::getHand());
+            setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
             break;
         case EditorTool::Draw:
             setMouseCursor(DAW::CursorThemeCore::getCrosshair());
             break;
         case EditorTool::Glue:
-            setMouseCursor(DAW::CursorThemeCore::getHand());
+            setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
             break;
         case EditorTool::Mute:
-            setMouseCursor(DAW::CursorThemeCore::getHand());
+            setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
             break;
         case EditorTool::Zoom:
             setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::DraggingHandCursor));

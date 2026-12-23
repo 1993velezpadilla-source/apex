@@ -881,8 +881,16 @@ public:
                 return std::move(editor_);
             }
 
+            void mouseMove(const juce::MouseEvent& e) override
+            {
+                setMouseCursor(grip_.contains(e.getPosition()) && !owner_.isFullScreen() && !owner_.maximized_
+                    ? DAW::CursorThemeCore::getHand() : DAW::CursorThemeCore::getDefaultArrow());
+            }
+            void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
+
             void mouseDown(const juce::MouseEvent& e) override
             {
+                mouseMove(e);
                 dragStart_.reset();
                 if (grip_.contains(e.getPosition()) && !owner_.isFullScreen() && !owner_.maximized_)
                     dragStart_ = owner_.getPosition() - e.getScreenPosition();

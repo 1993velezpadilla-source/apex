@@ -269,7 +269,7 @@ public:
         };
         add(IDC_ARROW,       DAW::CursorThemeCore::CursorKind::Arrow);
         add(IDC_CROSS,       DAW::CursorThemeCore::CursorKind::Crosshair);
-        add(IDC_HAND,        DAW::CursorThemeCore::CursorKind::Hand);
+        add(IDC_HAND,        DAW::CursorThemeCore::CursorKind::Arrow);
         add(IDC_IBEAM,       DAW::CursorThemeCore::CursorKind::IBeam);
         add(IDC_SIZENS,      DAW::CursorThemeCore::CursorKind::ResizeNS);
         add(IDC_SIZEWE,      DAW::CursorThemeCore::CursorKind::ResizeWE);
@@ -278,8 +278,6 @@ public:
         add(IDC_SIZEALL,     DAW::CursorThemeCore::CursorKind::SizeAll);
         add(IDC_WAIT,        DAW::CursorThemeCore::CursorKind::Wait);
         add(IDC_APPSTARTING, DAW::CursorThemeCore::CursorKind::Wait);
-
-        stdHand_ = LoadCursor(nullptr, IDC_HAND);
 
         startTimerHz(60);
     }
@@ -295,24 +293,16 @@ private:
         const HCURSOR openHand = handles[(int) DAW::CursorThemeCore::CursorKind::Hand];
         const HCURSOR closedA  = handles[(int) DAW::CursorThemeCore::CursorKind::DragHand];
         const HCURSOR closedB  = handles[(int) DAW::CursorThemeCore::CursorKind::GrabHandB];
-        const bool isHand = (current == openHand || current == closedA
-                          || current == closedB || current == stdHand_);
+        const bool isHand = (current == openHand || current == closedA || current == closedB);
 
-        // Grab animation: while the left button is held the hand closes and
-        // gives a small squeeze pulse; on release it opens again.
-        const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        // Stable closed fist for the full grab, including middle-button
+        // panning. Changing pose never changes the pointer hotspot.
+        const bool down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0
+                       || (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0;
         if (isHand)
         {
-            if (leftDown)
-            {
-                ++grabPhase_;
-                const bool pulseFrame = ((grabPhase_ / 3) % 2) == 0;
-                SetCursor(pulseFrame ? closedA : closedB);
-            }
-            else
-            {
-                SetCursor(openHand);
-            }
+            const auto next = down ? closedA : openHand;
+            if (next != current) SetCursor(next);
             return;
         }
 
@@ -327,8 +317,7 @@ private:
     }
 
     bool ready_ = false;
-    int grabPhase_ = 0;
-    HCURSOR stdHand_ = nullptr;
+
     std::vector<std::pair<HCURSOR, HCURSOR>> map_;
 };
 } // namespace
@@ -1103,6 +1092,9 @@ public:
         apexAndroidBootLog ("02 creating fast first-paint Android window");
        #endif
         mainWindow.reset (new MainWindow (getApplicationName(), splashScreen_ == nullptr));
+       #if JUCE_IOS
+        pencilCursor_ = std::make_unique<DAW::PencilCursorOverlay>();
+       #endif
        #if JUCE_WINDOWS
         const auto executable = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\.apexzip\\", "Apex.ProjectPackage");
@@ -1811,6 +1803,9 @@ public:
 
     void suspended() override
     {
+       #if JUCE_IOS
+        if (pencilCursor_) pencilCursor_->hide();
+       #endif
         if (mainWindow)
             if (auto* main = mainWindow->getMainComponent())
             {
@@ -1854,6 +1849,9 @@ public:
 
        #if JUCE_WINDOWS
         timelineNavigationReplay_.reset();
+       #endif
+       #if JUCE_IOS
+        pencilCursor_.reset();
        #endif
         mainWindow = nullptr; // (deletes our window)
        #if JUCE_IOS && TARGET_OS_SIMULATOR
@@ -2563,6 +2561,9 @@ private:
     juce::URL pendingAppleProject_;
    #endif
     std::unique_ptr<MainWindow> mainWindow;
+   #if JUCE_IOS
+    std::unique_ptr<DAW::PencilCursorOverlay> pencilCursor_;
+   #endif
     DAWSplashScreen* splashScreen_ = nullptr;
     std::unique_ptr<DAW::MessageBoxSuppressorCore> msgBoxSuppressor_;
     std::unique_ptr<juce::FileLogger> fileLogger_;

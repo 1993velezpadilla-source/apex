@@ -70,3 +70,25 @@ static std::shared_ptr<void> beginAutosaveBackgroundTask()
     return YES;
 }
 @end
+
+// Bookmark data is written only to APEX's private origin catalog. Restoring
+// the bookmark does not grant new rights; iOS validates it on access.
+namespace DAW::ios
+{
+juce::String encodeProjectBookmark(juce::URL url)
+{
+    auto* bookmark = (NSData*) getURLBookmark(url);
+    if (!bookmark || bookmark.length > 512 * 1024) return {};
+    return juce::MemoryBlock(bookmark.bytes, bookmark.length).toBase64Encoding();
+}
+
+bool restoreProjectBookmark(juce::URL& url, const juce::String& base64)
+{
+    juce::MemoryBlock bytes;
+    if (!bytes.fromBase64Encoding(base64) || bytes.getSize() == 0 || bytes.getSize() > 512 * 1024) return false;
+    NSData* bookmark = [[NSData alloc] initWithBytes:bytes.getData() length:bytes.getSize()];
+    if (!bookmark) return false;
+    setURLBookmark(url, bookmark); // URL owns the retained NSData
+    return true;
+}
+}

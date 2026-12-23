@@ -1,14 +1,85 @@
 #pragma once
 #include <JuceHeader.h>
 #include <array>
+#include <optional>
 #include "FilePublicationCore.h"
 
 namespace DAW
 {
+#if JUCE_IOS
+namespace ios
+{
+    juce::String encodeProjectBookmark(juce::URL url);
+    bool restoreProjectBookmark(juce::URL& url, const juce::String& base64);
+}
+#endif
+
 // The URL is retained by value: iOS security bookmarks live inside it.
 // Android document-provider URLs must never be converted to filesystem paths.
 struct ProjectDocumentIO final
 {
+    enum class SaveTarget { chooseLocation, existingLocal, existingProvider };
+    static constexpr SaveTarget targetForSave(bool hasFile, bool hasProvider, bool unpackedArchive, bool recovered)
+    {
+        if (!hasFile || unpackedArchive || recovered) return SaveTarget::chooseLocation;
+        return hasProvider ? SaveTarget::existingProvider : SaveTarget::existingLocal;
+    }
+
+    // Origin records are stored in a private catalog outside the project
+    // and archive. A transferred project cannot grant access to a file.
+    static juce::File originRecord(const juce::File& local)
+    {
+        const auto apex = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("APEX");
+        const auto projects = apex.getChildFile("Projects");
+        const auto parent = local.getParentDirectory();
+        if (parent.getParentDirectory() != projects || local.getFileExtension() != ".dawproj") return {};
+        return apex.getChildFile("DocumentOrigins").getChildFile(parent.getFileName() + ".xml");
+    }
+
+    static void rememberOrigin(const juce::File& local, const juce::URL& url)
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        const auto record = originRecord(local);
+        if (record == juce::File() || (!url.isLocalFile() && url.getScheme() != "content")) return;
+        juce::XmlElement xml("APEX_DOCUMENT_ORIGIN");
+        xml.setAttribute("project", local.getFileName());
+        xml.setAttribute("url", url.toString(true));
+       #if JUCE_ANDROID
+        if (url.getScheme() == "content")
+            juce::AndroidDocumentPermission::takePersistentReadWriteAccess(url);
+       #elif JUCE_IOS
+        xml.setAttribute("bookmark", ios::encodeProjectBookmark(url));
+       #endif
+        if (!record.getParentDirectory().createDirectory().wasOk() || !xml.writeTo(record))
+            juce::Logger::writeToLog("[PROJECT] Could not remember the external document origin");
+       #else
+        juce::ignoreUnused(local, url);
+       #endif
+    }
+
+    static std::optional<juce::URL> recallOrigin(const juce::File& local)
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        const auto record = originRecord(local);
+        if (record == juce::File() || !record.existsAsFile() || record.getSize() > 1024 * 1024) return {};
+        const auto xml = juce::XmlDocument::parse(record);
+        if (!xml || !xml->hasTagName("APEX_DOCUMENT_ORIGIN") || xml->getStringAttribute("project") != local.getFileName()) return {};
+        juce::URL url(xml->getStringAttribute("url"));
+        if (url.isEmpty() || (!url.isLocalFile() && url.getScheme() != "content")) return {};
+       #if JUCE_IOS
+        const auto bookmark = xml->getStringAttribute("bookmark");
+        if (bookmark.isNotEmpty() && !ios::restoreProjectBookmark(url, bookmark)) return {};
+       #endif
+        // Keep the original target even when a provider later revokes
+        // permission. Publication then reports failure instead of silently
+        // creating another provider document or overwriting another file.
+        return url;
+       #else
+        juce::ignoreUnused(local);
+        return {};
+       #endif
+    }
+
     static std::unique_ptr<juce::InputStream> read(const juce::URL& url)
     {
        #if JUCE_ANDROID

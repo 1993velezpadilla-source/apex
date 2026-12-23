@@ -613,6 +613,7 @@ private:
     bool applyingPreparedProject_ = false;
     std::unique_ptr<juce::URL> projectDocumentURL_;
     juce::File projectDocumentLocalFile_;
+    bool projectOpenedFromArchive_ = false;
     bool augmentProjectStateForSave(juce::ValueTree& state, juce::String& error);
     void refreshBubblegumFeedback();
     void refreshPreFaderStates();

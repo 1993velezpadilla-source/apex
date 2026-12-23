@@ -1,3 +1,4 @@
+#include "../../Source/UICore/CursorThemeCore.h"
 #include "../../Source/ProjectCore/PortableProjectCore.h"
 #include "../../Source/UICore/ApexMessageDialog.h"
 #include "../../Source/UICore/CrashRecoveryDialogComponent.h"
@@ -18,6 +19,32 @@ static void frame(juce::Component& c,const juce::File& folder,const juce::String
 // a known source length when verifying a completed save.
 static void documentStreams()
 {
+    using IO = DAW::ProjectDocumentIO;
+    using Target = IO::SaveTarget;
+    for (bool provider : {false, true})
+    {
+        require(IO::targetForSave(true, provider, false, false) ==
+                (provider ? Target::existingProvider : Target::existingLocal), "Save incorrectly prompts for a saved project");
+        require(IO::targetForSave(false, provider, false, false) == Target::chooseLocation, "Untitled bypassed Save As");
+        require(IO::targetForSave(true, provider, true, false) == Target::chooseLocation, "Archive could be overwritten as XML");
+        require(IO::targetForSave(true, provider, false, true) == Target::chooseLocation, "Recovered revision bypassed Save As");
+    }
+
+    using Theme = DAW::CursorThemeCore;
+    require(Theme::getStandard(juce::MouseCursor::PointingHandCursor) == Theme::getDefaultArrow(), "Click target uses grab cursor");
+    require(Theme::getStandard(juce::MouseCursor::LeftRightResizeCursor) == Theme::getResizeWE(), "Resize fell back to system artwork");
+    juce::Image hover, grab;
+    int hx=0, hy=0, gx=0, gy=0;
+    require(Theme::getCursorArtwork(Theme::CursorKind::Hand, hover, hx, hy), "No hover cursor artwork");
+    require(Theme::getCursorArtwork(Theme::CursorKind::DragHand, grab, gx, gy), "No active grab cursor artwork");
+    require(hx==gx && hy==gy, "Grab changed the pointer anchor");
+    require(hover.getWidth()==32 && hover.getHeight()==32 && grab.getWidth()==32 && grab.getHeight()==32, "Cursor artwork changed canvas size");
+    int changed=0;
+    for (int y=0; y<32; ++y)
+        for (int x=0; x<32; ++x)
+            if (hover.getPixelAt(x,y)!=grab.getPixelAt(x,y)) ++changed;
+    require(changed>50, "Open and closed hands lack distinct silhouettes");
+
     struct UnknownLength : juce::MemoryInputStream
     {
         UnknownLength() : juce::MemoryInputStream("audio",5,false) {}

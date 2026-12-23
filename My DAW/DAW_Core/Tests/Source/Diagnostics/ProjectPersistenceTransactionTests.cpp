@@ -331,6 +331,25 @@ public:
     {
         juce::ScopedJuceInitialiser_GUI gui;
 
+        beginTest("factory preview never creates an autosave, actual edit does");
+        {
+            DAW::ProjectManager project;
+            DAW::AutosaveManagerCore autosave;
+            project.setExternalAutosaveManaged(true);
+            autosave.prepare(project);
+            project.onProjectEdited = [&](const juce::String& reason) { autosave.markDirty(reason); };
+            project.setStartupPreview(true);
+            project.markDirty("deferred-template-initialization");
+            expect(!project.isDirty() && !autosave.isUserDirty());
+            autosave.applicationSuspended();
+            expect(!autosave.isAutosaveInProgress() && !autosave.getLatestAutosaveFile().existsAsFile());
+            autosave.applicationResumed();
+            project.setStartupPreview(false);
+            project.markDirty("first-real-edit");
+            expect(project.isDirty() && autosave.isUserDirty() && autosave.isAutosaveDirty());
+            expect(autosave.shutdown());
+        }
+
         beginTest("suspend checkpoints an edit and respects the recording gate");
         {
             testProjectState = "edited-before-suspend";

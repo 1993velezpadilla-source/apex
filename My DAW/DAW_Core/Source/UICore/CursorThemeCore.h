@@ -78,6 +78,22 @@ public:
         outHotY  = a.hotY;
         return true;
     }
+    /** Decode our cached image cursors for a platform that has no native
+     * custom-cursor drawing (iPad Pencil). Never substitute system artwork. */
+    static CursorKind kindForCursor(juce::MouseCursor cursor)
+    {
+        if (cursor == getHand()) return CursorKind::Hand;
+        if (cursor == getDraggingHand() || cursor == getGrabPulseB()) return CursorKind::DragHand;
+        if (cursor == getCrosshair()) return CursorKind::Crosshair;
+        if (cursor == getResizeNS()) return CursorKind::ResizeNS;
+        if (cursor == getResizeWE()) return CursorKind::ResizeWE;
+        if (cursor == getResizeNWSE()) return CursorKind::ResizeNWSE;
+        if (cursor == getResizeNESW()) return CursorKind::ResizeNESW;
+        if (cursor == getSizeAll()) return CursorKind::SizeAll;
+        if (cursor == getIBeam()) return CursorKind::IBeam;
+        if (cursor == getWait()) return CursorKind::Wait;
+        return CursorKind::Arrow;
+    }
     static juce::MouseCursor getIBeam()         { static const auto c = buildIBeam();    return c; }
     static juce::MouseCursor getResizeNS()      { static const auto c = buildResizeAxis(0.0f,     CursorKind::ResizeNS);   return c; }
     static juce::MouseCursor getResizeWE()      { static const auto c = buildResizeAxis(1.570796f, CursorKind::ResizeWE);   return c; }
@@ -97,12 +113,13 @@ public:
         {
         case juce::MouseCursor::NormalCursor:            return getDefaultArrow();
         case juce::MouseCursor::CrosshairCursor:         return getCrosshair();
-        case juce::MouseCursor::PointingHandCursor:      return getHand();
+        case juce::MouseCursor::PointingHandCursor:      return getDefaultArrow();
         case juce::MouseCursor::DraggingHandCursor:      return getDraggingHand();
         case juce::MouseCursor::IBeamCursor:             return getIBeam();
         case juce::MouseCursor::WaitCursor:              return getWait();
         case juce::MouseCursor::LeftRightResizeCursor:   return getResizeWE();
         case juce::MouseCursor::UpDownResizeCursor:      return getResizeNS();
+        case juce::MouseCursor::UpDownLeftRightResizeCursor: return getSizeAll();
         case juce::MouseCursor::LeftEdgeResizeCursor:
         case juce::MouseCursor::RightEdgeResizeCursor:   return getResizeWE();
         case juce::MouseCursor::TopEdgeResizeCursor:
@@ -307,76 +324,97 @@ private:
         }, 16, 16);
     }
 
-    // Open (rest) / closed (grab) hand silhouettes. The grab pose curls the
-    // fingers toward the palm — shown while the button is held, like a real
-    // grab-and-drag. Both use the same magenta/pink identity as the arrow.
-    static juce::Path handPath(bool open)
+    // One articulated silhouette per pose. Outlined fingers are integrated
+    // into the palm, not overlapping capsules. The shared hotspot is the
+    // palm centre, so closing the glove never moves the drag anchor.
+    static juce::Path handPath(bool open, bool deep = false)
     {
         juce::Path h;
         if (open)
         {
-            h.addRoundedRectangle(5.5f,  4.0f, 8.0f, 13.0f, 4.0f);
-            h.addRoundedRectangle(11.0f, 3.0f, 8.0f, 15.0f, 4.0f);
-            h.addRoundedRectangle(16.5f, 4.0f, 8.0f, 13.0f, 4.0f);
-            h.addRoundedRectangle(22.0f, 7.0f, 7.0f, 9.0f, 3.5f);
-            h.addRoundedRectangle(5.0f, 14.0f, 20.0f, 14.0f, 6.0f);
-            h.addRoundedRectangle(1.5f, 15.0f, 9.0f, 10.0f, 4.0f);
+            h.startNewSubPath(11.2f, 28.f);
+            h.cubicTo(9.f, 25.f, 7.f, 23.f, 4.f, 19.f);
+            h.cubicTo(1.f, 15.f, 5.f, 13.f, 8.f, 16.f);
+            h.lineTo(10.f, 18.f);
+            h.lineTo(8.5f, 8.f);
+            h.cubicTo(8.f, 5.f, 12.f, 4.f, 13.f, 7.f);
+            h.lineTo(14.f, 13.f);
+            h.lineTo(14.f, 4.6f);
+            h.cubicTo(14.f, 1.4f, 18.2f, 1.4f, 18.4f, 4.6f);
+            h.lineTo(18.8f, 13.f);
+            h.lineTo(19.8f, 6.2f);
+            h.cubicTo(20.3f, 3.4f, 24.2f, 4.f, 23.8f, 7.f);
+            h.lineTo(22.9f, 14.f);
+            h.lineTo(25.f, 10.f);
+            h.cubicTo(26.5f, 7.6f, 29.5f, 9.4f, 28.3f, 12.f);
+            h.lineTo(26.8f, 19.f);
+            h.cubicTo(26.f, 24.f, 23.7f, 26.f, 22.f, 28.f);
+            h.closeSubPath();
         }
         else
         {
-            // Curled fingers (grab) — tips pulled down toward the palm.
-            h.addRoundedRectangle(6.0f, 10.0f, 8.0f, 9.0f, 4.0f);
-            h.addRoundedRectangle(11.0f, 9.0f, 8.0f, 10.0f, 4.0f);
-            h.addRoundedRectangle(16.5f, 10.0f, 8.0f, 9.0f, 4.0f);
-            h.addRoundedRectangle(21.5f, 12.0f, 7.0f, 7.0f, 3.5f);
-            h.addRoundedRectangle(5.0f, 13.0f, 20.0f, 13.0f, 6.0f);
-            h.addRoundedRectangle(2.5f, 14.0f, 9.0f, 9.0f, 4.0f);
+            const float y = deep ? 1.f : 0.f;
+            h.startNewSubPath(10.5f, 27.f);
+            h.cubicTo(8.f, 24.f, 7.f, 23.f, 5.f, 19.f);
+            h.cubicTo(2.5f, 16.f, 4.f, 12.f, 7.5f, 12.f);
+            h.lineTo(9.f, 12.f);
+            h.cubicTo(8.f, 7.5f+y, 12.f, 5.5f+y, 14.f, 7.9f+y);
+            h.cubicTo(15.3f, 4.5f+y, 19.6f, 5.1f+y, 20.5f, 8.5f+y);
+            h.cubicTo(22.4f, 6.5f+y, 25.4f, 8.3f+y, 25.4f, 11.2f+y);
+            h.cubicTo(29.f, 10.f+y, 30.f, 14.f+y, 28.f, 18.5f+y);
+            h.cubicTo(26.f, 24.f, 24.f, 25.f, 22.f, 27.f);
+            h.closeSubPath();
         }
         return h;
     }
 
-    // Second grab pose — slightly deeper curl for the squeeze pulse.
-    static juce::Path handPathGrabDeep()
+    static juce::MouseCursor buildHandPose(CursorKind kind, bool open, bool deep = false)
     {
-        juce::Path h;
-        h.addRoundedRectangle(6.5f, 11.5f, 7.5f, 8.0f, 4.0f);
-        h.addRoundedRectangle(11.5f, 10.5f, 7.5f, 9.0f, 4.0f);
-        h.addRoundedRectangle(16.5f, 11.5f, 7.5f, 8.0f, 4.0f);
-        h.addRoundedRectangle(21.0f, 13.0f, 7.0f, 6.0f, 3.5f);
-        h.addRoundedRectangle(5.0f, 13.5f, 20.0f, 12.5f, 6.0f);
-        h.addRoundedRectangle(3.0f, 14.5f, 9.0f, 8.5f, 4.0f);
-        return h;
+        return makeCursor(kind, [open, deep](juce::Graphics& g)
+        {
+            auto hand = handPath(open, deep);
+            const auto transform = juce::AffineTransform::scale(0.88f, 0.88f, 16.f, 16.f);
+            hand.applyTransform(transform);
+            fillFlowBody(g, hand, 7.f, 4.f, 25.f, 28.f);
+            edgeFlow(g, hand, col(kMagentaBright), 1.25f);
+            juce::Path details;
+            if (open)
+            {
+                details.startNewSubPath(10.f,18.f);
+                details.quadraticTo(14.f,17.f,15.5f,22.f);
+                details.startNewSubPath(13.f,13.f);
+                details.quadraticTo(18.f,15.f,23.f,14.f);
+            }
+            else
+            {
+                const float y = deep ? 1.f : 0.f;
+                details.startNewSubPath(9.f,12.f);
+                details.cubicTo(12.f,14.f,17.f,18.f,15.f,20.f);
+                details.quadraticTo(12.f,19.f,10.f,17.f);
+                details.startNewSubPath(14.f,8.5f+y);
+                details.lineTo(15.f,13.f+y);
+                details.startNewSubPath(20.5f,9.f+y);
+                details.lineTo(21.f,14.f+y);
+                details.startNewSubPath(25.4f,11.5f+y);
+                details.lineTo(25.f,15.5f+y);
+            }
+            details.applyTransform(transform);
+            g.setColour(col(kPink).withAlpha(0.75f));
+            g.strokePath(details, juce::PathStrokeType(1.f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour(col(kCyan).withAlpha(open ? 0.8f : 1.f));
+            g.fillRoundedRectangle(13.f, 24.f, 7.f, 1.6f, 0.8f);
+        }, 16, 16);
     }
 
     static juce::MouseCursor buildHand(bool open)
     {
-        const auto kind = open ? CursorKind::Hand : CursorKind::DragHand;
-        return makeCursor(kind, [open](juce::Graphics& g)
-        {
-            juce::Path hand = handPath(open);
-            // Smaller, more precise hand (~80%).
-            hand.applyTransform(juce::AffineTransform::scale(0.80f, 0.80f, 16.0f, 16.0f));
-            glowStroke(g, hand, col(kViolet), 1.6f);
-            fillFlowBody(g, hand, 2.0f, 2.0f, 28.0f, 27.0f);
-            g.setColour(col(kMagentaBright).withAlpha(0.95f));
-            g.strokePath(hand, juce::PathStrokeType(1.3f));
-            g.setColour(juce::Colours::white.withAlpha(0.22f));
-            g.drawLine(6.0f, 6.0f, 26.0f, 9.0f, 0.8f);
-        }, 7, 6);
+        return buildHandPose(open ? CursorKind::Hand : CursorKind::DragHand, open);
     }
 
-    // Deeper grab pose (squeeze pulse frame B).
     static juce::MouseCursor buildGrabB()
     {
-        return makeCursor(CursorKind::GrabHandB, [](juce::Graphics& g)
-        {
-            juce::Path hand = handPathGrabDeep();
-            hand.applyTransform(juce::AffineTransform::scale(0.78f, 0.78f, 16.0f, 16.0f));
-            glowStroke(g, hand, col(kViolet), 1.6f);
-            fillFlowBody(g, hand, 2.0f, 2.0f, 28.0f, 27.0f);
-            g.setColour(col(kMagentaBright).withAlpha(0.95f));
-            g.strokePath(hand, juce::PathStrokeType(1.3f));
-        }, 7, 6);
+        return buildHandPose(CursorKind::GrabHandB, false, true);
     }
 
     static juce::MouseCursor buildIBeam()
@@ -533,8 +571,18 @@ public:
     {
         auto cursor = juce::LookAndFeel::getMouseCursorFor(component);
 
+        // A grab target owns the open pose until the press belongs to that
+        // component. Do not close the hand on unrelated buttons or touch.
+        if (cursor == CursorThemeCore::getHand() || cursor == CursorThemeCore::getDraggingHand()
+            || cursor == juce::MouseCursor::DraggingHandCursor)
+            return component.isMouseButtonDown() ? CursorThemeCore::getDraggingHand() : CursorThemeCore::getHand();
+
         if (cursor == juce::MouseCursor::NormalCursor)
+        {
+            if (dynamic_cast<juce::ScrollBar*>(&component) != nullptr)
+                return component.isMouseButtonDown() ? CursorThemeCore::getDraggingHand() : CursorThemeCore::getHand();
             return CursorThemeCore::getDefaultArrow();
+        }
 
         for (int t = juce::MouseCursor::NoCursor;
              t < juce::MouseCursor::NumStandardCursorTypes; ++t)
@@ -551,6 +599,68 @@ public:
         static ApexCursorLookAndFeel* inst = new ApexCursorLookAndFeel();
         return *inst;
     }
+};
+
+/** iOS has no JUCE custom hardware cursor. Draw the exact cached APEX
+    artwork above the current JUCE peer only for a real pen event. The
+    component never participates in hit testing, focus or drag ownership. */
+class PencilCursorOverlay final : private juce::Component
+{
+public:
+    PencilCursorOverlay()
+    {
+        setInterceptsMouseClicks(false, false);
+        setWantsKeyboardFocus(false);
+        setAlwaysOnTop(true);
+        juce::Desktop::getInstance().addGlobalMouseListener(this);
+    }
+    ~PencilCursorOverlay() override
+    {
+        juce::Desktop::getInstance().removeGlobalMouseListener(this);
+    }
+
+    void hide() { setVisible(false); }
+
+private:
+    void update(const juce::MouseEvent& event)
+    {
+        if (!event.source.isPen()) { hide(); return; }
+        auto* target = event.eventComponent;
+        auto* root = target != nullptr ? target->getTopLevelComponent() : nullptr;
+        if (root == nullptr || !root->isShowing() || target == this)
+        { hide(); return; }
+
+        const auto position = root->getLocalPoint(nullptr, event.getScreenPosition());
+        if (!root->getLocalBounds().contains(position)) { hide(); return; }
+
+        // Evaluate after the target handled the event, using its own
+        // LookAndFeel (not the main mouse source, which is a finger on iOS).
+        auto cursor = target->getLookAndFeel().getMouseCursorFor(*target);
+        if (cursor == juce::MouseCursor::NoCursor) { hide(); return; }
+        for (int t = juce::MouseCursor::NormalCursor; t < juce::MouseCursor::NumStandardCursorTypes; ++t)
+            if (cursor == (juce::MouseCursor::StandardCursorType) t)
+            { cursor = CursorThemeCore::getStandard((juce::MouseCursor::StandardCursorType) t); break; }
+
+        auto kind = CursorThemeCore::kindForCursor(cursor);
+        if (kind == CursorThemeCore::CursorKind::Hand || kind == CursorThemeCore::CursorKind::DragHand)
+            kind = event.source.isDragging() ? CursorThemeCore::CursorKind::DragHand : CursorThemeCore::CursorKind::Hand;
+
+        int hotX = 0, hotY = 0;
+        if (!CursorThemeCore::getCursorArtwork(kind, image_, hotX, hotY)) { hide(); return; }
+        if (getParentComponent() != root) root->addChildComponent(this);
+        setBounds(position.x - hotX, position.y - hotY, image_.getWidth(), image_.getHeight());
+        setVisible(true);
+        toFront(false);
+        repaint();
+    }
+    void paint(juce::Graphics& g) override { g.drawImageAt(image_, 0, 0); }
+    void mouseEnter(const juce::MouseEvent& e) override { update(e); }
+    void mouseMove(const juce::MouseEvent& e) override { update(e); }
+    void mouseDown(const juce::MouseEvent& e) override { update(e); }
+    void mouseDrag(const juce::MouseEvent& e) override { update(e); }
+    void mouseUp(const juce::MouseEvent&) override { hide(); }
+    void mouseExit(const juce::MouseEvent&) override { hide(); }
+    juce::Image image_;
 };
 
 inline void CursorThemeCore::installGlobalCursorTheme()
