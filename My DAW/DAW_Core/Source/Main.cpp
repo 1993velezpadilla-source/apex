@@ -1222,7 +1222,7 @@ public:
         // claimed by this narrow startup readiness probe.
         if (processArguments.contains ("--apex-ci-launch-smoke"))
         {
-            juce::Timer::callAfterDelay (4000, [this]
+            runStartupProbeWhenVisible ([this]
             {
                 const bool ready = mainWindow != nullptr
                     && mainWindow->getPeer() != nullptr
@@ -1247,7 +1247,7 @@ public:
         // on-screen and hit-testable even while first-run discovery runs.
         if (processArguments.contains ("--apex-ci-startup-panel"))
         {
-            juce::Timer::callAfterDelay (4000, [this]
+            runStartupProbeWhenVisible ([this]
             {
                 bool presented = false;
                 if (mainWindow != nullptr && mainWindow->getPeer() != nullptr)
@@ -1285,7 +1285,7 @@ public:
         // the production MainComponent/window have initialized.
         if (processArguments.contains ("--apex-ci-mixer-automation-ui"))
         {
-            juce::Timer::callAfterDelay (4000, [this]
+            runStartupProbeWhenVisible ([this]
             {
                 juce::String error;
                 try
@@ -1414,7 +1414,7 @@ public:
         // Only a unique disposable OS temp file is used; never user projects.
         if (processArguments.contains ("--apex-ci-project-roundtrip"))
         {
-            juce::Timer::callAfterDelay (4000, [this]
+            runStartupProbeWhenVisible ([this]
             {
                 const auto temporary = juce::File::getSpecialLocation (
                     juce::File::tempDirectory).getNonexistentChildFile (
@@ -2512,6 +2512,31 @@ public:
     };
 
 private:
+    // The four opt-in GUI probes used to run at 4 s, before the 4.5 s
+    // cinematic handed off its hidden Win32 window. Observe the real handoff
+    // on the message thread. Never reveal a panel or skip a check for CI.
+    void runStartupProbeWhenVisible (std::function<void()> probe)
+    {
+        juce::Timer::callAfterDelay (100, [this, probe = std::move(probe)]() mutable
+        {
+            if (splashScreen_ == nullptr && mainWindow && mainWindow->isShowing()
+                && mainWindow->getPeer() && mainWindow->getMainComponent())
+            {
+                // Allow the first visible peer repaint and panel entrance.
+                juce::Timer::callAfterDelay (500, std::move(probe));
+                return;
+            }
+            if (juce::Time::getMillisecondCounterHiRes() - startupBootBeginMs_ >= 20000.0)
+            {
+                juce::Logger::writeToLog ("[APEX CI STARTUP] FAIL: no visible workspace after boot");
+                setApplicationReturnValue (1);
+                quit();
+                return;
+            }
+            runStartupProbeWhenVisible (std::move(probe));
+        });
+    }
+
     void timerCallback() override
     {
         if (mainWindow == nullptr || splashScreen_ == nullptr)
