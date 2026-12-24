@@ -1013,11 +1013,9 @@ public:
         {
             SoundEngine::reserveRoutingMapAtLeast(pdcLines_, (size_t) juce::jmax(8, routing_->getConnectionCount() + 4));
         }
-        // Re-prepare any engine-owned connection gain ramps at the new sample rate.
-        // Capacity uses the worst-case block so a mid-session driver reconfigure
-        // to a larger buffer never triggers a ramp re-allocation on the audio thread.
-        for (auto& [id, ramp] : connectionGainRamps_)
-            ramp.prepare(sampleRate, worstCaseBlock);
+        // A new device/export timeline starts with its own saved gains.
+        // Never carry the previous project's partial gestures into these IDs.
+        connectionGainRamps_.clear();
         for (auto& [id, core] : muteFadeMap_)
             if (core) core->prepare(sampleRate, worstCaseBlock);
         for (auto& [id, core] : clipTapeStopProcessorMap_)
@@ -1039,6 +1037,14 @@ public:
         {
             if (auto prepSnap = routing_->getSnapshotPublisher().get())
             {
+                // Prepare each existing route outside the callback. Capacity
+                // is deliberately larger than the device period used for slew.
+                for (const auto& edge : prepSnap->edges)
+                {
+                    auto& ramp = connectionGainRamps_[edge.id];
+                    ramp.prepare(sampleRate, worstCaseBlock, blockSize);
+                    ramp.reset(edge.gain);
+                }
                 auto latencies = getChainLatenciesRT();
                 rebuildPdcLines(*prepSnap, latencies.get(), worstCaseBlock);
                 // C2-device-lifecycle: pre-size every per-node routing buffer
@@ -2684,20 +2690,13 @@ private:
 
     const float* getConnectionGainRamp(const RouteID& edgeId, float targetGain, int numSamples)
     {
-        // Use find + emplace instead of operator[] to avoid implicit insertion + heap allocation.
         auto it = connectionGainRamps_.find(edgeId);
         if (it == connectionGainRamps_.end())
         {
-            // Defensive first-use path: the map was reserved in prepare() so this
-            // emplace cannot rehash; the ramp is sized to the worst-case block so
-            // no later callback can trigger a ramp re-allocation.
-            auto [ins, _] = connectionGainRamps_.emplace(edgeId, ConnectionGainRampCore());
-            it = ins;
-            it->second.prepare(sampleRate_, juce::jmax(juce::jmax(blockSize_, 8192), numSamples));
-        }
-        else if (it->second.getCapacity() < numSamples)
-        {
-            it->second.prepare(sampleRate_, juce::jmax(juce::jmax(blockSize_, 8192), numSamples));
+            // Only a route created after device preparation can arrive here.
+            it = connectionGainRamps_.try_emplace(edgeId).first;
+            it->second.prepare(sampleRate_, juce::jmax(blockSize_, 8192), blockSize_);
+            it->second.reset(targetGain);
         }
         return it->second.generate(targetGain, numSamples);
     }

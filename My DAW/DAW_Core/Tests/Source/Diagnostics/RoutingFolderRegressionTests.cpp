@@ -104,6 +104,68 @@ public:
             expect(findGraphEdge(graph, bus->id, "master", DAW::ConnectionType::Direct) != nullptr);
         }
 
+        beginTest("Send sweeps keep their slope through block boundaries and loop slices");
+        for (const double rate : {44100., 48000., 88200., 96000., 176400., 192000.})
+            for (const int frames : {32, 64, 128, 256, 512, 1024, 2048})
+            {
+                DAW::ConnectionGainRampCore full, split;
+                full.prepare(rate, 8192, frames);
+                split.prepare(rate, 8192, frames);
+                full.reset(0.f);
+                split.reset(0.f);
+                float prior = 0.f, priorDelta = 0.f, worstStep = 0.f, worstBend = 0.f;
+                bool valid = true;
+                for (const auto target : {2.f, .125f, 1.9f, 0.f, 1.f, .375f, 1.5f})
+                {
+                    const auto* reference = full.generate(target, frames);
+                    int offset = 0;
+                    for (const int n : {1, 13, frames - 14})
+                    {
+                        const auto* chunk = split.generate(target, n);
+                        for (int j = 0; j < n; ++j)
+                        {
+                            const float v = chunk[j];
+                            valid &= v == reference[offset++] && v >= 0.f && v <= 2.f;
+                            const float delta = v - prior;
+                            worstStep = std::max(worstStep, std::abs(delta));
+                            worstBend = std::max(worstBend, std::abs(delta - priorDelta));
+                            prior = v;
+                            priorDelta = delta;
+                        }
+                    }
+                }
+                expect(valid, "Splitting a device period must not restart interpolation");
+                expect(worstStep < .004f && worstBend < .000025f, "Discontinuity on direction change");
+                for (const float settled : {1.5f, 0.f, 1.f})
+                {
+                    for (int n = 0; n < int(rate * .2); n += frames)
+                        full.generate(settled, frames);
+                    expectEquals(full.getCurrentGain(), settled);
+                }
+            }
+
+        beginTest("Alternating send and master edits never roll back other gains or change PDC");
+        {
+            DAW::RoutingGraph graph;
+            DAW::MasterRouteStateCore master(graph);
+            auto* a = graph.addNode("Source", DAW::RoutingNodeType::Track, "src");
+            auto* b = graph.addNode("Bus", DAW::RoutingNodeType::Bus, "dst");
+            auto* send = graph.connect(a->id, b->id, DAW::ConnectionType::PreSend, .25f);
+            const auto held = graph.getSnapshotPublisher().get();
+            for (int i = 0; i < 128; ++i)
+            {
+                const auto g = float(i) / 64.f;
+                expect(graph.setSendGain("src", "dst", send->id, g));
+                master.setMasterRouteLevel("src", 2.f - g);
+                const auto view = graph.getSnapshotPublisher().get();
+                expect(view->version == held->version);
+                const auto* direct = findSnapshotEdge(*view, a->id, "master", DAW::ConnectionType::Direct);
+                expect(direct && direct->gain == 2.f - g);
+                expectEquals(view->edges.back().gain, g);
+            }
+            expectEquals(held->edges.back().gain, .25f);
+        }
+
         beginTest("route retirement gain is de-zippered and reaches exact silence");
         {
             DAW::ConnectionGainRampCore ramp;

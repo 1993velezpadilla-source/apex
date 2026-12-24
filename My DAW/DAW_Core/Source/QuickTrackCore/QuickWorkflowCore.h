@@ -357,7 +357,6 @@ public:
         if (!sends_.sendExists(graph_, sourceId, targetId))
             return false;
         sendLevels_.setLevel(graph_, sourceId, targetId, level);
-        graph_.notifyGraphChanged();
         return true;
     }
 

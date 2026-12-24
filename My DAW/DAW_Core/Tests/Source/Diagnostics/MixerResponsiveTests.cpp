@@ -1744,6 +1744,71 @@ public:
 
 static MixerFaderUndoExactTests mixerFaderUndoExactTests;
 
+class MixerSendGainDispatchTests final : public juce::UnitTest
+{
+public:
+    MixerSendGainDispatchTests() : juce::UnitTest("mixer.send-gain-dispatch", "APEX.Diagnostics") {}
+
+    void runTest() override
+    {
+        beginTest("A Send gesture and its mixer automation echo publish a single gain");
+        DAW::TrackManager tracks;
+        DAW::RoutingGraph graph;
+        auto* voice = tracks.createTrack("Send source");
+        auto* fx = tracks.createTrack("Send target");
+        auto* from = graph.addNode("Voice", DAW::RoutingNodeType::Track, voice->getID());
+        auto* to = graph.addNode("FX", DAW::RoutingNodeType::Bus, fx->getID());
+        auto* send = graph.connect(from->id, to->id, DAW::ConnectionType::Send, .25f);
+        expect(send != nullptr);
+        if (!send) return;
+        DAW::FaderRangeCore range;
+        DAW::BubblegumV2System bubble;
+        bubble.init(graph, tracks);
+        DAW::MixerStrip strip(*voice, range);
+        strip.bindRoutingGraph(&graph);
+        using Keys = apex::automation::AutomationParameterKeyRegistry;
+        const auto key = Keys::trackSendLevelKey(voice->getID(), send->id);
+        auto* param = apex::automation::AutomationSystem::getInstance().getRegistry().find(
+            Keys::getInstance().findID(key));
+        expect(param != nullptr);
+        if (!param) return;
+        const auto dispatch = [&] {
+            param->dispatchPendingNotifications(param->getNormalizedValue(), param->getLastSource());
+        };
+        dispatch();
+        const auto& publisher = graph.getSnapshotPublisher();
+        const auto initial = publisher.get();
+        const auto owner = bubble.beginLevelEdit(voice->getID(), fx->getID(), send->id);
+        expect(owner != 0);
+        for (int i = 0; i < 200; ++i)
+        {
+            const float gain = float((i * 79) % 201) * .01f;
+            expect(bubble.moveLevelEdit(owner, gain));
+            const auto beforeEcho = publisher.get();
+            if (i % 7 == 0)
+                param->dispatchPendingNotifications(.5f, apex::automation::ChangeSource::User);
+            else
+                dispatch();
+            const auto afterEcho = publisher.get();
+            expect(beforeEcho == afterEcho && afterEcho->version == initial->version);
+            expectEquals(afterEcho->edges.back().gain, gain);
+            expectEquals(send->gain.load(), gain);
+        }
+        bubble.endLevelEdit(owner, "Adjust Send Level");
+        dispatch();
+        param->setValueFromAutomation(.75f);
+        dispatch();
+        const auto automated = publisher.get();
+        expectEquals(automated->edges.back().gain, 1.5f);
+        expect(automated->version == initial->version);
+        expectEquals(initial->edges.back().gain, .25f, "Still held by an earlier render");
+        strip.detachFromTrack();
+        bubble.releaseProjectSendAutomationBindings();
+    }
+};
+
+static MixerSendGainDispatchTests mixerSendGainDispatchTests;
+
 class MixerMeterSignalTests final : public juce::UnitTest
 {
 public:

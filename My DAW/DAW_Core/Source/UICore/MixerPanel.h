@@ -268,18 +268,19 @@ if (&p == volumeParameter_)
             if (&p != sendParam || routingGraph_ == nullptr)
                 continue;
 
-            if (auto* sourceNode = routingGraph_->getNodeByTrackId (track_.getID()))
-            {
-                for (auto* conn : routingGraph_->getOutputConnections (sourceNode->id))
-                {
+            // The cable and Sends panel have already applied the user's
+            // value. A delayed dispatcher echo must never republish the
+            // topology or overwrite the next movement of the same dial.
+            if (source == apex::automation::ChangeSource::User)
+                return;
+            if (auto* node = routingGraph_->getNodeByTrackIdFast (track_.getID()))
+                for (const auto* conn : routingGraph_->getOutputConnectionsRef (node->id))
                     if (conn != nullptr && conn->id == routeID)
                     {
-                        conn->gain.store (clampedNorm * 2.0f, std::memory_order_relaxed);
-                        routingGraph_->publishSnapshotOnly();
+                        if (auto* dest = routingGraph_->getNode (conn->destNodeId))
+                            routingGraph_->setSendGain (track_.getID(), dest->trackId, routeID, clampedNorm * 2.0f);
                         break;
                     }
-                }
-            }
             return;
         }
 

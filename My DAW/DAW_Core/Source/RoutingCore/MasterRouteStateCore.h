@@ -122,19 +122,13 @@ public:
     void setMasterRouteLevel(const TrackId& trackId, float level)
     {
         if (auto* conn = findDirectToMaster(trackId))
-        {
-            conn->gain.store(juce::jlimit(0.0f, 2.0f, level), std::memory_order_relaxed);
-            graph_.publishSnapshotOnly();
-        }
+            graph_.setSendGain(trackId, "master", conn->id, level);
     }
 
     void adjustMasterRouteLevel(const TrackId& trackId, float delta)
     {
         if (auto* conn = findDirectToMaster(trackId))
-        {
-            conn->gain.store(juce::jlimit(0.0f, 2.0f, conn->gain.load(std::memory_order_relaxed) + delta), std::memory_order_relaxed);
-            graph_.publishSnapshotOnly();
-        }
+            graph_.setSendGain(trackId, "master", conn->id, conn->gain.load(std::memory_order_relaxed) + delta);
     }
 
     /** Fully remove the direct-to-master connection (symmetric with

@@ -335,7 +335,7 @@ struct BubblegumV2System : public apex::automation::AutomationParameter::Listene
             return;
 
         RoutingConnection* sendConn = nullptr;
-        for (auto* conn : routingGraph->getOutputConnections(srcNode->id))
+        for (auto* conn : routingGraph->getOutputConnectionsRef(srcNode->id))
         {
             if (conn != nullptr && conn->destNodeId == dstNode->id && BubblegumSendStateCore::isSendConnection(conn->type))
             {

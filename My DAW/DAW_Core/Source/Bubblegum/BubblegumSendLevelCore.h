@@ -29,10 +29,7 @@ public:
     {
         auto* conn = findSendConnection(graph, sourceId, targetId);
         if (conn)
-        {
-            conn->gain.store(juce::jlimit(0.0f, 2.0f, level), std::memory_order_relaxed);
-            graph.publishSnapshotOnly();
-        }
+            graph.setSendGain(sourceId, targetId, conn->id, level);
     }
 
     void adjustLevel(RoutingGraph& graph,
@@ -42,10 +39,7 @@ public:
     {
         auto* conn = findSendConnection(graph, sourceId, targetId);
         if (conn)
-        {
-            conn->gain.store(juce::jlimit(0.0f, 2.0f, conn->gain.load(std::memory_order_relaxed) + delta), std::memory_order_relaxed);
-            graph.publishSnapshotOnly();
-        }
+            graph.setSendGain(sourceId, targetId, conn->id, conn->gain.load(std::memory_order_relaxed) + delta);
     }
 
 private:
@@ -57,8 +51,7 @@ private:
         auto* destNode = graph.getNodeByTrackId(targetId);
         if (!srcNode || !destNode) return nullptr;
 
-        auto conns = graph.getOutputConnections(srcNode->id);
-        for (auto* c : conns)
+        for (auto* c : graph.getOutputConnectionsRef(srcNode->id))
             if (c->destNodeId == destNode->id
                 && (c->type == ConnectionType::Send || c->type == ConnectionType::PreSend))
                 return c;

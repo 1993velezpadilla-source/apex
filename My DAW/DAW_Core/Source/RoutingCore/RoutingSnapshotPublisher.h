@@ -46,7 +46,24 @@ public:
             if (edge.retiring || edge.id != route) continue;
             if (edge.gain != gain)
             {
-                auto updated = std::make_shared<RoutingSnapshot>(*current);
+                // Recycle only a retired, unobservable copy of this exact
+                // topology. Other dials may have moved since it was retired.
+                // Readers that still hold a generation keep immutable gains.
+                std::shared_ptr<RoutingSnapshot> updated;
+                for (auto& spare : retiredSnapshots_)
+                    if (spare->version == current->version && spare.use_count() == 1)
+                    {
+                        updated = std::move(spare);
+                        break;
+                    }
+                if (updated)
+                {
+                    jassert(updated->edges.size() == current->edges.size());
+                    for (size_t j = 0; j < current->edges.size(); ++j)
+                        updated->edges[j].gain = current->edges[j].gain;
+                }
+                else
+                    updated = std::make_shared<RoutingSnapshot>(*current);
                 updated->edges[i].gain = gain;
                 replace(current, std::move(updated));
             }
@@ -74,7 +91,7 @@ private:
     {
         retiredSnapshots_.erase(
             std::remove_if(retiredSnapshots_.begin(), retiredSnapshots_.end(),
-                [](const auto& snapshot) { return snapshot.use_count() == 1; }),
+                [](const auto& snapshot) { return !snapshot || snapshot.use_count() == 1; }),
             retiredSnapshots_.end());
     }
     // Retain before exchanging. A reader dropping its reference must never

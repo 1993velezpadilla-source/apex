@@ -170,7 +170,7 @@ public:
         auto* srcNode  = graph.getNodeByTrackId(sourceId);
         auto* destNode = graph.getNodeByTrackId(targetId);
         if (!srcNode || !destNode) return false;
-        for (auto* c : graph.getOutputConnections(srcNode->id))
+        for (auto* c : graph.getOutputConnectionsRef(srcNode->id))
             if (c->destNodeId == destNode->id && isSendConnection(c->type))
                 return true;
         return false;
