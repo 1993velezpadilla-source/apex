@@ -73,6 +73,16 @@ def create(profile, models, kinds, runtimes):
     raise RuntimeError(f"No usable simulator for {profile}: {models}")
 
 
+def boot_simulator(udid):
+    # Timeout kills the observer, not the in-progress first boot. Give that
+    # same disposable simulator one final wait before installing anything.
+    try:
+        sim("bootstatus", udid, "-b", timeout=480)
+    except subprocess.TimeoutExpired:
+        print("Waiting for slow simulator startup on", udid, flush=True)
+        sim("bootstatus", udid, "-b", timeout=300)
+
+
 def check_frame(label, outer, inner, tolerance=1):
     if len(inner) != 4:
         raise ValueError(f"{label} is not showing")
@@ -178,7 +188,7 @@ def external(app, bundle, output, profile, models, inventory):
                "-destination", f"platform=iOS Simulator,id={udid}", "-parallel-testing-enabled", "NO",
                "-resultBundlePath", str(result), "COMPILER_INDEX_STORE_ENABLE=NO"]
     try:
-        sim("bootstatus", udid, "-b", timeout=480)
+        boot_simulator(udid)
         # Cold simulator registration can stall after boot. Retry only
         # timeouts during setup, never a failed test or assertion.
         for args in (("install", str(app)), ("privacy", "grant", "microphone", bundle),
@@ -261,7 +271,7 @@ def run(app, bundle, output, profile, models, inventory):
     print(f"BOOT {profile}: {model}, {runtime}", flush=True)
     temp = None
     try:
-        sim("bootstatus", udid, "-b", timeout=480)
+        boot_simulator(udid)
         sim("install", udid, str(app), timeout=180)
         sim("privacy", udid, "grant", "microphone", bundle, timeout=60)
         temp = Path(sim("get_app_container", udid, bundle, "data", timeout=90)) / "tmp"

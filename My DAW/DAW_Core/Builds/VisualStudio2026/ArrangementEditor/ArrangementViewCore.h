@@ -20,6 +20,7 @@
 #include "EditorToolSelectorCore.h"
 #include "ArrangementToolbarCore.h"
 #include "../../../Source/UICore/MobilePanelGeometry.h"
+#include "../../../Source/UICore/TrackSizing.h"
 #include "ArrangementRulerCore.h"
 #include "TimelineTouchPan.h"
 #include "ClipRenderCore.h"
@@ -290,6 +291,9 @@ namespace ArrangementEditor
         // do not become transport tracks. Called only on the UI thread.
         void setInlinePlaylistExpansion(const DAW::TrackID& trackId, int extraPixels);
         int getInlinePlaylistExtraForLane(int laneIndex) const noexcept;
+        int getPhysicalLaneHeight(int index) const noexcept;
+        void resizeTrackLanes(const DAW::TrackID&, const std::vector<DAW::TrackID>&, int travel, bool begin);
+        void refreshTrackHeights(bool reset = false);
         int getLaneTopForIndex(int laneIndex) const noexcept;
         int getLaneIndexForY(int y) const noexcept;
         EditorToolState& getToolState() { return m_toolState; }
@@ -765,6 +769,9 @@ namespace ArrangementEditor
         DAW::RoutingGraph*     m_engineRoutingGraph = nullptr;
         DAW::ClipRegionPluginCore* m_clipRegionPlugins = nullptr;
         juce::AudioPluginFormatManager* m_pluginFormatManager = nullptr;
+        DAW::TrackSizing<DAW::TrackID> m_trackHeights;
+        std::vector<int> m_laneOffsets;
+        void buildLaneOffsets(int base, std::vector<int>& offsets) const;
         DAW::TrackID m_inlinePlaylistTrackId;
         int m_inlinePlaylistExtraPixels = 0;
         int getInlineExpandedLaneIndex() const noexcept;

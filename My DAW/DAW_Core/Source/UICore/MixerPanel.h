@@ -25,6 +25,8 @@
 #include "../InputMonitorCore/TrackMonitoringStateModel.h"
 #include "../PluginHostCore/PluginSlotUI.h"
 #include "TrackSelectionVisualCore.h"
+#include "TrackResizeGrip.h"
+#include "TrackSizing.h"
 #include "ApexRadialContextMenu.h"
 #include "ApexRadialSelection.h"
 #include "BeatMakingFeaturePolicy.h"
@@ -35,6 +37,7 @@
 #include "MixerUiFeaturePolicy.h"
 #include "MobilePanelGeometry.h"
 #include "MixerTouchIntent.h"
+#include "ApexPointerPolicy.h"
 #include "../ApexHoldRipple.h"
 #include "VerticalMixerLayout.h"
 #include "MixerCableGeometry.h"
@@ -88,6 +91,12 @@ public:
         : track_(track), faderRange_(faderRange)
     {
         setOpaque(false);
+        addAndMakeVisible(widthGrip_);
+        widthGrip_.blocked = [this](const auto& e) { return blockedByPinch(e); };
+        widthGrip_.resize = [this](int travel, bool begin)
+        {
+            if (onWidthResize) onWidthResize(track_.getID(), travel, begin);
+        };
         // The Master is a pinned sibling inside the same viewed component.
         // Normal strips must remain clipped to their own bounds so their glow,
         // fader labels, and child controls cannot paint through the Master
@@ -312,11 +321,17 @@ if (&p == volumeParameter_)
     std::function<bool(const juce::MouseEvent&)> suppressForPinch;
     bool blockedByPinch(const juce::MouseEvent& e) const
     { return suppressForPinch && suppressForPinch(e); }
+    std::function<void(const TrackID&, int travel, bool begin)> onWidthResize;
+    int individualWidth = 0;
+    static TrackSizing<TrackID>::Size widthRange(bool master, float zoom) noexcept
+    {
+        const int width = master ? VerticalMixerLayout::masterWidth : VerticalMixerLayout::channelWidth;
+        const int minimum = master ? 112 : 80;
+        return { juce::jmax(minimum, juce::roundToInt(width * zoom)), minimum, master ? 360 : 288 };
+    }
     int getPreferredWidth() const noexcept
     {
-        const bool master = track_.isMaster();
-        const int width = master ? VerticalMixerLayout::masterWidth : VerticalMixerLayout::channelWidth;
-        return juce::jmax(master ? 112 : 80, juce::roundToInt(width * channelWidthScale));
+        return individualWidth > 0 ? individualWidth : widthRange(track_.isMaster(), channelWidthScale).base;
     }
 
     void setBubblegumRole(bool active, BgRole role)
@@ -774,13 +789,24 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     {
         if (useLegacyMixerSkin() && selectionVisual_.isSelected() && !quickSendModeActive_)
         {
-            g.setColour(Theme::getInstance().apex.color.magentaBright);
-            g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f), 8.f, 2.f);
+            const auto rim = getLocalBounds().toFloat().reduced(2.f);
+            g.setGradientFill(champagne::spectrum(rim));
+            g.drawRoundedRectangle(rim, 8.f, 3.f);
         }
+    }
+
+    void layoutWidthGrip()
+    {
+        // Out of view, give the handle no hit area. Keep any current press
+        // captured while the viewport and pinned Master follow the width.
+        const bool edge = !quickMix_ && getWidth() >= verticalWidth() && getHeight() >= 50;
+        widthGrip_.setBounds(edge ? juce::Rectangle<int>(getWidth() - 7, 0, 7, getHeight())
+                                  : juce::Rectangle<int>());
     }
 
     void resized() override
     {
+        layoutWidthGrip();
         {
             auto _b = getLocalBounds();
             if (_b.getWidth() < (quickMix_ ? 160 : 1) || _b.getHeight() < (quickMix_ ? 24 : 50))
@@ -846,7 +872,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (blockedByPinch(e)) { groupTap_.invalidate(); faderTaps_.clear(); faderTapCancelled_ = true; return; }
-        if (!e.source.isTouch() || draggingFader_ || e.mods.isPopupMenu()
+        if (!ApexPointerPolicy::isDirect(e) || draggingFader_ || e.mods.isPopupMenu()
             || !faderHitTarget(true).contains(e.position) || (quickSendModeActive_ && !quickSendSource_))
             faderTaps_.clear();
         // Keep a fader gesture owned by the finger that grabbed its handle.
@@ -866,7 +892,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         {
             if (e.mods.isLeftButtonDown())
             {
-                if (e.source.isTouch())
+                if (ApexPointerPolicy::isDirect(e))
                 {
                     sendTapPointer_ = e.source.getIndex();
                     touchBodyScrollActive_ = true;
@@ -907,7 +933,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         // Notify panel that this strip was clicked (for selection).  A plain
         // click on an existing multi-selected strip is intentionally ignored
         // here so a drag can begin without collapsing the canonical set.
-        const bool isTouch = e.source.isTouch();
+        const bool isTouch = ApexPointerPolicy::isDirect(e);
         const auto target = faderHitTarget(isTouch);
         const bool groupMode = multipleSelectActive && multipleSelectActive();
         if (!target.contains(e.position) && groupMode)
@@ -1133,7 +1159,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         {
             groupTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             const auto now = e.getScreenPosition();
-            if (!groupTap_.eligible && !groupTap_.blocked && e.source.isTouch())
+            if (!groupTap_.eligible && !groupTap_.blocked && ApexPointerPolicy::isDirect(e))
             {
                 if (quickMix_ && onScrollArranger) onScrollArranger(groupTapLast_.y - now.y);
                 else if (auto* vp = findParentComponentOfClass<juce::Viewport>())
@@ -1209,7 +1235,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         if (draggingFader_)
         {
             const auto offset = e.getScreenPosition() - dragStartPosition_;
-            if (e.source.isTouch() && !faderAxisLocked_)
+            if (ApexPointerPolicy::isDirect(e) && !faderAxisLocked_)
             {
                 if (quickMix_ && std::abs(offset.y) >= 5 && std::abs(offset.y) > std::abs(offset.x))
                     quickVerticalDrag_ = true;
@@ -1252,7 +1278,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
 
         // Touch pairs are consumed on release, even on hosts that also
         // synthesize mouseDoubleClick for that same contact.
-        if (e.source.isTouch() || blockedByPinch(e) || (multipleSelectActive && multipleSelectActive())
+        if (ApexPointerPolicy::isDirect(e) || blockedByPinch(e) || (multipleSelectActive && multipleSelectActive())
             || (quickSendModeActive_ && !quickSendSource_) || e.mouseWasDraggedSinceMouseDown()) return;
         notifySelectionForInteraction(e.mods);
 
@@ -1303,7 +1329,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         }
 
         const auto d = e.getScreenPosition() - touchBodyOrigin_;
-        const bool selectBody = touchBodyTap_ && e.source.isTouch() && !blockedByPinch(e)
+        const bool selectBody = touchBodyTap_ && ApexPointerPolicy::isDirect(e) && !blockedByPinch(e)
             && e.source.getIndex() == touchBodyPointerIndex_
             && getLocalBounds().contains(e.getPosition())
             && mobile::phoneTapGestureRemainsEligible(true, d.x, d.y);
@@ -1332,7 +1358,7 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         }
 
         bool reset = false;
-        if (draggingFader_ && e.source.isTouch())
+        if (draggingFader_ && ApexPointerPolicy::isDirect(e))
         {
             const auto pos = e.getScreenPosition();
             const bool clean = !faderAxisLocked_ && !faderTapCancelled_ && !blockedByPinch(e)
@@ -1539,7 +1565,7 @@ private:
 
         void mouseDown(const juce::MouseEvent& e) override
         {
-            if (!e.source.isTouch()) return;
+            if (!ApexPointerPolicy::isDirect(e)) { finger = -1; return; }
             intent = {};
             finger = e.source.getIndex();
             start = last = e.getScreenPosition();
@@ -1549,14 +1575,14 @@ private:
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
-            if (!e.source.isTouch() || e.source.getIndex() != finger) return;
+            if (!ApexPointerPolicy::isDirect(e) || e.source.getIndex() != finger) return;
             const auto d = e.getScreenPosition() - start;
             intent.move(d.x, d.y, 0, false, false);
         }
 
         bool canTap(const juce::MouseEvent& e) const
         {
-            if (!e.source.isTouch()) return !e.mouseWasDraggedSinceMouseDown();
+            if (!ApexPointerPolicy::isDirect(e)) return !e.mouseWasDraggedSinceMouseDown();
             const auto d = e.getScreenPosition() - start;
             return finger == e.source.getIndex() && intent.cleanTap(d.x, d.y);
         }
@@ -1706,14 +1732,28 @@ private:
         void mouseDown(const juce::MouseEvent& e) override
         {
             SwipeSurface::mouseDown(e);
+            repaint();
             if (e.mods.isRightButtonDown())
             {
                 if (onRightClick) onRightClick(e);
                 return;
             }
         }
+        void paintOverChildren(juce::Graphics& g) override
+        {
+            if (!isMouseButtonDown() || (finger >= 0 && intent.mode != Intent::Mode::pending)) return;
+            g.setColour(juce::Colour(0x51a6fff9));
+            g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1.f), 4.f);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            const auto prior = intent.mode;
+            SwipeSurface::mouseDrag(e);
+            if (prior != intent.mode) repaint();
+        }
         void mouseUp(const juce::MouseEvent& e) override
         {
+            repaint();
             if (e.mods.isPopupMenu() || !canTap(e)
                 || !getLocalBounds().contains(e.getPosition())) return;
             if (auto* strip = findParentComponentOfClass<MixerStrip>(); strip && strip->blockedByPinch(e)) return;
@@ -1848,7 +1888,8 @@ private:
                 const int dy = -e.getDistanceFromDragStartY();
                 if (!panGesture_)
                 {
-                    if (!dx && !dy) return;
+                    if ((!dx && !dy) || (ApexPointerPolicy::isDirect(e)
+                        && juce::jmax(std::abs(dx), std::abs(dy)) < 4)) return;
                     horizontal_ = std::abs(dx) >= std::abs(dy);
                 }
                 delta = horizontal_ ? dx : dy;
@@ -2176,6 +2217,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     SmallButton  verticalMenu_ { juce::String::fromUTF8("\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2"), juce::Colour(0xffff168d) };
     SmallButton  trackLensBtn_ { "TL", juce::Colour(0xFFE84393) };
     int channelNumber_ = 0;
+    TrackResizeGrip widthGrip_{true};
     bool quickMix_ = false;
     bool quickVerticalDrag_ = false;
     SmallButton quickMenu_ { juce::String::fromUTF8("\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2"), juce::Colour(0xffff168d) };
@@ -2486,7 +2528,7 @@ private:
         constexpr float cr = 3.0f;
 
         juce::Colour top = selected
-            ? t.colors.mixerChannelHover.interpolatedWith(t.colors.champagne, 0.22f)
+            ? t.colors.mixerChannelHover.interpolatedWith(champagne::highlight(), 0.15f)
             : t.colors.mixerChannelHover;
         juce::Colour bottom = selected
             ? t.colors.mixerChannel.interpolatedWith(t.colors.copper, 0.12f)
@@ -2499,12 +2541,12 @@ private:
 
         if (selected)
         {
-            g.setColour(t.colors.champagne.withAlpha(0.12f));
+            g.setColour(champagne::highlight().withAlpha(0.12f));
             g.fillRoundedRectangle(bounds.reduced(1.0f), juce::jmax(1.5f, cr - 1.0f));
 
             auto highlightBand = bounds.removeFromTop(bounds.getHeight() * 0.18f);
             juce::ColourGradient champagneGloss(
-                t.colors.champagne.withAlpha(0.16f), highlightBand.getCentreX(), highlightBand.getY(),
+                champagne::highlight().withAlpha(0.16f), highlightBand.getCentreX(), highlightBand.getY(),
                 juce::Colours::transparentWhite, highlightBand.getCentreX(), highlightBand.getBottom(), false);
             g.setGradientFill(champagneGloss);
             g.fillRect(highlightBand);
@@ -2513,7 +2555,7 @@ private:
         g.setColour(juce::Colours::white.withAlpha(selected ? 0.05f : 0.035f));
         g.fillRect(bounds.getX(), bounds.getY(), bounds.getWidth(), 1.0f);
 
-        g.setColour(selected ? t.colors.champagne.withAlpha(0.80f)
+        g.setColour(selected ? champagne::highlight().withAlpha(0.80f)
                              : t.colors.border.withAlpha(0.45f));
         g.drawRoundedRectangle(bounds, cr, 1.0f);
     }
@@ -3715,6 +3757,8 @@ public:
                              childTopInset,
                              visibleW,
                              getHeight() - childTopInset - childBottomLift);
+            // The clipped component may keep its bounds as preferred width changes.
+            strip->layoutWidthGrip();
             x += stripW + kStripGap;
         }
     }
@@ -3730,6 +3774,12 @@ public:
     float channelWidthScale = 1.f;
     std::function<bool(const juce::MouseEvent&)> suppressForPinch;
     int widthBeforeMaster_ = 0;
+    void clearTrackWidths()
+    {
+        if (trackWidths_.empty()) return;
+        trackWidths_.clear();
+        sizeChannels(channelWidthScale);
+    }
     void sizeChannels(float scale)
     {
         channelWidthScale = scale;
@@ -3737,18 +3787,19 @@ public:
         for (auto* strip : stripPtrs_)
         {
             strip->channelWidthScale = scale;
+            strip->individualWidth = trackWidths_.pixels(strip->getTrack().getID(),
+                MixerStrip::widthRange(strip == masterStrip_, scale));
             strip->suppressForPinch = suppressForPinch;
             if (strip != masterStrip_)
                 width += strip->getPreferredWidth() + kStripGap;
         }
         widthBeforeMaster_ = width;
         width = masterStrip_ ? width + getMasterStripWidth() : juce::jmax(0, width - kStripGap);
-        if (width != getWidth())
-        {
-            setSize(width, getHeight());
-            if (onContentWidthChanged) onContentWidthChanged(width);
-        }
+        if (width != getWidth()) setSize(width, getHeight());
         else resized();
+        // A clipped Master or a change beyond the visible bank may leave the
+        // total width unchanged while the natural floating width has changed.
+        if (onContentWidthChanged) onContentWidthChanged(getDefaultVisibleContentWidth());
     }
 
     void updateMasterStripPosition()
@@ -3762,7 +3813,8 @@ public:
         const int masterW = getMasterStripWidth();
         const int masterH = getHeight();
         int panelW = getWidth();
-        if (widthBeforeMaster_ > 0 && panelW != widthBeforeMaster_ + masterW)
+        if ((widthBeforeMaster_ > 0 || (stripPtrs_.size() == 1 && minimumBankWidth))
+            && panelW != widthBeforeMaster_ + masterW)
         {
             // A viewport resize can change the pinned width without a pinch.
             // Match the scroll range to the last regular channel.
@@ -3798,6 +3850,7 @@ public:
     std::function<void(const TrackID&)>                      onOpenInputTrimPanel;
     std::function<void(int)>                                 onResizeDrag;
     std::function<void(int)>                                 onContentWidthChanged;
+    std::function<int()>                                     minimumBankWidth;
     std::function<void()>                                    onUndockRequested;
     std::function<void()>                                    onDockRequested;
     std::function<void(bool)>                                onToggleSidePanel;
@@ -4065,8 +4118,13 @@ void bindRouting(RoutingGraph* graph, void*)
     {
         if (!masterStrip_) return 0;
         const int preferred = masterStrip_->getPreferredWidth();
-        const int view = viewport_ ? viewport_->getViewWidth() : 0;
-        if (view <= 0 || stripPtrs_.size() < 2) return preferred;
+        const int view = viewport_ ? viewport_->getMaximumVisibleWidth() : 0;
+        // With only Master present the window controls can be wider than
+        // the strip. Fill just the minimum, leaving manual expansion free.
+        if (widthBeforeMaster_ == 0 && minimumBankWidth)
+            return juce::jmax(preferred, minimumBankWidth());
+        if (view <= 0 || stripPtrs_.size() < 2 || widthBeforeMaster_ + preferred <= view)
+            return preferred;
         // A narrow floating window still needs one reachable channel.
         return juce::jmin(preferred, juce::jmax(80, (view - kStripGap) / 2));
     }
@@ -4095,8 +4153,14 @@ void bindRouting(RoutingGraph* graph, void*)
 
     int getDefaultVisibleContentWidth() const noexcept
     {
-        return computeDefaultVisibleContentWidth(trackManager_.getNumTracks(),
-                                                  getMasterStripWidth());
+        int width = 0, count = 0;
+        for (const auto* strip : stripPtrs_)
+            if (strip && strip != masterStrip_ && count < kDefaultVisibleNormalTracks)
+            {
+                width += strip->getPreferredWidth() + kStripGap;
+                ++count;
+            }
+        return masterStrip_ ? width + masterStrip_->getPreferredWidth() : juce::jmax(0, width - kStripGap);
     }
     void toggleOffscreenForceVisible() { setOffscreenForceVisible(!offscreenForceVisible_); }
     void setOffscreenForceVisible(bool v)
@@ -4280,57 +4344,9 @@ void bindRouting(RoutingGraph* graph, void*)
             juce::Graphics ig(panelBgCache_);
             const auto fb = panelBgCache_.getBounds().toFloat();
 
-            // Base vertical gradient — deep space to dark ultraviolet.
-            // The mixer identity is VIOLET-dominant; blue/cyan stays a
-            // restrained signal accent (see the reduced cyan bloom below).
-            {
-                const auto ultravioletTop = a.color.panelB.interpolatedWith(a.color.violet, 0.10f);
-                const auto ultravioletMid = a.color.panelA.interpolatedWith(a.color.violet, 0.06f);
-                const auto ultravioletBase = a.color.deepestA.interpolatedWith(a.color.violet, 0.05f);
-                juce::ColourGradient base(
-                    ultravioletTop, fb.getCentreX(), fb.getY(),
-                    ultravioletBase, fb.getCentreX(), fb.getBottom(), false);
-                base.addColour(0.45, ultravioletMid);
-                ig.setGradientFill(base);
-                ig.fillRect(fb);
-            }
-            // Vapor light: cyan signal wash — broad and directional, NOT a
-            // radial glow. Radial blooms read as stray "bloobs" near the cable
-            // anchor zone on the violet base, so every vapor light here is a
-            // soft directional wash instead.
-            {
-                juce::ColourGradient vl(
-                    a.color.cyan.withAlpha(0.035f), fb.getX(), fb.getY(),
-                    juce::Colours::transparentBlack, fb.getRight(), fb.getY() + fb.getHeight() * 0.30f, false);
-                ig.setGradientFill(vl);
-                ig.fillRect(fb.withHeight(fb.getHeight() * 0.30f));
-            }
-            // Vapor light: violet transformation wash, right-upper — primary
-            // energy, directional (no circular glow).
-            {
-                juce::ColourGradient vl(
-                    a.color.violet.withAlpha(0.12f), fb.getX() + fb.getWidth() * 0.55f, fb.getY(),
-                    juce::Colours::transparentBlack, fb.getRight(), fb.getY() + fb.getHeight() * 0.55f, false);
-                ig.setGradientFill(vl);
-                ig.fillRect(fb.withHeight(fb.getHeight() * 0.55f));
-            }
-            // Vapor light: magenta creative wash, left-bottom (subtle accent,
-            // directional — no circular glow).
-            {
-                juce::ColourGradient vl(
-                    a.color.magenta.withAlpha(0.06f), fb.getX(), fb.getY() + fb.getHeight() * 0.60f,
-                    juce::Colours::transparentBlack, fb.getX() + fb.getWidth() * 0.55f, fb.getBottom(), false);
-                ig.setGradientFill(vl);
-                ig.fillRect(fb.withTop(fb.getY() + fb.getHeight() * 0.60f));
-            }
-            // Floor shadow
-            {
-                juce::ColourGradient floor(
-                    juce::Colours::transparentBlack,  fb.getCentreX(), fb.getBottom() - fb.getHeight() * 0.28f,
-                    a.color.deepestB.withAlpha(0.55f), fb.getCentreX(), fb.getBottom(), false);
-                ig.setGradientFill(floor);
-                ig.fillRect(fb.withTop(fb.getBottom() - fb.getHeight() * 0.28f));
-            }
+            // Leave the open space above and below the metalwork on the
+            // same dark backing. Track and header lighting lives on the frame.
+            ig.fillAll(a.color.deepestA.interpolatedWith(a.color.deepestB, .55f));
             // Match the floating frame at the seam without tinting the meters.
             {
                 auto hl = floatingglass::spectrum(fb.withHeight(1.f));
@@ -5046,6 +5062,22 @@ private:
 
     void bindTrackSelection(MixerStrip& strip)
     {
+        strip.onWidthResize = [this](const TrackID& pressed, int travel, bool begin)
+        {
+            if (begin)
+            {
+                trackWidths_.begin(pressed, selectedTrackIds_, [this](const TrackID& id)
+                {
+                    return MixerStrip::widthRange(masterStrip_ && id == masterStrip_->getTrack().getID(),
+                                                  channelWidthScale);
+                });
+            }
+            else if (trackWidths_.drag(pressed, travel))
+            {
+                sizeChannels(channelWidthScale);
+                if (onCableRepaintNeeded) onCableRepaintNeeded();
+            }
+        };
         strip.onSelectedWithModifiers = [this](const TrackID& id,
                                                  const juce::ModifierKeys& mods)
         {
@@ -5434,6 +5466,7 @@ strip->onQuickSendToggleRequested = [this, track](const TrackID&)
     PhaseWidthFacadeCore* masterPhaseWidth_ = nullptr;
 
     TrackID selectedTrackId_;
+    TrackSizing<TrackID> trackWidths_;
     std::unordered_set<TrackID> selectedTrackIds_;
     bool    docked_                = false;
     bool    paused_                = false;

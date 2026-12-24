@@ -1,5 +1,10 @@
 #include "../../Source/SelectionCore/TrackSelectionGesture.h"
 #include "../../Source/UICore/MobilePanelGeometry.h"
+#include "../../Source/UICore/MixerSendTarget.h"
+#include "../../Source/UICore/MixerRoutingArt.h"
+#include "../../Source/UICore/MixerMetalFrame.h"
+#include "../../Source/UICore/SendTouchGesture.h"
+#include "../../Source/Bubblegum/BubblegumSendStateCore.h"
 #include "../../Builds/VisualStudio2026/ArrangementEditor/EditorToolCore.h"
 #include "../../Source/UICore/CursorThemeCore.h"
 #include "../../Source/ProjectCore/PortableProjectCore.h"
@@ -18,6 +23,58 @@ static void frame(juce::Component& c,const juce::File& folder,const juce::String
     require(juce::PNGImageFormat().writeImageToStream(c.createComponentSnapshot(c.getLocalBounds()),png)
         && folder.getChildFile(name+".png").replaceWithData(png.getData(),png.getDataSize()),"frame write failed");
 }
+static void mixerSendSockets()
+{
+    using namespace DAW;
+    RoutingGraph graph;
+    auto* a = graph.addNode("Verse", RoutingNodeType::Track, "a");
+    auto* b = graph.addNode("Reverb", RoutingNodeType::Bus, "b");
+    auto* c = graph.addNode("Delay", RoutingNodeType::Bus, "c");
+    require(canAddMixerSend(graph,"a","b"), "missing send socket");
+    require(!canAddMixerSend(graph,"a","a") && !canAddMixerSend(graph,"a","deleted")
+        && !canAddMixerSend(graph,"master","a") && !canAddMixerSend(graph,"a","master"),
+        "illegal or occupied destination");
+    BubblegumSendStateCore sends;
+    const auto initial = graph.getConnectionCount();
+    auto tap = [&](bool dragged)
+    {
+        SendTouchGesture gesture;
+        gesture.begin(2,100,100,false);
+        if (dragged) gesture.move(2,100,77);
+        const auto release = gesture.release(2,100,100);
+        if (gesture.mayActivate(release,false) && canAddMixerSend(graph,"a","b"))
+            sends.createSend(graph,"a","b");
+    };
+    tap(true);
+    require(graph.getConnectionCount()==initial,"scroll created a send");
+    tap(false);
+    tap(false);
+    require(graph.getConnectionCount()==initial+1 && sends.sendExists(graph,"a","b"),"duplicate send");
+    require(!canAddMixerSend(graph,"b","a"), "feedback loop offered");
+    sends.setSendActive(graph,"a","b",false);
+    require(!canAddMixerSend(graph,"a","b"),"bypassed send shown as unused");
+    graph.connect(b->id,c->id,ConnectionType::PreSend);
+    require(!canAddMixerSend(graph,"b","c") && !canAddMixerSend(graph,"c","a"),
+        "pre-fader send or indirect feedback path offered");
+    graph.connect(a->id,c->id,ConnectionType::Sidechain);
+    require(canAddMixerSend(graph,"a","c"),"sidechain masked valid separate send");
+    sends.deleteSend(graph,"a","b");
+    require(canAddMixerSend(graph,"a","b"),"removed send did not free its socket");
+
+    juce::Image image(juce::Image::ARGB, 360, 420, true);
+    juce::Graphics g(image);
+    hardware::chassis(g,100,400,44,60,false,juce::Colours::red,true);
+    auto rimAt = [&](int y) {return image.getPixelAt(2,y);};
+    require(rimAt(183).getGreen()>rimAt(183).getRed()
+        && rimAt(329).getBlue()>rimAt(329).getGreen(),"selected rail lost spectrum");
+    MixerRoutingArt::emptySocket(g,{160,365},false);
+    MixerRoutingArt::socket(g,{210,365},juce::Colours::magenta,1.f,true);
+    const auto grey = image.getPixelAt(160,365);
+    require(grey.getAlpha()>220 && std::abs(grey.getRed()-grey.getBlue())<32,
+        "empty send indicator invisible or coloured");
+    require(image.getPixelAt(217,365).getAlpha()>175,"active jack has not expanded");
+}
+
 static void trackGroupTaps()
 {
     using Gesture = DAW::TrackSelectionGesture;
@@ -313,6 +370,6 @@ int main(int argc,char** argv)
         catch (const std::exception& e) { std::cerr << e.what() << std::endl; return 1; }
     }
     const auto frames=argc>1?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):root.getChildFile("frames");frames.createDirectory();
-    try {trackGroupTaps();documentStreams();providerReopen(root);archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
+    try {mixerSendSockets();trackGroupTaps();documentStreams();providerReopen(root);archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
     catch(const std::exception& e){std::cerr<<"FAIL after "<<checks<<": "<<e.what()<<"\n";return 1;}
 }

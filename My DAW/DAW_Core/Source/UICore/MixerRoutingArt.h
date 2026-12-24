@@ -178,15 +178,28 @@ inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
 
 inline void socket(juce::Graphics& g, Point p, Ink tint, float opacity, bool active)
 {
-    disc(g,p,5.5f,Ink(0xff06091b).withAlpha(.94f * opacity));
-    disc(g,p,4.65f,tint.withAlpha(opacity));
-    disc(g,p,3.15f,Ink(0xff100e25).withAlpha(opacity));
+    const float r = active ? 9.f : 6.5f;
+    if (active) disc(g,p,r+2.5f,tint.withAlpha(.23f * opacity));
+    disc(g,p,r,Ink(0xff06091b).withAlpha(.96f * opacity));
+    disc(g,p,r*.86f,tint.withAlpha(opacity));
+    disc(g,p,r*.60f,Ink(0xff100e25).withAlpha(opacity));
     if (active)
-        disc(g,p,2.0f,tint.interpolatedWith(juce::Colours::white,.58f).withAlpha(opacity));
-    disc(g,p + Point{-1.65f,-3.65f},.9f,juce::Colours::white.withAlpha(.92f * opacity));
+        disc(g,p,r*.38f,tint.interpolatedWith(juce::Colours::white,.58f).withAlpha(opacity));
+    disc(g,p + Point{-.30f*r,-.66f*r},r*.15f,juce::Colours::white.withAlpha(.92f * opacity));
 }
 
-// A directed, tapered light ribbon. Clip the tail in arc space as the light
+inline void emptySocket(juce::Graphics& g, Point p, bool highlight)
+{
+    const auto ink = Ink(highlight ? 0xffdefff9 : 0xffacb3c1);
+    disc(g,p,10.f,Ink(0xe6070910));
+    disc(g,p,8.5f,ink);
+    disc(g,p,6.9f,Ink(highlight ? 0xff315861 : 0xff242735));
+    g.setColour(ink);
+    g.drawLine(p.x-3.6f,p.y,p.x+3.6f,p.y,1.5f);
+    g.drawLine(p.x,p.y-3.6f,p.x,p.y+3.6f,1.5f);
+}
+
+// A directed, tapered// A directed, tapered light ribbon. Clip the tail in arc space as the light
 // leaves the source and fade at the receiver before the next launch.
 inline void pulse(juce::Graphics& g, const Curve& curve, Ink tint, float scale,
                   float seconds, float alpha)

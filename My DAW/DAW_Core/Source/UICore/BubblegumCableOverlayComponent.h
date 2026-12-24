@@ -60,18 +60,20 @@ public:
         float radius = 0.f, gain = 0.f;
         bool active = false;
         juce::Colour tint { 0xffae6aff };
-        bool dial() const noexcept { return isDestination && !isSidechain; }
+        bool available = false;
+        bool dial() const noexcept { return isDestination && !isSidechain && !available; }
         bool contains(juce::Point<float> p) const noexcept
         {
             if (radius > 0.f)
                 return std::abs(p.y - point.y) <= MixerSendDial::Lane::touch
                     && std::abs(p.x - point.x) <= MixerSendDial::Lane::touch;
-            return point.getDistanceFrom(p) <= 12.f;
+            return point.getDistanceFrom(p) <= (available ? 20.f : 12.f);
         }
         bool sameRoute(const CableAnchorHit& other) const noexcept
         {
             return sourceTrack == other.sourceTrack && destTrack == other.destTrack
-                && isSidechain == other.isSidechain && isDestination == other.isDestination;
+                && isSidechain == other.isSidechain && isDestination == other.isDestination
+                && available == other.available;
         }
     };
 
@@ -197,7 +199,7 @@ public:
 
     /** Event-driven Mixer/offscreen state refresh callback. */
     std::function<void()> onTick;
-    std::function<void()> onDialChanged;
+    std::function<void()> onDialChanged, onSendCreated;
 
     void setShowSendBadges(bool show) { showSendBadges_ = show; repaint(); }
     void setShowSidechainBadges(bool show) { showSidechainBadges_ = show; repaint(); }
@@ -258,7 +260,7 @@ private:
                 includePoint(s.endpoints.destination);
             }
         for (const auto& hit : cableAnchors_)
-            if (hit.isSidechain)
+            if (hit.isSidechain || hit.available)
                 includePoint(hit.point);
         return damage.getIntersection(getLocalBounds());
     }
@@ -291,6 +293,7 @@ private:
 
     std::vector<bubblegum::BubblegumSendRecord> cachedSendRecords_;
     std::vector<bubblegum::CableWorldSnapshot>  cachedSnapshots_;
+    std::vector<CableAnchorHit>                 availableSockets_;
     std::vector<CableAnchorHit>                 cableAnchors_; // rebuilt each frame bake
 
     std::size_t cachedLayoutHash_    = 0;
@@ -333,7 +336,9 @@ private:
     std::optional<juce::MouseInputSource> unboundedMouse_;
    #endif
     float initialGain_ = 1.f, sidechainLight_ = 0.f, touchY_ = 0.f;
-    bool draggingWetDry_ = false, secondary_ = false, lastTapTouch_ = false;
+    bool draggingWetDry_ = false, secondary_ = false;
+    using PointerType = juce::MouseInputSource::InputSourceType;
+    PointerType lastTapType_ = PointerType::mouse, pressType_ = PointerType::mouse;
     double lastTapMs_ = 0.0;
     const CableAnchorHit* anchorAt(juce::Point<float>) const noexcept;
     void finishPress();

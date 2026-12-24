@@ -294,13 +294,14 @@ struct PhoneFloatingToolHint
 {
     PanelBounds bounds{};
     int tipX = -1;
+    bool below = false;
 };
 constexpr PhoneFloatingToolHint phoneFloatingToolHint(int width, int height,
-    PanelBounds tool) noexcept
+    PanelBounds tool, bool toolbar = false) noexcept
 {
     constexpr int margin = 4, cardH = 76, tailInset = 24;
     if (width < 160 || height < cardH + margin || tool.width <= 0 || tool.height <= 0
-        || tool.x < 0 || tool.y < cardH + margin
+        || tool.x < 0 || tool.y < 0
         || static_cast<long long>(tool.x) + tool.width > width
         || static_cast<long long>(tool.y) + tool.height > height)
         return {};
@@ -309,9 +310,17 @@ constexpr PhoneFloatingToolHint phoneFloatingToolHint(int width, int height,
     const int preferred = centre - cardW/2;
     const int left = preferred < margin ? margin
         : preferred > width-cardW-margin ? width-cardW-margin : preferred;
-    const int tip = centre-left;
-    if (tip < tailInset || tip > cardW-tailInset) return {};
-    return {{left,tool.y-cardH,cardW,cardH},tip};
+    // The panel stays above its grid. A top toolbar may use the free area
+    // below it and clamp its tail at the first/last button near a screen edge.
+    const bool below = tool.y < cardH + margin;
+    int tip = centre-left;
+    if (toolbar)
+    {
+        if (below && tool.y + tool.height > height - margin - cardH) return {};
+        tip = tip < tailInset ? tailInset : tip > cardW-tailInset ? cardW-tailInset : tip;
+    }
+    else if (below || tip < tailInset || tip > cardW-tailInset) return {};
+    return {{left,below ? tool.y+tool.height : tool.y-cardH,cardW,cardH},tip,below};
 }
 static_assert(phoneFloatingToolHint(390,844,{120,150,80,60}).bounds.y == 74);
 static_assert(phoneFloatingToolHint(390,844,{120,150,80,60}).tipX

@@ -1,4 +1,6 @@
 #include "BubblegumCableOverlayComponent.h"
+#include "MixerSendTarget.h"
+#include "ApexPointerPolicy.h"
 #include "MixerPanel.h"
 #include "MixerRoutingArt.h"
 #include "MixerOverlayStackingCore.h"
@@ -716,6 +718,33 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
                 .expanded(14.f).getSmallestIntegerContainer().getIntersection(getLocalBounds());
             pulseDamage_ = pulseDamage_.isEmpty() ? r : pulseDamage_.getUnion(r);
         }
+        // Reuse eligibility across pulse paints. Never offer a collapsed
+        // child's proxy, an offscreen stub or a partially obscured terminal.
+        availableSockets_.clear();
+        if (activeStrip && activeStrip->getTrack().getID() == sourceId
+            && !activeStrip->getTrack().isMaster())
+        {
+            for (auto* strip : strips)
+            {
+                if (!strip || strip == activeStrip || !strip->isShowing() || sideFor(strip) != 0) continue;
+                const auto id = strip->getTrack().getID();
+                const auto point = getLocalPoint(strip, strip->getCableTip());
+                const float right = strip->getTrack().isMaster() ? vpRightX : channelRightX;
+                if (point.x < vpLeftX + 10.f || point.x > right - 10.f
+                    || folderSendCountCache_.count(id) || folderSidechainCountCache_.count(id)
+                    || !canAddMixerSend(*bgV2_->routingGraph, sourceId, id)) continue;
+                CableAnchorHit offer;
+                offer.sourceTrack = sourceId;
+                offer.destTrack = id;
+                offer.isDestination = offer.available = true;
+                offer.tip = offer.point = point;
+                // A blue SC jack stays operable. Put its additional send
+                // socket on the same centreline, clear of the SC touch area.
+                if (bgV2_->hasSidechainFromTo(sourceId, id))
+                    offer.point.y += 34.f;
+                availableSockets_.push_back(offer);
+            }
+        }
         if (cachedSourceId_ != sourceId) sidechainLight_ = 0.f;
         cachedSourceId_ = sourceId;
         cachedLayoutHash_ = layoutHash;
@@ -929,6 +958,13 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             }
         }
 
+        for (const auto& offer : availableSockets_)
+        {
+            if (offer.point != offer.tip && external
+                && !dialLane_.reduced(10.f).contains(offer.point)) continue;
+            cableAnchors_.push_back(offer);
+        }
+
         // ── Folder badges ─────────────────────────────────────────────────────
         folderBadges_.clear();
         auto& folderSendCount      = folderSendCountCache_;
@@ -1108,7 +1144,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
 void BubblegumCableOverlayComponent::mouseMove(const juce::MouseEvent& e)
 {
     const auto* a = anchorAt(e.position);
-    if (a && a->dial())
+    if (a && (a->dial() || a->available))
     {
         if (!hoveredDial_ || !hoveredDial_->sameRoute(*a))
         {
@@ -1122,6 +1158,7 @@ void BubblegumCableOverlayComponent::mouseMove(const juce::MouseEvent& e)
         repaint();
     }
     juce::String newTip;
+    if (a && a->available) newTip = "Add send";
     juce::Point<int> newPos = e.getPosition();
 
     for (const auto& badge : folderBadges_)
@@ -1236,6 +1273,12 @@ void BubblegumCableOverlayComponent::paintTerminals(juce::Graphics& g)
     for (const auto& a : cableAnchors_)
     {
         if (!a.isDestination) continue;
+        if (a.available)
+        {
+            const auto& focusSocket = pressed_ ? pressed_ : hoveredDial_;
+            MixerRoutingArt::emptySocket(g, a.point, focusSocket && focusSocket->sameRoute(a));
+            continue;
+        }
         if (a.isSidechain)
         {
             if (a.active && sidechainLight_ > 0.f && !bgV2_->sidechainCable.reducedMotion)
@@ -1248,7 +1291,7 @@ void BubblegumCableOverlayComponent::paintTerminals(juce::Graphics& g)
         }
         const auto& selected = pressed_ ? pressed_ : hoveredDial_;
         const bool highlight = selected ? selected->sameRoute(a)
-            : (lastTapTouch_ && lastTap_ && lastTap_->sameRoute(a));
+            : (lastTapType_ != PointerType::mouse && lastTap_ && lastTap_->sameRoute(a));
         if (a.radius > 0.f)
             MixerRoutingArt::sendDial(g, a.point, a.radius + (highlight ? 2.f : 0.f),
                                       a.gain, !a.active, highlight, a.tint);
@@ -1279,6 +1322,9 @@ bool BubblegumCableOverlayComponent::routeValid(const CableAnchorHit& a) const
     if (!shouldRender()) return false;
     auto source = bgV2_->sourceSync.getSourceTrackId();
     if (source.isEmpty()) source = mixerPanel_->getSelectedTrackId();
+    if (a.available)
+        return snapshotCacheValid_ && a.sourceTrack == source
+            && canAddMixerSend(*bgV2_->routingGraph, source, a.destTrack);
     return a.sourceTrack == source && (a.isSidechain
         ? bgV2_->hasSidechainFromTo(source, a.destTrack)
         : bgV2_->hasSendFromTo(source, a.destTrack));
@@ -1313,8 +1359,9 @@ void BubblegumCableOverlayComponent::mouseDown(const juce::MouseEvent& e)
     const auto* hit = anchorAt(e.position);
     if (!hit || !routeValid(*hit)) return;
     const auto pos = e.getScreenPosition();
+    pressType_ = e.source.getType();
     secondary_ = e.mods.isPopupMenu();
-    gesture_.begin(e.source.getIndex(), pos.x, pos.y, hit->dial() && !secondary_, e.source.isTouch());
+    gesture_.begin(e.source.getIndex(), pos.x, pos.y, hit->dial() && !secondary_, ApexPointerPolicy::isDirect(e));
     pressed_ = *hit;
     touchY_ = e.position.y;
     if (hit->dial())
@@ -1325,14 +1372,15 @@ void BubblegumCableOverlayComponent::mouseDown(const juce::MouseEvent& e)
 void BubblegumCableOverlayComponent::mouseDrag(const juce::MouseEvent& e)
 {
     const auto pos = e.getScreenPosition();
-    if (!pressed_ || !gesture_.owns(e.source.getIndex(), e.source.isTouch())
+    if (!pressed_ || pressType_ != e.source.getType()
+        || !gesture_.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))
         || !gesture_.move(e.source.getIndex(), pos.x, pos.y)) return;
     if (gesture_.moved()) lastTap_.reset();
     if (!gesture_.adjusting()) return;
     const auto a = *pressed_;
     if (!routeValid(a)) { finishPress(); return; }
     const auto up = -(float)gesture_.deltaY(pos.y);
-    const auto gain = e.source.isTouch()
+    const auto gain = ApexPointerPolicy::isDirect(e)
         ? MixerSendDial::touchGain(initialGain_, up, touchY_, (float)getHeight() - touchY_)
         : MixerSendDial::gainAfterDrag(initialGain_, up);
     if (bgV2_->getSendLevelFromTo(a.sourceTrack, a.destTrack) == gain) return;
@@ -1356,28 +1404,41 @@ void BubblegumCableOverlayComponent::mouseDrag(const juce::MouseEvent& e)
 
 void BubblegumCableOverlayComponent::mouseUp(const juce::MouseEvent& e)
 {
-    if (!pressed_ || !gesture_.owns(e.source.getIndex(), e.source.isTouch())) return;
+    if (!pressed_ || pressType_ != e.source.getType()
+        || !gesture_.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))) return;
     const auto a = *pressed_;
     const auto pos = e.getScreenPosition();
     const auto release = gesture_.release(e.source.getIndex(), pos.x, pos.y);
-    const auto* hit = anchorAt(e.position);
+    const auto* hit = snapshotCacheValid_ ? anchorAt(e.position) : nullptr;
     const bool tap = gesture_.mayActivate(release, e.mouseWasDraggedSinceMouseDown())
-                  && hit && a.sameRoute(*hit);
+                  && hit && a.sameRoute(*hit) && (!a.available
+                      || (a.point.getDistanceFrom(hit->point) <= 3.f && e.getLengthOfMousePress() < 500));
     const bool secondary = secondary_;
     finishPress();
     if (!tap || !routeValid(a)) { lastTap_.reset(); return; }
+
+    if (a.available)
+    {
+        lastTap_.reset();
+        if (secondary) return;
+        bgV2_->handleTargetTapFrom(a.sourceTrack, a.destTrack);
+        requestTopologyRefresh();
+        if (onSendCreated && bgV2_->hasSendFromTo(a.sourceTrack, a.destTrack))
+            onSendCreated();
+        return;
+    }
 
     if (a.dial() && !secondary)
     {
         // A tap inspects the level. Reset only on a second clean tap on
         // this same route, never on a drag, a scroll or a different dial.
         const double now = juce::Time::getMillisecondCounterHiRes();
-        if (!lastTap_ || !a.sameRoute(*lastTap_) || lastTapTouch_ != e.source.isTouch()
+        if (!lastTap_ || !a.sameRoute(*lastTap_) || lastTapType_ != e.source.getType()
             || now - lastTapMs_ > 350.0 || a.point.getDistanceFrom(lastTap_->point) > 12.f)
         {
             lastTap_ = a;
             lastTapMs_ = now;
-            lastTapTouch_ = e.source.isTouch();
+            lastTapType_ = e.source.getType();
             return;
         }
         lastTap_.reset();

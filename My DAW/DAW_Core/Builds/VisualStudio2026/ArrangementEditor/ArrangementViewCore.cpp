@@ -1227,7 +1227,6 @@ namespace ArrangementEditor
         g.fillAll(fromU32(Col::bg));
 
         // Draw track lanes
-        int trackH = (int)m_zoom.getTrackHeightPx();
         const int trackCount = getArrangementTrackCount();
         const int contentTop = arrangementContentTop();
         const auto visibleBounds = getViewportPaintBounds().getIntersection(g.getClipBounds());
@@ -1258,6 +1257,8 @@ namespace ArrangementEditor
 
         for (int i = firstVisibleTrack; i < lastVisibleTrack; ++i)
         {
+            const int trackH = getPhysicalLaneHeight(i);
+            if (trackH == 0) continue;
             const int y = getLaneTopForIndex(i);
             if (i % 2 == 0)
             {
@@ -1339,6 +1340,8 @@ namespace ArrangementEditor
             const int masterOffset = m_engineTrackManager->hasMasterTrack() ? 1 : 0;
             for (int i = firstVisibleTrack; i < lastVisibleTrack; ++i)
             {
+                const int trackH = getPhysicalLaneHeight(i);
+                if (trackH == 0) continue;
                 const int laneY = getLaneTopForIndex(i);
                 if (i < masterOffset)
                 {
@@ -1956,8 +1959,6 @@ namespace ArrangementEditor
 
         uint64_t phase1LanesDrawn = 0;
 
-        const int trackH = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
-        const int top = arrangementContentTop();
 
         for (int i = 0; i < m_engineTrackManager->getNumTracks(); ++i)
         {
@@ -1987,6 +1988,8 @@ namespace ArrangementEditor
                 continue;
 
             const int masterOffset = (m_engineTrackManager->hasMasterTrack() ? 1 : 0);
+            const int trackH = getPhysicalLaneHeight(i + masterOffset);
+            if (trackH == 0) continue;
             const float yTop = (float)getLaneTopForIndex(i + masterOffset);
             const float laneHeight = (float)getAutomationLaneVisualHeight(trackH);
             const auto laneBounds = juce::Rectangle<float>(0.0f,
@@ -2222,7 +2225,7 @@ namespace ArrangementEditor
         const auto pps = m_zoom.getPixelsPerSecond();
         const int x = static_cast<int>(std::floor(previewBinX(bin, pps)));
         const auto masterLane = damage.withY(getLaneTopForIndex(0))
-            .withHeight(m_zoom.getTrackHeightPx()).getIntersection(damage);
+            .withHeight(getPhysicalLaneHeight(0)).getIntersection(damage);
         const auto repaintMaster = [this, visible](juce::Rectangle<int> dirty)
         {
             if (dirty.isEmpty())
@@ -2326,7 +2329,7 @@ namespace ArrangementEditor
             || !m_engineTrackManager->hasMasterTrack())
             return;
 
-        const int laneHeight = m_zoom.getTrackHeightPx();
+        const int laneHeight = getPhysicalLaneHeight(0);
         const int laneY = getLaneTopForIndex(0);
         const auto visible = getViewportPaintBounds().withTrimmedTop(arrangementContentTop());
         const auto dirty = visible.withY(laneY).withHeight(laneHeight)
@@ -2497,7 +2500,7 @@ namespace ArrangementEditor
     TimelineZoomController::Lanes ArrangementViewCore::zoomLanes() const noexcept
     {
         return { arrangementContentTop(), m_zoom.getTrackHeightPx(),
-                 getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels };
+                 getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels, &m_laneOffsets };
     }
 
     TimelineZoomController::Scale ArrangementViewCore::requestedZoom() const noexcept
@@ -2554,10 +2557,17 @@ namespace ArrangementEditor
              vertical && startEdge ? (double)viewport->getViewHeight() : 0.0
         };
         auto lanes = zoomLanes();
-        const int takeCount = lanes.takePixels / DAW::TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(lanes.trackHeight);
+        const int takeCount = lanes.takePixels / DAW::TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(lanes.heightAt(lanes.expandedLane));
         reference = TimelineZoomController::clamp(reference, m_zoom.scale());
         lanes.trackHeight = TimelineZoomController::displayHeight(reference.laneHeight);
-        lanes.takePixels = takeCount * DAW::TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(lanes.trackHeight);
+        std::vector<int> referenceOffsets;
+        if (lanes.trackHeight != m_zoom.getTrackHeightPx() && !m_laneOffsets.empty())
+        {
+            buildLaneOffsets(lanes.trackHeight, referenceOffsets);
+            lanes.offsets = &referenceOffsets;
+        }
+        lanes.takePixels = takeCount * DAW::TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(
+            lanes.heightAt(lanes.expandedLane));
         queueZoom({ TimelineZoomController::clamp(target, requestedZoom()),
                     TimelineZoomController::capture(reference, origin, focus, lanes),
                     focus, !vertical, vertical }, false);
@@ -2592,6 +2602,7 @@ namespace ArrangementEditor
         m_zoom.apply(request.scale);
         request.scale = m_zoom.scale();
         const bool heightChanged = oldHeight != m_zoom.getTrackHeightPx();
+        if (heightChanged) refreshTrackHeights();
         const bool scaleChanged = heightChanged || oldScale != m_zoom.getPixelsPerSecond();
         if (!scaleChanged && !request.projectX && !request.projectY)
             return;
@@ -2991,7 +3002,7 @@ namespace ArrangementEditor
 
     juce::Rectangle<int> ArrangementViewCore::projectClipBounds(const ArrangementClipModel& clip) const
     {
-        int trackH = (int)m_zoom.getTrackHeightPx();
+        const int trackH = getPhysicalLaneHeight(clip.trackIndex);
 
         int x = timeToScreenX(clip.startTime);
         const int w = juce::jmax(4, timeToScreenX(clip.visualLength()));
@@ -3929,8 +3940,8 @@ namespace ArrangementEditor
             if (isAutomationComponentAt(e.getPosition()) || isAutomationInteractionBlockingClipAt(e.getPosition()))
                 return;
 
-            const int trackH = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
             const int trackIndex = getLaneIndexForY(e.y);
+            const int trackH = getPhysicalLaneHeight(trackIndex);
             const int masterOffset = m_engineTrackManager->hasMasterTrack() ? 1 : 0;
             const int engineTrackIndex = trackIndex - masterOffset;
 
@@ -5840,6 +5851,7 @@ namespace ArrangementEditor
         int64_t earliest = std::numeric_limits<int64_t>::max(), latest = 0;
         int first = std::numeric_limits<int>::max(), last = 0;
         double anchorTime = m_drag.items.front().clip.startTime;
+        int anchorTrack = m_drag.items.front().clip.trackIndex;
         for (const auto& item : m_drag.items)
         {
             const auto sample = (int64_t)std::llround(item.clip.startTime * rate);
@@ -5847,7 +5859,11 @@ namespace ArrangementEditor
             latest = std::max(latest, sample);
             first = std::min(first, item.clip.trackIndex);
             last = std::max(last, item.clip.trackIndex);
-            if (item.clipId == m_drag.clipId) anchorTime = item.clip.startTime;
+            if (item.clipId == m_drag.clipId)
+            {
+                anchorTime = item.clip.startTime;
+                anchorTrack = item.clip.trackIndex;
+            }
         }
         const int anchorX = m_drag.currentMouse.x - m_drag.mouseOffsetX;
         const double rawTime = anchorTime + double(anchorX - m_drag.anchorOriginalBounds.getX())
@@ -5858,6 +5874,7 @@ namespace ArrangementEditor
         const int h = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
         const int dy = m_drag.currentMouse.y - m_drag.mouseOffsetY - m_drag.anchorOriginalBounds.getY();
         const int requestedTracks = getInlineExpandedLaneIndex() >= 0 ? 0
+            : !m_laneOffsets.empty() ? getLaneIndexForY(m_drag.currentMouse.y) - anchorTrack
             : (dy + (dy >= 0 ? h/2 : -h/2))/h;
         const int firstAllowed = m_engineTrackManager && m_engineTrackManager->hasMasterTrack() ? 1 : 0;
         const int lastAllowed = m_engineTrackManager ? firstAllowed + m_engineTrackManager->getNumTracks()-1
@@ -9438,7 +9455,7 @@ namespace ArrangementEditor
             if (anchorClip)
             {
                 g.setColour(anchorClip->colour.withAlpha(0.07f));
-                g.fillRect(0, laneY, getWidth(), trackH);
+                g.fillRect(0, laneY, getWidth(), getPhysicalLaneHeight(destTrack));
             }
         }
 
@@ -9454,7 +9471,8 @@ namespace ArrangementEditor
         {
             const auto& clip = item.clip;
             const int clipW  = juce::jmax(4, item.bounds.getWidth());
-            const int clipH  = juce::jmax(8, item.bounds.getHeight());
+            const int clipH = juce::jmax(8, item.bounds.getHeight()
+                + getPhysicalLaneHeight(clip.trackIndex + trackDelta) - getPhysicalLaneHeight(clip.trackIndex));
 
             // Use the captured renderer Y so ghosts follow the exact visual rows
             // where the selected clips started, including cross-track selections.
@@ -10736,7 +10754,10 @@ int ArrangementViewCore::getInlineExpandedLaneIndex() const noexcept
         || m_engineTrackManager == nullptr)
         return -1;
     const int index = m_engineTrackManager->getTrackIndex(m_inlinePlaylistTrackId);
-    return index < 0 ? -1 : index + (m_engineTrackManager->hasMasterTrack() ? 1 : 0);
+    if (index < 0) return -1;
+    const int lane = index + (m_engineTrackManager->hasMasterTrack() ? 1 : 0);
+    return (size_t)(lane + 1) < m_laneOffsets.size() && m_laneOffsets[(size_t)lane + 1] == m_laneOffsets[(size_t)lane]
+        ? -1 : lane;
 }
 
 int ArrangementViewCore::getInlinePlaylistExtraForLane(int laneIndex) const noexcept
@@ -10744,18 +10765,73 @@ int ArrangementViewCore::getInlinePlaylistExtraForLane(int laneIndex) const noex
     return laneIndex == getInlineExpandedLaneIndex() ? m_inlinePlaylistExtraPixels : 0;
 }
 
+void ArrangementViewCore::buildLaneOffsets(int base, std::vector<int>& offsets) const
+{
+    offsets.clear();
+    if (!m_engineTrackManager || (m_trackHeights.empty() && m_collapsedFolderIds.empty()))
+        return;
+    const int count = m_engineTrackManager->getNumTracks();
+    offsets.reserve((size_t)count + 2);
+    offsets.push_back(0);
+    auto append = [&](const DAW::Track* track)
+    {
+        const int height = !track ? base : isTrackHiddenByCollapsedFolder(track) ? 0
+            : m_trackHeights.pixels(track->getID(), { base, TimelineZoomController::minTrackHeight,
+                                                       TimelineZoomController::maxTrackHeight });
+        offsets.push_back(offsets.back() + height);
+    };
+    if (m_engineTrackManager->hasMasterTrack())
+        append(m_engineTrackManager->getMasterTrack());
+    for (int i = 0; i < count; ++i)
+        append(m_engineTrackManager->getTrack(i));
+}
+
+void ArrangementViewCore::refreshTrackHeights(bool reset)
+{
+    if (reset) m_trackHeights.clear();
+    buildLaneOffsets(m_zoom.getTrackHeightPx(), m_laneOffsets);
+}
+
+void ArrangementViewCore::resizeTrackLanes(const DAW::TrackID& pressed,
+    const std::vector<DAW::TrackID>& selection, int travel, bool begin)
+{
+    if (!m_engineTrackManager || m_applyingZoom || m_drag.active || m_drag.pending) return;
+    if (begin)
+    {
+        m_trackHeights.begin(pressed, selection, [this](const auto&)
+        {
+            return DAW::TrackSizing<DAW::TrackID>::Size{ m_zoom.getTrackHeightPx(),
+                TimelineZoomController::minTrackHeight, TimelineZoomController::maxTrackHeight };
+        });
+        return;
+    }
+    if (!m_trackHeights.drag(pressed, travel)) return;
+    refreshTrackHeights();
+    {
+        const juce::ScopedValueSetter<bool> transaction(m_applyingZoom, true);
+        if (onZoomLayout) onZoomLayout(true);
+    }
+    m_clipVisibilityGuard = {};
+    updateClipRendererVisibility(ClipBoundsUpdate::all);
+    updateAutomationLayout(true);
+    repaint();
+    if (onZoomPresented) onZoomPresented();
+}
+
+int ArrangementViewCore::getPhysicalLaneHeight(int index) const noexcept
+{
+    if (m_laneOffsets.empty()) return m_zoom.getTrackHeightPx();
+    return zoomLanes().heightAt(index);
+}
+
 int ArrangementViewCore::getLaneTopForIndex(int laneIndex) const noexcept
 {
-    return DAW::TrackPlaylistInlineLayoutCore::topOfLane(
-        laneIndex, juce::jmax(1, (int)m_zoom.getTrackHeightPx()),
-        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels, arrangementContentTop());
+    return zoomLanes().laneTop(laneIndex);
 }
 
 int ArrangementViewCore::getLaneIndexForY(int y) const noexcept
 {
-    return DAW::TrackPlaylistInlineLayoutCore::laneAtY(
-        y, juce::jmax(1, (int)m_zoom.getTrackHeightPx()),
-        getInlineExpandedLaneIndex(), m_inlinePlaylistExtraPixels, arrangementContentTop());
+    return zoomLanes().laneAt(y);
 }
 
 void ArrangementViewCore::setInlinePlaylistExpansion(
@@ -10794,7 +10870,6 @@ juce::Rectangle<int> ArrangementViewCore::getTrackLaneBounds(const DAW::TrackID&
             if (isTrackHiddenByCollapsedFolder(track))
                 return {};
 
-    const int trackH = juce::jmax(1, (int)m_zoom.getTrackHeightPx());
     int laneIndex = -1;
 
     if (m_engineTrackManager != nullptr)
@@ -10821,7 +10896,7 @@ juce::Rectangle<int> ArrangementViewCore::getTrackLaneBounds(const DAW::TrackID&
     if (laneIndex < 0)
         return {};
 
-    return { 0, getLaneTopForIndex(laneIndex), getWidth(), trackH };
+    return { 0, getLaneTopForIndex(laneIndex), getWidth(), getPhysicalLaneHeight(laneIndex) };
 }
 
 juce::Rectangle<int> ArrangementViewCore::getClipBounds(const juce::Uuid& clipId) const
@@ -10881,6 +10956,7 @@ void ArrangementViewCore::setCollapsedFolderIds(const std::unordered_set<DAW::Tr
         return;
 
     m_collapsedFolderIds = ids;
+    refreshTrackHeights();
     rebuildClipRenderers();
     updateAutomationLayout();
     repaint();

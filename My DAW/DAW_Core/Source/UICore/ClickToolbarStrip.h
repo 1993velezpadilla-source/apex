@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "../ClickCore/ClickStateModel.h"
 #include "../ThemeCore/Theme.h"
+#include "ToolbarPress.h"
 
 namespace DAW {
 
@@ -53,10 +54,12 @@ public:
         g.fillRoundedRectangle(volArea.withWidth(volArea.getWidth() * v), 3.0f);
         g.setColour(a.color.borderSoftA);
         g.drawRoundedRectangle(volArea, 3.0f, 1.0f);
+        press_.paint(g);
     }
 
     void resized() override
     {
+        press_.cancel();
         auto b = getLocalBounds();
         clickBounds_ = b.removeFromLeft(42).reduced(1, 4);
         countBounds_ = b.removeFromLeft(30).reduced(1, 4);
@@ -65,7 +68,49 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (clickBounds_.contains(e.getPosition()))
+        dragStartVolume_ = state_.volumeLinear.load(std::memory_order_relaxed);
+        if (ApexPointerPolicy::isDirect(e) && !e.mods.isRightButtonDown())
+        {
+            const auto click = hitArea(clickBounds_, e);
+            const auto count = hitArea(countBounds_, e);
+            const auto volume = hitArea(volumeBounds_, e);
+            if (click.contains(e.getPosition())) press_.begin(e, click, "Metronome");
+            else if (count.contains(e.getPosition())) press_.begin(e, count, "Count-in");
+            else if (volume.contains(e.getPosition())) press_.begin(e, volume, "Metronome volume");
+            return;
+        }
+        activate(e);
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (ApexPointerPolicy::isDirect(e) && press_.release(e)) activate(e);
+    }
+
+    void visibilityChanged() override { if (!isShowing()) press_.cancel(); }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (ApexPointerPolicy::isDirect(e) && press_.move(e)) return;
+        if (!hitArea(volumeBounds_, e).contains(e.getMouseDownPosition())) return;
+        const float v = juce::jlimit(0.0f, 1.0f, dragStartVolume_ + (float) e.getDistanceFromDragStartX() * 0.01f);
+        state_.volumeLinear.store(v, std::memory_order_relaxed);
+        repaint();
+    }
+
+private:
+    // Use the full height of the strip for direct input, including the
+    // padding above and below the narrow volume meter.
+    juce::Rectangle<int> hitArea(juce::Rectangle<int> slot, const juce::MouseEvent& e) const
+    {
+        if (!ApexPointerPolicy::isDirect(e) || slot.getWidth() <= 0) return slot;
+        const int margin = slot == volumeBounds_ ? 3 : 1;
+        return getLocalBounds().getIntersection(slot.withY(0).withHeight(getHeight()).expanded(margin, 0));
+    }
+
+    void activate(const juce::MouseEvent& e)
+    {
+        if (hitArea(clickBounds_, e).contains(e.getPosition()))
         {
             if (e.mods.isRightButtonDown())
             {
@@ -78,25 +123,15 @@ public:
             }
             repaint();
         }
-        else if (countBounds_.contains(e.getPosition()))
+        else if (hitArea(countBounds_, e).contains(e.getPosition()))
         {
             const int current = (int) state_.getCountInBars();
             const int next = current == 0 ? 1 : current == 1 ? 2 : current == 2 ? 4 : 0;
             state_.countInBars.store(next, std::memory_order_relaxed);
             repaint();
         }
-        dragStartVolume_ = state_.volumeLinear.load(std::memory_order_relaxed);
     }
 
-    void mouseDrag(const juce::MouseEvent& e) override
-    {
-        if (!volumeBounds_.contains(e.getMouseDownPosition())) return;
-        const float v = juce::jlimit(0.0f, 1.0f, dragStartVolume_ + (float) e.getDistanceFromDragStartX() * 0.01f);
-        state_.volumeLinear.store(v, std::memory_order_relaxed);
-        repaint();
-    }
-
-private:
     class Timer final : public juce::Timer {};
     void startTimerHz(int hz) { timer_.owner = this; timer_.startTimerHz(hz); }
     struct RepaintTimer final : public juce::Timer
@@ -105,6 +140,7 @@ private:
         void timerCallback() override { if (owner) owner->repaint(); }
     } timer_;
 
+    phoneui::ToolbarPress press_{*this};
     ClickStateModel& state_;
     juce::Rectangle<int> clickBounds_;
     juce::Rectangle<int> countBounds_;

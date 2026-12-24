@@ -38,6 +38,10 @@ public:
         auto collect = [&](const ios::AudioUnitRegistration& unit, AudioComponent component)
         {
             const auto& info = unit.description;
+            // An incomplete identity would turn the restore query into a
+            // wildcard and could load a different extension into the slot.
+            if (!info.componentType || !info.componentSubType || !info.componentManufacturer)
+                return;
             // iOS exposes third-party Audio Units through extensions. Some
             // registries return a description without the v3 bit. Exclude the
             // built-in Apple units, not third-party effects with missing flags.
@@ -52,6 +56,10 @@ public:
                 case kAudioUnitType_MusicEffect:
                 case kAudioUnitType_Panner:
                 {
+                    // AVFAudio can publish a description before its label.
+                    // Use the matching Core Audio name for live searches.
+                    if (!component && unit.name.isEmpty())
+                        component = AudioComponentFindNext(nullptr, &info);
                     auto d = describe(unit, component);
                     installed.emplace(d.fileOrIdentifier, d);
                     break;
@@ -64,15 +72,33 @@ public:
         };
         for (const auto& unit : ios::registeredAudioUnits())
             collect(unit, nullptr);
-        // Keep the Core Audio path too. Deduplication is by the complete
-        // component identity, not a display name or an XOR of fourCCs.
-        AudioComponentDescription query {};
-        AudioComponent component = nullptr;
-        while ((component = AudioComponentFindNext(component, &query)) != nullptr)
+       #if TARGET_OS_SIMULATOR
+        ++scanCount_;
+        avEffectCount_ = static_cast<int>(installed.size());
+        coreEffectCount_ = 0;
+       #endif
+        // Keep AVFAudio's broad snapshot and explicitly enumerate the three
+        // supported insert types in Core Audio, including music effects.
+        // The wildcard also retains instruments, MIDI and generators for the
+        // summary. Deduplicate all results by the complete component identity.
+        constexpr OSType queries[] { kAudioUnitType_Effect, kAudioUnitType_MusicEffect,
+                                     kAudioUnitType_Panner, 0 };
+        for (const auto type : queries)
         {
-            ios::AudioUnitRegistration unit;
-            if (AudioComponentGetDescription(component, &unit.description) == noErr)
+            AudioComponentDescription query {};
+            query.componentType = type;
+            AudioComponent component = nullptr;
+            while ((component = AudioComponentFindNext(component, &query)) != nullptr)
+            {
+                ios::AudioUnitRegistration unit;
+                if (AudioComponentGetDescription(component, &unit.description) != noErr)
+                    continue;
+               #if TARGET_OS_SIMULATOR
+                if (type && unit.description.componentManufacturer != kAudioUnitManufacturer_Apple)
+                    ++coreEffectCount_;
+               #endif
                 collect(unit, component);
+            }
         }
 
         // Do not clear the native APEX entries or trigger a browser rebuild
@@ -106,6 +132,15 @@ public:
 
     juce::uint64 revision() const noexcept { return revision_; }
 
+   #if TARGET_OS_SIMULATOR
+    // Observe the production scan without forcing a refresh from the probe.
+    juce::String probeSummary() const
+    {
+        return "scans " + juce::String(scanCount_) + " / AV FX " + juce::String(avEffectCount_)
+            + " / Core third-party FX " + juce::String(coreEffectCount_);
+    }
+   #endif
+
     juce::String summary() const
     {
         return juce::String(lastCount_) + " AUv3 FX   /   " + juce::String(instrumentCount_)
@@ -117,6 +152,9 @@ private:
     double nextRefreshMs_ = 0.0;
     int lastCount_ = 0;
     juce::uint64 revision_ = 0;
+   #if TARGET_OS_SIMULATOR
+    int scanCount_ = 0, avEffectCount_ = 0, coreEffectCount_ = 0;
+   #endif
 
     // Preserve all four characters, including padding spaces, for JUCE's
     // AudioUnit identifier parser and for sessions shared between devices.
@@ -165,7 +203,7 @@ private:
         d.descriptiveName = d.name;
 
         UInt32 version = 0;
-        if (component && AudioComponentGetVersion(component, &version) == noErr)
+        if (component && d.version.isEmpty() && AudioComponentGetVersion(component, &version) == noErr)
             d.version << static_cast<int>(version >> 16) << "."
                       << static_cast<int>((version >> 8) & 0xffu) << "."
                       << static_cast<int>(version & 0xffu);

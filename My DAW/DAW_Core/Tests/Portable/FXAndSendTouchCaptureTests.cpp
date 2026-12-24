@@ -63,7 +63,14 @@ int main()
 
     TouchGesture gesture;
     gesture.begin(Target::Mix);
-    expect(gesture.update(45, 2, 40) == Motion::Mix);
+    expect(gesture.update(45, 2, 40) == Motion::Pending);
+    expect(gesture.update(4, -8, 60) == Motion::Mix);
+    expect(gesture.update(500, 0, 120) == Motion::Mix);
+    expect(wetAfterDrag(.5f, -45.f) == .75f);
+    expect(wetAfterDrag(.5f, 45.f) == .25f);
+    expect(wetAfterDrag(.5f, 0.f) == .5f);
+    expect(wetAfterDrag(.5f, -400.f) == 1.f);
+    expect(wetAfterDrag(.5f, 400.f) == 0.f);
     gesture.begin(Target::Handle);
     expect(gesture.update(0, 21, 450) == Motion::Reorder);
     gesture.begin(Target::Handle);

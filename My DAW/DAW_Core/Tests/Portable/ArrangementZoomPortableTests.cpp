@@ -56,10 +56,48 @@ namespace juce
 }
 
 #include "../../Builds/VisualStudio2026/ArrangementEditor/ArrangementZoomCore.h"
+#include "../../Source/UICore/TrackSizing.h"
 
 int main()
 {
     using Camera = ArrangementEditor::TimelineZoomController;
+    // The same stable-ID gesture drives row heights and channel widths.
+    using Sizes = DAW::TrackSizing<int>;
+    Sizes sizes;
+    const auto measure = [](int id) { return id == 0 ? Sizes::Size{136,112,360} : Sizes::Size{96,80,288}; };
+    std::vector<int> selected{0, 1, 3};
+    sizes.begin(2, selected, measure);
+    assert(sizes.drag(2, 30));
+    assert(sizes.pixels(2, measure(2)) == 126 && sizes.pixels(1, measure(1)) == 96);
+    sizes.begin(1, selected, measure);
+    selected.clear();
+    assert(!sizes.drag(2, 90)); // unrelated pointer/track
+    assert(sizes.drag(1, 400));
+    assert(sizes.pixels(0, measure(0)) == 360 && sizes.pixels(3, measure(3)) == 288);
+    assert(sizes.drag(1, 12)); // absolute travel, including after clamping
+    assert(sizes.pixels(0, measure(0)) == 148 && sizes.pixels(1, measure(1)) == 108);
+    assert(sizes.pixels(2, measure(2)) == 126 && sizes.pixels(3, measure(3)) == 108);
+    assert(sizes.pixels(1, {192,80,288}) == 216);
+    sizes.clear();
+    assert(sizes.empty() && sizes.pixels(1, measure(1)) == 96);
+
+    // Master, a tall row with expanded takes, a hidden child and a short row.
+    const std::vector<int> offsets{0, 80, 224, 224, 260};
+    const Camera::Lanes sized{72,80,1,108,&offsets};
+    assert(sized.laneAt(71) == -1 && sized.laneAt(72) == 0 && sized.laneAt(152) == 1);
+    assert(sized.laneAt(295) == 1 && sized.laneAt(296) == -1 && sized.laneAt(403) == -1);
+    assert(sized.laneTop(3) == 404 && sized.laneAt(404) == 3 && sized.laneAt(440) == 4);
+    assert(sized.heightAt(2) == 0 && sized.heightAt(3) == 36 && sized.heightAt(4) == 80);
+    const std::vector<int> larger{0, 120, 336, 336, 390};
+    const Camera::Lanes scaled{72,120,1,162,&larger};
+    for (double y = 0; y < 710; y += 0.5)
+    {
+        const auto anchor = Camera::capture({}, {}, {0., y}, sized);
+        assert(std::abs(Camera::projectY(anchor, sized) - y) < 1.e-8);
+        const double projected = Camera::projectY(anchor, scaled);
+        assert(std::abs(projected - (y < 72 ? y : 72 + (y-72)*1.5)) < 1.e-8);
+    }
+
     assert(Camera::clipDragScale(120., 0) == 120.);
     assert(Camera::clipDragScale(120., -96) == 240.);
     assert(Camera::clipDragScale(120., 96) == 60.);

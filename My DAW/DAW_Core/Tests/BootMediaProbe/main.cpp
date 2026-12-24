@@ -25,7 +25,14 @@ int main()
                     sum += image.getPixelAt(x, y).getRed();
             return sum;
         };
-        if (light(59) <= light(66) || light(66) <= light(70) || light(71) != 0) return 9;
+        if (light(95) <= light(102) || light(102) <= light(106) || light(107) != 0) return 9;
+        const auto open = media.frame(59, portrait);
+        const auto shut = media.frame(media.frameAt(3.0), portrait);
+        if (light(72) >= light(59) || light(59) != light(83)) return 14;
+        const int logoTop = portrait ? 745 : 465;
+        for (int y = logoTop; y < open.getHeight(); y += 2)
+            for (int x = 0; x < open.getWidth(); x += 2)
+                if (open.getPixelAt(x,y) != shut.getPixelAt(x,y)) return 15;
     }
     // The device cannot be claimed twice, even if the panel is used early.
     int order = 0;
@@ -44,8 +51,11 @@ int main()
     constexpr int landing = Media::impactFrame * rate / Media::framesPerSecond;
     static_assert(landing == 90000 && sampleCount == 288000);
     if (media.frameAt(-1) != 0 || media.frameAt((landing - 1) / double(rate)) != 44
-        || media.frameAt(landing / double(rate)) != 45 || media.frameAt(2.999) != 71
-        || media.frameAt(3) != 71 || media.frameAt(100) != 71) return 3;
+        || media.frameAt(landing / double(rate)) != 45 || media.frameAt(2.8) != 59
+        || media.frameAt(3.0) != 72 || media.frameAt(3.5) != 59
+        || media.frameAt(4.0) != 96 || media.frameAt(4.499) != 107
+        || media.frameAt(4.5) != 107 || media.frameAt(100) != 107) return 3;
+    static_assert(Media::durationMs == 4500 && Media::frameCount == 108);
     juce::WavAudioFormat format;
     std::unique_ptr<juce::AudioFormatReader> audio(format.createReaderFor(
         new juce::MemoryInputStream(media.sound(), media.soundSize(), false), true));
@@ -75,5 +85,5 @@ int main()
         if (samples.getMagnitude(c, 0, sampleCount) >= 1.0f
             || samples.getSample(c, 0) != 0.0f || samples.getSample(c, sampleCount - 1) != 0.0f)
             return 7;
-    std::cout << "Both orientations, black at 3 s, audio until 6 s and handoff PASS\n";
+    std::cout << "Both orientations, fixed gaze, extra blink, black at 4.5 s, audio until 6 s and handoff PASS\n";
 }

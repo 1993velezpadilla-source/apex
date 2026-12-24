@@ -68,13 +68,13 @@ inline void seam(juce::Graphics& g, const juce::Path& path, Point hot, Ink hue, 
 
 inline void enamel(juce::Graphics& g, const juce::Path& face, float w, float h, float line, bool selected)
 {
-    // The selected strip has a warm graphite finish, baked directly into
+    // The selected strip has a cool graphite finish, baked directly into
     // the existing gradient so the animated highlight needs no panel fill.
-    Ramp black(Ink(selected ? 0xff211b12 : 0xff0c0c10), 0.f, 0.f,
-               Ink(selected ? 0xff201a11 : 0xff0b0b0d), w, h * .4f, false);
-    black.addColour(.22, Ink(selected ? 0xff231e17 : 0xff141417));
-    black.addColour(.49, Ink(selected ? 0xff161413 : 0xff101012));
-    black.addColour(.85, Ink(selected ? 0xff241f18 : 0xff151517));
+    Ramp black(Ink(selected ? 0xff101d2e : 0xff0c0c10), 0.f, 0.f,
+               Ink(selected ? 0xff23152e : 0xff0b0b0d), w, h * .4f, false);
+    black.addColour(.22, Ink(selected ? 0xff152939 : 0xff141417));
+    black.addColour(.49, Ink(selected ? 0xff10171f : 0xff101012));
+    black.addColour(.85, Ink(selected ? 0xff242038 : 0xff151517));
     g.setGradientFill(black);
     g.fillPath(face);
     edge(g, face, Ink(0xb5000000), line * 2.7f);

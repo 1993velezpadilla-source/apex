@@ -591,8 +591,22 @@ public:
             const auto target = findCreated(created, "vocal_bus");
             auto popup = std::make_unique<QuickWorkflowPopup>(h.workflow, source);
             popup->setVisible(true);
+            expect(quickWorkflowUiEnabled(QuickWorkflowTab::QuickTrack));
+            expect(!quickWorkflowUiEnabled(QuickWorkflowTab::QuickRoute));
+            auto& route = popup->getRouteTabButton();
+            expect(!route.isVisible() && !route.isEnabled() && route.getBounds().isEmpty());
+            expect(route.getParentComponent() == nullptr && !route.onClick);
+            expectEquals(popup->getTrackTabButton().getWidth(), popup->getWidth() - 20);
+            int calls = 0;
+            popup->onApply = [&calls](QuickWorkflowTab, std::vector<QuickWorkflowRequest>)
+            {
+                ++calls;
+                return QuickTrackBatchResult{};
+            };
+            pressButton(route);
             popup->showTab(QuickWorkflowTab::QuickRoute);
-            expect(popup->getTab() == QuickWorkflowTab::QuickRoute, "Route tab opens in shared shell");
+            expect(popup->getTab() == QuickWorkflowTab::QuickTrack, "Hidden Route cannot be opened");
+            expectEquals(calls, 0);
             popup->showTab(QuickWorkflowTab::QuickSend);
             expect(popup->getTab() == QuickWorkflowTab::QuickSend, "Send tab opens in shared shell");
             auto* sendCard = popup->getSendList().getCardForTarget(target);

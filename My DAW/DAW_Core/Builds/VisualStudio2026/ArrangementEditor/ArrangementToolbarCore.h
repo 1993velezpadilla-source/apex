@@ -6,7 +6,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "EditorToolCore.h"
-#include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
+#include "../../../Source/UICore/ToolbarPress.h"
 #include <functional>
 
 namespace ArrangementEditor
@@ -53,10 +53,10 @@ namespace ArrangementEditor
          *  As a real JUCE component it consumes its own mouse/touch events
          *  exclusively — a pointer-down on "+" can never fall through to a
          *  lane, clip, or track scrolled underneath the pinned toolbar. */
-        class AddTrackButton final : public juce::Button
+        class AddTrackButton final : public DAW::phoneui::ToolbarButton
         {
         public:
-            AddTrackButton() : juce::Button("Quick New Track") {}
+            AddTrackButton() : ToolbarButton("Quick New Track", "Create named tracks and buses in Quick Workflow.") {}
 
             // APEX signal-core tokens (mirrors the toolbar's local Col set —
             // kept private to this component so it never collides with the
@@ -145,14 +145,16 @@ namespace ArrangementEditor
             bool hovered = false;
         };
 
-        class BrushButton final : public juce::Button
+        class BrushButton final : public DAW::phoneui::ToolbarButton
         {
         public:
-            BrushButton() : juce::Button("Automation Brush") {}
+            BrushButton() : ToolbarButton("Brush") {}
             void paintButton(juce::Graphics&, bool hover, bool down) override;
         };
         BrushButton m_brushButton;
         DAW::phoneui::MultipleSelectButton m_multiSelectButton;
+        DAW::phoneui::ToolbarPress m_press{*this};
+        DAW::phoneui::ToolHintCard m_multiHint;
         std::vector<ToolButton> m_buttons;
         juce::Rectangle<int> m_snapButtonBounds;
         juce::Rectangle<int> m_metronomeBounds;
@@ -174,6 +176,10 @@ namespace ArrangementEditor
         void mouseMove(const juce::MouseEvent& e) override;
         void mouseExit(const juce::MouseEvent& e) override;
         void mouseDown(const juce::MouseEvent& e) override;
+        void mouseDrag(const juce::MouseEvent& e) override;
+        void mouseUp(const juce::MouseEvent& e) override;
+        void visibilityChanged() override;
+        void activateAt(const juce::MouseEvent& e);
         void showSnapMenu();
         void updateTooltip(juce::Point<int> pos);
         static juce::String snapModeLabelForIndex(int index);

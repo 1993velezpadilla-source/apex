@@ -23,7 +23,11 @@ int main(int argc, char**)
             && diagnoseProfile(H::missing, "<plist>yes</plist><plist>no</plist>", read) == H::missing
             && diagnoseProfile(H::missing, "<plist>yes", read) == H::missing
             && diagnoseProfile(H::unknown, "<plist>yes</plist>", read) == H::unknown
-            && diagnoseProfile(H::requested, "<plist>no</plist>", read) == H::requested ? 0 : 1;
+            && diagnoseProfile(H::requested, "<plist>no</plist>", read) == H::missingProfilePermission
+            && diagnoseProfile(H::requested, "<plist>yes</plist>", read) == H::requested
+            && diagnoseProfile(H::requested, "<plist>bad</plist>", read) == H::requested
+            && diagnoseProfile(H::requested, "<plist>yes</plist><plist>no</plist>", read) == H::requested
+            && diagnoseProfile(H::requested, {}, read) == H::requested ? 0 : 1;
     }
     const std::string bytes {std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>()};
     const auto status = DAW::ios::detail::inspectHostSigning(bytes, [](std::string_view xml)

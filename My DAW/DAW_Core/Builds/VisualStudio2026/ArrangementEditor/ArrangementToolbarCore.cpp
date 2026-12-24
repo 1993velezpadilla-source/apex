@@ -33,6 +33,9 @@ namespace ArrangementEditor
         // clip, Master track) can receive the same pointer interaction.
         m_addTrackBtn.setClickingTogglesState(false);
         m_multiSelectButton.getToggleStateValue().referTo(m_toolState.multipleSelectEnabled);
+        m_multiSelectButton.onHint = [this](const auto& title, const auto& help) {
+            m_multiHint.showFor(m_multiSelectButton, m_multiSelectButton.getLocalBounds(), title, help);
+        };
         m_multiSelectButton.onClick = [this] {
             if (!m_multiSelectButton.allowCommand()) return;
             m_toolState.toggleMultipleSelect();
@@ -289,10 +292,13 @@ namespace ArrangementEditor
             for (int k = -1; k <= 1; ++k)
                 g.fillEllipse(centre.x + k * 7.f - 1.75f, centre.y - 1.75f, 3.5f, 3.5f);
         }
+        m_press.paint(g);
     }
 
     void ArrangementToolbarCore::resized()
     {
+        m_press.cancel();
+        m_multiHint.dismiss();
        #if JUCE_ANDROID || JUCE_IOS
         constexpr bool mobile = true;
        #else
@@ -438,6 +444,41 @@ namespace ArrangementEditor
     }
 
     void ArrangementToolbarCore::mouseDown(const juce::MouseEvent& e)
+    {
+        if (!DAW::ApexPointerPolicy::isDirect(e) || e.mods.isRightButtonDown())
+            return activateAt(e);
+        const auto point = e.getPosition();
+        for (const auto& btn : m_buttons)
+            if (btn.bounds.contains(point))
+            {
+                m_press.begin(e, btn.bounds, juce::String(toolName(btn.tool)));
+                return;
+            }
+        if (m_snapButtonBounds.contains(point)) m_press.begin(e, m_snapButtonBounds, "Snap");
+        else if (m_autoPlaylistBounds.contains(point)) m_press.begin(e, m_autoPlaylistBounds, "Auto Playlist");
+        else if (m_autoArmBounds.contains(point)) m_press.begin(e, m_autoArmBounds, "Automation");
+        else if (m_metronomeBounds.contains(point))
+            m_press.begin(e, m_metronomeBounds, "Metronome", "Toggle the metronome click during playback and recording.");
+        else if (m_moreBounds.contains(point))
+            m_press.begin(e, m_moreBounds, "More tools", "Show the editing tools and settings that do not fit on this toolbar.");
+    }
+
+    void ArrangementToolbarCore::mouseDrag(const juce::MouseEvent& e)
+    {
+        if (DAW::ApexPointerPolicy::isDirect(e)) m_press.move(e);
+    }
+
+    void ArrangementToolbarCore::mouseUp(const juce::MouseEvent& e)
+    {
+        if (DAW::ApexPointerPolicy::isDirect(e) && m_press.release(e)) activateAt(e);
+    }
+
+    void ArrangementToolbarCore::visibilityChanged()
+    {
+        if (!isShowing()) { m_press.cancel(); m_multiHint.dismiss(); }
+    }
+
+    void ArrangementToolbarCore::activateAt(const juce::MouseEvent& e)
     {
         if (m_snapButtonBounds.contains(e.getPosition()))
         {

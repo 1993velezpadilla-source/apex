@@ -99,15 +99,18 @@ struct ApexAUProbe : std::enable_shared_from_this<ApexAUProbe>
             {
                 auto& scanner = daw->getAppCore().getPluginScanner();
                 status("Catalog revision " + juce::String(static_cast<juce::int64>(scanner.iosAudioUnitRevision()))
-                       + " / " + scanner.iosAudioUnitSummary());
+                       + " / " + scanner.iosAudioUnitSummary() + " / " + scanner.iosAudioUnitProbeSummary());
             }
             if (++retry == (lateInstall ? 1800 : 40)) return status("FAIL missing or duplicate AUv3 row");
             return juce::Timer::callAfterDelay(500, [self = shared_from_this()] { self->selectEffect(); });
         }
-        // Keep the panel alive for the picker's deferred selection callback.
-        juce::Timer::callAfterDelay(2000, [self = shared_from_this()] {
-            if (!self->picked) self->status("FAIL picker selection not delivered");
-        });
+        // finish() posted the selection to the JUCE queue. Keep the panel
+        // alive through the next message on that same FIFO. A separate timer
+        // can fire first on a busy simulator, destroying the target panel.
+        if (!juce::MessageManager::callAsync([self = shared_from_this()] {
+                if (!self->picked) self->status("FAIL picker selection not delivered");
+            }))
+            status("FAIL could not queue picker delivery check");
     }
 
     void insert(const juce::PluginDescription& effect)

@@ -7,7 +7,7 @@ namespace DAW::ios
 {
 // Local diagnostics only. iOS alone decides which extensions are visible.
 // Never use this information to filter units or gate the system query.
-enum class HostSigning { unknown, requested, missing, simulator, missingBoth, missingRequestOnly };
+enum class HostSigning { unknown, requested, missing, simulator, missingBoth, missingRequestOnly, missingProfilePermission };
 HostSigning installedHostSigning();
 
 namespace detail
@@ -17,7 +17,8 @@ namespace detail
 template <typename ReadPlist>
 HostSigning diagnoseProfile(HostSigning request, std::string_view profile, ReadPlist read)
 {
-    if (request != HostSigning::missing || profile.empty() || profile.size() > (8u << 20))
+    if ((request != HostSigning::missing && request != HostSigning::requested)
+        || profile.empty() || profile.size() > (8u << 20))
         return request;
     constexpr std::string_view close = "</plist>";
     const auto start = profile.find("<plist");
@@ -26,6 +27,8 @@ HostSigning diagnoseProfile(HostSigning request, std::string_view profile, ReadP
     const auto end = profile.find(close, start);
     if (end == std::string_view::npos) return request;
     const auto hint = read(profile.substr(start, end + close.size() - start));
+    if (request == HostSigning::requested)
+        return hint == HostSigning::missing ? HostSigning::missingProfilePermission : request;
     if (hint == HostSigning::requested) return HostSigning::missingRequestOnly;
     if (hint == HostSigning::missing) return HostSigning::missingBoth;
     return request;

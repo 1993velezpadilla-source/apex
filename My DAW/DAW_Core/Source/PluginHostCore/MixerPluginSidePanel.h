@@ -15,6 +15,7 @@
 #include "../UICore/SlimeSidePanel.h"
 #include "../UICore/FxRackGlass.h"
 #include "../UICore/KineticScroll.h"
+#include "../UICore/ApexPointerPolicy.h"
 #include "PluginPickerSheet.h"
 #include "../UICore/ClipFxFloatingPanel.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
@@ -488,7 +489,7 @@ public:
             if (mixSliderBounds_.contains(pt))
             {
                 draggingHeaderMix_ = true;
-                headerMixMoving_ = !e.source.isTouch();
+                headerMixMoving_ = !ApexPointerPolicy::isDirect(e);
                 dragStartPos_ = e.getScreenPosition();
                 dragStartValue_ = chainMixValue_;
                 return;
@@ -529,15 +530,10 @@ public:
         const auto delta = dragStartPos_ - e.getScreenPosition();
         if (!headerMixMoving_)
         {
-            if (delta.getDistanceFromOrigin() < 5.f) return;
-            if (std::abs(delta.x) > std::abs(delta.y))
-            {
-                draggingHeaderMix_ = false;
-                return;
-            }
+            if (std::abs(delta.y) < 5 || std::abs(delta.x) > std::abs(delta.y)) return;
             headerMixMoving_ = true;
         }
-        const float newValue = juce::jlimit(0.0f, 1.0f, dragStartValue_ + (float)delta.y / 180.0f);
+        const float newValue = fxpanel::wetAfterDrag(dragStartValue_, -float(delta.y));
         if (newValue != chainMixValue_) applyChainMixValue(newValue);
     }
 
@@ -574,7 +570,7 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (e.source.isTouch() && (e.mouseWasDraggedSinceMouseDown() || e.getDistanceFromDragStart() >= 5)) return;
+        if (ApexPointerPolicy::isDirect(e) && (e.mouseWasDraggedSinceMouseDown() || e.getDistanceFromDragStart() >= 5)) return;
         if (chain_ && !swipe_.contact.active() && mixSliderBounds_.contains(e.position.toInt()))
         {
             float defaultValue = 1.0f;
@@ -665,10 +661,11 @@ private:
         bool begin(const juce::MouseEvent& e, bool inList)
         {
             if (!contact.begin(e.source.getIndex(), e.source.isTouch())) return false;
-            braking = inList && e.source.isTouch() && scroll.active();
+            pointerKind = ApexPointerPolicy::kind(e);
+            braking = inList && ApexPointerPolicy::isDirect(e) && scroll.active();
             dragging = false;
             scroll.stop();
-            if (inList && e.source.isTouch())
+            if (inList && ApexPointerPolicy::isDirect(e))
             {
                 startY = e.getScreenPosition().y;
                 startView = viewport.getViewPositionY();
@@ -679,13 +676,14 @@ private:
 
         bool owns(const juce::MouseEvent& e) const noexcept
         {
-            return contact.owns(e.source.getIndex(), e.source.isTouch());
+            return pointerKind == ApexPointerPolicy::kind(e)
+                && contact.owns(e.source.getIndex(), e.source.isTouch());
         }
 
         bool end(const juce::MouseEvent& e)
         {
-            if (!contact.release(e.source.getIndex(), e.source.isTouch())) return false;
-            if (dragging) scroll.release(juce::Time::getMillisecondCounterHiRes());
+            if (!owns(e) || !contact.release(e.source.getIndex(), e.source.isTouch())) return false;
+            if (dragging && ApexPointerPolicy::shouldKineticPan(e)) scroll.release(juce::Time::getMillisecondCounterHiRes());
             else scroll.stop();
             braking = dragging = false;
             return true;
@@ -694,14 +692,14 @@ private:
         // Slot handlers capture first. This listener picks up the gaps.
         void mouseDown(const juce::MouseEvent& e) override
         {
-            if (e.source.isTouch() && !contact.active()) begin(e, true);
+            if (ApexPointerPolicy::isDirect(e) && !contact.active()) begin(e, true);
         }
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
             // Row handlers get the event first. A wet/dry edit or a deliberate
             // grip reorder retains the ignore flag for the entire gesture.
-            if (!e.source.isTouch() || !owns(e) || e.eventComponent->getViewportIgnoreDragFlag()) return;
+            if (!ApexPointerPolicy::isDirect(e) || !owns(e) || e.eventComponent->getViewportIgnoreDragFlag()) return;
             if (!dragging && e.getDistanceFromDragStart() < 8) return;
             dragging = true;
             viewport.setViewPosition(0, startView + startY - e.getScreenPosition().y);
@@ -721,6 +719,7 @@ private:
         }
 
         fxpanel::Contact contact;
+        ApexPointerPolicy::Kind pointerKind = ApexPointerPolicy::Kind::Mouse;
         bool braking = false;
     private:
         juce::Viewport& viewport;
@@ -1317,7 +1316,7 @@ private:
             dragMode_ = DragMode::None;
             clickedForToggle_ = false;
             dragStarted_ = false;
-            touchInput_ = e.source.isTouch();
+            touchInput_ = ApexPointerPolicy::isDirect(e);
             touchStartView_ = owner_.viewport_.getViewPositionY();
             dragStartPos_ = e.getScreenPosition();
             touchGesture_.begin(targetAt(e.position.toInt()), owner_.swipe_.braking);
@@ -1417,7 +1416,7 @@ private:
                 {
                     if (chain && chain->hasPlugin(index_))
                     {
-                        const auto value = juce::jlimit(0.f, 1.f, dragStartMix_ + float(delta.x) / 180.f);
+                        const auto value = fxpanel::wetAfterDrag(dragStartMix_, float(delta.y));
                         if (chain->getSlotMix(index_) != value)
                         {
                             chain->setSlotMix(index_, value);
@@ -1430,8 +1429,8 @@ private:
             if (dragMode_ != DragMode::None)
             {
                 if (!chain || !chain->hasPlugin(index_)) return;
-                const auto delta = dragStartPos_.y - e.getScreenPosition().y;
-                float wet = juce::jlimit(0.0f, 1.0f, dragStartMix_ + (float)delta / 180.0f);
+                const auto wet = fxpanel::wetAfterDrag(dragStartMix_, float(e.getScreenPosition().y - dragStartPos_.y));
+                if (chain->getSlotMix(index_) == wet) return;
                 chain->setSlotMix(index_, wet);
                 repaint();
                 clickedForToggle_ = false;

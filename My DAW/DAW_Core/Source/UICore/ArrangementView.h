@@ -472,7 +472,7 @@ trackManager_.addListener(this);
         }
         // One native main band + N alternate take bands in this SAME track.
         const int takeHeight = TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(
-            (int)core_->getZoom().getTrackHeightPx());
+            core_->getTrackLaneBounds(inlinePlaylistTrackId_).getHeight());
         const int extras = juce::jmin(TrackPlaylistInlineLayoutCore::maxTakeRows, juce::jmax(0,
             (int)track->getPlaylists().size() - 1)) * takeHeight;
         inlinePlaylistPanel_->setInlineTakeHeight(takeHeight);
@@ -505,10 +505,8 @@ trackManager_.addListener(this);
 
     int getLaneHeight(int index) const
     {
-        // Keep physical track/automation band height uniform while allowing
-        // an unfolded track to own additional virtual playlist rows.
         if (core_ != nullptr)
-            return juce::jmax(24, (int)core_->getZoom().getTrackHeightPx())
+            return core_->getPhysicalLaneHeight(index)
                    + core_->getInlinePlaylistExtraForLane(index);
         return defaultLaneHeight_;
     }
@@ -715,16 +713,6 @@ trackManager_.addListener(this);
         case CoreSnapMode::Bar4:         return SnapMode::Bar_4;
         default:                         return SnapMode::Free;
         }
-    }
-
-    void setLaneHeight(int /*index*/, int newHeight)
-    {
-        defaultLaneHeight_ = ArrangementEditor::TimelineZoomController::displayHeight(newHeight);
-        if (!core_)
-            return;
-        auto scale = core_->getZoom().scale();
-        scale.laneHeight = defaultLaneHeight_;
-        core_->zoomTo(scale, {});
     }
 
     void setMultiSelectedClips(const std::vector<juce::String>& ids)
@@ -1509,6 +1497,7 @@ private:
 
 void trackAdded(Track* track) override
     {
+        if (core_ && !trackManager_.isRestoringState()) core_->refreshTrackHeights();
         if (track != nullptr)
         {
             track->addListener(this);
@@ -1532,6 +1521,7 @@ void trackRemoved(const TrackID& trackID) override
     {
         if (trackManager_.isRestoringState())
             return;
+        if (core_) core_->refreshTrackHeights();
         refreshBrushButton();
         visibleAutomationTargets_.erase(trackID);
         lastSyncedTrackColours_.erase(trackID);
@@ -1549,6 +1539,7 @@ void trackRemoved(const TrackID& trackID) override
 
     void trackOrderChanged() override
     {
+        if (core_) core_->refreshTrackHeights();
         if (onLaneLayoutChanged)
             onLaneLayoutChanged();
 
@@ -1586,7 +1577,7 @@ void trackPropertyChanged(Track* track) override
             const int required = juce::jmin(TrackPlaylistInlineLayoutCore::maxTakeRows, juce::jmax(0,
                 (int)track->getPlaylists().size() - 1))
                 * TrackPlaylistInlineLayoutCore::takeHeightForTrackHeight(
-                    (int)core_->getZoom().getTrackHeightPx());
+                    core_->getPhysicalLaneHeight(index));
             if (core_->getInlinePlaylistExtraForLane(index) != required)
             {
                 inlineRefreshScheduled_ = true;
@@ -1695,7 +1686,7 @@ void trackPropertyChanged(Track* track) override
         const auto begin = core_->timeToScreenX(static_cast<double>(span.timelineStart) / rate);
         const auto end = core_->timeToScreenX((static_cast<double>(span.timelineStart) + span.length) / rate);
         return { span, { begin, band.getY(), juce::jmax(6, end - begin),
-                         juce::jmax(0, getPhysicalTrackHeight() - 2) }, waveform.isInputAvailable(),
+                         juce::jmax(0, band.getHeight() - 2) }, waveform.isInputAvailable(),
                  core_->getZoom().getPixelsPerSecond() / rate };
     }
 

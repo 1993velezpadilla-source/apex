@@ -10,6 +10,7 @@
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexLivingSeal.h"
 #include "CursorThemeCore.h"
+#include "TrackResizeGrip.h"
 #include "ApexRadialContextMenu.h"
 #include "ApexRadialSelection.h"
 #include "ApexPointerPolicy.h"
@@ -46,6 +47,11 @@ public:
         : track_(track)
     {
         track_.addListener(this);
+        addAndMakeVisible(heightGrip_);
+        heightGrip_.resize = [this](int travel, bool begin)
+        {
+            if (onHeightDrag) onHeightDrag(track_.getID(), travel, begin);
+        };
         setOpaque(true);
         setBufferedToImage(true);
         setSize(200, 72);
@@ -328,7 +334,7 @@ public:
     std::function<void(TrackRow*)> onSelected;
     std::function<void(TrackRow*, const juce::ModifierKeys&)> onSelectedWithModifiers;
     std::function<void(TrackRow*, juce::Colour)> onColorChanged;
-    std::function<void(TrackRow*, int deltaY)> onHeightDrag;
+    std::function<void(const TrackID&, int travel, bool begin)> onHeightDrag;
     std::function<void(TrackRow*, const juce::MouseEvent&)> onReorderDrag;
     std::function<void(TrackRow*)> onReorderDrop;
     /** Double-click on the row body (outside controls) — Quick Send mode toggle. */
@@ -342,6 +348,7 @@ public:
 
     void brakeTouch()
     {
+        if (phoneRowTap_.eligible) repaint();
         phoneRowTap_.eligible = false;
         takeTouchTap_.gate.eligible = false;
         if (touchRowCandidate_)
@@ -542,7 +549,7 @@ public:
                                   selectionPulse_.strength);
                 if (foldedNumber_ >= 0)
                 {
-                    g.setColour(selected ? champagne::gold() : a.color.textPrimary);
+                    g.setColour(selected ? champagne::highlight() : a.color.textPrimary);
                     g.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
                     g.drawFittedText(master ? juce::String("M") : juce::String(foldedNumber_),
                                      lane.withTrimmedLeft(leadingSafeInset_).reduced(4,0),
@@ -736,11 +743,21 @@ public:
             drawInputButton(g, inputBounds_, inputHover_);
         }
 
-        if (!master && resizeHover_)
+        // Acknowledge contact immediately, but perform the action only
+        // after a clean release over the original hit target.
+        if (phoneRowTracking_ && phoneRowTap_.eligible)
         {
-            g.setColour(champagne::gold().withAlpha(.75f));
-            g.fillRoundedRectangle(.30f * getWidth(), (float)getPrimaryHeight()-3.f, .40f * getWidth(), 2.f, 1.f);
+            const juce::Rectangle<float> faces[] { {}, phoneMenuBounds_, muteBounds_, soloBounds_,
+                armBounds_, {}, {}, monitorBounds_, automationBounds_, inputBounds_, playlistBounds_,
+                automationTargetBounds_, preFaderBounds_, trimBounds_, chevronBounds_, pianoRollBounds_ };
+            const int key = phoneRowTap_.pressed;
+            if (key > 0 && key < int(std::size(faces)) && !faces[key].isEmpty())
+            {
+                g.setColour(juce::Colour(0x51a6fff9));
+                g.fillRoundedRectangle(faces[key].reduced(1.f), 4.f);
+            }
         }
+
     }
 
     void paintTakeLanes(juce::Graphics& g, int primaryHeight)
@@ -832,6 +849,11 @@ public:
 
     void resized() override
     {
+        // The same edge remains above the embedded portrait mixer strip and
+        // above the main band when virtual takes are unfolded beneath it.
+        const int h = getPrimaryHeight();
+        const int edge = juce::jlimit(4, 8, h / 8);
+        heightGrip_.setBounds(0, h - edge, getWidth(), edge);
         layoutTrackRename();
         layoutHeaderControls();
         layoutTitle();
@@ -992,6 +1014,7 @@ public:
             if (!phoneRowTracking_) phoneRowLastScreen_ = e.getScreenPosition();
             phoneRowTracking_ = true;
             phoneRowTap_.begin(phoneControlAt(e.position), e.source.getIndex());
+            repaint();
             return;
         }
         if(ApexPointerPolicy::isDirect(e))
@@ -1017,13 +1040,13 @@ public:
     {
         // On wide touchscreens too, a swipe over arm/solo/input is navigation.
         // Reuse the existing stationary tap gate without delaying a mouse.
-        if (!confirmedButton && (e.source.isTouch() || (compactPhoneRow_ && !track_.isMaster()
-                && ApexPointerPolicy::isDirect(e))) && !e.mods.isPopupMenu()
+        if (!confirmedButton && ApexPointerPolicy::isDirect(e) && !e.mods.isPopupMenu()
             && (phoneRowTracking_ || phoneControlAt(e.position) != 0))
         {
             if (!phoneRowTracking_) phoneRowLastScreen_ = e.getScreenPosition();
             phoneRowTracking_ = true;
             phoneRowTap_.begin(phoneControlAt(e.position), e.source.getIndex());
+            repaint();
             return;
         }
         if (!track_.isMaster() && playlistExtraHeight_ > 0
@@ -1175,12 +1198,6 @@ public:
             return;
         }
 
-        if (!track_.isMaster() && e.y >= getHeight() - 5)
-        {
-            dragStartY_ = e.getScreenY();
-            dragMode_ = DragMode::Resize;
-            return;
-        }
         if (isFolderBus_ && !track_.isMaster() && chevronBounds_.contains(e.position))
         {
             folderExpanded_ = !folderExpanded_;
@@ -1277,15 +1294,13 @@ public:
                         touchRowViewportStartY_ = viewport->getViewPositionY();
                 }
             }
-            if (!touchRowCandidate_ || !e.source.isTouch())
+            if (!touchRowCandidate_)
                 notifySelectionForInteraction(e.mods);
         }
     }
 
     void mouseMove(const juce::MouseEvent& e) override
     {
-        bool wasHover = resizeHover_;
-        resizeHover_ = (!track_.isMaster() && e.y >= getHeight() - 5);
         bool pm = muteHover_, pp = pianoHover_, ps = soloHover_, pmon = monitorHover_, pa = armHover_, ptr = trimHover_, paut = automationHover_, pat = automationTargetHover_;
         bool pc = chevronHover_;
         bool pin = inputHover_;
@@ -1301,11 +1316,8 @@ public:
         trimHover_    = !track_.isMaster() && trimBounds_.contains(e.position);
         inputHover_   = !track_.isMaster() && inputBounds_.contains(e.position);
         chevronHover_ = isFolderBus_ && !track_.isMaster() && chevronBounds_.contains(e.position);
-        if (wasHover != resizeHover_ || pm != muteHover_ || pp != pianoHover_ || ps != soloHover_ || pmon != monitorHover_ || pa != armHover_ || ptr != trimHover_ || paut != automationHover_ || pat != automationTargetHover_ || pc != chevronHover_ || pin != inputHover_ || pf != preFaderHover_)
+        if (pm != muteHover_ || pp != pianoHover_ || ps != soloHover_ || pmon != monitorHover_ || pa != armHover_ || ptr != trimHover_ || paut != automationHover_ || pat != automationTargetHover_ || pc != chevronHover_ || pin != inputHover_ || pf != preFaderHover_)
         {
-            setMouseCursor(DAW::CursorThemeCore::getStandard(
-                resizeHover_ ? juce::MouseCursor::UpDownResizeCursor
-                             : juce::MouseCursor::NormalCursor));
             repaint();
         }
 
@@ -1330,8 +1342,6 @@ public:
             currentTooltip_ = "Automation Target\nSelect which plugin parameter this track's automation lane controls.";
         else if (pianoHover_)
             currentTooltip_ = "Piano Roll\nOpen the piano roll editor for MIDI clips on this track.";
-        else if (resizeHover_)
-            currentTooltip_ = "Drag to resize\nChange the height of this track header.";
         else if (chevronHover_)
             currentTooltip_ = folderExpanded_ ? "Collapse folder\nHide tracks inside this folder." : "Expand folder\nShow tracks inside this folder.";
         else
@@ -1346,17 +1356,19 @@ public:
             const auto now=e.getScreenPosition();
             if(!takeTouchTap_.gate.eligible && !takeTouchTap_.gate.blocked
                 && takeTouchTap_.gate.activeCount==1 && onPhoneRowScroll
-                && ApexPointerPolicy::shouldKineticPan(e))
+                && ApexPointerPolicy::isDirect(e))
                 onPhoneRowScroll(takeTouchLastScreen_.y-now.y);
             takeTouchLastScreen_=now;
             return;
         }
         if (phoneRowTracking_)
         {
+            const bool wasEligible = phoneRowTap_.eligible;
             phoneRowTap_.move(e.source.getIndex(), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+            if (wasEligible && !phoneRowTap_.eligible) repaint();
             const auto now = e.getScreenPosition();
             if (!phoneRowTap_.eligible && !phoneRowTap_.blocked
-                && phoneRowTap_.activeCount == 1 && onPhoneRowScroll && ApexPointerPolicy::shouldKineticPan(e))
+                && phoneRowTap_.activeCount == 1 && onPhoneRowScroll && ApexPointerPolicy::isDirect(e))
                 onPhoneRowScroll(phoneRowLastScreen_.y - now.y);
             phoneRowLastScreen_ = now;
             return;
@@ -1376,7 +1388,7 @@ public:
                 dragMode_ = DragMode::None;
                 // TrackList positions rows from the shared timeline offset.
                 // Its normal body has no parent viewport in this layout.
-                if (onPhoneRowScroll && ApexPointerPolicy::shouldKineticPan(e))
+                if (onPhoneRowScroll && ApexPointerPolicy::isDirect(e))
                 {
                     const int dy = touchRowDownScreen_.y - screen.y;
                     touchRowDownScreen_ = screen;
@@ -1397,13 +1409,7 @@ public:
             return;
         }
 
-        if (dragMode_ == DragMode::Resize && dragStartY_ >= 0 && onHeightDrag)
-        {
-            int delta = e.getScreenY() - dragStartY_;
-            dragStartY_ = e.getScreenY();
-            onHeightDrag(this, delta);
-        }
-        else if (dragMode_ == DragMode::PendingReorder && dragStartY_ >= 0)
+        if (dragMode_ == DragMode::PendingReorder && dragStartY_ >= 0)
         {
             if (std::abs(e.getScreenY() - dragStartY_) > 6)
                 dragMode_ = DragMode::Reorder;
@@ -1435,13 +1441,14 @@ public:
             const bool activate = phoneRowTap_.release(e.source.getIndex(), control,
                 e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
             phoneRowTracking_ = phoneRowTap_.activeCount > 0 || phoneRowTap_.overflowCount > 0;
+            repaint();
             if (activate && control >= 7) handleTrackPress(e, true);
             else if (activate) activatePhoneControl(control, e.mods);
             return;
         }
         rowHold_.cancel();
         const bool selectTouchRow = touchRowCandidate_ && menuPointer_ == e.source.getIndex()
-            && e.source.isTouch() && getLocalBounds().contains(e.getPosition())
+            && ApexPointerPolicy::isDirect(e) && !touchRowScrolling_ && getLocalBounds().contains(e.getPosition())
             && e.getScreenPosition().toFloat().getDistanceFrom(touchRowDownScreen_.toFloat()) <= 10.f;
         const bool showTouchMenu = touchRowCandidate_ && menuPointer_==e.source.getIndex()
             && ApexPointerPolicy::isDirect(e)
@@ -1473,7 +1480,7 @@ public:
         if (isRenamingTrack()) return;
         if (nameHitBounds_.contains(e.position))
         {
-            if (e.source.isTouch() && e.mouseWasDraggedSinceMouseDown()) return;
+            if (ApexPointerPolicy::isDirect(e) && e.mouseWasDraggedSinceMouseDown()) return;
             startTrackRename();
         }
         else if (!track_.isMaster())
@@ -1507,7 +1514,6 @@ public:
 
     void mouseExit(const juce::MouseEvent&) override
     {
-        resizeHover_ = false;
         pianoHover_ = false; muteHover_ = false; soloHover_ = false; monitorHover_ = false; armHover_ = false; automationHover_ = false; automationTargetHover_ = false; trimHover_ = false;
         preFaderHover_ = false;
         inputHover_ = false;
@@ -2091,7 +2097,7 @@ private:
 public:
     std::function<void(const TrackID&)> onDuplicateTrack;
     std::function<void(const TrackID&)> onDeleteTrack;
-    enum class DragMode { None, Resize, PendingReorder, Reorder };
+    enum class DragMode { None, PendingReorder, Reorder };
     DragMode dragMode_ = DragMode::None;
     int  height_      = 72;
     int  playlistExtraHeight_ = 0;
@@ -2106,7 +2112,7 @@ public:
     double touchRowDownMs_ = 0.0;
     int touchRowViewportStartY_ = 0;
     bool selected_    = false;
-    bool resizeHover_ = false;
+    TrackResizeGrip heightGrip_{false};
     bool pluginDropHover_ = false;
     bool pianoHover_ = false;
     bool muteHover_ = false, soloHover_ = false, monitorHover_ = false, armHover_ = false, trimHover_ = false;
@@ -3389,7 +3395,7 @@ public:
         return (actual >= 0 && actual < trackRows_.size()) ? trackRows_[actual] : nullptr;
     }
 
-    std::function<void(int index, int newHeight)> onRowHeightChanged;
+    std::function<void(const TrackID&, int travel, bool begin)> onRowHeightChanged;
     std::function<void(const TrackID&)>          onTrackSelected;
     std::function<void()>                       onQuickAddTrackRequested;
     std::function<void(const TrackID&)>          onDeleteTrackRequested;
@@ -3964,6 +3970,10 @@ private:
             masterRow->setCompactPhoneRow(compactPhoneHeader_);
             masterRow->onPhoneRowScroll = [this](int dy) { return onReorderAutoScroll && onReorderAutoScroll(dy); };
             masterRow->setDesiredHeight(108);
+            masterRow->onHeightDrag = [this](const TrackID& id, int travel, bool begin)
+            {
+                if (onRowHeightChanged) onRowHeightChanged(id, travel, begin);
+            };
             masterRow->setSelected(selectedTrackIds_.count(masterRow->getTrackID()) > 0, masterRow->getTrackID() == primaryTrackId_);
             masterRow->onPresentationDemandChanged = [this]
             {
@@ -4067,13 +4077,9 @@ private:
                 };
                 if (row->isFolderBusRow())
                     row->setFolderExpanded(collapsedFolders_.count(track->getID()) == 0);
-                row->onHeightDrag = [this, visibleRowIndex](TrackRow* r, int delta)
+                row->onHeightDrag = [this](const TrackID& id, int travel, bool begin)
                 {
-                    r->setDesiredHeight(r->getDesiredHeight() + delta);
-                    if (onRowHeightChanged)
-                        onRowHeightChanged(visibleRowIndex,
-                            r->getDesiredHeight() - r->getPlaylistExtraHeight());
-                    resized();
+                    if (onRowHeightChanged) onRowHeightChanged(id, travel, begin);
                 };
                 row->onFolderToggled = [this](const TrackID& fid, bool expanded)
                 {

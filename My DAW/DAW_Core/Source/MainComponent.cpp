@@ -1719,10 +1719,11 @@ MainComponent::MainComponent()
         trackListW_ = juce::jlimit(kTrackListMin, kTrackListMax, trackListW_ + deltaX);
         resized();
     };
-    trackList_->onRowHeightChanged = [this](int index, int newHeight)
+    trackList_->onRowHeightChanged = [this](const DAW::TrackID& id, int travel, bool begin)
     {
-        const int masterOffset = appCore_.getTrackManager().hasMasterTrack() ? 1 : 0;
-        arrangement_->setLaneHeight(index + masterOffset, newHeight);
+        if (arrangement_ && arrangement_->getCore())
+            arrangement_->getCore()->resizeTrackLanes(id, begin ? getSelectedTrackIdsInProjectOrder()
+                                                               : std::vector<DAW::TrackID>{}, travel, begin);
     };
     trackList_->onTrackSelected = [this](const DAW::TrackID& id)
     {
@@ -2787,13 +2788,19 @@ MainComponent::MainComponent()
         if (masterOffset > 0)
             trackList_->setMasterRowHeight(arrangement_->getLaneHeight(0));
 
-        auto n = juce::jmin(trackList_->getNumRows(), arrangement_->getNumLanes() - masterOffset);
-        for (int i = 0; i < n; ++i)
+        // Headers omit collapsed descendants. Match their stable IDs in a
+        // single ordered pass, including while a reorder is rebuilding rows.
+        const auto& tracks = appCore_.getTrackManager();
+        int visible = 0;
+        for (int i = 0; i < tracks.getNumTracks(); ++i)
         {
-            trackList_->setRowHeight(i, arrangement_->getLaneHeight(i + masterOffset));
-            if (auto* row = trackList_->getRow(i))
-                row->setPlaylistExtraHeight(
-                    arrangement_->getInlinePlaylistExtraForLane(i + masterOffset));
+            auto* row = trackList_->getRow(visible);
+            if (!row) break;
+            const auto* track = tracks.getTrack(i);
+            if (!track || track->getID() != row->getTrackID()) continue;
+            const int lane = i + masterOffset;
+            trackList_->setRowHeight(visible++, arrangement_->getLaneHeight(lane));
+            row->setPlaylistExtraHeight(arrangement_->getInlinePlaylistExtraForLane(lane));
         }
         trackList_->resized();
         trackList_->repaint();
@@ -3626,6 +3633,11 @@ MainComponent::MainComponent()
     addChildComponent(mixerViewport_);
 
     mixerWindow_ = std::make_unique<DAW::MixerWindow>();
+    mixerPanel_->minimumBankWidth = [this]
+    {
+        return mixerWindow_ && !mixerDocked_ && !mixerWindow_->isEmbedded()
+            ? DAW::FloatingWindowBase::kMinW - mixerWindow_->floatingChromeWidth() : 0;
+    };
     mixerWindow_->setPhonePresentation(usesPhoneMixerPresentation());
     mixerWidthGesture_.isChannel = [](juce::Component* c)
     {
@@ -3688,7 +3700,11 @@ MainComponent::MainComponent()
         bindTrackMenus();
         refreshBubblegumOffscreenState();
     };
-    trackList_->onRowsRebuilt = bindTrackMenus;
+    trackList_->onRowsRebuilt = [bindTrackMenus, syncTrackHeaders]
+    {
+        bindTrackMenus();
+        syncTrackHeaders();
+    };
     bindTrackMenus();
     mixerWindow_->setContent(&mixerViewport_);
     mixerWindow_->setVisible(!usesPhoneMixerPresentation());
@@ -3775,9 +3791,24 @@ MainComponent::MainComponent()
         cableOverlay_.repaint();
     };
 
-    // The panel owns its complete content width.  A floating window is sized
-    // once to the six-normal-strip + Master default; later track rebuilds must
-    // update the viewport extent without overriding a user's window resize.
+    mixerPanel_->onContentWidthChanged = [this](int contentWidth)
+    {
+        if (!mixerWindow_ || mixerDocked_ || portraitMixerLayout()) return;
+        if (usesPhoneMixerPresentation())
+        {
+            const auto fit = phoneMixerFit();
+            mixerWindow_->fitToChannels(contentWidth, fit.safe.x, fit.safe.width);
+        }
+        else
+        {
+            const int margin = juce::jlimit(0, 40, (getWidth() - DAW::FloatingWindowBase::kMinW) / 2);
+            mixerWindow_->fitToChannels(contentWidth, margin, getWidth() - margin * 2);
+        }
+        // The scrollbar can appear/disappear without a window size change.
+        mixerWindow_->resized();
+        offscreenRefreshCache_.active = false;
+        refreshBubblegumOffscreenState();
+    };
     if (!mixerDocked_ && mixerWindow_ && mixerPanel_)
         setDefaultMixerWindowBounds();
 
@@ -5240,6 +5271,12 @@ MainComponent::MainComponent()
     {
         if (bubblegumPanel_ && bubblegumPanel_->isVisible())
             bubblegumPanel_->refresh();
+    };
+    cableOverlay_.onSendCreated = [this]
+    {
+        refreshBubblegumFeedback();
+        if (quickSendMode_.isActive()) updateQuickSendUI();
+        if (bubblegumPanel_ && bubblegumPanel_->isVisible()) bubblegumPanel_->refresh();
     };
     bubblegumPanel_->onSendChanged = [this]
     {
@@ -6966,6 +7003,11 @@ void MainComponent::projectLoaded()
         startupPanel_->dismiss();
     }
 
+    // Track dimensions are UI state scoped to this session, including Save As
+    // copies that may reuse all stable IDs from the previous document.
+    if (arrangement_ && arrangement_->getCore()) arrangement_->getCore()->refreshTrackHeights(true);
+    if (mixerPanel_) mixerPanel_->clearTrackWidths();
+
     // Restore collapsed folder state from the already parsed project tree.
     // Re-parsing the complete project here doubled XML I/O on the message thread.
     auto& pm = appCore_.getProjectManager();
@@ -7040,10 +7082,10 @@ void MainComponent::updateWindowTitle()
 
 void MainComponent::syncFolderCollapseState()
 {
-    if (trackList_)
-        trackList_->setCollapsedFolders(collapsedFolderTrackIds_);
     if (arrangement_)
         arrangement_->setCollapsedFolders(collapsedFolderTrackIds_);
+    if (trackList_)
+        trackList_->setCollapsedFolders(collapsedFolderTrackIds_);
     if (mixerPanel_)
         mixerPanel_->setCollapsedFolderBuses(collapsedFolderTrackIds_);
 }
@@ -7755,13 +7797,11 @@ void MainComponent::toggleQuickSendMode(const DAW::TrackID& sourceId)
             if (auto* mw = dynamic_cast<DAW::MixerWindow*>(mixerWindow_.get()))
             {
                 mw->restoreIfMinimized();
-                // Quick Send's desktop 800x260 recovery must never enlarge
-                // the phone Mixer beyond its portrait/landscape safe area.
+                // Restore the collapsed height without inflating the fitted width.
                 if (DAW::mobile::quickSendNeedsDesktopMixerMinimum(
                         usesPhoneMixerPresentation(), mw->getHeight(),
                         DAW::MixerWindow::kMixerMinH))
-                    mw->setSize(juce::jmax(mw->getWidth(), 800),
-                                DAW::MixerWindow::kMixerMinH);
+                    mw->setSize(mw->getWidth(), DAW::MixerWindow::kMixerMinH);
                 // Force a re-layout of the content viewport. When the window
                 // was minimized the content is hidden and its bounds are only
                 // restored by layoutContent(), which runs on resized() — and
@@ -8342,6 +8382,11 @@ DAW::mobile::FloatingMixerFit MainComponent::phoneMixerFit() const
         safe.getWidth(), getHeight(), phoneChromeBottom(),
         phoneBottomReserve(),
         mixerWindow_->floatingChromeHeight(), mixerPanel_ && mixerPanel_->mobileRoutingVisualsEnabled());
+    if (mixerPanel_ && fit.safe.width > 0)
+    {
+        fit.window.width = mixerWindow_->fittedWidth(mixerPanel_->getDefaultVisibleContentWidth(), fit.safe.width);
+        fit.window.x = fit.safe.x + (fit.safe.width - fit.window.width) / 2;
+    }
     fit.safe.x += safe.getX();
     fit.window.x += safe.getX();
     return fit;
@@ -8708,13 +8753,7 @@ void MainComponent::openQuickWorkflow(DAW::QuickWorkflowTab tab,
                                       const juce::Rectangle<int>& anchorOverride,
                                       const DAW::TrackID& sourceId)
 {
-    if (tab == DAW::QuickWorkflowTab::QuickSend
-        && !DAW::kQuickSendWorkflowUiEnabled)
-        return;
-
-    // One presentation shell for all three Quick Workflow tabs.  CallOutBox
-    // owns the popup lifetime; all model mutations stay in QuickWorkflowCore.
-    if (quickWorkflow_ == nullptr)
+    if (!DAW::quickWorkflowUiEnabled(tab) || quickWorkflow_ == nullptr)
         return;
 
     auto anchor = anchorOverride;
@@ -8747,6 +8786,11 @@ void MainComponent::openQuickWorkflow(DAW::QuickWorkflowTab tab,
                                 std::vector<DAW::QuickWorkflowRequest> requests)
     {
         DAW::QuickTrackBatchResult result;
+        if (workflowTab != DAW::QuickWorkflowTab::QuickTrack)
+        {
+            result.error = "Only Quick Track is available in Quick Workflow.";
+            return result;
+        }
         auto* self = safeThis.getComponent();
         if (self == nullptr || self->quickWorkflow_ == nullptr)
             return result;
@@ -8761,8 +8805,7 @@ void MainComponent::openQuickWorkflow(DAW::QuickWorkflowTab tab,
         if (before.isEquivalentTo(after))
             return result;
 
-        const auto description = workflowTab == DAW::QuickWorkflowTab::QuickRoute
-            ? "Quick Route Workflow" : "Quick Track Workflow";
+        const auto description = "Quick Track Workflow";
         CommandManager::getInstance().execute(
             std::make_unique<ProjectTopologyStateCommand>(
                 projectManager, before, after, description, true));
@@ -9872,7 +9915,12 @@ MainComponent::~MainComponent()
     removeMouseListener(&mixerScrollGesture_);
     mixerScrollGesture_.cancel();
     if (trackList_) trackList_->onRowsRebuilt = {};
-    if (mixerPanel_) mixerPanel_->onStripsRebuilt = {};
+    if (mixerPanel_)
+    {
+        mixerPanel_->onStripsRebuilt = {};
+        mixerPanel_->onContentWidthChanged = {};
+        mixerPanel_->minimumBankWidth = {};
+    }
    #if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
     androidGpuContext_.detach();
    #endif
@@ -11023,12 +11071,13 @@ void MainComponent::paintWindowEdges(juce::Graphics& g, int w, int h) const
         }
         if (!g.reduceClipRegion(side.x, getY() + start, side.width, end - start)) continue;
         const int scroll = timelineViewport_->getViewPositionY();
-        const int laneH = core->getZoom().getTrackHeightPx();
         const int count = juce::jmax(3, arrangement_->getNumLanes());
         int first = core->getLaneIndexForY(scroll + core->arrangementContentTop());
         if (first < 0) first = juce::jmax(0, core->getInlineExpandedLaneIndex());
         for (int i = first; i < count; ++i)
         {
+            const int laneH = core->getPhysicalLaneHeight(i);
+            if (laneH <= 0) continue;
             const int y = top + core->getLaneTopForIndex(i) - scroll;
             if (y >= end) break;
             if (i % 2 == 0) band(y, laneH, c.panelA);
@@ -11370,7 +11419,12 @@ void MainComponent::resized()
                     mixerWindow_->setBounds(fit.safe.x, fit.safe.y, fit.safe.width, fit.safe.height);
                 else if (!mixerWindow_->isMinimized())
                 {
-                    const auto next = mobileMixerPlacement_.resolve(fit, currentBounds);
+                    auto next = mobileMixerPlacement_.resolve(fit, currentBounds);
+                    if (mixerWindow_->followsContentWidth())
+                    {
+                        next.width = fit.window.width;
+                        next = DAW::mobile::constrainFloatingMixerPlacement(fit, next);
+                    }
                     mixerWindow_->setBounds(next.x, next.y, next.width, next.height);
                 }
             }
@@ -11379,6 +11433,11 @@ void MainComponent::resized()
             mixerWindow_->setBounds(area);
         else if (!mixerWindowPlaced_)
             setDefaultMixerWindowBounds();
+        else if (mixerPanel_ && mixerWindow_->followsContentWidth())
+        {
+            const int margin = juce::jlimit(0, 40, (getWidth() - DAW::FloatingWindowBase::kMinW) / 2);
+            mixerWindow_->fitToChannels(mixerPanel_->getDefaultVisibleContentWidth(), margin, getWidth() - margin * 2);
+        }
     }
 
     if (playlistPanel_ && playlistPanel_->getParentComponent() == this)
@@ -11493,6 +11552,7 @@ void MainComponent::setDefaultMixerWindowBounds()
 {
     if (!mixerWindow_ || !mixerPanel_)
         return;
+    mixerWindow_->resetWidthFit();
 
    #if JUCE_ANDROID || JUCE_IOS
     if (usesPhoneMixerPresentation())
@@ -11515,28 +11575,12 @@ void MainComponent::setDefaultMixerWindowBounds()
     }
    #endif
 
-    // The outer frame/title chrome is not part of the Mixer content width.
-    // Derive it from the live window rather than duplicating frame constants.
-    const int chromeW = juce::jmax(0,
-        mixerWindow_->getWidth() - mixerWindow_->getContentArea().getWidth());
-    const int desiredContentW = mixerPanel_->getDefaultVisibleContentWidth();
-    const int availableContentW = mixerPanel_->getWidth();
-    const int contentW = availableContentW > 0
-        ? juce::jmin(desiredContentW, availableContentW)
-        : desiredContentW;
-
-    // A project with fewer than six normal tracks should not receive an
-    // unnecessary blank region, while a larger project remains scrollable.
-    const int desiredWindowW = juce::jmax(DAW::FloatingWindowBase::kMinW,
-                                         contentW + chromeW);
-    const int maxWindowW = juce::jmax(DAW::FloatingWindowBase::kMinW,
-                                      availableContentW + chromeW);
-    const int windowW = juce::jmin(desiredWindowW, maxWindowW);
     const int windowY = juce::jmax(kMenuH + kTransportH + 20,
                                    getHeight() - 380);
 
     const int margin = juce::jlimit(0,40,(getWidth()-DAW::FloatingWindowBase::kMinW)/2);
-    const int width = juce::jmin(windowW,juce::jmax(DAW::FloatingWindowBase::kMinW,getWidth()-margin*2));
+    const int width = mixerWindow_->fittedWidth(mixerPanel_->getDefaultVisibleContentWidth(),
+        getWidth() > 0 ? getWidth() - margin * 2 : std::numeric_limits<int>::max());
     const int x = juce::jmax(margin,juce::jmin(80,getWidth()-width-margin));
     mixerWindow_->setBounds(x, windowY, width, 320);
     mixerWindowPlaced_ = true;

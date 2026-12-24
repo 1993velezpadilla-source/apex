@@ -2,7 +2,19 @@
 
 ## Qué se descubrió
 
-La IPA 19 de desarrollo se distribuyó sin firma y sin perfil. El ejecutable carecía de la solicitud `inter-app-audio` que JUCE genera para el host. Eso deja el acceso a los AUv3 en manos de la firma local. Una captura con cero FX, instrumentos y MIDI no permite saber qué permisos quedaron después de instalar. Tampoco identifica un fallo de un fabricante.
+La captura de la pestaña AUv3 del iPad muestra cero efectos, instrumentos y procesadores MIDI. APEX leyó la firma del ejecutable instalado y el perfil incorporado, y en ambos faltaba `inter-app-audio`. Es una pista concreta sobre esa instalación. Apple [documenta este permiso](https://developer.apple.com/documentation/bundleresources/entitlements/inter-app-audio) para el acceso del host a las extensiones Audio Unit. El permiso conserva el nombre histórico de Inter-App Audio aunque el formato usado sea AUv3.
+
+La IPA 32 verificada antes de instalar ya contenía la solicitud en el ejecutable. El paquete de CI carece de perfil personal. Una firma posterior puede cambiar tanto el identificador de la app como sus permisos. No se conoce qué versión concreta se instaló para tomar la captura. Para aislar la causa se debe verificar el paquete después de su última firma y comparar el catálogo de APEX con otro host en el mismo dispositivo.
+
+## Cómo hacen la selección otros DAWs móviles
+
+| Host | Comportamiento documentado | Qué comparar en APEX |
+| --- | --- | --- |
+| [Logic Pro para iPad](https://support.apple.com/es-es/guide/logicpro-ipad/lpipa3df90db/ipados) | La app de iPadOS instala una extensión que aparece en la categoría Audio Units de efectos o instrumentos. | Comprobar que el efecto esté disponible en ese iPad. Una licencia de Mac por sí sola no lo instala. |
+| [GarageBand para iPhone](https://support.apple.com/es-co/guide/garageband-iphone/chse67d3af5f/ios) | Permite usar extensiones en un instrumento o en la cadena de efectos. | Comparar un efecto de audio en Plug-ins y EQ con Track FX y Master FX. |
+| [Cubasis](https://download.steinberg.net/downloads_software/Cubasis/Cubasis_3_Web_Help/ACCESSORIES.html) | Clasifica Audio Units por destino y ofrece efectos en las inserciones y los envíos. | Verificar por separado audio, instrumentos y MIDI, incluso si las listas de las otras clases están vacías. |
+
+[FabFilter](https://www.fabfilter.com/news/1561543200/fabfilter-pro-plug-ins-now-available-in-auv3-format-on-ios) distingue las antiguas compras internas de Auria de las extensiones AUv3 para otros hosts. Para comparar, elegir la edición móvil que aparece en más de un DAW.
 
 [n-Track](https://ntrack.com/ios-multitrack-studio.php/support) documenta el control de Audio Units dentro del DAW. [Audio Evolution Mobile](https://apps.apple.com/us/app/audio-evolution-mobile-studio/id1094758623) admite efectos, instrumentos y AU MIDI. [Cubasis](https://download.steinberg.net/downloads_software/Cubasis/Cubasis_3_Web_Help/ACCESSORIES.html) separa esos destinos. Estas fuentes describen el comportamiento público. Los detalles de implementación de APEX siguen las interfaces documentadas por Apple.
 
@@ -19,6 +31,13 @@ La IPA 19 de desarrollo se distribuyó sin firma y sin perfil. El ejecutable car
 - `Apple/AudioUnitEditor.mm`, funciones `installedHostSigning` y `registeredAudioUnits`, consulta la firma propia para orientar al usuario y [enumera los componentes registrados](https://developer.apple.com/documentation/audiotoolbox/incorporating-audio-effects-and-instruments) sin especificar fabricante, subtipo ni tipo. Una firma ilegible se informa como desconocida. El resultado de ese diagnóstico jamás bloquea una unidad.
 - `My DAW/DAW_Core/Source/PluginScanCore/IOSAudioUnitCatalog.h`, método `refresh`, combina el registro de AVFAudio con Core Audio en el hilo de interfaz. Elimina duplicados por tipo, subtipo y fabricante. FX acepta efectos, efectos musicales y panoramizadores. Los contadores de instrumentos, generadores y MIDI se mantienen separados. APEX no carga ejecutables de otras aplicaciones desde el sistema de archivos.
 - `Apple/juce-ios-au-host.patch` conserva los tres códigos de cuatro caracteres e inicia la [instanciación asíncrona](https://developer.apple.com/documentation/audiotoolbox/hosting-audio-unit-extensions-using-the-auv2-api) cuando la versión o las banderas lo requieren. `PluginChainCore::loadAudioUnitAsync` instala el efecto en el destino seleccionado. `AudioUnitEditor::requestView` solicita la interfaz al proveedor. Si tarda, se ofrecen controles genéricos disponibles y se recibe la vista tardía sin interrumpir un arrastre.
+
+## Registro, selección y fallos independientes
+
+1. `AudioUnitRegistrationWatch` escucha cambios de AVFAudio y AudioToolbox, además de la vuelta a primer plano. Agrupa avisos en el hilo de interfaz. [Apple describe los cambios de registro](https://developer.apple.com/documentation/AVFAudio/AVAudioUnitComponentManager/registrationsChangedNotification). Si una extensión aún no aparece cuando llega el aviso, `PluginPickerSheet::trackReload` mantiene la consulta periódica con límite de frecuencia.
+2. `IOSAudioUnitCatalog::refresh` combina el inventario general con consultas de Core Audio para `aufx`, `aumf` y `aupn`. Recupera el nombre si falta y rechaza identificadores incompletos. La lista de efectos no ofrece instrumentos ni procesadores MIDI como inserciones de audio.
+3. Si la lista contiene el efecto, registrar por separado la selección, la instancia, el procesamiento, la vista del proveedor y la reapertura del proyecto. Un fallo de interfaz o de carga puede ocurrir con un catálogo correcto.
+4. En el simulador de iPhone de [la ejecución 32](https://github.com/1993velezpadilla-source/apex/actions/runs/51450192492), PlugInKit observó la extensión de prueba instalada durante la búsqueda mientras APEX seguía mostrando cero efectos. El caso del iPad sí cargó el efecto preinstalado. Esta diferencia entre pruebas también incluye el momento de instalación, el tipo de efecto y la interfaz del proveedor. No permite atribuir el fallo al tamaño de pantalla.
 
 ## Pruebas antes de distribuir
 

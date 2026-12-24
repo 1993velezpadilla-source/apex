@@ -186,6 +186,7 @@ public:
 
     MixerWindow() : FloatingWindowBase("MIXER")
     {
+        addMouseListener(&frameResize_, true);
         setUseOpaqueBackdrop(true);
         setBufferedToImage(false);
         setLookAndFeel(&glassStyle_);
@@ -232,6 +233,24 @@ public:
         repaint();
     }
 
+    int floatingChromeWidth() const noexcept { return 2 * frameInset(); }
+    int fittedWidth(int contentWidth, int available) const noexcept
+    {
+        return juce::jmin(available, juce::jmax(kMinW, contentWidth + floatingChromeWidth()));
+    }
+    void resetWidthFit() noexcept { frameResize_.manual = false; }
+    bool followsContentWidth() const noexcept
+    {
+        return !frameResize_.manual && !isEmbedded() && !isMinimized() && !isMaximized()
+            && getSnapMode() == SnapMode::None;
+    }
+    void fitToChannels(int contentWidth, int left, int available)
+    {
+        if (!followsContentWidth() || available <= 0 || contentWidth <= 0) return;
+        const int width = fittedWidth(contentWidth, available);
+        setBounds(juce::jlimit(left, left + available - width, getX()), getY(), width, getHeight());
+    }
+
     int floatingChromeHeight() const noexcept { return 2 * frameInset() + kTitleH; }
 
     juce::Rectangle<int> getMobileRoutingLane() const noexcept
@@ -260,6 +279,7 @@ public:
 
     ~MixerWindow() override
     {
+        removeMouseListener(&frameResize_);
         setLookAndFeel(nullptr);
     }
 
@@ -355,10 +375,11 @@ protected:
             {
                 if (auto* panel = vp->getViewedComponent())
                 {
-                    int sbH  = vp->getScrollBarThickness();
-                    int panH = juce::jmax(1, ca.getHeight() - sbH);
-                    int panW = panel->getWidth();
-                    panel->setSize(panW, panH);
+                    // A horizontal-only resize can change the pinned Master
+                    // width even if the panel bounds have not changed.
+                    panel->resized();
+                    const int sbH = panel->getWidth() > ca.getWidth() ? vp->getScrollBarThickness() : 0;
+                    panel->setSize(panel->getWidth(), juce::jmax(1, ca.getHeight() - sbH));
                 }
             }
         }
@@ -463,6 +484,28 @@ private:
     GlassMixerLookAndFeel glassStyle_;
     phoneui::MultipleSelectButton multiSelect_;
     bool phonePresentation_ = false;
+    // Only an actual change made through our own outer resize border opts
+    // out. Programmatic placement, title drags and strip grips keep the fit.
+    struct FrameResize final : juce::MouseListener
+    {
+        explicit FrameResize(juce::Component& owner) : window(owner) {}
+        juce::Component& window;
+        bool manual = false;
+        int startWidth = 0;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (isFrame(e)) startWidth = window.getWidth();
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (isFrame(e) && startWidth != window.getWidth()) manual = true;
+        }
+        bool isFrame(const juce::MouseEvent& e) const
+        {
+            return dynamic_cast<juce::ResizableBorderComponent*>(e.originalComponent)
+                && e.originalComponent->getParentComponent() == &window;
+        }
+    } frameResize_{*this};
     bool mobileRoutingVisualsEnabled_ = false;
     mobile::PhoneTransportTapState pendingPhoneToolbarTap_;
     ButtonTapFeedback toolbarFeedback_{*this};

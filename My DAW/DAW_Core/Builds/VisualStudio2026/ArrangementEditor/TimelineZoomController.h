@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace ArrangementEditor
 {
@@ -19,6 +20,49 @@ public:
         int trackHeight = 80;
         int expandedLane = -1;
         int takePixels = 0;
+        // Physical bands only, before inserting the optional take rows.
+        // Offsets have a trailing sentinel. Uniform projects use no table.
+        const std::vector<int>* offsets = nullptr;
+
+        int physicalTop(int index) const noexcept
+        {
+            if (index <= 0) return 0;
+            if (!offsets || offsets->empty()) return index * trackHeight;
+            const int count = (int)offsets->size() - 1;
+            if (index < count) return (*offsets)[(size_t)index];
+            return offsets->back() + (index - count) * trackHeight;
+        }
+
+        int heightAt(int index) const noexcept
+        {
+            return index < 0 ? trackHeight : physicalTop(index + 1) - physicalTop(index);
+        }
+
+        int physicalIndex(double body) const noexcept
+        {
+            if (body < 0) return -1;
+            if (!offsets || offsets->empty()) return (int)(body / trackHeight);
+            if (body >= offsets->back())
+                return (int)offsets->size() - 1 + (int)((body - offsets->back()) / trackHeight);
+            return (int)(std::upper_bound(offsets->begin(), offsets->end(), body) - offsets->begin()) - 1;
+        }
+
+        int laneTop(int index) const noexcept
+        {
+            return headerHeight + physicalTop(index)
+                + (expandedLane >= 0 && index > expandedLane ? takePixels : 0);
+        }
+
+        int laneAt(int y) const noexcept
+        {
+            int body = y - headerHeight;
+            if (expandedLane >= 0 && body >= physicalTop(expandedLane + 1))
+            {
+                if (body < physicalTop(expandedLane + 1) + takePixels) return -1;
+                body -= takePixels;
+            }
+            return physicalIndex(body);
+        }
     };
 
     struct Anchor
@@ -85,7 +129,7 @@ public:
         }
 
         double body = y - lanes.headerHeight;
-        const double takeStart = (lanes.expandedLane + 1.0) * lanes.trackHeight;
+        const double takeStart = lanes.physicalTop(lanes.expandedLane + 1);
         if (lanes.expandedLane >= 0 && lanes.takePixels > 0 && body >= takeStart)
         {
             if (body < takeStart + lanes.takePixels)
@@ -96,7 +140,8 @@ public:
             }
             body -= lanes.takePixels;
         }
-        anchor.row = body / lanes.trackHeight;
+        const int lane = lanes.physicalIndex(body);
+        anchor.row = lane + (body - lanes.physicalTop(lane)) / std::max(1, lanes.heightAt(lane));
         return anchor;
     }
 
@@ -104,12 +149,11 @@ public:
     {
         if (anchor.band == Anchor::Band::header)
             return anchor.row;
-        const double afterExpandedLane = lanes.expandedLane + 1.0;
         if (anchor.band == Anchor::Band::takes)
-            return lanes.headerHeight + afterExpandedLane * lanes.trackHeight
+            return lanes.headerHeight + lanes.physicalTop(lanes.expandedLane + 1)
                  + anchor.row * lanes.takePixels;
-        return lanes.headerHeight + anchor.row * lanes.trackHeight
-             + (lanes.expandedLane >= 0 && anchor.row >= afterExpandedLane ? lanes.takePixels : 0);
+        const int index = (int)std::floor(anchor.row);
+        return lanes.laneTop(index) + (anchor.row - index) * lanes.heightAt(index);
     }
 
     static Point projectOrigin(const Request& request, Lanes lanes, Point unchanged, Point scrollLimit) noexcept

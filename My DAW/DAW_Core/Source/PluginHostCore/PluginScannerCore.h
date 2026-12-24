@@ -116,6 +116,9 @@ public:
     int refreshIOSAudioUnits(bool force = true) { return iosCatalog_.refresh(knownPlugins_, force); }
     juce::String iosAudioUnitSummary() const { return iosCatalog_.summary(); }
     juce::uint64 iosAudioUnitRevision() const noexcept { return iosCatalog_.revision(); }
+   #if TARGET_OS_SIMULATOR
+    juce::String iosAudioUnitProbeSummary() const { return iosCatalog_.probeSummary(); }
+   #endif
 #endif
 
     /** Scan the iOS registry or start the desktop subprocess scan. */

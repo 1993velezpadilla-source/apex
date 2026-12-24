@@ -49,9 +49,10 @@ int main()
     for (auto target : {Target::Body, Target::Bypass, Target::Menu, Target::Mix, Target::Handle})
     {
         g.begin(target);
-        require(g.update(0, 20, 50) == Motion::Scroll);
+        const auto expected = target == Target::Mix ? Motion::Mix : Motion::Scroll;
+        require(g.update(0, 20, 50) == expected);
         require(!g.canTap());
-        require(g.update(0, 60, 800) == Motion::Scroll);
+        require(g.update(0, 60, 800) == expected);
     }
     g.begin(Target::Handle);
     require(g.update(2, 2, 500) == Motion::Pending);
@@ -59,7 +60,7 @@ int main()
     g.begin(Target::Body);
     require(g.update(0, 20, 800) == Motion::Scroll);
     g.begin(Target::Mix);
-    require(g.update(20, 2, 100) == Motion::Mix);
+    require(g.update(20, 2, 100) == Motion::Pending);
     require(g.update(20, 40, 200) == Motion::Mix);
     g.begin(Target::Menu);
     require(g.update(2, 2, 100) == Motion::Pending && g.canTap());

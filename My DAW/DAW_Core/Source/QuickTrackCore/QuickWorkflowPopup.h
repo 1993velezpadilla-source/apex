@@ -749,16 +749,16 @@ public:
         setSize(kWidth, kHeight);
 
         addAndMakeVisible(trackTab_);
-        addAndMakeVisible(routeTab_);
-        // Quick Send remains part of the underlying routing implementation but
-        // is intentionally not a visible Quick Workflow surface.
+        // Keep the compatibility accessors without attaching hidden actions
+        // to the component, keyboard focus or accessibility hierarchy.
+        routeTab_.setEnabled(false);
+        routeTab_.setVisible(false);
         sendTab_.setVisible(false);
         addAndMakeVisible(closeButton_);
         addAndMakeVisible(viewport_);
         addAndMakeVisible(footerAction_);
 
         trackTab_.onClick = [this] { if (tab_ != QuickWorkflowTab::QuickTrack) setTab(QuickWorkflowTab::QuickTrack); };
-        routeTab_.onClick = [this] { if (tab_ != QuickWorkflowTab::QuickRoute) setTab(QuickWorkflowTab::QuickRoute); };
         sendTab_.onClick = [this]
         {
             if (kQuickSendWorkflowUiEnabled)
@@ -863,13 +863,12 @@ public:
         viewport_.touch.cancel();
         closeButton_.setBounds(getWidth() - 48, 4, 40, 40);
         const int tabY = kHeaderH + 2;
-        const int tabW = (getWidth() - 26) / 2;
-        trackTab_.setBounds(10, tabY, tabW, 40);
-        routeTab_.setBounds(trackTab_.getRight() + 6, tabY, tabW, 40);
+        trackTab_.setBounds(10, tabY, juce::jmax(0, getWidth() - 20), 40);
+        routeTab_.setBounds({});
         sendTab_.setBounds({});
         sendTab_.setVisible(false);
 
-        footerAction_.setVisible(true);
+        footerAction_.setVisible(tab_ == QuickWorkflowTab::QuickTrack);
         footerAction_.setBounds(10, getHeight() - kFooterH + 10, getWidth() - 20, 38);
         viewport_.setBounds(0, tabY + 44, getWidth(),
                             juce::jmax(0, getHeight() - (tabY + 44) - kFooterH));
@@ -883,41 +882,44 @@ public:
 private:
     void setTab(QuickWorkflowTab tab)
     {
+        if (tab == QuickWorkflowTab::QuickRoute)
+            return;
         viewport_.touch.cancel();
         viewport_.setViewPosition(0, 0);
         tab_ = tab;
         trackTab_.setActive(tab_ == QuickWorkflowTab::QuickTrack);
-        routeTab_.setActive(tab_ == QuickWorkflowTab::QuickRoute);
         sendTab_.setActive(tab_ == QuickWorkflowTab::QuickSend);
 
         if (tab_ == QuickWorkflowTab::QuickSend)
         {
             sendList_.setSource(sourceId_);
-            footerAction_.setVisible(false);
         }
         else
         {
             std::vector<const QuickTrackRole*> roles;
-            if (tab_ == QuickWorkflowTab::QuickTrack)
-            {
-                for (const auto& role : QuickWorkflowRoleCatalog::trackRoles()) roles.push_back(&role);
-                for (const auto& role : QuickWorkflowRoleCatalog::busRoles()) roles.push_back(&role);
-            }
-            else
-                for (const auto& role : QuickWorkflowRoleCatalog::allRoles()) roles.push_back(role);
+            for (const auto& role : QuickWorkflowRoleCatalog::trackRoles()) roles.push_back(&role);
+            for (const auto& role : QuickWorkflowRoleCatalog::busRoles()) roles.push_back(&role);
             roleList_.setRoles(roles, tab_);
-            footerAction_.setVisible(true);
-            footerAction_.setText(tab_ == QuickWorkflowTab::QuickRoute
-                                  ? "CREATE + ROUTE ALL" : "CREATE ALL");
         }
         resized();
         repaint();
     }
 
+    QuickTrackBatchResult applyTracks(std::vector<QuickWorkflowRequest> requests)
+    {
+        if (tab_ != QuickWorkflowTab::QuickTrack)
+        {
+            QuickTrackBatchResult result;
+            result.error = "Only Quick Track is available in Quick Workflow.";
+            return result;
+        }
+        return onApply ? onApply(tab_, std::move(requests)) : core_.apply(tab_, requests);
+    }
+
     bool applyRole(const QuickTrackRole& role, int count)
     {
         std::vector<QuickWorkflowRequest> requests { { &role, count } };
-        auto result = onApply ? onApply(tab_, requests) : core_.apply(tab_, requests);
+        auto result = applyTracks(std::move(requests));
         if (!result.ok())
             return false;
         if (result.ok())
@@ -938,7 +940,7 @@ private:
         request.nameOverride = name;
 
         std::vector<QuickWorkflowRequest> requests { request };
-        auto result = onApply ? onApply(tab_, requests) : core_.apply(tab_, requests);
+        auto result = applyTracks(std::move(requests));
         if (!result.ok())
             return false;
 
@@ -955,14 +957,14 @@ private:
         {
             if (card == nullptr)
                 continue;
-            if ((tab_ == QuickWorkflowTab::QuickTrack || card->variantName().isNotEmpty()) && card->getCount() <= 0)
+            if (card->getCount() <= 0)
                 continue;
             requests.push_back({ &card->getRole(), card->getCount(), card->variantName() });
         }
         if (requests.empty())
             return;
 
-        auto result = onApply ? onApply(tab_, requests) : core_.apply(tab_, requests);
+        auto result = applyTracks(std::move(requests));
         if (result.ok())
         {
             for (auto* card : roleList_.getCards())

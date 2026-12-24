@@ -15,6 +15,7 @@
 #include "ApexPhoneToolsVisuals.h"
 #include "FloatingGlass.h"
 #include "ButtonTapFeedback.h"
+#include "ToolbarPress.h"
 #include "MobilePanelGeometry.h"
 #include "ArrangementHeaderLayout.h"
 #include "../CommandCore/CommandManager.h"
@@ -296,6 +297,8 @@ public:
         {
             phoneLauncherTap_.invalidate();
             launcherFeedback_.clear();
+            launcherPress_.cancel();
+            headerHint_.dismiss();
             position_.cancelTouch();
             deckLeft_ = leftInset;
             deckRight_ = rightInset;
@@ -463,8 +466,8 @@ public:
         // ===== End automation arm button ====================================
         undoBtn_.setFlatPhoneStyle(true);
         redoBtn_.setFlatPhoneStyle(true);
-        undoBtn_.tooltipText = "Undo";
-        redoBtn_.tooltipText = "Redo";
+        undoBtn_.tooltipText = "Undo\nUndo the last edit.";
+        redoBtn_.tooltipText = "Redo\nReapply the last undone edit.";
         undoBtn_.onClick = []{ if (CommandManager::getInstance().canUndo()) ActionManager::getInstance().dispatch(ActionID::EditUndo); };
         redoBtn_.onClick = []{ if (CommandManager::getInstance().canRedo()) ActionManager::getInstance().dispatch(ActionID::EditRedo); };
         restoreMixer_.onClick = [this] { if (onRestoreMixer) onRestoreMixer(); };
@@ -498,7 +501,15 @@ public:
         };
         phoneTools_.setButtonText("Tools");
         phoneTools_.compactHeader = true;
-        phoneTools_.onClick = [this]{ openPhoneTools(); };
+        multiSelect_.onHint = [this](const auto& title, const auto& text)
+        {
+            headerHint_.showFor(multiSelect_, multiSelect_.getLocalBounds(), title, text);
+        };
+        phoneTools_.onHint = [this](const auto& title, const auto& text)
+        {
+            headerHint_.showFor(phoneTools_, phoneTools_.getLocalBounds(), title, text);
+        };
+        phoneTools_.onClick = [this]{ if (phoneTools_.allowCommand()) openPhoneTools(); };
         phoneHeader_.draw = [this](juce::Graphics& g)
         {
             const auto& a = Theme::getInstance().apex;
@@ -614,6 +625,7 @@ public:
             g.drawLine(c.x + 2.f, c.y + 2.f, c.x + 5.5f, c.y + 5.5f, 1.6f);
         }
         launcherFeedback_.paint(g);
+        launcherPress_.paint(g);
     }
 
     void resized() override
@@ -621,6 +633,8 @@ public:
         // A rotation or resized Transport invalidates an in-flight launcher tap.
         phoneLauncherTap_.invalidate();
         launcherFeedback_.clear();
+        launcherPress_.cancel();
+        headerHint_.dismiss();
         if (premiumPhone_ && phoneLayout_)
         {
             layoutPremiumDeck();
@@ -812,10 +826,27 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         const auto hit = phoneLauncherAt(e.position);
-        if (phoneLayout_ || e.source.isTouch() || e.source.isPen())
+        if (phoneLayout_ || ApexPointerPolicy::isDirect(e))
+            phoneLauncherTap_.begin(static_cast<int>(hit.id), e.source.getIndex());
+        if (ApexPointerPolicy::isDirect(e))
+        {
+            if (!phoneLauncherTap_.eligible) { launcherPress_.cancel(); return; }
+            switch (hit.id)
+            {
+                case PhoneLauncher::Mixer:
+                    launcherPress_.begin(e, hit.bounds, mixerFullscreen_ ? "Restore" : "Mixer",
+                                         mixerFullscreen_ ? "Return to the previous mixer size." : "Open the floating mixer.");
+                    break;
+                case PhoneLauncher::Sends: launcherPress_.begin(e, hit.bounds, "Sends", "Open the send routing panel."); break;
+                case PhoneLauncher::SidePanel: launcherPress_.begin(e, hit.bounds, "FX Mixer", "Open the track effects panel."); break;
+                case PhoneLauncher::Browser: launcherPress_.begin(e, hit.bounds, "FX Browser", "Browse and search available plug-ins."); break;
+                case PhoneLauncher::None: launcherPress_.cancel(); break;
+            }
+            return;
+        }
+        if (phoneLayout_)
         {
             // The preview is immediate, but swiping the deck must not open a panel.
-            phoneLauncherTap_.begin(static_cast<int>(hit.id), e.source.getIndex());
             if (phoneLauncherTap_.eligible) launcherFeedback_.press(hit.bounds.toFloat());
             else launcherFeedback_.clear();
             return;
@@ -829,21 +860,26 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (phoneLayout_ || e.source.isTouch() || e.source.isPen())
+        if (!phoneLayout_ && !ApexPointerPolicy::isDirect(e)) return;
+        phoneLauncherTap_.move(e.source.getIndex(),
+            e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
+        if (!phoneLauncherTap_.eligible)
         {
-            phoneLauncherTap_.move(e.source.getIndex(),
-                e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
-            if (!phoneLauncherTap_.eligible) launcherFeedback_.clear();
+            launcherFeedback_.clear();
+            launcherPress_.cancel();
         }
+        else if (ApexPointerPolicy::isDirect(e)) launcherPress_.move(e);
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (!phoneLayout_ && !e.source.isTouch() && !e.source.isPen()) return;
+        if (!phoneLayout_ && !ApexPointerPolicy::isDirect(e)) return;
         const auto hit = phoneLauncherAt(e.position);
-        const bool accepted = phoneLauncherTap_.release(e.source.getIndex(),
+        bool accepted = phoneLauncherTap_.release(e.source.getIndex(),
             static_cast<int>(hit.id), e.getDistanceFromDragStartX(), e.getDistanceFromDragStartY());
-        launcherFeedback_.release(accepted);
+        if (ApexPointerPolicy::isDirect(e))
+            accepted = launcherPress_.release(e) && accepted;
+        else launcherFeedback_.release(accepted);
         if (accepted) activatePhoneLauncher(hit.id);
     }
 
@@ -930,6 +966,40 @@ public:
     }
 
 private:
+    // Keep the existing transport artwork and mouse behavior. Finger and pen
+    // share the same long-press gate as the editing toolbar.
+    class DeckButton final : public TransportButton
+    {
+    public:
+        using TransportButton::TransportButton;
+        void paintOverChildren(juce::Graphics& g) override { press_.paint(g); }
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!ApexPointerPolicy::isDirect(e)) return TransportButton::mouseDown(e);
+            press_.begin(e, getLocalBounds(), tooltipText.upToFirstOccurrenceOf("\n", false, false),
+                         tooltipText.fromFirstOccurrenceOf("\n", false, false));
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (!ApexPointerPolicy::isDirect(e)) return TransportButton::mouseDrag(e);
+            press_.move(e);
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (!ApexPointerPolicy::isDirect(e)) return TransportButton::mouseUp(e);
+            if (press_.release(e) && onClick) onClick();
+        }
+        void visibilityChanged() override
+        {
+            TransportButton::visibilityChanged();
+            if (!isShowing()) press_.cancel();
+        }
+        void moved() override { press_.cancel(); }
+        void resized() override { press_.cancel(); }
+    private:
+        phoneui::ToolbarPress press_{*this};
+    };
+
     class PhoneHeader final : public juce::Component
     {
     public:
@@ -1101,93 +1171,7 @@ private:
                 if (onVisibleAreaChanged) onVisibleAreaChanged();
             }
         };
-        class Hint final : public juce::Component, private juce::Timer
-        {
-        public:
-            std::function<void()> onDismiss;
-            void show(const juce::String& name, const juce::String& explanation)
-            {
-                title_ = name; text_ = explanation;
-                setTitle(name); setDescription(explanation);
-                setVisible(true); repaint(); startTimer(5000);
-            }
-            void setAnchor(int x) { if (anchorX_ != x) { anchorX_ = x; repaint(); } }
-            void dismiss()
-            {
-                stopTimer();
-                if (!isVisible()) return;
-                setVisible(false);
-                if (onDismiss) onDismiss();
-            }
-            void paint(juce::Graphics& g) override
-            {
-                const auto& a = Theme::getInstance().apex;
-                if (getWidth() < 100 || getHeight() < 40) return;
-                const auto r = getLocalBounds().toFloat().reduced(5.f,4.f).withTrimmedBottom(8.f);
-                const auto violet = juce::Colour::fromRGB(157, 91, 210);
-                juce::Path shape;
-                if (anchorX_ < 0)
-                    shape.addRoundedRectangle(r, 12.f);
-                else
-                {
-                    const auto l = r.getX(), t = r.getY(), rr = r.getRight(), b = r.getBottom();
-                    constexpr float c = 12.f;
-                    const auto x = juce::jlimit(l+c+7.f, rr-c-7.f, float(anchorX_));
-                    shape.startNewSubPath(l+c,t);
-                    shape.lineTo(rr-c,t); shape.quadraticTo(rr,t,rr,t+c);
-                    shape.lineTo(rr,b-c); shape.quadraticTo(rr,b,rr-c,b);
-                    shape.lineTo(x+7.f,b); shape.lineTo(x,b+7.f); shape.lineTo(x-7.f,b);
-                    shape.lineTo(l+c,b); shape.quadraticTo(l,b,l,b-c);
-                    shape.lineTo(l,t+c); shape.quadraticTo(l,t,l+c,t);
-                    shape.closeSubPath();
-                }
-                // Lightweight vector-only glow: no blur images, allocation
-                // caches, or animation invalidation on the arranger.
-                for (int stroke = 7; stroke >= 3; stroke -= 2)
-                {
-                    g.setColour(a.color.magenta.withAlpha(0.045f));
-                    g.strokePath(shape,juce::PathStrokeType(float(stroke)));
-                }
-                juce::ColourGradient fill(a.color.magenta.darker(0.78f).withAlpha(1.f),
-                    r.getX(),r.getY(),a.color.deepestA,r.getRight(),r.getBottom(),false);
-                fill.addColour(0.27,a.color.panelB.interpolatedWith(violet,0.15f));
-                g.setGradientFill(fill); g.fillPath(shape);
-                juce::ColourGradient rim(a.color.magentaBright,r.getX(),r.getBottom(),
-                    a.color.cyan,r.getRight(),r.getY(),false);
-                rim.addColour(.55,violet);
-                g.setGradientFill(rim); g.strokePath(shape,juce::PathStrokeType(1.15f));
-                auto content = r.reduced(9.f,5.f);
-                auto badge = content.removeFromLeft(38.f).withSizeKeepingCentre(32.f,32.f);
-                g.setColour(a.color.magenta.withAlpha(0.12f)); g.fillRoundedRectangle(badge,8.f);
-                g.setColour(a.color.magenta.withAlpha(0.38f)); g.drawRoundedRectangle(badge,8.f,0.8f);
-                phoneui::drawGlyph(g,phoneui::glyphFor(title_),badge.reduced(6.f),a.color.magentaBright);
-                content.removeFromLeft(4.f);
-                g.setColour(violet.withAlpha(0.42f));
-                g.drawVerticalLine(int(content.getX()),content.getY()+3.f,content.getBottom()-3.f);
-                content.removeFromLeft(7.f);
-                auto closeZone = content.removeFromRight(20.f);
-                auto close = closeZone.withHeight(20.f).withSizeKeepingCentre(16.f,16.f);
-                g.setColour(a.color.textSecondary.withAlpha(0.16f)); g.fillEllipse(close);
-                phoneui::drawGlyph(g,phoneui::Glyph::Close,close.reduced(2.f),a.color.textPrimary);
-                auto heading = content.removeFromTop(17.f);
-                g.setFont(juce::Font(juce::FontOptions(13.f,juce::Font::bold)));
-                g.setColour(a.color.textPrimary);
-                g.drawFittedText(title_,heading.toNearestInt(),juce::Justification::centredLeft,1,0.78f);
-                g.setColour(a.color.textPrimary.interpolatedWith(a.color.cyan,0.23f));
-                g.setFont(juce::Font(juce::FontOptions(11.f)));
-                g.drawFittedText(text_,content.toNearestInt(),juce::Justification::topLeft,3,0.78f);
-            }
-            void mouseDown(const juce::MouseEvent&) override { dismiss(); }
-            void timerCallback() override
-            {
-                // No grid reflow, so timeout is safe during pressed input.
-                dismiss();
-            }
-        private:
-            juce::String title_, text_;
-            int anchorX_ = -1;
-        };
-        Hint hint_;
+        phoneui::ToolHintCard hint_;
         juce::Component* hintAnchor_ = nullptr;
         struct Item { std::unique_ptr<juce::Component> component; bool fullWidth; };
         phoneui::VolumeLook volumeLook_;
@@ -1590,7 +1574,7 @@ private:
     bool mixerFullscreen_ = false;
     int deckLeft_ = 0, deckRight_ = 0, deckBottom_ = 0;
     juce::Component gestureBand_;
-    juce::TextButton restoreMixer_{"Restore"};
+    phoneui::ToolbarButton restoreMixer_{"Restore", "Return to the previous mixer size."};
     TouchTransportSlider position_;
     SamplePosition dragEnd_ = 0;
     ClickStateModel* clickState_ = nullptr;
@@ -1601,8 +1585,8 @@ private:
     bool phoneToolsPinned_ = false, phoneZoomButtonsVisible_ = false;
     unsigned phoneToolsRefreshTick_ = 0;
     juce::Rectangle<int> phoneToolsParentBounds_;
-    TransportButton undoBtn_{"Undo", juce::Colours::white, TransportIcon::Undo};
-    TransportButton redoBtn_{"Redo", juce::Colours::white, TransportIcon::Redo};
+    DeckButton undoBtn_{"Undo", juce::Colours::white, TransportIcon::Undo};
+    DeckButton redoBtn_{"Redo", juce::Colours::white, TransportIcon::Redo};
     juce::Rectangle<int> headerClockBounds_;
     juce::Rectangle<int> mobileMixerBounds_, mobileSendsBounds_;
 
@@ -1610,6 +1594,8 @@ private:
     mobile::PhoneTransportTapState phoneLauncherTap_;
 
     ButtonTapFeedback launcherFeedback_{*this};
+    phoneui::ToolbarPress launcherPress_{*this};
+    phoneui::ToolHintCard headerHint_;
     struct LauncherHit { PhoneLauncher id; juce::Rectangle<int> bounds; };
 
     LauncherHit phoneLauncherAt(juce::Point<float> p) const noexcept
@@ -1654,14 +1640,14 @@ private:
     juce::Rectangle<int> posReadoutBounds_;
     juce::Rectangle<int> fxBtnBounds_;
     juce::Rectangle<int> brBtnBounds_;
-    juce::TextButton     automArmBtn_;
+    phoneui::ToolbarButton automArmBtn_{"Automation"};
     juce::String         transportTooltip_;
 
     TransportButton* addBtn(const juce::String& lbl, juce::Colour col,
                             TransportIcon icon,
                             std::function<void()> cb)
     {
-        auto* b  = new TransportButton(lbl, col, icon);
+        auto* b  = new DeckButton(lbl, col, icon);
         b->onClick = std::move(cb);
         addAndMakeVisible(b);
         buttons_.push_back(b);

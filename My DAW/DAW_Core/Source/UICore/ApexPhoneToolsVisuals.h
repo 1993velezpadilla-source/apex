@@ -13,7 +13,7 @@ namespace DAW::phoneui
 enum class Glyph { Select, Split, Razor, Eraser, Draw, Glue, Mute, Stretch, Zoom,
     Scrub, Snap, Lock, Eye, SelectAll, Duplicate, Delete, ZoomIn, ZoomOut, Start,
     Loop, Return, Automation, Meter, Metronome, CountIn, Volume, Arm, Playlist,
-    Fx, Mixer, Sends, Tools, Close, Normalize, Pin, MultiSelect, Brush };
+    Fx, Mixer, Sends, Tools, Close, Normalize, Pin, MultiSelect, Brush, Play, Stop, Record, Undo, Redo };
 
 inline Glyph glyphFor(const juce::String& label)
 {
@@ -40,7 +40,12 @@ inline Glyph glyphFor(const juce::String& label)
     if (s.startsWith("free view")) return Glyph::Eye;
     if (s.startsWith("duplicate")) return Glyph::Duplicate;
     if (s.startsWith("delete")) return Glyph::Delete;
-    if (s.startsWith("go to start")) return Glyph::Start;
+    if (s == "play / stop") return Glyph::Play;
+    if (s == "stop") return Glyph::Stop;
+    if (s == "record") return Glyph::Record;
+    if (s == "undo") return Glyph::Undo;
+    if (s == "redo") return Glyph::Redo;
+    if (s.startsWith("go to start") || s == "skip to start") return Glyph::Start;
     if (s.startsWith("loop")) return Glyph::Loop;
     if (s.startsWith("return")) return Glyph::Return;
     if (s.startsWith("automation")) return Glyph::Automation;
@@ -93,6 +98,18 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> bou
                 .createDashedStroke(strokes, outlines, dash, 2);
             g.fillPath(strokes);
             return;
+        }
+        case Glyph::Play: chain({{6,3},{20,12},{6,21},{6,3}}); break;
+        case Glyph::Stop: box(5,5,14,14); break;
+        case Glyph::Record: g.fillEllipse(5.f,5.f,14.f,14.f); break;
+        case Glyph::Undo: case Glyph::Redo:
+        {
+            const float dir = glyph == Glyph::Undo ? 1.f : -1.f;
+            p.startNewSubPath(12.f - dir*8.f, 10.f);
+            p.cubicTo(12.f + dir*8.f, 1.f, 12.f + dir*13.f, 17.f, 12.f - dir, 20.f);
+            line(12.f-dir*8.f,4.f,12.f-dir*8.f,10.f);
+            line(12.f-dir*8.f,10.f,12.f-dir*2.f,11.f);
+            break;
         }
         case Glyph::Select: chain({{5,3},{19,12},{12,13},{9,20},{5,3}}); break;
         case Glyph::Split: circle(6,18,3); circle(18,18,3); chain({{8,16},{19,3}}); chain({{16,16},{5,3}}); break;
@@ -188,6 +205,123 @@ inline juce::String toolHint(const juce::String& label)
         default: return {};
     }
 }
+
+class ToolHintCard final : public juce::Component, private juce::Timer
+{
+public:
+    std::function<void()> onDismiss;
+    void show(const juce::String& name, const juce::String& explanation)
+    {
+        title_ = name; text_ = explanation;
+        setTitle(name); setDescription(explanation);
+        setVisible(true); repaint(); startTimer(5000);
+    }
+    void setAnchor(int x, bool below = false)
+    {
+        if (anchorX_ != x || below_ != below)
+        {
+            anchorX_ = x;
+            below_ = below;
+            repaint();
+        }
+    }
+    void showFor(juce::Component& owner, juce::Rectangle<int> bounds,
+                 const juce::String& title, const juce::String& description)
+    {
+        auto* host = owner.getTopLevelComponent();
+        if (!host || !owner.isShowing()) return;
+        const auto b = host->getLocalArea(&owner, bounds);
+        const auto fit = mobile::phoneFloatingToolHint(host->getWidth(), host->getHeight(),
+            {b.getX(), b.getY(), b.getWidth(), b.getHeight()}, true);
+        if (fit.bounds.height <= 0) return;
+        for (auto* child : host->getChildren())
+            if (auto* old = dynamic_cast<ToolHintCard*>(child))
+                old->dismiss();
+        if (getParentComponent() != host) host->addChildComponent(this);
+        setAlwaysOnTop(true);
+        setBounds(fit.bounds.x, fit.bounds.y, fit.bounds.width, fit.bounds.height);
+        setAnchor(fit.tipX, fit.below);
+        show(title, description);
+        toFront(false);
+    }
+    void dismiss()
+    {
+        stopTimer();
+        if (!isVisible()) return;
+        setVisible(false);
+        if (onDismiss) onDismiss();
+    }
+    void paint(juce::Graphics& g) override
+    {
+        const auto& a = Theme::getInstance().apex;
+        if (getWidth() < 100 || getHeight() < 40) return;
+        const auto r = getLocalBounds().toFloat().reduced(5.f,4.f).withTrimmedBottom(8.f);
+        const auto violet = juce::Colour::fromRGB(157, 91, 210);
+        juce::Path shape;
+        if (anchorX_ < 0)
+            shape.addRoundedRectangle(r, 12.f);
+        else
+        {
+            const auto l = r.getX(), t = r.getY(), rr = r.getRight(), b = r.getBottom();
+            constexpr float c = 12.f;
+            const auto x = juce::jlimit(l+c+7.f, rr-c-7.f, float(anchorX_));
+            shape.startNewSubPath(l+c,t);
+            shape.lineTo(rr-c,t); shape.quadraticTo(rr,t,rr,t+c);
+            shape.lineTo(rr,b-c); shape.quadraticTo(rr,b,rr-c,b);
+            shape.lineTo(x+7.f,b); shape.lineTo(x,b+7.f); shape.lineTo(x-7.f,b);
+            shape.lineTo(l+c,b); shape.quadraticTo(l,b,l,b-c);
+            shape.lineTo(l,t+c); shape.quadraticTo(l,t,l+c,t);
+            shape.closeSubPath();
+        }
+        if (below_)
+            shape.applyTransform(juce::AffineTransform::verticalFlip(float(getHeight())));
+        // Lightweight vector-only glow: no blur images, allocation
+        // caches, or animation invalidation on the arranger.
+        for (int stroke = 7; stroke >= 3; stroke -= 2)
+        {
+            g.setColour(a.color.magenta.withAlpha(0.045f));
+            g.strokePath(shape,juce::PathStrokeType(float(stroke)));
+        }
+        juce::ColourGradient fill(a.color.magenta.darker(0.78f).withAlpha(1.f),
+            r.getX(),r.getY(),a.color.deepestA,r.getRight(),r.getBottom(),false);
+        fill.addColour(0.27,a.color.panelB.interpolatedWith(violet,0.15f));
+        g.setGradientFill(fill); g.fillPath(shape);
+        juce::ColourGradient rim(a.color.magentaBright,r.getX(),r.getBottom(),
+            a.color.cyan,r.getRight(),r.getY(),false);
+        rim.addColour(.55,violet);
+        g.setGradientFill(rim); g.strokePath(shape,juce::PathStrokeType(1.15f));
+        auto content = r.translated(0.f, below_ ? 8.f : 0.f).reduced(9.f,5.f);
+        auto badge = content.removeFromLeft(38.f).withSizeKeepingCentre(32.f,32.f);
+        g.setColour(a.color.magenta.withAlpha(0.12f)); g.fillRoundedRectangle(badge,8.f);
+        g.setColour(a.color.magenta.withAlpha(0.38f)); g.drawRoundedRectangle(badge,8.f,0.8f);
+        phoneui::drawGlyph(g,phoneui::glyphFor(title_),badge.reduced(6.f),a.color.magentaBright);
+        content.removeFromLeft(4.f);
+        g.setColour(violet.withAlpha(0.42f));
+        g.drawVerticalLine(int(content.getX()),content.getY()+3.f,content.getBottom()-3.f);
+        content.removeFromLeft(7.f);
+        auto closeZone = content.removeFromRight(20.f);
+        auto close = closeZone.withHeight(20.f).withSizeKeepingCentre(16.f,16.f);
+        g.setColour(a.color.textSecondary.withAlpha(0.16f)); g.fillEllipse(close);
+        phoneui::drawGlyph(g,phoneui::Glyph::Close,close.reduced(2.f),a.color.textPrimary);
+        auto heading = content.removeFromTop(17.f);
+        g.setFont(juce::Font(juce::FontOptions(13.f,juce::Font::bold)));
+        g.setColour(a.color.textPrimary);
+        g.drawFittedText(title_,heading.toNearestInt(),juce::Justification::centredLeft,1,0.78f);
+        g.setColour(a.color.textPrimary.interpolatedWith(a.color.cyan,0.23f));
+        g.setFont(juce::Font(juce::FontOptions(11.f)));
+        g.drawFittedText(text_,content.toNearestInt(),juce::Justification::topLeft,3,0.78f);
+    }
+    void mouseDown(const juce::MouseEvent&) override { dismiss(); }
+    void timerCallback() override
+    {
+        // No grid reflow, so timeout is safe during pressed input.
+        dismiss();
+    }
+private:
+    juce::String title_, text_;
+    int anchorX_ = -1;
+    bool below_ = false;
+};
 
 class ToolButton : public juce::TextButton, private juce::Timer
 {

@@ -135,6 +135,11 @@ struct RowLayout
 };
 enum class Motion { Pending, Scroll, Reorder, Mix };
 
+inline float wetAfterDrag(float start, float deltaY) noexcept
+{
+    return std::clamp(start - deltaY / 180.f, 0.f, 1.f);
+}
+
 // A touch swipe commits to scrolling. Reordering requires a deliberate hold
 // on the slot-number grip; an ordinary swipe can never turn into reordering.
 class TouchGesture
@@ -151,12 +156,18 @@ public:
     {
         if (motion_ != Motion::Pending)
             return motion_;
+        // The control under the initial contact owns the whole gesture.
+        // A sideways drag across the dial cannot start list inertia or edit wet.
+        if (target_ == Target::Mix)
+        {
+            if (std::abs(dy) >= 5.f && std::abs(dy) >= std::abs(dx))
+                motion_ = Motion::Mix;
+            return motion_;
+        }
         if (dx * dx + dy * dy < 64.0f)
             return motion_;
         if (target_ == Target::Handle && elapsedMs >= 400)
             motion_ = Motion::Reorder;
-        else if (target_ == Target::Mix && std::abs(dx) > std::abs(dy))
-            motion_ = Motion::Mix;
         else
             motion_ = Motion::Scroll;
         return motion_;

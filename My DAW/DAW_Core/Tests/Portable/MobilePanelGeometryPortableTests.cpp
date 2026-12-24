@@ -360,6 +360,19 @@ int main()
         || DAW::mobile::phoneFloatingToolHint(0,0,{}).bounds.height!=0
         || DAW::mobile::phoneFloatingToolHint(390,844,{-1,120,80,60}).bounds.height!=0)
         return 94;
+    // Top strips need space below the button. Clamp the pointer at the
+    // left/right edge without hiding either end of the toolbar.
+    for (int w : {320, 568, 844, 1024, 1366})
+        for (int x : {0, w / 2, w - 36})
+            for (int y : {0, 42, 90, 264})
+            {
+                const auto fit = DAW::mobile::phoneFloatingToolHint(w, 320, {x,y,36,40}, true);
+                if (!inside(fit.bounds,w,320) || fit.bounds.height != 76
+                    || fit.tipX < 24 || fit.tipX > fit.bounds.width - 24
+                    || fit.below != (y < 80)
+                    || (fit.below ? fit.bounds.y != y+40 : fit.bounds.y+76 != y)) return 94;
+            }
+    if (DAW::mobile::phoneFloatingToolHint(390,96,{2,4,40,40},true).bounds.height != 0) return 94;
     if (!groupMoveBoundaryRegression()) return 97;
     if (!glueGainFadeRegression()) return 96;
     if (!glueRenderRegression()) return 95;

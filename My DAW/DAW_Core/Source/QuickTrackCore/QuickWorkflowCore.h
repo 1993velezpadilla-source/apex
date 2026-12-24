@@ -33,6 +33,14 @@ enum class QuickWorkflowTab
 // underlying control-plane implementation without exposing a third tab.
 inline constexpr bool kQuickSendWorkflowUiEnabled = false;
 
+// The popup may create tracks and buses only. Existing projects and the
+// routing engine keep their routes, independently of this presentation policy.
+constexpr bool quickWorkflowUiEnabled(QuickWorkflowTab tab) noexcept
+{
+    return tab == QuickWorkflowTab::QuickTrack
+        || (tab == QuickWorkflowTab::QuickSend && kQuickSendWorkflowUiEnabled);
+}
+
 struct QuickWorkflowRequest
 {
     const QuickTrackRole* role = nullptr;

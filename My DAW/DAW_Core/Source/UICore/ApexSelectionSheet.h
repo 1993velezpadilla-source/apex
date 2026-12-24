@@ -104,11 +104,18 @@ public:
         {
             juce::String message = "No matches. Try another name, vendor or format.";
            #if JUCE_IOS && JUCE_PLUGINHOST_AU
-            if (filter_ == 2 && search_.getText().trim().isEmpty())
+            // An empty registry needs the same diagnosis even if a search
+            // is active. Keep the ordinary no-match hint for a populated list.
+            if (filter_ == 2 && (search_.getText().trim().isEmpty()
+                || (external && std::none_of(choices_.begin(), choices_.end(),
+                                              [](const Choice& c) { return !c.native; }))))
             {
                 if (!external)
                     message = "AUv3 effects are available in Track FX and Master FX.\n"
                               "Open the mixer's FX panel and tap Add Effect, then AUv3.";
+                else if (hostSigning_ == ios::HostSigning::missingProfilePermission)
+                    message = "APEX requests Inter-App Audio, but its embedded profile does not list it.\n"
+                              "Update the profile for the APEX App ID and sign APEX again.";
                 else if (hostSigning_ == ios::HostSigning::missingRequestOnly)
                     message = "Inter-App Audio is listed in the profile but missing from the APEX signature.\n"
                               "Keep inter-app-audio enabled when signing APEX. Your effects can stay installed.";
@@ -169,8 +176,10 @@ public:
     }
     bool chooseExternalForProbe(const juce::String& name)
     {
-        if (filter_ != 2 || search_.getText() != name || visible_.size() != 1
-            || choices_[visible_.front()].native) return false;
+        if (finishing_ || !anchor_ || filter_ != 2 || search_.getText() != name || visible_.size() != 1)
+            return false;
+        const auto& choice = choices_[visible_.front()];
+        if (choice.native || !choice.enabled || choice.id <= 0) return false;
         activate(0);
         return true;
     }
@@ -334,8 +343,9 @@ private:
     {
         if(finishing_)return;finishing_=true;stopTimer();
         auto fn=std::move(completion_);auto anchor=anchor_;
+        const bool notify = notifyCancel_;
         setVisible(false);exitModalState(id);
-        juce::MessageManager::callAsync([fn=std::move(fn),id,anchor,notify=notifyCancel_]() mutable {
+        juce::MessageManager::callAsync([fn=std::move(fn),id,anchor,notify]() mutable {
             if(id!=0 || notify){if(fn && anchor)fn(id);}
             else if(anchor&&anchor->isShowing())anchor->grabKeyboardFocus();
         });

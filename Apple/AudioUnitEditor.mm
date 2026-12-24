@@ -39,13 +39,15 @@ HostSigning installedHostSigning()
                 }
                 id value = [plist objectForKey:@"inter-app-audio"];
                 if (!value) return HostSigning::missing;
-                if (![value isKindOfClass:[NSNumber class]]) return HostSigning::unknown;
+                if (![value isKindOfClass:[NSNumber class]]
+                    || CFGetTypeID((__bridge CFTypeRef) value) != CFBooleanGetTypeID())
+                    return HostSigning::unknown;
                 return [value boolValue] ? HostSigning::requested : HostSigning::missing;
             };
             const auto request = detail::inspectHostSigning(
                 {static_cast<const char*>(data.bytes), data.length},
                 [&permission](std::string_view xml) { return permission(xml, false); });
-            if (request != HostSigning::missing) return request;
+            if (request != HostSigning::missing && request != HostSigning::requested) return request;
             NSURL* profileURL = [NSBundle.mainBundle URLForResource:@"embedded" withExtension:@"mobileprovision"];
             if (!profileURL) return request;
             NSData* profile = [NSData dataWithContentsOfURL:profileURL options:NSDataReadingMappedIfSafe error:nullptr];
@@ -102,6 +104,10 @@ public:
         auto* center = [NSNotificationCenter defaultCenter];
         changed = [center addObserverForName:AVAudioUnitComponentManagerRegistrationsChangedNotification
                                       object:nil queue:nil usingBlock:notify];
+        // The lower-level registry and AVFAudio need not update together.
+        // Coalesce both notifications without assuming either fires first.
+        coreChanged = [center addObserverForName:(__bridge NSString*) kAudioComponentRegistrationsChangedNotification
+                                          object:nil queue:nil usingBlock:notify];
         active = [center addObserverForName:UIApplicationDidBecomeActiveNotification
                                      object:nil queue:nil usingBlock:notify];
     }
@@ -111,6 +117,7 @@ public:
         callback->refresh = [] {};
         auto* center = [NSNotificationCenter defaultCenter];
         [center removeObserver:changed];
+        [center removeObserver:coreChanged];
         [center removeObserver:active];
     }
 
@@ -122,7 +129,7 @@ private:
         std::atomic<bool> queued {false};
     };
     std::shared_ptr<Callback> callback;
-    id changed = nil, active = nil;
+    id changed = nil, coreChanged = nil, active = nil;
 };
 
 std::shared_ptr<AudioUnitRegistrationWatch> observeAudioUnitRegistrations(std::function<void()> refresh)

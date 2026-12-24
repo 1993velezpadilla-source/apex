@@ -33,7 +33,7 @@ public:
         const bool braking = scroll().active();
         const bool previousVertical = vertical_;
         cancel();
-        if (!ApexPointerPolicy::shouldKineticPan(e) || e.mods.isPopupMenu()
+        if (!ApexPointerPolicy::isDirect(e) || e.mods.isPopupMenu()
             || juce::Desktop::getInstance().getNumDraggingMouseSources() > 1) return;
         auto* c = e.originalComponent;
         if (!c) return;
@@ -78,7 +78,9 @@ public:
         if (pointer_ < 0 || e.source.getIndex() != pointer_) return;
         pointer_ = -1;
         auto* view = viewport();
-        if (!view || source_.getComponent() != e.originalComponent) return cancel();
+        // The Pencil follows the tip and stops precisely on lift.
+        if (!ApexPointerPolicy::shouldKineticPan(e) || !view || source_.getComponent() != e.originalComponent)
+            return cancel();
         size_ = view->getViewArea().withZeroOrigin();
         glide_.release();
         if (!scroll().active()) cancel();
