@@ -1,0 +1,32 @@
+name: APEX 34 direct IPA
+on:
+  push:
+    branches: [downloads/ios-34-ipa]
+    paths: ['.github/workflows/apex-ipa34-download.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  publish-ipa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the original device build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ipa=APEX-Magenta-Universal-34.ipa
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17732761787/zip" > "$RUNNER_TEMP/device.zip"
+          unzip -p "$RUNNER_TEMP/device.zip" "$ipa" > "$ipa"
+          echo "a7e8038339c762f8b87e67f7a16ae5beae6a85e59de914e9531c0da7254ef642  $ipa" | sha256sum --check -
+      - name: Provide the unmodified IPA without an outer ZIP
+        id: ipa
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: APEX-Magenta-Universal-34.ipa
+          if-no-files-found: error
+          archive: false
+          retention-days: 90
+      - name: Show the GitHub download
+        run: echo '[APEX-Magenta-Universal-34.ipa](${{ steps.ipa.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
