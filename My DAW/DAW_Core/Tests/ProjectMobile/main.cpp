@@ -62,13 +62,17 @@ static void mixerSendSockets()
     require(canAddMixerSend(graph,"a","b"),"removed send did not free its socket");
 
     juce::Image image(juce::Image::ARGB, 360, 420, true);
-    juce::Graphics g(image);
-    hardware::chassis(g,100,400,44,60,false,juce::Colours::red,true);
+    // Native images on Windows finish drawing at EndDraw. Release the
+    // graphics context before mapping any pixels for the assertions.
+    {
+        juce::Graphics g(image);
+        hardware::chassis(g,100,400,44,60,false,juce::Colours::red,true);
+        MixerRoutingArt::emptySocket(g,{160,365},false);
+        MixerRoutingArt::socket(g,{210,365},juce::Colours::magenta,1.f,true);
+    }
     auto rimAt = [&](int y) {return image.getPixelAt(2,y);};
     require(rimAt(183).getGreen()>rimAt(183).getRed()
         && rimAt(329).getBlue()>rimAt(329).getGreen(),"selected rail lost spectrum");
-    MixerRoutingArt::emptySocket(g,{160,365},false);
-    MixerRoutingArt::socket(g,{210,365},juce::Colours::magenta,1.f,true);
     const auto grey = image.getPixelAt(160,365);
     require(grey.getAlpha()>220 && std::abs(grey.getRed()-grey.getBlue())<32,
         "empty send indicator invisible or coloured");
