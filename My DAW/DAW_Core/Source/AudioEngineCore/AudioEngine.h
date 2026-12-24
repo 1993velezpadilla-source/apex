@@ -25,7 +25,6 @@
 #include "../PDCCore/ProgrammeRoutePdcSnapshotHandoffResearchCore.h"
 #endif
 #include "../MeteringCore/MeteringFacadeCore.h"
-#include "../MeteringCore/TrackPeakMeterManagerCore.h"
 #include "../PluginHostCore/PluginChainCore.h"
 #include "../PluginHostCore/VocalPlaybackScope.h"
 #include "../PluginHostCore/PluginPlayheadInfoCore.h"
@@ -475,7 +474,6 @@ public:
     void setPluginPlayheadInfoCore(PluginPlayheadInfoCore* playheadInfo) noexcept { pluginPlayheadInfo_ = playheadInfo; }
     void setClipRegionPluginCore(ClipRegionPluginCore* clipRegionPlugins) noexcept { clipRegionPlugins_ = clipRegionPlugins; }
     void setAutomationManager(AutomationManagerCore* automationManager) noexcept { automationManager_ = automationManager; }
-    void setTrackPeakMeterManager(TrackPeakMeterManagerCore* mgr) noexcept { trackPeakMeterManager_ = mgr; }
     void setVocalTuneIntegration(apex::vocaltune::ApexTuneIntegrationCore* integration) noexcept { vocalTuneIntegration_ = integration; }
     void setLiveInputBuffer(const juce::AudioBuffer<float>* inputBuffer,
                             int numSamples,
@@ -1879,8 +1877,15 @@ public:
 
         // Standalone and mono paths have no downstream MasterBusEngine.
         if (publishMasterStrip && tracks_->hasMasterTrack())
-            tracks_->getMasterTrack()->setPeakLevels(masterPeakL, masterPeakR,
-                                                     (float)(numSamples / sampleRate_));
+        {
+            auto* master = tracks_->getMasterTrack();
+            const auto seconds = float(numSamples / sampleRate_);
+            master->setPeakLevels(masterPeakL, masterPeakR, seconds);
+            const auto* l = output.buffer->getReadPointer(0, output.startSample);
+            const auto* r = output.buffer->getNumChannels() > 1
+                ? output.buffer->getReadPointer(1, output.startSample) : l;
+            master->trackLens().publish(l, r, numSamples, seconds, masterPeakL, masterPeakR);
+        }
     }
 
     float getMasterPeakLevel() const { return masterPeakLevel_.load(std::memory_order_relaxed); }
@@ -1964,7 +1969,6 @@ private:
     DAW::StepSequencerModel* stepSequencerModel_ = nullptr;
     DAW::StepSequencerPlaybackCore stepSequencerPlayback_;
     PluginPlayheadInfoCore* pluginPlayheadInfo_ = nullptr;
-    TrackPeakMeterManagerCore* trackPeakMeterManager_ = nullptr;
     ClipRegionPluginCore* clipRegionPlugins_ = nullptr;
     AutomationManagerCore* automationManager_ = nullptr;
     apex::vocaltune::ApexTuneIntegrationCore* vocalTuneIntegration_ = nullptr;
@@ -3698,6 +3702,9 @@ private:
             const bool publishTrackInputMeter = !usesLiveInputOnlyForTrimMeter(*track, numSamples);
             TrackInputProcessorCore::processTrack(*track, tbL, tbR, numSamples,
                                                   publishTrackInputMeter);
+            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
+                track->trackLens().publishInputs(tbL, tbR, numSamples, float(numSamples / sampleRate_),
+                                                 localBuffers.sidechain);
         }
 
         // Capture pre-FX snapshot before the plugin chain runs (for PreFX tap)
@@ -3928,8 +3935,9 @@ private:
         {
             const auto peak = volumeRamp.applyAndMeasure(tbL, tbR, numSamples);
             track->setPeakLevels(peak.left, peak.right, (float)(numSamples / sampleRate_));
-            if (trackPeakMeterManager_ != nullptr)
-                trackPeakMeterManager_->processTrackBlock(trackKey, tbL, tbR, numSamples);
+            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
+                track->trackLens().publish(tbL, tbR, numSamples, float(numSamples / sampleRate_),
+                                           peak.left, peak.right);
         };
 
         // Mute/solo
@@ -4153,6 +4161,9 @@ private:
             auto* btL = nodeBuf.getWritePointer(0);
             auto* btR = nodeBuf.getWritePointer(juce::jmin(1, nodeBuf.getNumChannels() - 1));
             TrackInputProcessorCore::processTrack(*busTrack, btL, btR, numSamples);
+            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
+                busTrack->trackLens().publishInputs(btL, btR, numSamples, float(numSamples / sampleRate_),
+                                                    localBuffers.sidechain);
         }
 
         // Bus plugin chain — apply automation smoothing before processing
@@ -4230,9 +4241,14 @@ private:
             const float angle = (juce::jlimit(-1.f, 1.f, pan) + 1.f) * .25f * juce::MathConstants<float>::pi;
             const float peakL = nodeBuf.getMagnitude(0, 0, numSamples);
             const float peakR = nodeBuf.getMagnitude(juce::jmin(1, nodeBuf.getNumChannels()-1), 0, numSamples);
-            busTrack->setPeakLevels(peakL * busGain * std::abs(std::cos(angle)),
-                                    peakR * busGain * std::abs(std::sin(angle)),
-                                    (float)(numSamples / sampleRate_));
+            const float scaleL = busGain * std::abs(std::cos(angle));
+            const float scaleR = busGain * std::abs(std::sin(angle));
+            const auto seconds = float(numSamples / sampleRate_);
+            busTrack->setPeakLevels(peakL * scaleL, peakR * scaleR, seconds);
+            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
+                busTrack->trackLens().publish(nodeBuf.getReadPointer(0),
+                    nodeBuf.getReadPointer(juce::jmin(1, nodeBuf.getNumChannels() - 1)),
+                    numSamples, seconds, peakL * scaleL, peakR * scaleR, false, scaleL, scaleR);
             return;
         }
 
@@ -4248,6 +4264,9 @@ private:
             // before the mute envelope. Target gain alone misses pan and ramps.
             const auto peaks = busRamp.applyAndMeasure(bufL, bufR, numSamples);
             busTrack->setPeakLevels(peaks.left, peaks.right, (float)(numSamples / sampleRate_));
+            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
+                busTrack->trackLens().publish(bufL, bufR, numSamples, float(numSamples / sampleRate_),
+                                              peaks.left, peaks.right);
 
             if (busMuteRamp != nullptr)
                 SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(bufL, bufR, busMuteRamp, numSamples);
@@ -4408,6 +4427,9 @@ private:
                 }
             }
 
+            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
+                track->trackLens().publishInputs(trackBuffer_.getReadPointer(0),
+                    trackBuffer_.getReadPointer(1), numSamples, float(numSamples / sampleRate_));
             if (auto chainsSnap = getPluginChainsSnapshotRT())
             {
                 auto it = chainsSnap->find(track->getID());
@@ -4424,6 +4446,9 @@ private:
             const auto peak = volumeRamp.applyAndMeasure(trackBuffer_.getWritePointer(0),
                                                          trackBuffer_.getWritePointer(1), numSamples);
             track->setPeakLevels(peak.left, peak.right, (float)(numSamples / sampleRate_));
+            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
+                track->trackLens().publish(trackBuffer_.getReadPointer(0), trackBuffer_.getReadPointer(1),
+                    numSamples, float(numSamples / sampleRate_), peak.left, peak.right);
 
             auto& muteFade = getOrCreateMuteFade(track->getID());
             const float* muteRamp = muteFade.generate(!audible, numSamples);

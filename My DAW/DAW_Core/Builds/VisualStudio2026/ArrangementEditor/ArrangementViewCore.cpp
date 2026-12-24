@@ -2602,7 +2602,13 @@ namespace ArrangementEditor
         m_zoom.apply(request.scale);
         request.scale = m_zoom.scale();
         const bool heightChanged = oldHeight != m_zoom.getTrackHeightPx();
-        if (heightChanged) refreshTrackHeights();
+        if (heightChanged)
+        {
+            // A deliberate vertical zoom of the whole timeline restores a
+            // common row height. Horizontal zoom and layout never clear edits.
+            m_trackHeights.globalHeightZoom(hasMultipleSelectedTracks && hasMultipleSelectedTracks());
+            refreshTrackHeights();
+        }
         const bool scaleChanged = heightChanged || oldScale != m_zoom.getPixelsPerSecond();
         if (!scaleChanged && !request.projectX && !request.projectY)
             return;
@@ -10805,7 +10811,18 @@ void ArrangementViewCore::resizeTrackLanes(const DAW::TrackID& pressed,
         });
         return;
     }
-    if (!m_trackHeights.drag(pressed, travel)) return;
+    if (m_trackHeights.drag(pressed, travel)) presentTrackHeights();
+}
+
+void ArrangementViewCore::resetTrackLanes(const DAW::TrackID& pressed,
+    const std::vector<DAW::TrackID>& selection)
+{
+    if (!m_engineTrackManager || m_applyingZoom || m_drag.active || m_drag.pending) return;
+    if (m_trackHeights.reset(pressed, selection)) presentTrackHeights();
+}
+
+void ArrangementViewCore::presentTrackHeights()
+{
     refreshTrackHeights();
     {
         const juce::ScopedValueSetter<bool> transaction(m_applyingZoom, true);

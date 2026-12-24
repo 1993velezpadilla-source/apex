@@ -97,6 +97,10 @@ public:
         {
             if (onWidthResize) onWidthResize(track_.getID(), travel, begin);
         };
+        widthGrip_.reset = [this]
+        {
+            if (onWidthReset) onWidthReset(track_.getID());
+        };
         // The Master is a pinned sibling inside the same viewed component.
         // Normal strips must remain clipped to their own bounds so their glow,
         // fader labels, and child controls cannot paint through the Master
@@ -322,6 +326,7 @@ if (&p == volumeParameter_)
     bool blockedByPinch(const juce::MouseEvent& e) const
     { return suppressForPinch && suppressForPinch(e); }
     std::function<void(const TrackID&, int travel, bool begin)> onWidthResize;
+    std::function<void(const TrackID&)> onWidthReset;
     int individualWidth = 0;
     static TrackSizing<TrackID>::Size widthRange(bool master, float zoom) noexcept
     {
@@ -359,15 +364,13 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         preFaderBtn_.repaint();
     }
 
-    void setSelected(bool sel, bool primary = true)
+    void setSelected(bool sel, bool /*primary*/ = true)
     {
-        const bool pulse = sel && primary;
-        if (lastSetSelectedValue_ == sel && lastSetSelectedInitialised_ && pulseSelected_ == pulse)
+        if (lastSetSelectedValue_ == sel && lastSetSelectedInitialised_)
             return;
         lastSetSelectedValue_       = sel;
         lastSetSelectedInitialised_ = true;
 
-        pulseSelected_ = pulse;
         selectionPulse_ = {};
         selectionVisual_.setSelected(sel);
 
@@ -540,8 +543,24 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         clipIndicator_.wakeMeters = std::move(callback);
     }
 
+    bool needsSelectionPulse() const noexcept
+    {
+        return selectionVisual_.isSelected() && !quickSendModeActive_;
+    }
+
+    void tickSelectionPulse(juce::uint32 now, juce::Rectangle<int> visible)
+    {
+        if (!needsSelectionPulse() || visible.isEmpty()) return;
+        const auto previous = selectionPulse_;
+        if (selectionPulse_.advance(now))
+            selectionRim().damage(previous, selectionPulse_, visible, [this](auto b) { repaint(b); });
+    }
+
     void tickMeter()
     {
+        // Portrait strips are hosted and culled by the corresponding TrackRow.
+        if (quickMix_ && needsSelectionPulse())
+            tickSelectionPulse(juce::Time::getMillisecondCounter(), getLocalBounds());
         float peakLeft = 0.0f, peakRight = 0.0f;
         float blockSeconds = 0.f;
         const bool fresh = track_.consumePeakLevels(peakLeft, peakRight, blockSeconds);
@@ -1080,6 +1099,13 @@ if (BeatMakingFeaturePolicy::kPianoRollEnabled
         const bool isMulti = onQueryIsMultiSelected
             && onQueryIsMultiSelected(track_.getID());
 
+        if (!quickMix_ && onWidthReset)
+            menu.addItem(isMulti ? "Reset Selected Track Sizes" : "Reset Track Size", [safeThis]
+            {
+                if (safeThis && safeThis->listenersAttached_ && safeThis->onWidthReset)
+                    safeThis->onWidthReset(safeThis->track_.getID());
+            });
+
         if (isMulti && onMultiDeleteRequested)
         {
             juce::PopupMenu::Item delSelected("Delete Selected Tracks");
@@ -1389,62 +1415,20 @@ private:
         return { b.x, b.y, b.width, b.height };
     }
 
-    // Reuse the clip indicator's existing UI pulse. No animation timer,
-    // audio callbacks or per-frame repaint of the strip background.
     int blinkWait_ = 0, blinkFrame_ = 0;
-    bool pulseSelected_ = false;
     champagne::Pulse selectionPulse_;
 
-    // Small local reflections over the cached bevel. Use the same bounds
-    // for invalidation and drawing so a blink never refreshes the meters.
-    template<class Visit>
-    void visitReflections(Visit visit) const
+    champagne::Rim selectionRim() const
     {
-        const float w = (float)(quickMix_ ? getWidth() : verticalWidth()), h = (float)getHeight();
-        if (w <= 0 || h <= 0) return;
-        const float radius = juce::jlimit(5.f,22.f,quickMix_ ? .16f*h : .115f*w);
-        const auto hot = [&](float x, float y)
-        {
-            visit(juce::Rectangle<float>(x-radius,y-radius,2*radius,2*radius));
-        };
-        if (quickMix_)
-        {
-            const auto u = juce::jmin(.265f*w,h,180.f);
-            for (float x : { .134f*u, w-.134f*u })
-                for (float y : { .238f*u, h-.238f*u }) hot(x,y);
-        }
-        else
-        {
-            const auto tip = MixerCableGeometry::tip(w,h);
-            hot(tip.x,tip.y);
-            const float crown = (float)verticalLayout().crown;
-            if (crown > 0.f)
-            {
-                const auto shoulder = juce::jmin(.31f*w, .73f*crown);
-                const float x = .054f*w + .32f*shoulder;
-                hot(x, .48f*crown);
-                hot(w-x, .48f*crown);
-            }
-        }
+        if (quickMix_) return hardware::bezel::rowRim((float)getWidth(), (float)getHeight());
+        const auto l = verticalLayout();
+        return hardware::bezel::columnFrame((float)verticalWidth(), (float)getHeight(),
+                                            (float)l.crown, (float)(getHeight() - l.laneBottom)).rim;
     }
 
     void stepHardwareEye()
     {
         if (!listenersAttached_) return;
-        // isShowing() includes scrolled-out strips. Avoid invalidating those
-        // and skip the resting part of each heartbeat completely.
-        if (pulseSelected_ && !quickSendModeActive_)
-        {
-            auto visible = getLocalBounds();
-            for (auto* host = getParentComponent(); host && !visible.isEmpty(); host = host->getParentComponent())
-                visible = visible.getIntersection(getLocalArea(host, host->getLocalBounds()));
-            if (!visible.isEmpty() && selectionPulse_.advance(juce::Time::getMillisecondCounter()))
-                visitReflections([this, visible](juce::Rectangle<float> b)
-                {
-                    const auto dirty = b.getSmallestIntegerContainer().getIntersection(visible);
-                    if (!dirty.isEmpty()) repaint(dirty);
-                });
-        }
         if (--blinkWait_ > 0) return;
         if (++blinkFrame_ > 4)
         {
@@ -2813,11 +2797,8 @@ private:
             g.setOpacity(1.f);
             g.drawImageTransformed(cachedPremiumBase_,juce::AffineTransform::scale(1.f/density));
         }
-        if (selected && pulseSelected_ && selectionPulse_.strength > 0.f)
-            visitReflections([&](juce::Rectangle<float> b)
-            {
-                champagne::glint(g, b, selectionPulse_.strength);
-            });
+        if (selected && selectionPulse_.strength > 0.f)
+            selectionRim().paint(g, selectionPulse_);
         if (!quickMix_ && l.crown > 0)
             paintHardwareEye(g,hardware::eyeArea(w,l.crown));
     }
@@ -2963,7 +2944,7 @@ private:
         autoModeBtn_.tooltipText = "Automation Mode\nClick to cycle: Off -> Read -> Touch -> Latch -> Write -> Trim.\nOff: no automation.\nRead: plays existing automation.\nTouch: writes only while dragging.\nLatch: overwrites until playback stops.\nWrite: writes continuously.\nTrim: offsets the existing automation while dragging.";
         inputBtn_.tooltipText  = "Input Trim\nOpen the input trim panel to adjust gain, phase, and routing before the track.";
         preFaderBtn_.tooltipText = "Send Pre/Post-Fader\nShows the pre/post-fader state of sends leaving this track.\n- = no sends, POST = all post-fader, PRE = all pre-fader, MIX = mixed.\nClick to toggle (per-target menu when multiple sends exist).";
-        trackLensBtn_.tooltipText = "Track Lens\nToggle the track lens view for advanced clip inspection.";
+        trackLensBtn_.tooltipText = "Track Lens\nShow peak, true peak and hold for this channel, including buses and Master.";
 
         muteBtn_.onClick = [this]
         {
@@ -3761,6 +3742,8 @@ public:
             strip->layoutWidthGrip();
             x += stripW + kStripGap;
         }
+        // A selected strip may have returned to view during a scroll.
+        if (!selectedTrackIds_.empty()) updatePresentationDemand();
     }
 
     // Debug fields (set by MainComponent for diagnostics)
@@ -3774,6 +3757,12 @@ public:
     float channelWidthScale = 1.f;
     std::function<bool(const juce::MouseEvent&)> suppressForPinch;
     int widthBeforeMaster_ = 0;
+    void resetTrackWidths(const TrackID& id)
+    {
+        if (!trackWidths_.reset(id, selectedTrackIds_)) return;
+        sizeChannels(channelWidthScale);
+        if (onCableRepaintNeeded) onCableRepaintNeeded();
+    }
     void clearTrackWidths()
     {
         if (trackWidths_.empty()) return;
@@ -3831,8 +3820,10 @@ public:
             return;
         }
 
-        auto vp = viewport_->getViewPosition();
-        int vw = viewport_->getViewWidth();
+        const auto vp = viewport_->getViewPosition();
+        // During a group drag JUCE's last visible area can still have the
+        // previous panel width. The viewport holder already has the live size.
+        const int vw = viewport_->getMaximumVisibleWidth();
         const int masterX = computePinnedMasterX(vp.x, vw, masterW, panelW);
         masterStrip_->setBounds(masterX, 0, masterW, masterH);
         layoutNormalStripBounds(masterX);
@@ -3886,6 +3877,7 @@ std::function<void(const TrackID&)>                      onConvertFolderToTrack;
             strip->setQuickSendSource(isSource);
             strip->setQuickSendModeActive(active);
         }
+        updatePresentationDemand();
     }
     bool isQuickSendModeActive() const noexcept { return quickSendModeActive_; }
     TrackID getQuickSendSourceId() const noexcept { return quickSendSourceId_; }
@@ -4692,6 +4684,7 @@ private:
         const auto visibleArea = viewport_ != nullptr ? viewport_->getViewArea()
                                                        : getLocalBounds();
 
+        const auto now = juce::Time::getMillisecondCounter();
         bool needsRepaint = false;
 
         if (bodyDragActive_ && autoScrollDuringReorder())
@@ -4704,6 +4697,10 @@ private:
             const bool inView = visibleArea.intersects(strip->getBounds());
             if (!inView)
                 continue;
+
+            if (!stripsInArranger && strip->needsSelectionPulse())
+                strip->tickSelectionPulse(now, visibleArea.getIntersection(strip->getBounds())
+                    .translated(-strip->getX(), -strip->getY()));
 
             if (!stripsInArranger && !paused_ && (transportActive_ || strip->needsMeterPresentationTick()))
             {
@@ -4761,13 +4758,14 @@ private:
 
         if (!needsPresentation && visible && !paused_)
         {
+            const auto area = viewport_ ? viewport_->getViewArea() : getLocalBounds();
             for (auto* strip : stripPtrs_)
             {
                 if (strip == nullptr || !strip->isShowing())
                     continue;
 
-                if (strip->needsMeterPresentationTick()
-                    || strip->needsLavaPresentationTick())
+                if ((!stripsInArranger && strip->needsSelectionPulse() && area.intersects(strip->getBounds()))
+                    || strip->needsMeterPresentationTick() || strip->needsLavaPresentationTick())
                 {
                     needsPresentation = true;
                     break;
@@ -5058,10 +5056,21 @@ private:
             const bool sel = selectedTrackIds_.count(strip->getTrack().getID()) > 0;
             strip->setSelected(sel, strip->getTrack().getID() == selectedTrackId_);
         }
+        updatePresentationDemand();
     }
 
     void bindTrackSelection(MixerStrip& strip)
     {
+        // Both the portrait tools menu and the vertical menu use this binding,
+        // including the pinned Master and folder buses.
+        strip.onTrackLensRequested = [this](const TrackID& id)
+        {
+            const auto selected = id;
+            juce::Component::SafePointer<MixerPanel> safe(this);
+            selectTrack(selected);
+            if (safe && safe->onTrackLensRequested) safe->onTrackLensRequested(selected);
+        };
+        strip.onWidthReset = [this](const TrackID& id) { resetTrackWidths(id); };
         strip.onWidthResize = [this](const TrackID& pressed, int travel, bool begin)
         {
             if (begin)
@@ -5193,11 +5202,6 @@ strip->onQuickSendToggleRequested = [this, track](const TrackID&)
                 if (onStripPreFaderToggled) onStripPreFaderToggled(id);
             };
 
-            strip->onTrackLensRequested = [this, track](const TrackID&)
-            {
-                selectTrack(track->getID());
-                if (onTrackLensRequested) onTrackLensRequested(track->getID());
-            };
             strip->onFolderToggleRequested = [this](const TrackID& trackId, bool expanded)
             {
                 // Guard against any handler destroying this MixerPanel.

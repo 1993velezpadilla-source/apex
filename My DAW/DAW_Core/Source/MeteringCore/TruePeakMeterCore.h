@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "SamplePeakMeterCore.h"
 #include <vector>
+#include <array>
 #include <cmath>
 
 namespace DAW {
@@ -91,6 +92,39 @@ private:
     // One shared table for all instances — constructed before main()
     inline static const CoeffTable kCoeffs{};
 
+public:
+    // Streaming 4x tap for TrackLens. Unlike a one-block calculation it carries
+    // the interpolation window across callback boundaries (including tiny
+    // callbacks). Phase zero is the original sample. No audio scratch resize.
+    class Stream
+    {
+    public:
+        float push(const float* samples, int count, float gain) noexcept
+        {
+            float peak = 0.f;
+            for (int i = 0; i < count; ++i)
+            {
+                const float sample = samples[i] * gain;
+                history_[cursor_] = history_[cursor_ + kTaps] =
+                    std::isfinite(sample) ? sample : 0.f;
+                if (++cursor_ == kTaps) cursor_ = 0;
+                const auto* x = history_.data() + cursor_;
+                for (int k = 1; k < kPhases; ++k)
+                {
+                    float y = 0.f;
+                    for (int j = 0; j < kTaps; ++j)
+                        y += x[j] * kCoeffs.data[k][j];
+                    peak = std::max(peak, std::abs(y));
+                }
+            }
+            return peak;
+        }
+    private:
+        std::array<float, 2 * kTaps> history_{};
+        int cursor_ = 0;
+    };
+
+private:
     double              sampleRate_ = 44100.0;
     int                 blockSize_  = 512;
     SamplePeakMeterCore meter_;

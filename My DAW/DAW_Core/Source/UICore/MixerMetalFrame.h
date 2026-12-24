@@ -6,7 +6,7 @@
 
 namespace DAW::hardware
 {
-// Shared by the arranger bezel and the live glints at its four corners.
+// Shared by the arranger bezel and its moving selection outline.
 inline float headerBevelUnit(float w, float h) noexcept
 {
     return juce::jmin(.46f*w, .83f*h, 68.f);
@@ -89,17 +89,24 @@ inline void perimeter(juce::Graphics& g, const juce::Path& path, bool selected, 
         edge(g, path, Ink(0x668c8c99), line * .62f);
 }
 
-inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, bool header = false)
+// Build the cached face and the moving overlay from identical vertices.
+inline champagne::Rim rowRim(float w, float h, bool header = false)
 {
-    // Keep the corner cuts at their native pitch. Only the straight rails
-    // gain length when the user expands a row or opens the arranger.
-    // The title and keys use a finite inset on wide tablets.
     const float u = header ? headerBevelUnit(w,h) : juce::jmin(w * .265f, h, 180.f);
     const float a = header ? juce::jmin(.92f,.05f*u) : .012f*u;
     const float cut = .180f*u, corner = .208f*u;
-    const float line = juce::jlimit(.86f, 2.1f, .0092f*u);
-    const auto outer = facet({{cut,a},{w-cut,a},{w-a,corner},{w-a,h-corner},
-                              {w-cut,h-a},{cut,h-a},{a,h-corner},{a,corner}});
+    return {{{{cut,a},{w-cut,a},{w-a,corner},{w-a,h-corner},
+               {w-cut,h-a},{cut,h-a},{a,h-corner},{a,corner}}},
+            juce::jlimit(.86f, 2.1f, .0092f*u)};
+}
+
+inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, bool header = false)
+{
+    const auto rim = rowRim(w,h,header);
+    const float u = header ? headerBevelUnit(w,h) : juce::jmin(w * .265f, h, 180.f);
+    const float a = rim.corners[0].y, cut = rim.corners[0].x, corner = rim.corners[2].y;
+    const float line = rim.line;
+    const auto outer = rim.path();
     Ramp steel(Ink(0xff1a191e), 0.f, 0.f, Ink(0xff242327), w, 0.f, false);
     steel.addColour(.06, Ink(0xff78767c));
     steel.addColour(.16, Ink(0xff2e2d31));
@@ -150,23 +157,38 @@ inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, b
     perimeter(g, outer, selected, line);
 }
 
-inline void column(juce::Graphics& g, float w, float h, float head, float foot, Ink track, bool selected)
+struct ColumnFrame
+{
+    champagne::Rim rim;
+    float shoulder, crown, lift, ankle;
+};
+
+inline ColumnFrame columnFrame(float w, float h, float head, float foot)
 {
     const auto tip = MixerCableGeometry::tip(w, h);
     const float line = juce::jlimit(.86f, 2.4f, juce::jmin(w * .009f, h * .008f));
     const float a = juce::jmin(.014f * w, line * 1.25f, h * .008f);
-    const float side = .054f*w;
     const float shoulder = head > 3.f ? juce::jmin(.31f*w, .73f*head) : 0.f;
     const float crown = juce::jmax(head, 3.f*a);
     // On tall windows the triangular connector follows the very same
     // projected point as the two cable types. Lengthen the flat rails first.
     const float lift = juce::jmin(.39f*w, juce::jmax(0.f, foot - (h - tip.y)));
     const float base = tip.y - lift, ankle = juce::jmin(.17f*w, .56f*lift);
-    const float apex = side + shoulder;
-    const auto outer = facet({{a+shoulder,a},{w-a-shoulder,a},
-                              {w-a,.73f*crown},{w-a,base+.12f*lift},
-                              {w-a-ankle,h-a},{a+ankle,h-a},
-                              {a,base+.12f*lift},{a,.73f*crown}});
+    const champagne::Rim rim{{{{a+shoulder,a},{w-a-shoulder,a},
+                                 {w-a,.73f*crown},{w-a,base+.12f*lift},
+                                 {w-a-ankle,h-a},{a+ankle,h-a},
+                                 {a,base+.12f*lift},{a,.73f*crown}}}, line};
+    return {rim, shoulder, crown, lift, ankle};
+}
+
+inline void column(juce::Graphics& g, float w, float h, float head, float foot, Ink track, bool selected)
+{
+    const auto frame = columnFrame(w,h,head,foot);
+    const auto tip = MixerCableGeometry::tip(w,h);
+    const float shoulder = frame.shoulder, crown = frame.crown, lift = frame.lift, ankle = frame.ankle;
+    const float base = tip.y - lift, side = .054f*w, apex = side + shoulder;
+    const float line = frame.rim.line, a = frame.rim.corners[0].y;
+    const auto outer = frame.rim.path();
     Ramp steel = Ramp::vertical(Ink(0xff77757a), a, Ink(0xff3d3b3e), h);
     steel.addColour(.18, Ink(0xff242327));
     steel.addColour(.40, Ink(0xff7e7a7f));

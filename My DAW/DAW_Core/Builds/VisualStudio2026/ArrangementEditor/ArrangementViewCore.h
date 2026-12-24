@@ -293,6 +293,8 @@ namespace ArrangementEditor
         int getInlinePlaylistExtraForLane(int laneIndex) const noexcept;
         int getPhysicalLaneHeight(int index) const noexcept;
         void resizeTrackLanes(const DAW::TrackID&, const std::vector<DAW::TrackID>&, int travel, bool begin);
+        void resetTrackLanes(const DAW::TrackID&, const std::vector<DAW::TrackID>&);
+        std::function<bool()> hasMultipleSelectedTracks;
         void refreshTrackHeights(bool reset = false);
         int getLaneTopForIndex(int laneIndex) const noexcept;
         int getLaneIndexForY(int y) const noexcept;
@@ -772,6 +774,7 @@ namespace ArrangementEditor
         DAW::TrackSizing<DAW::TrackID> m_trackHeights;
         std::vector<int> m_laneOffsets;
         void buildLaneOffsets(int base, std::vector<int>& offsets) const;
+        void presentTrackHeights();
         DAW::TrackID m_inlinePlaylistTrackId;
         int m_inlinePlaylistExtraPixels = 0;
         int getInlineExpandedLaneIndex() const noexcept;

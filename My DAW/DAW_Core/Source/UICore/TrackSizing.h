@@ -25,7 +25,24 @@ public:
 
     bool empty() const { return scales.empty(); }
     void clear() { scales.clear(); initial.clear(); }
-    void erase(const Id& id) { scales.erase(id); initial.erase(id); }
+    // A context action on an unselected track leaves the current group alone.
+    template <typename Selection>
+    bool reset(const Id& pressed, const Selection& selected)
+    {
+        initial.clear();
+        bool changed = false;
+        forTargets(pressed, selected, [&](const Id& id)
+        {
+            if (scales.erase(id) != 0) changed = true;
+        });
+        return changed;
+    }
+
+    void globalHeightZoom(bool multipleTracksSelected)
+    {
+        initial.clear();
+        if (!multipleTracksSelected) scales.clear();
+    }
 
     template <typename Selection, typename Measure>
     void begin(const Id& pressed, const Selection& selected, Measure measure)
@@ -38,10 +55,7 @@ public:
             if (size.base > 0)
                 initial.emplace(id, Start{size, pixels(id, size)});
         };
-        if (std::find(selected.begin(), selected.end(), pressed) != selected.end())
-            for (const auto& id : selected) add(id);
-        else
-            add(pressed);
+        forTargets(pressed, selected, add);
     }
 
     bool drag(const Id& id, int travel)
@@ -63,6 +77,15 @@ public:
     }
 
 private:
+    template <typename Selection, typename Visit>
+    static void forTargets(const Id& pressed, const Selection& selected, Visit visit)
+    {
+        if (std::find(selected.begin(), selected.end(), pressed) != selected.end())
+            for (const auto& id : selected) visit(id);
+        else
+            visit(pressed);
+    }
+
     struct Start { Size size; int pixels; };
     Id owner{};
     std::map<Id, Start> initial;

@@ -52,6 +52,10 @@ public:
         {
             if (onHeightDrag) onHeightDrag(track_.getID(), travel, begin);
         };
+        heightGrip_.reset = [this]
+        {
+            if (onResetTrackSize) onResetTrackSize(track_.getID(), false);
+        };
         setOpaque(true);
         setBufferedToImage(true);
         setSize(200, 72);
@@ -251,14 +255,12 @@ public:
         return {juce::jmax(0,getWidth()-(h>=54?81:91)),y+(h>=54?h-27:juce::jmax(0,(h-25)/2)),27,25};
     }
 
-    void setSelected(bool s, bool primary = true)
+    void setSelected(bool s, bool /*primary*/ = true)
     {
-        const bool animate = s && primary;
-        if (selected_ == s && pulseSelected_ == animate) return;
+        if (selected_ == s) return;
         selected_ = s;
-        pulseSelected_ = animate;
         selectionPulse_ = {};
-        if (!animate && !track_.isMaster()) headerFace_.release();
+        if (!selected_ && !track_.isMaster()) headerFace_.release();
         repaint();
         if (onPresentationDemandChanged)
             onPresentationDemandChanged();
@@ -379,6 +381,7 @@ public:
     std::function<void(const TrackID&)> onMultiColorRequested;
 
     std::function<juce::PopupMenu()> getMixerToolsMenu;
+    std::function<void(const TrackID&, bool mixerWidth)> onResetTrackSize;
 
     bool isMasterRow() const { return track_.isMaster(); }
     void setChannelNumber(int channel) { channelNumber_ = channel; }
@@ -447,7 +450,7 @@ public:
     bool needsPresentationTick() const
     {
         if (inlineMixer_ != nullptr) return true;
-        return (pulseSelected_ && !quickSendModeActive_)
+        return (selected_ && !quickSendModeActive_)
             || (foldedNumber_ < 0 && (track_.isMaster()
                 || (!automationBounds_.isEmpty() && hasTrackAutomation())));
     }
@@ -466,11 +469,13 @@ public:
         const float dt = (float) juce::jlimit(0.0, 0.25, deltaSeconds);
 
         const auto now = juce::Time::getMillisecondCounter();
-        if (pulseSelected_ && !quickSendModeActive_ && selectionPulse_.advance(now))
-            hardware::visitHeaderLights(getWidth(), getPrimaryHeight(), [this](hardware::Box b)
-            {
-                repaint(b.getSmallestIntegerContainer());
-            });
+        const auto oldPulse = selectionPulse_;
+        if (selected_ && !quickSendModeActive_ && selectionPulse_.advance(now))
+        {
+            const auto band = getLocalBounds().withHeight(getPrimaryHeight());
+            hardware::bezel::rowRim((float)getWidth(), (float)band.getHeight(), true)
+                .damage(oldPulse, selectionPulse_, band, [this](auto b) { repaint(b); });
+        }
         if (foldedNumber_ >= 0) return false;
 
         if (!automationBounds_.isEmpty() && hasTrackAutomation())
@@ -545,8 +550,8 @@ public:
                 const auto tint = master ? masterAccentColour() : track_.getColor();
                 const bool selected = selected_ && !quickSendModeActive_;
                 headerFace_.paint(g, lane.getWidth(), primaryHeight, tint, selected,
-                                  headerImageBufferRequested_ && (pulseSelected_ || master),
-                                  selectionPulse_.strength);
+                                  headerImageBufferRequested_ && (selected || master),
+                                  selectionPulse_);
                 if (foldedNumber_ >= 0)
                 {
                     g.setColour(selected ? champagne::highlight() : a.color.textPrimary);
@@ -706,8 +711,10 @@ public:
         // inset between the corners. The name editor replaces the title.
         if (isFolderBus_ && !master)
             drawFolderChevron(g, chevronBounds_, folderExpanded_, chevronHover_);
-        const auto stripe = colorStripBounds_.withSizeKeepingCentre(1.7f,
-            juce::jmin(27.f, bounds.getHeight() * .32f));
+        const bool pressingColour = phoneRowTracking_ && phoneRowTap_.eligible
+                                 && phoneRowTap_.pressed == colourTap;
+        const auto stripe = colorStripBounds_.withSizeKeepingCentre(pressingColour ? 5.f : 2.6f,
+            juce::jmin(30.f, bounds.getHeight() * .38f));
         g.setColour((master ? masterAccentColour() : track_.getColor()).withAlpha(.94f));
         g.fillRoundedRectangle(stripe, .85f);
         if (!isRenamingTrack())
@@ -1206,19 +1213,20 @@ public:
                 onFolderToggled(track_.getID(), folderExpanded_);
             return;
         }
-        if (colorStripBounds_.contains(e.position) && multipleSelectActive && multipleSelectActive())
+        const bool colourPress = hitsColourRail(e.position, ApexPointerPolicy::isDirect(e));
+        if (colourPress && multipleSelectActive && multipleSelectActive())
         {
             beginGroupRowTap(e);
             return;
         }
-        if (colorStripBounds_.contains(e.position))
+        if (colourPress)
         {
             if (onColorChanged)
             {
-                TrackRow* self = this;
+                juce::Component::SafePointer<TrackRow> self(this);
                 TrackColorPalette::showWithCallback(track_, *this,
                     colourAnchor(),
-                    [self](juce::Colour c) { if (self->onColorChanged) self->onColorChanged(self, c); });
+                    [self](juce::Colour c) { if (self && self->onColorChanged) self->onColorChanged(self.getComponent(), c); });
             }
             else
             {
@@ -1342,6 +1350,9 @@ public:
             currentTooltip_ = "Automation Target\nSelect which plugin parameter this track's automation lane controls.";
         else if (pianoHover_)
             currentTooltip_ = "Piano Roll\nOpen the piano roll editor for MIDI clips on this track.";
+        else if (hitsColourRail(e.position, ApexPointerPolicy::isDirect(e))
+                 && !(multipleSelectActive && multipleSelectActive()))
+            currentTooltip_ = "Track Color\nOpen the track color palette.";
         else if (chevronHover_)
             currentTooltip_ = folderExpanded_ ? "Collapse folder\nHide tracks inside this folder." : "Expand folder\nShow tracks inside this folder.";
         else
@@ -1478,6 +1489,7 @@ public:
         // Double-click on name area — always renames this single track only.
         // Multi-track bulk rename is in the right-click context menu.
         if (isRenamingTrack()) return;
+        if (hitsColourRail(e.position, ApexPointerPolicy::isDirect(e))) return;
         if (nameHitBounds_.contains(e.position))
         {
             if (ApexPointerPolicy::isDirect(e) && e.mouseWasDraggedSinceMouseDown()) return;
@@ -1501,7 +1513,6 @@ public:
                 || (!track_.isMaster() && preFaderBounds_.contains(e.position))
                 || (!track_.isMaster() && trimBounds_.contains(e.position))
                 || (!track_.isMaster() && inputBounds_.contains(e.position))
-                || colorStripBounds_.contains(e.position)
                 || phoneMenuBounds_.contains(e.position)
                 || playlistBounds_.contains(e.position)
                 || (!track_.isMaster() && automationBounds_.contains(e.position))
@@ -1539,7 +1550,7 @@ private:
 
     juce::Rectangle<int> colourAnchor() const
     {
-        return getScreenBounds().withTrimmedLeft(leadingSafeInset_).withWidth(8);
+        return localAreaToGlobal(colorStripBounds_.getSmallestIntegerContainer());
     }
 
     void startTrackRename()
@@ -1565,7 +1576,6 @@ private:
     Track& track_;
     hardware::HeaderFace headerFace_;
     champagne::Pulse selectionPulse_;
-    bool pulseSelected_ = false;
     int channelNumber_ = 0;
     float masterLid_ = 1.f;
     juce::Rectangle<float> nameHitBounds_;
@@ -1672,7 +1682,18 @@ private:
 
         const bool isMulti = onGetIsMultiSelected && onGetIsMultiSelected(track_.getID());
 
-        // ── Multi-selection section (shown first when applicable) ──────────
+        if (onResetTrackSize)
+        {
+            const bool mixerWidth = anchor != nullptr && inlineMixer_ == nullptr;
+            menu.addItem(isMulti ? "Reset Selected Track Sizes" : "Reset Track Size",
+                [safeThis, mixerWidth]
+                {
+                    if (safeThis && safeThis->onResetTrackSize)
+                        safeThis->onResetTrackSize(safeThis->getTrackID(), mixerWidth);
+                });
+        }
+
+        // ── Multi-selection section ───────────────────────────────────────
         if (isMulti)
         {
             {
@@ -2182,7 +2203,29 @@ public:
     bool phoneRowTracking_ = false;
     juce::Point<int> phoneRowLastScreen_;
     juce::Rectangle<float> phoneMenuBounds_;
-    int phoneControlAt(juce::Point<float> p) const noexcept
+    static constexpr int colourTap = 16;
+
+    // Give the narrow colour light a generous invisible target. Explicit
+    // controls, the lower resize grip and the camera inset keep priority.
+    bool hitsColourRail(juce::Point<float> p, bool direct) const noexcept
+    {
+        if (foldedNumber_ >= 0 || inlineMixer_ || isRenamingTrack()
+            || p.x < leadingSafeInset_ || p.x >= getWidth() || p.y < 0
+            || p.y >= heightGrip_.getY() || primaryControlAt(p) != 0)
+            return false;
+        const float left = juce::jmax(float(leadingSafeInset_),
+                                     colorStripBounds_.getX() - (direct ? 6.f : 4.f));
+        return p.x >= left && p.x < left + (direct ? 20.f : 13.f);
+    }
+
+    int phoneControlAt(juce::Point<float> p) const
+    {
+        const int control = primaryControlAt(p);
+        if (control || !hitsColourRail(p, true)) return control;
+        return (multipleSelectActive && multipleSelectActive()) ? 6 : colourTap;
+    }
+
+    int primaryControlAt(juce::Point<float> p) const noexcept
     {
         if (leadingSafeInset_ > 0 && p.x < leadingSafeInset_) return 0;
         if (foldedNumber_ >= 0) return getLocalBounds().toFloat().contains(p) ? 5 : 0;

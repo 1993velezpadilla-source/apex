@@ -270,6 +270,7 @@ void Track::restorePlaylistState(const juce::ValueTree& stored, bool notify)
 
 void Track::restoreState(const juce::ValueTree& state)
 {
+    trackLens_.resetSession();
     name_ = state.getProperty(IDs::NAME, "Untitled Track");
     restorePlaylistState(state.getChildWithName("TrackPlaylists"), false);
     muted_.store((bool)state.getProperty(IDs::MUTED, false), std::memory_order_relaxed);

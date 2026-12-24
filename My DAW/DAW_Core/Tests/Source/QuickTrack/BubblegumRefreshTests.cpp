@@ -27,6 +27,7 @@
 #include "../../../Source/Bubblegum/BubblegumSendStateCore.h"
 #include "../../../Source/Bubblegum/BubblegumSidechainStateCore.h"
 #include "../../../Source/Bubblegum/BubblegumV2System.h"
+#include "../../../Source/Bubblegum/BubblegumSendLevelCommand.h"
 #include "../../../Source/Bubblegum/BubblegumRoutingAdapter_SourceSyncExample.h"
 #include "../../../Source/Bubblegum/BubblegumAnchorResolver.h"
 #include "../../../Source/Bubblegum/BubblegumCableSnapshotBuilder.h"
@@ -249,6 +250,73 @@ public:
             const auto tick = &Overlay::onPresentationTick;
             expect(tick != nullptr,
                    "onPresentationTick is the shared clock entry point");
+        }
+
+        beginTest("Send gain publishes once without rebuilding topology or redirecting undo");
+        {
+            Harness h;
+            auto* source = h.graph.addNode("Source", RoutingNodeType::Track, "gain-src");
+            auto* target = h.graph.addNode("Receiver", RoutingNodeType::Bus, "gain-dst");
+            auto* send = h.graph.connect(source->id, target->id, ConnectionType::PreSend, .25f);
+            expect(send != nullptr);
+            if (!send) return;
+            const auto route = send->id;
+            BubblegumV2System system;
+            system.init(h.graph, h.tracks);
+            struct Observer final : RoutingGraph::Listener
+            {
+                int topology = 0, levels = 0;
+                void graphChanged() override { ++topology; }
+                void sendGainChanged(const TrackID&, const TrackID&, const RouteID&, float) override { ++levels; }
+            } observer;
+            h.graph.addListener(&observer);
+            int commits = 0;
+            std::unique_ptr<BubblegumSendLevelCommand> command;
+            system.onLevelCommitted = [&](const auto& edit, const auto& label)
+            {
+                ++commits;
+                command = std::make_unique<BubblegumSendLevelCommand>(system, edit, label);
+                command->execute();
+            };
+            const auto old = h.graph.getSnapshotPublisher().get();
+            const auto edit = system.beginLevelEdit("gain-src", "gain-dst", route);
+            expect(edit != 0);
+            expect(system.beginLevelEdit("gain-src", "gain-dst", route) == 0);
+            expect(!system.moveLevelEdit(edit + 1, .5f));
+            for (int i = 1; i <= 100; ++i)
+                expect(system.moveLevelEdit(edit, .02f * float(i)));
+            system.endLevelEdit(edit, "Adjust Send Level");
+            const auto now = h.graph.getSnapshotPublisher().get();
+            expectEquals(observer.levels, 100);
+            expectEquals(observer.topology, 0);
+            expectEquals(commits, 1);
+            expect(old != now && old->version == now->version, "Gain preserves prepared PDC dispatch");
+            expectEquals(old->edges.back().gain, .25f);
+            expectEquals(now->edges.back().gain, 2.f);
+            expect(command && command->tryUndo());
+            expectEquals(send->gain.load(), .25f);
+            expect(command && command->tryExecute());
+            expectEquals(send->gain.load(), 2.f);
+            const auto saved = h.graph.getState().createCopy();
+            RoutingGraph reopened;
+            reopened.restoreState(saved);
+            expectEquals(system.sendLevel.getLevel(reopened, "gain-src", "gain-dst"), 2.f);
+            const auto next = system.beginLevelEdit("gain-src", "gain-dst", route);
+            h.graph.disconnect(route);
+            auto* replacement = h.graph.connect(source->id, target->id, ConnectionType::Send, .5f);
+            expect(!system.moveLevelEdit(next, 1.f));
+            system.endLevelEdit(next, "Adjust Send Level");
+            expect(command && !command->tryUndo());
+            expect(replacement && replacement->gain.load() == .5f);
+            const auto direct = system.levelRoute("gain-src", "master");
+            const auto master = system.beginLevelEdit("gain-src", "master", direct);
+            expect(master != 0 && system.moveLevelEdit(master, .75f));
+            system.endLevelEdit(master, "Adjust Master Route Level");
+            expectEquals(system.getSendLevelFromTo("gain-src", "master"), .75f);
+            expect(command && command->tryUndo());
+            expectEquals(system.getSendLevelFromTo("gain-src", "master"), 1.f);
+            h.graph.removeListener(&observer);
+            system.releaseProjectSendAutomationBindings();
         }
 
         beginTest("PresentationTickDispatchesOnTickAndGatesRepaint");

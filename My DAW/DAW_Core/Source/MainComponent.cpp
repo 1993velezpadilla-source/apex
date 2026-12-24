@@ -1,5 +1,6 @@
 #include "UICore/BootAudioHandoff.h"
 #include "UICore/MixerOverlayStackingCore.h"
+#include "Bubblegum/BubblegumSendLevelCommand.h"
 #include "UICore/ApexSelectionSheet.h"
 #include "UICore/ProjectBrowser.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
@@ -2509,6 +2510,11 @@ MainComponent::MainComponent()
          &appCore_.getClipRegionPluginCore(),
          &appCore_.getPluginScanner().getFormatManager());
 
+    arrangement_->getCore()->hasMultipleSelectedTracks = [this]
+    {
+        return multiSelection_.hasMultiple(DAW::SelectionKind::Track);
+    };
+
     playlistPanel_ = std::make_unique<DAW::TrackPlaylistPanel>(
         appCore_.getTrackManager(), appCore_.getClipManager(),
         appCore_.getAudioFileManager());
@@ -3685,6 +3691,12 @@ MainComponent::MainComponent()
         for (auto* row : trackList_->getTrackRows())
         {
             const auto id = row->getTrackID();
+            row->onResetTrackSize = [this](const DAW::TrackID& pressed, bool mixerWidth)
+            {
+                if (mixerWidth && mixerPanel_) mixerPanel_->resetTrackWidths(pressed);
+                else if (arrangement_ && arrangement_->getCore())
+                    arrangement_->getCore()->resetTrackLanes(pressed, getSelectedTrackIdsInProjectOrder());
+            };
             row->getMixerToolsMenu = [this, id]
             {
                 for (auto* strip : mixerPanel_->getStrips())
@@ -4014,16 +4026,14 @@ MainComponent::MainComponent()
 
     mixerPanel_->onTrackLensRequested = [this](const DAW::TrackID& id)
     {
-        // Toggle: if already visible for this track, hide it; otherwise show
-        if (peakBubble_.isVisible())
+        if (!appCore_.getTrackManager().getTrack(id)) return;
+        if (peakBubble_.isShowingTrack(id))
         {
-            peakBubble_.setVisible(false);
+            peakBubble_.closeLens();
             return;
         }
         appCore_.getState().selectedTrackID.setValue(id);
-        peakBubble_.setCloseToBubble(false);
         peakBubble_.requestShowForCurrentSelection();
-        peakBubble_.toFront(false);
     };
 
     mixerPanel_->onResizeDrag = [this](int deltaY)
@@ -5266,6 +5276,15 @@ MainComponent::MainComponent()
         // X button on panel ? deactivate Bubblegum system + collapse to orb
         DBG("[MainComponent] Bubblegum panel X close requested");
         mixerPanel_->deactivateBubblegumMode();
+    };
+    appCore_.getBubblegumV2().onLevelCommitted = [this](const auto& edit, const juce::String& label)
+    {
+        CommandManager::getInstance().execute(std::make_unique<DAW::BubblegumSendLevelCommand>(
+            appCore_.getBubblegumV2(), edit, label));
+    };
+    cableOverlay_.onLevelChanged = [this](const auto& source, const auto& target)
+    {
+        if (bubblegumPanel_) bubblegumPanel_->sendLevelChanged(source, target);
     };
     cableOverlay_.onDialChanged = [this]
     {
@@ -9983,7 +10002,9 @@ MainComponent::~MainComponent()
         timelineViewport_->setViewedComponent(nullptr, false);
     // The cable overlay is a non-owning ComponentListener of MixerPanel.
     // Detach it before releasing the panel it observes.
+    if (bubblegumPanel_) bubblegumPanel_->bind(nullptr, nullptr);
     cableOverlay_.unbind();
+    appCore_.getBubblegumV2().onLevelCommitted = {};
     mixerPanel_.reset();
     arrangement_.reset();
     trackList_.reset();

@@ -452,6 +452,7 @@ public:
         virtual void connectionAdded(RoutingConnection* conn) {}
         virtual void connectionRemoved(const RouteID& connId) {}
         virtual void graphChanged() {}
+        virtual void sendGainChanged(const TrackID&, const TrackID&, const RouteID&, float) {}
     };
 
     void addListener(Listener* l)
@@ -492,6 +493,37 @@ public:
     {
         juce::ScopedLock sl(graphLock_);
         snapshotPublisher_.publish(*this);
+    }
+
+    // A dial edit needs no bus negotiation, adjacency rebuild or new PDC
+    // bank. Resolve the exact route again under the graph lock. Listener
+    // callbacks run after unlocking, with no borrowed node or edge pointers.
+    bool setSendGain(TrackID source, TrackID target, RouteID route, float gain)
+    {
+        if (!std::isfinite(gain) || route.isEmpty()) return false;
+        gain = juce::jlimit(0.f, 2.f, gain);
+        {
+            juce::ScopedLock sl(graphLock_);
+            const auto* from = getNodeByTrackIdFast(source);
+            const auto* to = getNodeByTrackIdFast(target);
+            if (!from || !to) return false;
+            RoutingConnection* found = nullptr;
+            for (auto* edge : getOutputConnectionsRef(from->id))
+                if (edge && edge->id == route && edge->destNodeId == to->id)
+                {
+                    found = edge;
+                    break;
+                }
+            if (!found || (to->type == RoutingNodeType::Master
+                    ? found->type != ConnectionType::Direct
+                    : found->type != ConnectionType::Send && found->type != ConnectionType::PreSend))
+                return false;
+            if (found->gain.load(std::memory_order_relaxed) == gain) return true;
+            if (!snapshotPublisher_.publishGain(route, gain)) return false;
+            found->gain.store(gain, std::memory_order_relaxed);
+        }
+        listeners_.call([&](Listener& l) { l.sendGainChanged(source, target, route, gain); });
+        return true;
     }
 
     /** Notify UI listeners (cable overlay, mixer feedback) that a non-topology
@@ -714,12 +746,7 @@ inline void RoutingSnapshotPublisher::publish(const RoutingGraph& graph)
     snap->buildProcessingNodeIndex();
     snap->buildDestinationIndices();
 
-    // Retain the current generation BEFORE exchanging it, so even a failed
-    // retirement-list allocation cannot publish an unowned old generation.
-    // The graph lock serializes publishers; get() can only acquire current.
-    collectRetiredOnControlThread();
-    retiredSnapshots_.push_back(previous);
-    (void)std::atomic_exchange_explicit(&snapshot_, snap, std::memory_order_acq_rel);
+    replace(previous, std::move(snap));
 }
 
 } // namespace DAW

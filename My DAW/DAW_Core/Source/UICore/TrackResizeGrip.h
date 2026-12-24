@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "CursorThemeCore.h"
+#include "MobilePanelGeometry.h"
 #include <optional>
 
 namespace DAW
@@ -16,17 +17,22 @@ public:
         setAlwaysOnTop(true);
         setViewportIgnoreDragFlag(true);
         setMouseCursor(horizontal ? CursorThemeCore::getResizeWE() : CursorThemeCore::getResizeNS());
-        setTooltip(horizontal ? "Drag to resize channel width" : "Drag to resize track height");
+        setTooltip(horizontal ? "Drag for channel width. Double-click or double-tap to reset."
+                              : "Drag for track height. Double-click or double-tap to reset.");
     }
 
     std::function<void(int travel, bool begin)> resize;
+    std::function<void()> reset;
     std::function<bool(const juce::MouseEvent&)> blocked;
 
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (!resize || e.mods.isPopupMenu() || suppressed(e)) { cancel(); return; }
+        if (lastType != e.source.getType()) taps.clear();
+        lastType = e.source.getType();
         owner = e.source;
-        start = position(e);
+        down = e.getScreenPosition();
+        moved = false;
         repaint();
         resize(0, true);
     }
@@ -35,12 +41,26 @@ public:
     {
         if (!owner || *owner != e.source) return;
         if (suppressed(e)) { cancel(); return; }
-        if (resize) resize(position(e) - start, false);
+        const auto delta = e.getScreenPosition() - down;
+        // A small amount of touch jitter is still a tap. Never reinterpret
+        // a completed drag, even if it returns to its original location.
+        if (!moved && delta.getDistanceFromOrigin() < (e.source.isMouse() ? 1 : 5)) return;
+        moved = true;
+        taps.clear();
+        if (resize) resize(horizontal ? delta.x : delta.y, false);
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (owner && *owner == e.source) cancel();
+        if (!owner || *owner != e.source) return;
+        const auto p = e.getScreenPosition();
+        const bool clean = !moved && !suppressed(e) && !e.mods.isPopupMenu()
+            && p.getDistanceFrom(down) < (e.source.isMouse() ? 2 : 6)
+            && e.getLengthOfMousePress() <= 350;
+        owner.reset();
+        repaint();
+        const bool pair = taps.release(e.eventTime.toMilliseconds(), p.x, p.y, clean);
+        if (pair && reset) reset();
     }
 
     void mouseEnter(const juce::MouseEvent&) override { repaint(); }
@@ -58,14 +78,16 @@ public:
 
 private:
     const bool horizontal;
-    int start = 0;
+    juce::Point<int> down;
+    bool moved = false;
+    mobile::FaderTapPair taps;
+    juce::MouseInputSource::InputSourceType lastType = juce::MouseInputSource::mouse;
     std::optional<juce::MouseInputSource> owner;
-    int position(const juce::MouseEvent& e) const { return horizontal ? e.getScreenX() : e.getScreenY(); }
     bool suppressed(const juce::MouseEvent& e) const
     {
         return (blocked && blocked(e)) || (e.source.isTouch()
             && juce::Desktop::getInstance().getNumDraggingMouseSources() > 1);
     }
-    void cancel() { owner.reset(); repaint(); }
+    void cancel() { owner.reset(); taps.clear(); repaint(); }
 };
 }

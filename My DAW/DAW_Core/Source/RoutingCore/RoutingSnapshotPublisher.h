@@ -34,6 +34,27 @@ public:
      */
     void publish(const RoutingGraph& graph);
 
+    // Message thread. A scalar gain changes neither the prepared edge order
+    // nor any latency. Preserve the PDC generation and all immutable indices.
+    // Readers holding the previous snapshot keep its original target gain.
+    bool publishGain(const RouteID& route, float gain)
+    {
+        const auto current = std::atomic_load_explicit(&snapshot_, std::memory_order_acquire);
+        for (size_t i = 0; i < current->edges.size(); ++i)
+        {
+            const auto& edge = current->edges[i];
+            if (edge.retiring || edge.id != route) continue;
+            if (edge.gain != gain)
+            {
+                auto updated = std::make_shared<RoutingSnapshot>(*current);
+                updated->edges[i].gain = gain;
+                replace(current, std::move(updated));
+            }
+            return true;
+        }
+        return false;
+    }
+
     /**
      * Acquire a strong reader reference. Do not resurrect retired generations
      * via weak_ptr::lock(); retirement assumes no new readers of retired data.
@@ -55,6 +76,14 @@ private:
             std::remove_if(retiredSnapshots_.begin(), retiredSnapshots_.end(),
                 [](const auto& snapshot) { return snapshot.use_count() == 1; }),
             retiredSnapshots_.end());
+    }
+    // Retain before exchanging. A reader dropping its reference must never
+    // be the thread that destroys a snapshot, even during continuous edits.
+    void replace(const std::shared_ptr<RoutingSnapshot>& current, std::shared_ptr<RoutingSnapshot> next)
+    {
+        collectRetiredOnControlThread();
+        retiredSnapshots_.push_back(current);
+        (void)std::atomic_exchange_explicit(&snapshot_, std::move(next), std::memory_order_acq_rel);
     }
     uint64_t nextVersion_ = 1;
 };

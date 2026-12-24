@@ -25,20 +25,6 @@ inline void headerTitle(juce::Graphics& g, Box area, const juce::String& name, i
     g.drawFittedText(name, area.toNearestInt(), juce::Justification::centredLeft, 1, .76f);
 }
 
-// These same four rectangles drive invalidation and compositing. Neither
-// the waveforms nor the playlist take lanes share the animated area.
-template <typename Visitor>
-inline void visitHeaderLights(int w, int h, Visitor&& visit)
-{
-    if (w < 2 || h < 2) return;
-    const auto u = headerBevelUnit((float)w, (float)h);
-    const float radius = juce::jlimit(4.f, 13.f, u * .21f);
-    for (float x : { .134f*u, w-.134f*u })
-        for (float y : { .238f*u, h-.238f*u })
-            visit(Box(x-radius, y-radius, 2.f*radius, 2.f*radius)
-                    .getIntersection(Box(0,0,(float)w,(float)h)));
-}
-
 inline float masterLid(juce::uint32 nowMs) noexcept
 {
     constexpr float frames[] { 1.f, .52f, .09f, .42f, .86f };
@@ -47,7 +33,7 @@ inline float masterLid(juce::uint32 nowMs) noexcept
 }
 
 // TrackRow is already JUCE-buffered. Keep a separate static metal layer
-// only while a primary selection or the Master eye can change above it.
+// only while the selection or the Master eye can change above it.
 // Bound this additional memory at large zoom factors and during resize.
 class HeaderFace
 {
@@ -55,7 +41,7 @@ public:
     void release() { surface = {}; }
 
     void paint(juce::Graphics& g, int w, int h, juce::Colour tint,
-               bool selected, bool animate, float strength)
+               bool selected, bool animate, champagne::Pulse pulse)
     {
         if (w < 2 || h < 2) return;
         juce::Graphics::ScopedSaveState save(g);
@@ -82,8 +68,8 @@ public:
             release();
             headerChassis(g, w, h, tint, selected);
         }
-        if (selected && strength > 0.f)
-            visitHeaderLights(w, h, [&](Box b) { champagne::glint(g, b, strength); });
+        if (selected && pulse.strength > 0.f)
+            bezel::rowRim((float)w, (float)h, true).paint(g, pulse);
     }
 private:
     juce::Image surface;

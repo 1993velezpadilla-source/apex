@@ -5,6 +5,7 @@
 #include "../UtilityCore/Types.h"
 #include "TrackPolarityCore.h"
 #include "../MeteringCore/MixerPeakCore.h"
+#include "../MeteringCore/TrackPeakMeterStateCore.h"
 #include "../InputMonitorCore/TrackMonitoringStateModel.h"
 #include "../InputMonitorCore/InputFxChain.h"
 #include "../InputMonitorCore/InputTrimCore.h"
@@ -222,6 +223,8 @@ public:
     juce::Colour getColor() const { return color_; }
     void setColor(const juce::Colour& newColor);
 
+    TrackPeakMeterStateCore& trackLens() noexcept { return trackLens_; }
+
     // Peak level metering (written by audio thread, read by UI — atomic)
     float getPeakLevel() const
     {
@@ -426,6 +429,7 @@ private:
 
     juce::ListenerList<Listener> listeners_;
     
+    TrackPeakMeterStateCore trackLens_;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Track)
 };
 

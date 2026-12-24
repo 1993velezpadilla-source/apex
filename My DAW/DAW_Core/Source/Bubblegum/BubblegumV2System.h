@@ -68,6 +68,86 @@ struct BubblegumV2System : public apex::automation::AutomationParameter::Listene
     std::function<void(const juce::String&)> onContinuousTopologyGestureBegin;
     std::function<void(const juce::String&)> onContinuousTopologyGestureCommit;
 
+    // One gesture across the cable, compact Sends panel and full matrix.
+    // Only the owning contact may finish it. Replacing a route invalidates
+    // the captured ID, even when both endpoint tracks are unchanged.
+    struct LevelEdit
+    {
+        TrackID source, target;
+        RouteID route;
+        float before = 0.f, after = 0.f;
+    };
+    std::function<void(const LevelEdit&, const juce::String&)> onLevelCommitted;
+
+    RouteID levelRoute(const TrackID& source, const TrackID& target) const
+    {
+        if (!routingGraph || source.isEmpty() || target.isEmpty()) return {};
+        const auto* from = routingGraph->getNodeByTrackIdFast(source);
+        const auto* to = routingGraph->getNodeByTrackIdFast(target);
+        if (from && to)
+            for (const auto* edge : routingGraph->getOutputConnectionsRef(from->id))
+                if (edge && edge->destNodeId == to->id && (to->type == RoutingNodeType::Master
+                        ? edge->type == ConnectionType::Direct
+                        : BubblegumSendStateCore::isSendConnection(edge->type)))
+                    return edge->id;
+        return {};
+    }
+
+    juce::uint64 beginLevelEdit(const TrackID& source, const TrackID& target, const RouteID& route)
+    {
+        if (levelOwner_ || route.isEmpty() || levelRoute(source, target) != route) return 0;
+        const auto initial = getSendLevelFromTo(source, target);
+        levelEdit_ = {source, target, route, initial, initial};
+        return levelOwner_ = ++levelSerial_;
+    }
+
+    bool moveLevelEdit(juce::uint64 owner, float level)
+    {
+        if (!owner || owner != levelOwner_ || !routingGraph || !std::isfinite(level)) return false;
+        const auto edit = levelEdit_;
+        level = juce::jlimit(0.f, 2.f, level);
+        if (!routingGraph->setSendGain(edit.source, edit.target, edit.route, level)
+            || owner != levelOwner_) return false;
+        levelEdit_.after = level;
+        if (!isMasterTarget(edit.target))
+            publishSendLevelAutomationGesture(edit.source, edit.target);
+        return true;
+    }
+
+    void endLevelEdit(juce::uint64 owner, const juce::String& label)
+    {
+        if (!owner || owner != levelOwner_) return;
+        const auto edit = levelEdit_;
+        levelOwner_ = 0;
+        levelEdit_ = {};
+        const auto id = levelParameter(edit);
+        if (openSendLevelGestures.erase(id))
+            if (auto* param = apex::automation::AutomationSystem::getInstance().getRegistry().find(id))
+                param->endGesture();
+        if (edit.before != edit.after && onLevelCommitted && levelRoute(edit.source, edit.target) == edit.route)
+            onLevelCommitted(edit, label);
+    }
+
+    void resetLevel(const TrackID& source, const TrackID& target, const RouteID& route)
+    {
+        if (getSendLevelFromTo(source, target) == 1.f) return;
+        if (const auto owner = beginLevelEdit(source, target, route))
+        {
+            moveLevelEdit(owner, 1.f);
+            endLevelEdit(owner, "Reset Send Level");
+        }
+    }
+
+    bool restoreLevel(const LevelEdit& edit, float gain)
+    {
+        if (!routingGraph || levelOwner_ || !routingGraph->setSendGain(edit.source, edit.target, edit.route, gain))
+            return false;
+        // Undo/redo restores the parameter without writing a new automation gesture.
+        if (auto* param = apex::automation::AutomationSystem::getInstance().getRegistry().find(levelParameter(edit)))
+            param->setValueProgrammatic(gain * .5f);
+        return true;
+    }
+
     struct StringHash
     {
         std::size_t operator() (const juce::String& s) const noexcept { return (std::size_t) s.hashCode64(); }
@@ -107,10 +187,12 @@ struct BubblegumV2System : public apex::automation::AutomationParameter::Listene
 
                 const float n = juce::jlimit(0.0f, 1.0f, newNormalized);
                 if (binding.isBypass)
+                {
                     conn->active.store(n < 0.5f, std::memory_order_relaxed);
+                    routingGraph->publishSnapshotOnly();
+                }
                 else
-                    conn->gain.store(n * 2.0f, std::memory_order_relaxed);
-                routingGraph->publishSnapshotOnly();
+                    routingGraph->setSendGain(binding.source, binding.target, binding.routeID, n * 2.f);
                 return;
             }
         }
@@ -127,6 +209,8 @@ struct BubblegumV2System : public apex::automation::AutomationParameter::Listene
      */
     void releaseProjectSendAutomationBindings()
     {
+        levelOwner_ = 0;
+        levelEdit_ = {};
         auto& sys = apex::automation::AutomationSystem::getInstance();
         auto& registry = sys.getRegistry();
         for (auto id : openSendLevelGestures)
@@ -285,12 +369,14 @@ struct BubblegumV2System : public apex::automation::AutomationParameter::Listene
         if (param == nullptr)
             return;
 
-        sendAutomationBindings[id] = { source, targetId, sendConn->id, false };
-        param->addListener(this);
-
         const float gain = juce::jlimit(0.0f, 2.0f, sendConn->gain.load(std::memory_order_relaxed));
         if (openSendLevelGestures.insert(id).second)
+        {
+            // Parameters can be recreated between gestures, even for the same ID.
+            sendAutomationBindings[id] = { source, targetId, sendConn->id, false };
+            param->addListener(this);
             param->beginGesture();
+        }
         param->setValueFromUser(juce::jlimit(0.0f, 1.0f, gain * 0.5f));
         if (endGestureNow)
         {
@@ -526,20 +612,7 @@ struct BubblegumV2System : public apex::automation::AutomationParameter::Listene
 
     void setSendLevel(const TrackID& targetId, float level)
     {
-        if (!routingGraph) return;
-        auto source = sourceSync.getSourceTrackId();
-        if (source.isEmpty()) return;
-        if (isMasterTarget(targetId))
-        {
-            if (masterRoute_) masterRoute_->setMasterRouteLevel(source, level);
-        }
-        else
-        {
-            sendLevel.setLevel(*routingGraph, source, targetId, level);
-            publishSendLevelAutomationGesture(source, targetId);
-        }
-        // Real-time broadcast to the cable overlay anchor readout.
-        routingGraph->notifyGraphChanged();
+        setSendLevelFrom(sourceSync.getSourceTrackId(), targetId, level);
     }
 
     // ── Send mute/delete (for offscreen popup controls) ────────────────
@@ -635,20 +708,9 @@ struct BubblegumV2System : public apex::automation::AutomationParameter::Listene
 
     void setSendLevelFrom(const TrackID& source, const TrackID& targetId, float level)
     {
-        if (!routingGraph || source.isEmpty()) return;
-        if (isMasterTarget(targetId))
-        {
-            if (masterRoute_) masterRoute_->setMasterRouteLevel(source, level);
-        }
-        else
-        {
-            sendLevel.setLevel(*routingGraph, source, targetId, level);
+        if (routingGraph && routingGraph->setSendGain(source, targetId, levelRoute(source, targetId), level)
+            && !isMasterTarget(targetId))
             publishSendLevelAutomationGesture(source, targetId);
-        }
-        // Broadcast so the cable overlay anchor label refreshes in real time —
-        // send-level edits from the Bubblegum panel and from anchor drags both
-        // land here and both must update the on-cable readout immediately.
-        routingGraph->notifyGraphChanged();
     }
 
     /** True when the single send source→target is pre-fader (see BubblegumSendStateCore). */
@@ -923,6 +985,13 @@ struct BubblegumV2System : public apex::automation::AutomationParameter::Listene
     MasterRouteStateCore* getMasterRoute() const noexcept { return masterRoute_.get(); }
 
 private:
+    LevelEdit levelEdit_;
+    juce::uint64 levelSerial_ = 0, levelOwner_ = 0;
+    static apex::automation::ParameterID levelParameter(const LevelEdit& edit)
+    {
+        using Keys = apex::automation::AutomationParameterKeyRegistry;
+        return Keys::getInstance().findID(Keys::trackSendLevelKey(edit.source, edit.route));
+    }
     std::unique_ptr<MasterRouteStateCore> masterRoute_;
     bool sidechainCablesVisible_ = false;
     bool reducedMotion_           = false;

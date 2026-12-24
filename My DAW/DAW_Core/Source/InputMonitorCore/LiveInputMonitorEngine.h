@@ -137,6 +137,8 @@ public:
             const auto peaks = track->getInputMeter().processBlockWithPeaks(
                 scratchL_.data(), scratchR_.data(), numSamples);
             track->publishMixerPeaks(peaks[0], peaks[1], (float)(numSamples / sampleRate_));
+            track->trackLens().publish(scratchL_.data(), scratchR_.data(), numSamples,
+                                       float(numSamples / sampleRate_), peaks[0], peaks[1], true);
         }
     }
 

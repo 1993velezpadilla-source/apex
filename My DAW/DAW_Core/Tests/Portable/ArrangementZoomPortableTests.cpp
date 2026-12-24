@@ -78,8 +78,19 @@ int main()
     assert(sizes.pixels(0, measure(0)) == 148 && sizes.pixels(1, measure(1)) == 108);
     assert(sizes.pixels(2, measure(2)) == 126 && sizes.pixels(3, measure(3)) == 108);
     assert(sizes.pixels(1, {192,80,288}) == 216);
-    sizes.clear();
-    assert(sizes.empty() && sizes.pixels(1, measure(1)) == 96);
+    // A command on a nonmember resets just that row. A command on a group
+    // member resets that set without touching independently resized rows.
+    selected = { 1, 3 };
+    assert(sizes.reset(2, selected) && sizes.pixels(2, measure(2)) == 96);
+    assert(sizes.pixels(1, measure(1)) == 108 && sizes.pixels(3, measure(3)) == 108);
+    assert(sizes.reset(1, selected));
+    assert(sizes.pixels(1, measure(1)) == 96 && sizes.pixels(3, measure(3)) == 96);
+    assert(!sizes.reset(1, selected) && !sizes.drag(1, 22));
+    assert(sizes.pixels(0, measure(0)) == 148);
+    sizes.globalHeightZoom(true);
+    assert(sizes.pixels(0, {272,112,360}) == 296);
+    sizes.globalHeightZoom(false);
+    assert(sizes.empty() && sizes.pixels(0, {272,112,360}) == 272);
 
     // Master, a tall row with expanded takes, a hidden child and a short row.
     const std::vector<int> offsets{0, 80, 224, 224, 260};

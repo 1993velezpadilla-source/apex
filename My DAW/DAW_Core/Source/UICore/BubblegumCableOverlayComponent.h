@@ -53,6 +53,7 @@ public:
     {
         TrackID            sourceTrack;
         TrackID            destTrack;
+        RouteID            route;
         bool               isSidechain = false;
         bool               isDestination = false;
         juce::Point<float> point;
@@ -71,7 +72,7 @@ public:
         }
         bool sameRoute(const CableAnchorHit& other) const noexcept
         {
-            return sourceTrack == other.sourceTrack && destTrack == other.destTrack
+            return sourceTrack == other.sourceTrack && destTrack == other.destTrack && route == other.route
                 && isSidechain == other.isSidechain && isDestination == other.isDestination
                 && available == other.available;
         }
@@ -200,6 +201,7 @@ public:
     /** Event-driven Mixer/offscreen state refresh callback. */
     std::function<void()> onTick;
     std::function<void()> onDialChanged, onSendCreated;
+    std::function<void(const TrackID&, const TrackID&)> onLevelChanged;
 
     void setShowSendBadges(bool show) { showSendBadges_ = show; repaint(); }
     void setShowSidechainBadges(bool show) { showSidechainBadges_ = show; repaint(); }
@@ -337,6 +339,7 @@ private:
    #endif
     float initialGain_ = 1.f, sidechainLight_ = 0.f, touchY_ = 0.f;
     bool draggingWetDry_ = false, secondary_ = false;
+    juce::uint64 editOwner_ = 0;
     using PointerType = juce::MouseInputSource::InputSourceType;
     PointerType lastTapType_ = PointerType::mouse, pressType_ = PointerType::mouse;
     double lastTapMs_ = 0.0;
@@ -372,16 +375,8 @@ private:
     {
         requestTopologyRefresh();
     }
-    void graphChanged() override
-    {
-        if (!draggingWetDry_) { requestTopologyRefresh(); return; }
-        // A gain write already provides the new value synchronously.
-        // Do not schedule a burst of eight extra frames per pointer sample.
-        snapshotCacheValid_ = false;
-        compositeFrameDirty_ = true;
-        if (routingLane_.isEmpty()) repaint();
-        else repaint(routingLane_.expanded(70.f).getSmallestIntegerContainer());
-    }
+    void graphChanged() override { requestTopologyRefresh(); }
+    void sendGainChanged(const TrackID&, const TrackID&, const RouteID&, float) override;
 
     RoutingGraph* listenedRoutingGraph_ = nullptr;
     void attachRoutingGraphListener(RoutingGraph* graph)

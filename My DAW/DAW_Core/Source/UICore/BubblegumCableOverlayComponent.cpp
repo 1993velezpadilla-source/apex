@@ -122,6 +122,7 @@ void BubblegumCableOverlayComponent::unbind() noexcept
     geometryObserver_.clear();
     onTick = {};
     onDialChanged = {};
+    onLevelChanged = {};
     attachRoutingGraphListener(nullptr);
     bgV2_ = nullptr;
     mixerPanel_ = nullptr;
@@ -524,7 +525,8 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             hashCombine(topologyHash, std::hash<int>{}(static_cast<int>(connection->type)));
             hashCombine(topologyHash, std::hash<bool>{}(connection->active.load(std::memory_order_relaxed)));
             hashCombine(topologyHash, connection->bypassed.load(std::memory_order_relaxed));
-            hashCombine(topologyHash, std::hash<int>{}(juce::roundToInt(connection->gain.load(std::memory_order_relaxed) * 10000.0f)));
+            // Only crossing silence changes the static cable and pulse geometry.
+            hashCombine(topologyHash, connection->gain.load(std::memory_order_relaxed) > 0.f);
         }
     }
 
@@ -854,6 +856,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
             dstHit.point = s.endpoints.destination;
             dstHit.isDestination = true;
             dstHit.tip = dstHit.point;
+            dstHit.route = bgV2_->levelRoute(dstHit.sourceTrack, dstHit.destTrack);
             dstHit.gain = s.sendLevel01 * 2.f;
             dstHit.tint = tint(s);
             dstHit.active = !s.bypassed && s.state == bubblegum::SendVisualState::ExistsActive;
@@ -1327,25 +1330,51 @@ bool BubblegumCableOverlayComponent::routeValid(const CableAnchorHit& a) const
             && canAddMixerSend(*bgV2_->routingGraph, source, a.destTrack);
     return a.sourceTrack == source && (a.isSidechain
         ? bgV2_->hasSidechainFromTo(source, a.destTrack)
-        : bgV2_->hasSendFromTo(source, a.destTrack));
+        : (a.dial() ? a.route.isNotEmpty() && bgV2_->levelRoute(source, a.destTrack) == a.route
+                    : bgV2_->hasSendFromTo(source, a.destTrack)));
+}
+
+void BubblegumCableOverlayComponent::sendGainChanged(const TrackID& source, const TrackID& target,
+                                                       const RouteID& route, float gain)
+{
+    // Update both the current hit list and its source for the next composite
+    // bake. Gain must not invalidate the hit map mid-gesture or re-layout rows.
+    if (source == cachedSourceId_)
+    {
+        for (auto& snap : cachedSnapshots_)
+            if (snap.key.destinationTrack == target && snap.key.sendId == routeIdToSendId(route))
+            {
+                // Crossing silence changes the pulse along the whole cable.
+                if ((snap.sendLevel01 > 0.f) != (gain > 0.f))
+                    repaint();
+                snap.sendLevel01 = gain * .5f;
+            }
+        for (auto& a : cableAnchors_)
+            if (a.dial() && a.route == route)
+            {
+                a.gain = gain;
+                repaint(juce::roundToInt(a.point.x) - 76, juce::roundToInt(a.point.y) - 104, 152, 176);
+            }
+    }
+    if (onLevelChanged) onLevelChanged(source, target);
 }
 
 void BubblegumCableOverlayComponent::finishPress()
 {
-    const bool edited = draggingWetDry_;
+    const auto owner = std::exchange(editOwner_, juce::uint64{});
     const bool hadPress = pressed_.has_value();
     pressed_.reset();
     gesture_ = {};
     secondary_ = draggingWetDry_ = false;
     if (hadPress) repaint();
    #if JUCE_WINDOWS
-    if (edited && unboundedMouse_)
+    if (owner && unboundedMouse_)
     {
         unboundedMouse_->enableUnboundedMouseMovement(false);
         unboundedMouse_.reset();
     }
    #endif
-    if (edited && bgV2_) bgV2_->commitContinuousTopologyGesture("Adjust Send Level");
+    if (owner && bgV2_) bgV2_->endLevelEdit(owner, "Adjust Send Level");
 }
 
 void BubblegumCableOverlayComponent::mouseDown(const juce::MouseEvent& e)
@@ -1386,7 +1415,10 @@ void BubblegumCableOverlayComponent::mouseDrag(const juce::MouseEvent& e)
     if (bgV2_->getSendLevelFromTo(a.sourceTrack, a.destTrack) == gain) return;
     if (!draggingWetDry_)
     {
+        editOwner_ = bgV2_->beginLevelEdit(a.sourceTrack, a.destTrack, a.route);
+        if (!editOwner_) { finishPress(); return; }
         draggingWetDry_ = true;
+        repaint();
        #if JUCE_WINDOWS
         if (e.source.isMouse())
         {
@@ -1394,12 +1426,8 @@ void BubblegumCableOverlayComponent::mouseDrag(const juce::MouseEvent& e)
             unboundedMouse_->enableUnboundedMouseMovement(true);
         }
        #endif
-        bgV2_->beginContinuousTopologyGesture("Adjust Send Level");
     }
-    // A single authority for panel, matrix and cable, including Direct to Master.
-    // This setter broadcasts graphChanged, so a second refresh is unnecessary.
-    bgV2_->setSendLevelFrom(a.sourceTrack, a.destTrack, gain);
-    if (onDialChanged) onDialChanged();
+    if (!bgV2_->moveLevelEdit(editOwner_, gain)) finishPress();
 }
 
 void BubblegumCableOverlayComponent::mouseUp(const juce::MouseEvent& e)
@@ -1442,13 +1470,7 @@ void BubblegumCableOverlayComponent::mouseUp(const juce::MouseEvent& e)
             return;
         }
         lastTap_.reset();
-        if (bgV2_->getSendLevelFromTo(a.sourceTrack, a.destTrack) != 1.f)
-        {
-            bgV2_->beginContinuousTopologyGesture("Reset Send Level");
-            bgV2_->setSendLevelFrom(a.sourceTrack, a.destTrack, 1.f);
-            bgV2_->commitContinuousTopologyGesture("Reset Send Level");
-            if (onDialChanged) onDialChanged();
-        }
+        bgV2_->resetLevel(a.sourceTrack, a.destTrack, a.route);
         return;
     }
 

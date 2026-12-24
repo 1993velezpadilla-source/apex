@@ -18,7 +18,26 @@ class SelectedTrackPeakBubbleComponent
 public:
     static constexpr bool kEnabled = true;
     void setCloseToBubble(bool enabled) noexcept { closeToBubble_ = enabled; }
-    void requestShowForCurrentSelection() { showRequested_ = true; setVisible(true); toFront(false); }
+    bool isShowingTrack(const TrackID& id) const { return isVisible() && activeTrackId_ == id; }
+    void requestShowForCurrentSelection()
+    {
+        if (!appState_) return;
+        showRequested_ = true;
+        const auto id = appState_->selectedTrackID.getValue().toString();
+        onSelectedTrackChanged(id);
+        if (id.isNotEmpty())
+        {
+            setVisible(true);
+            toFront(false);
+            updateReading();
+        }
+    }
+    void closeLens()
+    {
+        showRequested_ = false;
+        minimized_ = false;
+        setVisible(false);
+    }
     static constexpr float kRadius = 10.f;
     static int preferredWidth()      { return 160; }
     static int preferredHeight()     { return 160; }
@@ -47,17 +66,19 @@ public:
     // ---- Mouse -----------------------------------------------------------
     void mouseDown(const juce::MouseEvent& e) override
     {
+        moving_ = false;
         if (e.mods.isRightButtonDown()) { showResetMenu(); return; }
         // Minimize button hit-test
-        if (minimizeBtnBounds_.contains(e.position.toInt())) { toggleMinimized(); return; }
+        if (minimizeBtnBounds_.expanded(6).contains(e.position.toInt())) { toggleMinimized(); return; }
         // CLIP badge reset
         if (!minimized_ && clipBadgeBounds_.contains(e.position.toInt())) { resetHold(); return; }
+        moving_ = true;
         dragStart_ = e.getScreenPosition() - getBoundsInParent().getPosition();
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (e.mods.isRightButtonDown()) return;
+        if (!moving_ || e.mods.isRightButtonDown()) return;
         dragged_ = true;
         if (auto* p = getParentComponent())
         {
@@ -74,14 +95,20 @@ public:
     ~SelectedTrackPeakBubbleComponent() override
     {
         stopTimer();
+        if (manager_) manager_->watch({});
         if (appState_) appState_->selectedTrackID.removeListener(this);
     }
 
     void visibilityChanged() override
     {
         if constexpr (!kEnabled) { stopTimer(); return; }
-        if (isVisible()) startTimerHz(60);
-        else             stopTimer();
+        if (manager_) manager_->watch(isVisible() ? activeTrackId_ : TrackID{});
+        if (isVisible())
+        {
+            lastTickMs_ = juce::Time::getMillisecondCounter();
+            startTimerHz(60);
+        }
+        else stopTimer();
     }
 
     // ---- Paint -----------------------------------------------------------
@@ -164,15 +191,28 @@ public:
         clipBadgeBounds_ = juce::Rectangle<int>();
         if (snap_.clipped)
         {
-            juce::Rectangle<float> badge(pad, y, 48.f, 16.f);
+            juce::Rectangle<float> badge(pad + 62.f, 6.f, 42.f, 16.f);
             clipBadgeBounds_ = badge.toNearestInt();
             g.setColour(juce::Colour(0xFFFF2244).withAlpha(0.90f));
             g.fillRoundedRectangle(badge, 4.f);
             g.setColour(juce::Colours::white);
             g.setFont(juce::Font("Segoe UI", 9.f, juce::Font::bold));
             g.drawText("CLIP", badge, juce::Justification::centred);
-            y += 18.f;
         }
+
+        // Input remains visible even when a fader or gate silences the
+        // channel. Key input stays separate from the programme peak.
+        const auto inputRow = [&](const juce::String& label, float db, float top, juce::Colour ink)
+        {
+            g.setColour(ink);
+            g.setFont(juce::Font("Segoe UI", 10.5f, juce::Font::bold));
+            g.drawText(label, int(pad), int(top), 32, 15, juce::Justification::centredLeft);
+            const auto level = db <= -119.f ? juce::String("---") : juce::String(db, 1) + " dB";
+            g.drawText(level, int(pad + 38.f), int(top), 75, 15, juce::Justification::centredLeft);
+        };
+        inputRow("IN", snap_.inputDb, y, juce::Colour(0xff5eead4));
+        if (snap_.sidechainDb > -119.f)
+            inputRow("SC", snap_.sidechainDb, y + 15.f, juce::Colour(0xff78afff));
 
         // ---- Mini bar meters ---------------------------------------------
         const float barMaxH = b.getBottom() - y - 6.f;
@@ -237,9 +277,7 @@ private:
         }
         else
         {
-            minimized_ = false;
-            setVisible(false);
-            stopTimer();
+            closeLens();
         }
     }
 
@@ -247,7 +285,7 @@ private:
     void valueChanged(juce::Value& v) override
     {
         if constexpr (!kEnabled) return;
-        if (appState_ && &v == &appState_->selectedTrackID)
+        if (appState_ && v.refersToSameSourceAs(appState_->selectedTrackID))
             onSelectedTrackChanged(v.getValue().toString());
     }
 
@@ -264,7 +302,12 @@ private:
             trackName_ = {};
         const bool show = showRequested_ && newId.isNotEmpty();
         setVisible(show);
-        if (show) { toFront(false); startTimerHz(60); }
+        if (show)
+        {
+            if (manager_) manager_->watch(newId);
+            toFront(false);
+            updateReading();
+        }
         repaint();
     }
 
@@ -278,12 +321,26 @@ private:
             const auto cur = appState_->selectedTrackID.getValue().toString();
             if (cur != activeTrackId_) onSelectedTrackChanged(cur);
         }
-        if (activeTrackId_.isEmpty()) return;
-        auto newSnap = manager_->getMeterSnapshot(activeTrackId_);
+        updateReading();
+    }
+
+    void updateReading()
+    {
+        if (!manager_ || activeTrackId_.isEmpty() || !isVisible()) return;
+        if (!manager_->hasTrack(activeTrackId_)) { closeLens(); return; }
+        const auto now = juce::Time::getMillisecondCounter();
+        const float elapsed = float(now - lastTickMs_) * .001f;
+        lastTickMs_ = now;
+        const auto nextName = trackNameResolver_ ? trackNameResolver_(activeTrackId_) : activeTrackId_;
+        const auto newSnap = manager_->getMeterSnapshot(activeTrackId_, elapsed);
         const bool changed = (newSnap.samplePeakDb != snap_.samplePeakDb)
                           || (newSnap.truePeakDb   != snap_.truePeakDb)
                           || (newSnap.peakHoldDb   != snap_.peakHoldDb)
-                          || (newSnap.clipped      != snap_.clipped);
+                          || (newSnap.clipped      != snap_.clipped)
+                          || (newSnap.inputDb      != snap_.inputDb)
+                          || (newSnap.sidechainDb  != snap_.sidechainDb)
+                          || nextName != trackName_;
+        trackName_ = nextName;
         snap_    = newSnap;
         clipped_ = snap_.clipped;
         if (changed && isShowing()) repaint();
@@ -367,7 +424,8 @@ private:
     bool clipped_   = false;
     bool minimized_ = false;
     bool closeToBubble_ = true;
-    bool showRequested_ = false;
+    bool showRequested_ = false, moving_ = false;
+    juce::uint32 lastTickMs_ = 0;
 
     juce::Point<int>      dragStart_;
     bool                  dragged_ = false;

@@ -7,6 +7,7 @@
 #include "../../Source/UICore/MixerKeyboardRoutingCore.h"
 #include "../../Source/SelectionCore/MultiSelectionCore.h"
 #include "../../Source/TrackCore/Track.h"
+#include "../../../Source/MeteringCore/TrackPeakMeterManagerCore.h"
 #include "../../Source/InputMonitorCore/InputMeterCore.h"
 #include "../../Source/InputMonitorCore/LiveInputMonitorEngine.h"
 #include "../../Source/InputMonitorCore/TrackInputProcessorCore.h"
@@ -593,9 +594,9 @@ public:
                 expect(clear && lowerInk > 10, "Track controls must remain visible inside the bezel");
             }
 
-        beginTest("Only the primary selection pulses, and Quick Send keeps its own highlights");
+        beginTest("Every selected row pulses, and Quick Send keeps its own highlights");
         row.setSelected(true, false);
-        expect(row.isSelected() && !row.needsPresentationTick());
+        expect(row.isSelected() && row.needsPresentationTick());
         row.setSelected(true, true);
         expect(row.isSelected() && row.needsPresentationTick());
         row.setQuickSendModeActive(true);
@@ -605,26 +606,65 @@ public:
         row.setSelected(false);
         expect(!row.needsPresentationTick());
 
-        beginTest("The champagne pulse rests and stays inside the primary header");
-        DAW::champagne::Pulse pulse;
-        int changes = 0;
-        for (juce::uint32 t = 0; t < 1600u; ++t)
-            if (pulse.advance(t)) ++changes;
-        expect(changes > 0 && changes <= 17 && pulse.strength == 0.f);
-        expect(DAW::champagne::heartbeat(240) > DAW::champagne::heartbeat(760));
-        expect(DAW::champagne::heartbeat(760) > 0.f);
-        for (auto bounds : {juce::Rectangle<int>(108,106), juce::Rectangle<int>(192,58),
-                            juce::Rectangle<int>(280,72), juce::Rectangle<int>(44,36)})
+        beginTest("RGB pulse follows every corner and leaves a bright selection at rest");
+        for (auto bounds : {juce::Rectangle<int>(44,24), juce::Rectangle<int>(192,58),
+                            juce::Rectangle<int>(160,24), juce::Rectangle<int>(96,310),
+                            juce::Rectangle<int>(136,530)})
         {
-            int lights = 0;
-            DAW::hardware::visitHeaderLights(bounds.getWidth(), bounds.getHeight(),
-                [&](juce::Rectangle<float> b)
+            const int w = bounds.getWidth(), h = bounds.getHeight();
+            const bool header = w == 44 || w == 192;
+            const auto rim = w > h ? DAW::hardware::bezel::rowRim((float)w, (float)h, header)
+                : DAW::hardware::bezel::columnFrame((float)w, (float)h, (float)(h/8), (float)(h/10)).rim;
+            const auto face = [&](bool selected)
+            {
+                juce::Image image(juce::Image::RGB, w, h, true, juce::SoftwareImageType{});
+                juce::Graphics g(image);
+                const juce::Colour tint(0xff43e6ff);
+                if (header) DAW::hardware::headerChassis(g,w,h,tint,selected);
+                else DAW::hardware::chassis(g,w,h,h/8,h/10,w>h,tint,selected);
+                return image;
+            };
+            const auto idle = face(true), plain = face(false);
+            int contrast = 0;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    if (idle.getPixelAt(x,y).getBrightness() > plain.getPixelAt(x,y).getBrightness() + .25f)
+                        ++contrast;
+            expect(contrast > w + h);
+
+            DAW::champagne::Pulse pulse;
+            int changes = 0;
+            std::array<bool,8> touched{};
+            for (juce::uint32 t = 0; t < 3000; t += 10)
+                if (pulse.advance(t))
                 {
-                    expect(!b.isEmpty() && bounds.toFloat().contains(b));
-                    expect(!b.contains(bounds.toFloat().getCentre()));
-                    ++lights;
-                });
-            expectEquals(lights, 4);
+                    ++changes;
+                    rim.visit(pulse,[&](size_t i, const auto&) { touched[i] = true; });
+                }
+            expect(changes == 84 && pulse.strength == 0.f);
+            expect(std::all_of(touched.begin(),touched.end(),[](bool hit){ return hit; }));
+
+            auto previous = idle;
+            for (juce::uint32 t : {640u, 1640u, 2690u, 2900u})
+            {
+                const auto before = pulse;
+                pulse.advance(t);
+                juce::RectangleList<int> dirty;
+                rim.damage(before, pulse, bounds, [&](auto b) { dirty.add(b); });
+                auto frame = idle.createCopy();
+                { juce::Graphics g(frame); rim.paint(g, pulse); }
+                int changed = 0;
+                bool contained = true;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                        if (previous.getPixelAt(x,y) != frame.getPixelAt(x,y))
+                        {
+                            ++changed;
+                            contained = contained && dirty.containsPoint({x,y});
+                        }
+                expect(changed > 0 && contained);
+                previous = std::move(frame);
+            }
         }
     }
 };
@@ -2104,6 +2144,7 @@ public:
                 hardwareInput.setSample(0, i, sample);
                 hardwareInput.setSample(1, i, sample);
             }
+            armedTrack->trackLens().setWatching(true);
             liveInputMeter.processBlock(hardwareInput, 480, 2);
 
             const float gain = std::pow(10.0f, 6.0f / 20.0f);
@@ -2114,12 +2155,79 @@ public:
                                       amplitude * gain, 0.0005f,
                                       "Mic preview peak maximum must remain a true post-Trim sample peak");
             armedTrack->setPeakLevels(0.0f, 0.0f);
+            const float silent[480] {};
+            armedTrack->trackLens().publish(silent, silent, 480, .01f, 0.f, 0.f);
+            const auto reading = armedTrack->trackLens().read(.016f);
+            expectWithinAbsoluteError(juce::Decibels::decibelsToGain(reading.samplePeakDb),
+                                      amplitude * gain, .0005f);
+            expectWithinAbsoluteError(reading.inputDb, reading.samplePeakDb, .001f);
             float previewL = 0, previewR = 0;
             armedTrack->consumePeakLevels(previewL, previewR);
             expectWithinAbsoluteError(previewL, amplitude * gain, 0.0005f);
             expectWithinAbsoluteError(previewR, amplitude * gain, 0.0005f);
             expect(armedTrack->getPeakLevel() == 0.0f,
                    "Meter-only input must not affect the audible output reading");
+        }
+
+        beginTest("TrackLens follows clipless tracks, buses and a late-created Master");
+        {
+            DAW::TrackManager channels;
+            DAW::TrackPeakMeterManagerCore lens;
+            lens.setTracks(&channels);
+            auto* bus = channels.createTrack("Return");
+            bus->setRole(DAW::TrackRole::Bus);
+            auto* master = channels.createMasterTrack();
+            const float left[64] {};
+            float right[64] {};
+            right[8] = .25f;
+            juce::AudioBuffer<float> side(2, 64);
+            side.clear();
+            side.setSample(1, 21, .5f);
+            for (auto* channel : { bus, master })
+            {
+                const auto id = channel->getID();
+                expect(lens.hasTrack(id));
+                lens.watch(id);
+                expect(channel->trackLens().watching());
+                channel->trackLens().publishInputs(left, right, 64, .002f, &side);
+                channel->trackLens().publish(left, left, 64, .002f, 0.f, 0.f);
+                const auto gated = lens.getMeterSnapshot(id);
+                expectWithinAbsoluteError(gated.inputDb, -12.0412f, .001f);
+                expectWithinAbsoluteError(gated.sidechainDb, -6.0206f, .001f);
+                expect(gated.samplePeakDb <= -119.f && !gated.clipped);
+                channel->trackLens().publish(left, right, 64, .002f, 0.f, .25f);
+                auto result = lens.getMeterSnapshot(id, .016f);
+                expectWithinAbsoluteError(result.samplePeakDb, -12.0412f, .001f);
+                expect(result.truePeakDb >= result.samplePeakDb);
+                for (int i = 0; i < 300; ++i)
+                    result = lens.getMeterSnapshot(id, 1.f / 60);
+                expect(result.samplePeakDb < -119.f && result.peakHoldDb > -13.f);
+                lens.resetPeakHold(id);
+                expect(lens.getMeterSnapshot(id).peakHoldDb <= -119.f);
+            }
+            expect(!bus->trackLens().watching());
+            const auto busID = bus->getID();
+            channels.deleteTrack(busID);
+            expect(!lens.hasTrack(busID));
+            lens.watch({});
+            expect(!master->trackLens().watching());
+        }
+
+        beginTest("Right-channel intersample peaks span callback boundaries");
+        {
+            DAW::TrackPeakMeterStateCore whole, sliced;
+            whole.setWatching(true);
+            sliced.setWatching(true);
+            float left[64] {}, right[64] {};
+            right[31] = right[32] = .92f;
+            whole.publish(left, right, 64, .002f, 0.f, .92f);
+            for (int i = 0; i < 64; ++i)
+                sliced.publish(left+i, right+i, 1, .00002f, 0.f, right[i]);
+            const auto joined = whole.read(.016f), split = sliced.read(.016f);
+            expect(joined.clipped && joined.truePeakDb > 0.f && joined.samplePeakDb < 0.f);
+            expectWithinAbsoluteError(joined.truePeakDb, split.truePeakDb, .0001f);
+            sliced.resetSession();
+            expect(!sliced.read(.016f).clipped && sliced.read(.016f).peakHoldDb < -119.f);
         }
 
         beginTest("Input trim setter updates the Track state snapshot");

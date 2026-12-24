@@ -3,6 +3,7 @@
 #include "MobilePanelGeometry.h"
 #include "ApexPointerPolicy.h"
 #include "SendTouchGesture.h"
+#include "MixerSendDial.h"
 #include "KineticScroll.h"
 #include "BubblegumMatrixGlass.h"
 #include "../ThemeCore/Theme.h"
@@ -184,6 +185,30 @@ public:
         cancelSendGesture();
         animTarget_ = 0.f;
         requestPresentationUpdate();
+    }
+
+    // A gain-only publication should never tear down the pressed row.
+    // Paint from the graph so undo, automation and cable edits agree.
+    void sendLevelChanged(const TrackID& source, const TrackID& target)
+    {
+        if (pending_.source == source && pending_.target == target)
+            discardPendingTap();
+        if (!isShowing()) return;
+        if (fullScreenMode_)
+        {
+            for (const auto& row : fullRows_)
+                if (row.visible && row.sourceId == source && row.targetId == target)
+                {
+                    content_.repaint(row.bounds);
+                    break;
+                }
+        }
+        else if (source == sourceId_)
+        {
+            const auto it = std::find(targets_.begin(), targets_.end(), target);
+            if (it != targets_.end())
+                content_.repaint(smallRow(int(it - targets_.begin()), content_.getWidth()).toNearestInt());
+        }
     }
 
     /** Refresh panel content from the current bgV2 state. */
@@ -521,8 +546,11 @@ public:
         TrackID source, target;
         int row = -1, card = -1, scrollStart = 0, outerStart = 0;
         bool full = false, master = false, exists = false, secondary = false;
-        bool editing = false, secondTap = false;
-        float initialLevel = 0.f;
+        bool secondTap = false;
+        juce::uint64 editing = 0;
+        RouteID route;
+        juce::MouseInputSource::InputSourceType type = juce::MouseInputSource::mouse;
+        float initialLevel = 0.f, above = 0.f, below = 0.f;
         RouteHit hit = RouteHit::None;
         SendTouchGesture gesture;
         const char* label() const noexcept { return master ? "Adjust Master Route Level" : "Adjust Send Level"; }
@@ -534,7 +562,9 @@ public:
     struct PendingTap
     {
         TrackID source, target;
-        bool full = false, touch = false, active = false;
+        RouteID route;
+        juce::MouseInputSource::InputSourceType type = juce::MouseInputSource::mouse;
+        bool full = false, active = false;
         int row = -1;
         bool justCreated = false;
     } pending_;
@@ -551,16 +581,16 @@ public:
         const auto tap = pending_;
         discardPendingTap();
         if (tap.justCreated || !routeStillCurrent(tap.source, tap.target, tap.row, tap.full)
-            || !bgV2_->hasSendFromTo(tap.source, tap.target)
+            || tap.route.isEmpty() || tap.route != bgV2_->levelRoute(tap.source, tap.target)
             || tap.active != bgV2_->isSendActiveFromTo(tap.source, tap.target)) return;
         bgV2_->toggleSendActiveFrom(tap.source, tap.target);
         refresh();
         if (onSendChanged) onSendChanged();
     }
 
-    void rememberTap(const RoutePress& p, bool touch)
+    void rememberTap(const RoutePress& p)
     {
-        pending_ = { p.source, p.target, p.full, touch,
+        pending_ = { p.source, p.target, bgV2_->levelRoute(p.source, p.target), p.type, p.full,
                      bgV2_->isSendActiveFromTo(p.source, p.target), p.row, !p.exists };
         const auto serial = ++tapSerial_;
         juce::Component::SafePointer<BubblegumV2PanelUI> safe(this);
@@ -585,13 +615,13 @@ public:
     void clearRoutePress()
     {
         discardPendingTap();
-        const bool editing = press_.editing;
+        const auto editing = press_.editing;
         const auto* label = press_.label();
         press_ = {};
         scrollbarDragCardIndex_ = -1;
         if (editing && bgV2_)
         {
-            bgV2_->commitContinuousTopologyGesture(label);
+            bgV2_->endLevelEdit(editing, label);
             content_.repaint();
         }
     }
@@ -647,7 +677,8 @@ public:
         const auto pt = e.getPosition(), screen = e.getScreenPosition();
         auto& p = press_;
         p.full = fullScreenMode_;
-        p.secondary = e.mods.isRightButtonDown();
+        p.type = e.source.getType();
+        p.secondary = e.mods.isPopupMenu();
         p.card = p.full ? fullCardAt(pt) : -1;
         scrollbarDragCardIndex_ = p.full ? fullScrollbarCardAt(pt) : -1;
         if (p.card >= 0)
@@ -684,14 +715,20 @@ public:
             p.master = p.full ? fullRows_[i].targetIsMaster : isMasterFlags_[i];
             p.exists = bgV2_->hasSendFromTo(p.source, p.target);
             if (p.exists && p.hit == RouteHit::Knob)
+            {
+                p.route = bgV2_->levelRoute(p.source, p.target);
                 p.initialLevel = bgV2_->getSendLevelFromTo(p.source, p.target);
+                auto* root = getTopLevelComponent();
+                p.above = e.getEventRelativeTo(root).position.y;
+                p.below = float(root->getHeight()) - p.above;
+            }
         }
         if (!pending_.target.isEmpty())
         {
             const bool same = pending_.full == p.full && pending_.source == p.source
                 && pending_.target == p.target;
             p.secondTap = same && p.exists && !p.secondary && p.hit == RouteHit::Knob
-                && pending_.row == p.row && pending_.touch == ApexPointerPolicy::isDirect(e)
+                && pending_.row == p.row && pending_.route == p.route && pending_.type == p.type
                 && pending_.active == bgV2_->isSendActiveFromTo(p.source, p.target);
             if (p.secondTap || (same && p.hit == RouteHit::Remove))
                 discardPendingTap();
@@ -711,7 +748,7 @@ public:
     {
         auto& p = press_;
         const auto screen = e.getScreenPosition();
-        if (!p.gesture.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))
+        if (p.type != e.source.getType() || !p.gesture.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))
             || !p.gesture.move(e.source.getIndex(), screen.x, screen.y) || p.secondary) return;
         const int dy = p.gesture.deltaY(screen.y);
         if (p.gesture.level())
@@ -722,18 +759,15 @@ public:
                 cancelSendGesture();
                 return;
             }
-            const auto level = juce::jlimit(0.f, 2.f, p.initialLevel - (float)dy * 0.005f);
+            const auto level = ApexPointerPolicy::isDirect(e)
+                ? MixerSendDial::touchGain(p.initialLevel, -float(dy), p.above, p.below)
+                : MixerSendDial::gainAfterDrag(p.initialLevel, -float(dy));
             if (bgV2_->getSendLevelFromTo(p.source, p.target) == level) return;
-            const auto dirty = p.full ? fullRows_[size_t(p.row)].bounds
-                                     : juce::Rectangle<int>(0, p.row * rowHeight(), content_.getWidth(), rowHeight());
             if (!p.editing)
-            {
-                p.editing = true;
-                bgV2_->beginContinuousTopologyGesture(p.label());
-            }
+                p.editing = bgV2_->beginLevelEdit(p.source, p.target, p.route);
             // Gain and bypass are independent, including on a paused send.
-            bgV2_->setSendLevelFrom(p.source, p.target, level);
-            content_.repaint(dirty);
+            if (!p.editing || !bgV2_->moveLevelEdit(p.editing, level))
+                cancelSendGesture();
             return;
         }
         if (!p.gesture.moved()) return;
@@ -766,12 +800,13 @@ public:
     {
         const auto screen = e.getScreenPosition();
         auto& g = press_.gesture;
-        if (!g.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))) return;
+        if (press_.type != e.source.getType() || !g.owns(e.source.getIndex(), ApexPointerPolicy::isDirect(e))) return;
         const auto release = g.release(e.source.getIndex(), screen.x, screen.y);
         if (release == SendTouchGesture::Release::Ignore) return;
         if (release == SendTouchGesture::Release::None)
         {
-            scroll_.release(juce::Time::getMillisecondCounterHiRes());
+            if (ApexPointerPolicy::shouldKineticPan(e)) scroll_.release(juce::Time::getMillisecondCounterHiRes());
+            else scroll_.stop();
             clearRoutePress();
             if (scroll_.active()) requestPresentationUpdate();
             return;
@@ -805,18 +840,14 @@ public:
             }
             else if (p.exists)
             {
+                if (p.route.isEmpty() || p.route != bgV2_->levelRoute(p.source, p.target)) return;
                 if (!p.secondTap)
                 {
-                    rememberTap(p, ApexPointerPolicy::isDirect(e));
+                    rememberTap(p);
                     return;
                 }
-                constexpr float unity = 1.f; // routing gain, 0.0 dB
-                if (bgV2_->getSendLevelFromTo(p.source, p.target) != unity)
-                {
-                    bgV2_->beginContinuousTopologyGesture("Reset Send Level");
-                    bgV2_->setSendLevelFrom(p.source, p.target, unity);
-                    bgV2_->commitContinuousTopologyGesture("Reset Send Level");
-                }
+                bgV2_->resetLevel(p.source, p.target, p.route);
+                return;
             }
             else
                 bgV2_->handleTargetTapFrom(p.source, p.target);
@@ -824,7 +855,7 @@ public:
             {
                 triggerSendPulse(p.source, p.target, !p.exists);
                 // Double-tapping a hollow ring must leave the new route on.
-                if (!p.exists) rememberTap(p, ApexPointerPolicy::isDirect(e));
+                if (!p.exists) rememberTap(p);
             }
         }
         refresh();

@@ -486,24 +486,10 @@ void ApplicationCore::initialize()
     audioEngine_.setMidiInput(&midiInput_);
     audioEngine_.setVirtualKeyboard(&virtualKeyboard_);
     audioEngine_.setAutomationManager(&automationManager_);
-    audioEngine_.setTrackPeakMeterManager(&trackPeakMeterManager_);
+    trackPeakMeterManager_.setTracks(trackManager_.get());
     audioEngine_.setVocalTuneIntegration(vocalTuneIntegration_.get());
     appendStartupTrace("initialize.audio-engine.wired");
 
-    // Register all existing tracks now (handles case where prepareToPlay
-    // ran before the manager was wired, e.g. on project load / startup).
-    if (currentSampleRate_ > 0.0)
-        trackPeakMeterManager_.prepare(currentSampleRate_, juce::jmax(1, currentBlockSize_));
-    if (trackManager_)
-    {
-        for (int i = 0; i < trackManager_->getNumTracks(); ++i)
-            if (auto* t = trackManager_->getTrack(i))
-                if (!t->isMaster())
-                    trackPeakMeterManager_.registerTrack(t->getID());
-        if (trackManager_->hasMasterTrack())
-            if (auto* mt = trackManager_->getMasterTrack())
-                trackPeakMeterManager_.registerTrack(mt->getID());
-    }
     midiInput_.setSubsystems(trackManager_.get(), clipManager_.get(), &appState_, transport_.get(), &virtualKeyboard_);
     midiInput_.setAllAvailableInputsEnabled(true);
     clickEngine_.setSubsystems(transport_.get(), &clickState_);
@@ -672,6 +658,7 @@ void ApplicationCore::shutdown()
     routingGraph_.reset();
     markerManager_.reset();
     clipManager_.reset();
+    trackPeakMeterManager_.setTracks(nullptr);
     trackManager_.reset();
     transport_.reset();
     faderRangeCore_.removeListener(this);
@@ -1459,7 +1446,6 @@ void ApplicationCore::trackAdded(Track* track)
         // The authoritative graph and plugin chains are restored in later
         // project stages. Avoid publishing two temporary graph generations and
         // a growing chain-map snapshot for every loaded track.
-        trackPeakMeterManager_.registerTrack(track->getID());
         return;
     }
 
@@ -1482,7 +1468,6 @@ void ApplicationCore::trackAdded(Track* track)
     // that caused a double summation and a route that Bubblegum could not
     // see or delete (master-leak bug).
     juce::ignoreUnused(node);
-    trackPeakMeterManager_.registerTrack(track->getID());
     track->setPluginChain(getPluginChain(track->getID()));
     syncPluginChainSidechainBusConfig();
     rebuildFolderBusSnapshot();
@@ -1523,10 +1508,7 @@ void ApplicationCore::trackRemoved(const TrackID& trackID)
     if (!routingGraph_) return;
 
     if (trackManager_ != nullptr && trackManager_->isRestoringState())
-    {
-        trackPeakMeterManager_.removeTrack(trackID);
         return;
-    }
 
     if (trackManager_)
         if (auto* track = trackManager_->getTrack(trackID))
@@ -1534,7 +1516,6 @@ void ApplicationCore::trackRemoved(const TrackID& trackID)
 
     if (auto* node = routingGraph_->getNodeByTrackId(trackID))
         routingGraph_->removeNode(node->id);
-    trackPeakMeterManager_.removeTrack(trackID);
     syncPluginChainSidechainBusConfig();
     rebuildFolderBusSnapshot();
 
@@ -1684,8 +1665,6 @@ void ApplicationCore::prepareRenderGraph(double sampleRate, int samplesPerBlock)
     liveInputMonitor_.prepare(sampleRate, samplesPerBlock);
     clickEngine_.prepare(sampleRate, samplesPerBlock);
 
-    // Prepare track peak meter manager and register all existing tracks
-    trackPeakMeterManager_.prepare(sampleRate, samplesPerBlock);
     if (trackManager_)
     {
         for (int i = 0; i < trackManager_->getNumTracks(); ++i)
@@ -1695,8 +1674,6 @@ void ApplicationCore::prepareRenderGraph(double sampleRate, int samplesPerBlock)
                 track->getInputTrim().prepare(sampleRate, samplesPerBlock);
                 track->getInputMeter().prepare(sampleRate);
                 track->getInputFxChain().prepare(sampleRate, samplesPerBlock);
-                if (!track->isMaster())
-                    trackPeakMeterManager_.registerTrack(track->getID());
             }
         }
     }
@@ -2085,7 +2062,15 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
             {
                 auto* left = block.buffer->getWritePointer(0, block.startSample);
                 auto* right = block.buffer->getWritePointer(1, block.startSample);
+                // Only the device path owns the Master lens. The offline pass
+                // also calls MasterBusEngine and must not alter live HOLD.
+                auto* master = trackManager_ ? trackManager_->getMasterTrack() : nullptr;
+                const float seconds = float(block.numSamples / currentSampleRate_);
+                if (master) master->trackLens().publishInputs(left, right, block.numSamples, seconds);
                 masterBus_.processBlock(left, right, block.numSamples);
+                if (master)
+                    master->trackLens().publish(left, right, block.numSamples, seconds,
+                        masterBus_.getMeter().getPeakL(), masterBus_.getMeter().getPeakR());
                 markStage(CallbackStageMasterBus);
                 clickEngine_.sumIntoOutput(left, right, block.numSamples,
                                             audioEngine_.getTransportFadeRamp(block.numSamples));

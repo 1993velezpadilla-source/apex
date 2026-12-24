@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "BubblegumSendGeometry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -117,8 +118,8 @@ inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
 {
     if (!finitePoint(centre) || !std::isfinite(radius) || radius < 3.f) return;
     const float value = std::isfinite(gain) ? std::clamp(gain, 0.f, 2.f) : 0.f;
-    constexpr float extent = 2.443461f; // 140 degrees either side of noon
-    const float angle = (value - 1.f) * extent;
+    constexpr float extent = -BubblegumGlass::startAngle;
+    const float angle = BubblegumGlass::angleForGain(value);
     const float x = centre.x, y = centre.y, r = radius;
     const Point axis{std::sin(angle), -std::cos(angle)};
     // The default violet material is unchanged. The Master and custom
