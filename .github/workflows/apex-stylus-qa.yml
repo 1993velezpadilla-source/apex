@@ -1,0 +1,167 @@
+name: Verify APEX Android stylus in a tablet emulator
+on:
+  push:
+    branches: [qa/android-stylus-1034]
+    paths: ['.github/workflows/apex-stylus-qa.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  tablet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51826914065
+          artifact-ids: 17865348242
+          path: preview
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build a separate UI test package and check the unmodified APEX preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence bin
+          cp "$(find preview -name '*.apk' -print -quit)" apex.apk
+          echo "09d982b231143e55b142d17574c6baa1389bfb1469e8a3fc8101292bfa90a09a  apex.apk" | sha256sum -c -
+          sdk="$ANDROID_HOME/platforms/android-35/android.jar"
+          b="$ANDROID_HOME/build-tools/35.0.0"
+          if ! test -e "$sdk" || ! test -x "$b/d8"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          "$b/apksigner" verify apex.apk
+          "$b/aapt" dump badging apex.apk > evidence/package.txt
+          head -1 evidence/package.txt
+          cat > AndroidManifest.xml <<'MANIFEST'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apex.stylusqa">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+            <application android:label="Pen input test" android:testOnly="true"/>
+            <instrumentation android:name=".Probe" android:targetPackage="dev.apex.stylusqa"/>
+          </manifest>
+          MANIFEST
+          cat > Probe.java <<'JAVA'
+          package dev.apex.stylusqa;
+          import android.app.*;
+          import android.graphics.Bitmap;
+          import android.os.*;
+          import android.view.*;
+          import java.io.*;
+          public final class Probe extends Instrumentation {
+            UiAutomation ui;
+            long down;
+            public void onCreate(Bundle args) { super.onCreate(args); start(); }
+            void send(int action,int x,int y,int tool) {
+              long t=SystemClock.uptimeMillis();
+              if(action==0||action==9)down=t;
+              MotionEvent.PointerProperties p=new MotionEvent.PointerProperties();
+              p.id=0; p.toolType=tool;
+              MotionEvent.PointerCoords c=new MotionEvent.PointerCoords();
+              c.x=x; c.y=y; c.pressure=(action==0||action==2)?0.5f:0;
+              int source=(tool==1)?InputDevice.SOURCE_TOUCHSCREEN:InputDevice.SOURCE_STYLUS;
+              MotionEvent event=MotionEvent.obtain(down,t,action,1,new MotionEvent.PointerProperties[]{p},
+                new MotionEvent.PointerCoords[]{c},0,0,1f,1f,0,0,source,0);
+              try { if(!ui.injectInputEvent(event,true))throw new AssertionError("Rejected event "+action); }
+              finally { event.recycle(); }
+              SystemClock.sleep(120);
+            }
+            Bitmap snap(String name)throws Exception {
+              SystemClock.sleep(500);
+              Bitmap b=ui.takeScreenshot().copy(Bitmap.Config.ARGB_8888,false);
+              try(FileOutputStream out=new FileOutputStream(new File(getContext().getExternalFilesDir(null),name+".png"))){
+                b.compress(Bitmap.CompressFormat.PNG,100,out);
+              }
+              return b;
+            }
+            int diff(Bitmap a, Bitmap b,int x,int y) {
+              int sum=0;
+              for(int j=y-55;j<y+55;j++)for(int i=x-55;i<x+55;i++){
+                int m=a.getPixel(i,j),n=b.getPixel(i,j);
+                if(Math.abs(((m>>8)&255)-((n>>8)&255))+Math.abs((m&255)-(n&255))+Math.abs(((m>>16)&255)-((n>>16)&255))>70)sum++;
+              }
+              return sum;
+            }
+            public void onStart() {
+              Bundle results=new Bundle();
+              try {
+                ui=getUiAutomation();
+                Bitmap idle=snap("idle");
+                int x=idle.getWidth()/6,y=idle.getHeight()/3,z=idle.getWidth()*4/5;
+                send(9,x-5,y,2);send(7,x,y,2);Bitmap early=snap("early");
+                Bitmap hover=early;
+                for(int i=0;i<5 && diff(idle,hover,x,y)<45;i++)hover=snap("hover-"+i);
+                send(7,z,y,2);Bitmap moved=snap("moved");
+                for(int i=0;i<4 && diff(idle,moved,z,y)<45;i++)moved=snap("move-"+i);
+                send(10,z,y,2);Bitmap exit=snap("exit");
+                send(0,x,y,2);Bitmap held=snap("pen-down");
+                send(2,x+12,y+4,2);send(1,x+12,y+4,2);Bitmap released=snap("pen-up");
+                send(0,x,y,1);Bitmap touch=snap("touch");send(1,x,y,1);
+                results.putString("counts",x+","+y+" to "+z+" early="+diff(idle,early,x,y)+" hover="+diff(idle,hover,x,y)+" moved="+diff(idle,moved,z,y)+
+                  " old="+diff(idle,moved,x,y)+" exit="+diff(idle,exit,z,y)+" contact="+diff(exit,held,x,y)+
+                  " release="+diff(exit,released,x,y)+" finger="+diff(released,touch,x,y));
+                if(diff(idle,hover,x,y)<45||diff(idle,moved,z,y)<45||diff(hover,moved,x,y)<45||diff(moved,exit,z,y)<45)
+                  throw new AssertionError("No moving hover marker");
+                if(diff(idle,exit,z,y)>35||diff(exit,held,x,y)<45||diff(exit,released,x,y)>35||diff(released,touch,x,y)>35)
+                  throw new AssertionError("Contact or finger visibility");
+                results.putString("result","HOVER_PASS");finish(Activity.RESULT_OK,results);
+              } catch(Throwable e){results.putString("error",android.util.Log.getStackTraceString(e)); finish(Activity.RESULT_CANCELED,results);}
+            }
+          }
+          JAVA
+          javac -source 8 -target 8 -classpath "$sdk" -d bin Probe.java
+          "$b/d8" --lib "$sdk" --min-api 26 --output . bin/dev/apex/stylusqa/Probe.class
+          "$b/aapt" package -f -M AndroidManifest.xml -I "$sdk" -F probe.apk
+          "$b/aapt" add probe.apk classes.dex
+          keytool -genkeypair -alias qa -keyalg RSA -keystore "$RUNNER_TEMP/qa.jks" -storepass android -keypass android -dname CN=QA -validity 3
+          "$b/apksigner" sign --ks "$RUNNER_TEMP/qa.jks" --ks-pass pass:android probe.apk
+          cat > check.sh <<'TEST'
+          set -euo pipefail
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          function captureEvidence() {
+            adb shell dumpsys window | grep -E 'CurrentFocus|FocusedApp' || true
+            adb logcat -d -t 2000 >evidence/log.txt || true
+            adb logcat -b crash -d | tail -60 || true
+            adb exec-out screencap -p > evidence/end.png || true
+            adb pull /sdcard/Android/data/dev.apex.stylusqa/files/. evidence/ || true
+          }
+          trap captureEvidence EXIT
+          adb shell getprop ro.product.cpu.abilist
+          adb shell settings put secure immersive_mode_confirmations confirmed
+          adb shell wm fixed-to-user-rotation enabled
+          adb shell wm density 200
+          adb shell wm size 1000x1600
+          adb shell wm user-rotation lock 1
+          adb install -t probe.apk
+          adb install --no-incremental -g apex.apk
+          sleep 5
+          adb shell am start -W -n com.xziel.apex.fulltest/.ApexImmersiveActivity
+          sleep 32
+          adb shell dumpsys window | grep -E 'CurrentFocus|FocusedApp'
+          adb shell am instrument -w dev.apex.stylusqa/.Probe | tee evidence/check.txt
+          adb shell pidof com.xziel.apex.fulltest
+          grep -q HOVER_PASS evidence/check.txt
+          TEST
+      - name: Prepare virtual tablet
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tablet-pen-evidence
+          path: evidence/
+          retention-days: 7
