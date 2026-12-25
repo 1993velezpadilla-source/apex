@@ -130,11 +130,11 @@ jobs:
           trap captureEvidence EXIT
           adb shell getprop ro.product.cpu.abilist
           adb shell settings put secure immersive_mode_confirmations confirmed
-          adb shell wm fixed-to-user-rotation enabled
+          adb shell wm fixed-to-user-rotation disabled
           sleep 15
           adb shell wm density 200
           adb shell wm size 1000x1600
-          adb shell wm user-rotation lock 1
+          adb shell wm user-rotation lock 0
           adb install -t probe.apk
           adb install --no-incremental -g apex.apk
           sleep 5
@@ -156,13 +156,14 @@ jobs:
                   if "Pixel Launcher" not in xml or "</hierarchy>" not in xml: continue
                   root=ET.fromstring(xml[xml.index("<hierarchy"):xml.index("</hierarchy>")+12])
                   for node in root.iter("node"):
-                      if node.get("resource-id")=="android:id/aerr_wait" and node.get("text")=="Wait":
+                      if node.get("text")=="Wait" and node.get("package")=="android":
                           x,y,u,v=map(int,re.findall(r"\d+",node.get("bounds","")))
                           if "Application Not Responding: com.google.android.apps.nexuslauncher}" in shell('dumpsys','window'):
                               shell('input','tap',str((x+u)//2),str((y+v)//2))
                           break
                   continue
-              if any("com.xziel.apex.fulltest/" in line for line in lines): break
+              print(lines, flush=True)
+              if any("com.xziel.apex.fulltest" in line for line in lines): break
           else: raise RuntimeError('The tablet is not focused on APEX')
           FOCUS
           adb shell am instrument -w dev.apex.stylusqa/.Probe | tee evidence/check.txt
