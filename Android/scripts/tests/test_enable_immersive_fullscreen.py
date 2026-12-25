@@ -117,6 +117,7 @@ class ImmersiveManifestTests(unittest.TestCase):
                 self.assertIn("public int apexReleasedPointerId()", source)
                 self.assertIn("action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1", source)
                 self.assertIn("action == MotionEvent.ACTION_UP && apexSingleContact", source)
+                self.assertIn("com.rmsl.juce.ComponentPeerView.apexReleasedSource(event)", source)
                 self.assertIn("return super.dispatchTouchEvent(event);", source)
                 self.assertIn("apexReleasedPointer = previous;", source)
                 self.assertIn("SCREEN_ORIENTATION_USER", source)

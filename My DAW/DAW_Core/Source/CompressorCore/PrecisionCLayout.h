@@ -4,6 +4,20 @@
 
 namespace APEX::PrecisionC3::UI
 {
+// Plot and meter coordinates, measured downwards from the top of the scope.
+// DSP sends positive attenuation and negative boost. A boost starts at the
+// opposite edge so it remains visible without displacing the GR zero line.
+struct ScopeScale
+{
+    static constexpr float rangeDb = 60.0f;
+    static constexpr float levelY(float db) noexcept
+    { return std::clamp(-db / rangeDb, 0.0f, 1.0f); }
+    static constexpr float reductionY(float db) noexcept { return levelY(-db); }
+    static constexpr float boostY(float db) noexcept { return 1.0f - levelY(db); }
+    static constexpr int ticks(int height) noexcept
+    { return height < 32 ? 1 : height < 64 ? 2 : height < 140 ? 4 : height < 240 ? 6 : 10; }
+};
+
 struct Box
 {
     int x=0,y=0,w=0,h=0;
@@ -103,7 +117,7 @@ struct Layout
         int y=header;
         const Box visual{pad,y,w,visualH};
         l.scope=visual;
-        const int meterW=l.portrait?46:62;
+        const int meterW=l.portrait?54:62;
         l.plot={pad+10,y+24,w-meterW-24,visualH-42};
         l.meters={l.width-pad-meterW,y+4,meterW-4,visualH-8};
         if(sc)

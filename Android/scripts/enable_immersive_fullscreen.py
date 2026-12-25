@@ -52,7 +52,7 @@ public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
             apexSingleContact = false;
         int previous = apexReleasedPointer;
         apexReleasedPointer = action == MotionEvent.ACTION_UP && apexSingleContact
-                ? event.getPointerId(0) : -1;
+                ? com.rmsl.juce.ComponentPeerView.apexReleasedSource(event) : -1;
         if (action == MotionEvent.ACTION_UP) apexSingleContact = false;
         try {
             return super.dispatchTouchEvent(event);

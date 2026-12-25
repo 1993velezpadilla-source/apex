@@ -789,20 +789,35 @@ private:
     void paintScope(juce::Graphics& g)
     {
         panel(g,layout_.scope);
-        text(g,layout_.portrait?"LIVE  /  INPUT + OUTPUT":"LIVE DSP  /  INPUT + OUTPUT  /  RED: DOWN  GREEN: UP",
-             box(layout_.scope).reduced(12,4).withHeight(20),10.0f);
-        const auto r=box(layout_.plot).toFloat();
+        using Scale = UI::ScopeScale;
+        const juce::Colour input(0xff8b91a5), output(0xffe5e8f1), reduction(0xffff6689), boost(0xff76dab0);
+        auto legend=box(layout_.plot).translated(0,-22).withHeight(18);
+        const bool compact=legend.getWidth()<320;
+        auto key=[&](const char* label,juce::Colour colour,int width)
+        {
+            auto item=legend.removeFromLeft(width);
+            g.setColour(colour);
+            g.fillRoundedRectangle(item.getX()*1.0f,item.getCentreY()-1.0f,9.0f,2.0f,1.0f);
+            text(g,label,item.withTrimmedLeft(13),10.5f,colour);
+        };
+        if(!compact) text(g,"LIVE DSP",legend.removeFromLeft(60),10.5f);
+        key(compact?"IN":"INPUT",input,compact?34:58);
+        key(compact?"OUT":"OUTPUT",output,compact?44:68);
+        key("GR",reduction,40);
+        key("UP",boost,40);
+        // Keep scale labels out of the traces, including on small phone screens.
+        const auto r=box(layout_.plot).withTrimmedRight(23).toFloat().reduced(0.0f,1.0f);
         const float left=r.getX(),right=r.getRight(),top=r.getY(),bottom=r.getBottom();
-        g.setColour(juce::Colour(0xff292b38));
-        const int ticks=r.getHeight()<140?4:r.getHeight()<240?6:10;
+        const int ticks=Scale::ticks((int)r.getHeight());
         for(int i=0;i<=ticks;++i)
         {
             const float y=top+r.getHeight()*i/(float)ticks;
+            g.setColour(juce::Colour(0xff292b38));
             g.drawHorizontalLine(juce::roundToInt(y),left,right);
             g.drawVerticalLine(juce::roundToInt(left+r.getWidth()*i/(float)ticks),top,bottom);
-            text(g,juce::String(-60*i/ticks),{(int)right-26,(int)y-7,24,14},9.0f);
-            g.setColour(juce::Colour(0xff292b38));
+            text(g,juce::String(-(int)Scale::rangeDb*i/ticks),{(int)right+4,(int)y-7,21,14},10.0f);
         }
+        const auto levelY=[&](float db){return top+r.getHeight()*Scale::levelY(db);};
         if(curvesDirty_ || transfer_.isEmpty())
         {
             Parameters p;
@@ -814,71 +829,82 @@ private:
             transfer_.clear();
             for(int i=0;i<=160;++i)
             {
-                const float db=-60.0f+60.0f*i/160.0f;
+                const float db=-Scale::rangeDb+Scale::rangeDb*i/160.0f;
                 const float out=db-(float)precisionStaticReductionDb(db,p.thresholdDb,p);
                 const float x=left+r.getWidth()*i/160.0f;
-                const float y=bottom-(out+60.0f)*r.getHeight()/60.0f;
+                const float y=top-out*r.getHeight()/Scale::rangeDb;
                 if(i==0) transfer_.startNewSubPath(x,y); else transfer_.lineTo(x,y);
             }
         }
         juce::Graphics::ScopedSaveState clip(g);
-        g.reduceClipRegion(r.toNearestInt());
+        g.reduceClipRegion(r.expanded(0.0f,1.0f).toNearestInt());
         const auto count=processor_.meterHistoryCount();
         const auto frames=std::min<std::uint32_t>(count,(std::uint32_t)Processor::kMeterHistoryLength);
         juce::Path inPath,outPath,down,up;
-        const float zero=top+r.getHeight()*0.4f;
+        const auto downY=[&](float db){return top+r.getHeight()*Scale::reductionY(db);};
+        const auto upY=[&](float db){return top+r.getHeight()*Scale::boostY(db);};
         float lastX=left,lastGr=0;
         for(std::uint32_t i=0;i<frames;++i)
         {
             float in=-120,out=-120,gr=0;processor_.meterHistoryFrame(count-frames+i,in,out,gr);
             const float x=left+r.getWidth()*i/(float)std::max(1u,frames-1);
-            const auto ly=[&](float db) {return juce::jlimit(top,bottom,bottom-(db+60.0f)*r.getHeight()/60.0f);};
-            if(i==0){inPath.startNewSubPath(x,ly(in));outPath.startNewSubPath(x,ly(out));}
+            if(i==0){inPath.startNewSubPath(x,levelY(in));outPath.startNewSubPath(x,levelY(out));}
             else
             {
-                inPath.lineTo(x,ly(in));outPath.lineTo(x,ly(out));
-                auto actionY=[&](float db){return zero+juce::jlimit(-24.0f,36.0f,db)*r.getHeight()/66.0f;};
-                if(std::abs(lastGr)>0.025f||std::abs(gr)>0.025f)
+                inPath.lineTo(x,levelY(in));outPath.lineTo(x,levelY(out));
+                // A style change can leave both signs in the history. Split at
+                // the true crossing instead of connecting opposite zero lines.
+                const bool crossing=(lastGr<0 && gr>0)||(lastGr>0 && gr<0);
+                const float at=crossing ? lastX+(x-lastX)*std::abs(lastGr)/(std::abs(lastGr)+std::abs(gr)) : x;
+                if(lastGr>0 || gr>0)
                 {
-                    if((lastGr<0 && gr>0)||(lastGr>0 && gr<0))
-                    {
-                        const float at=lastX+(x-lastX)*std::abs(lastGr)/(std::abs(lastGr)+std::abs(gr));
-                        auto& before=lastGr>0?down:up;auto& after=gr>0?down:up;
-                        before.startNewSubPath(lastX,actionY(lastGr));before.lineTo(at,zero);
-                        after.startNewSubPath(at,zero);after.lineTo(x,actionY(gr));
-                    }
-                    else {auto& path=(lastGr>=0&&gr>=0)?down:up;path.startNewSubPath(lastX,actionY(lastGr));path.lineTo(x,actionY(gr));}
+                    down.startNewSubPath(lastGr<0?at:lastX,downY(lastGr));
+                    down.lineTo(gr<0?at:x,downY(gr));
+                }
+                if(lastGr<0 || gr<0)
+                {
+                    up.startNewSubPath(lastGr>0?at:lastX,upY(lastGr));
+                    up.lineTo(gr>0?at:x,upY(gr));
                 }
             }
             lastX=x;lastGr=gr;
         }
-        g.setColour(juce::Colour(0xff777b8b).withAlpha(0.45f));g.strokePath(inPath,juce::PathStrokeType(1.0f));
-        g.setColour(juce::Colour(0xffc8ccd8).withAlpha(0.72f));g.strokePath(outPath,juce::PathStrokeType(1.2f));
-        g.setColour(juce::Colour(0xffff6689));g.strokePath(down,juce::PathStrokeType(1.6f));
-        g.setColour(juce::Colour(0xff76dab0));g.strokePath(up,juce::PathStrokeType(1.6f));
+        g.setColour(input.withAlpha(0.53f));g.strokePath(inPath,juce::PathStrokeType(1.0f));
+        g.setColour(output.withAlpha(0.86f));g.strokePath(outPath,juce::PathStrokeType(1.25f));
         g.setColour(juce::Colour(0xffffd15c));g.strokePath(transfer_,juce::PathStrokeType(2.2f));
+        g.setColour(reduction);g.strokePath(down,juce::PathStrokeType(1.9f));
+        g.setColour(boost);g.strokePath(up,juce::PathStrokeType(1.9f));
     }
     void paintMeter(juce::Graphics& g)
     {
+        using Scale = UI::ScopeScale;
         auto r=box(layout_.meters);
         const float output=processor_.outputLevel(),action=processor_.signedGainAction();
-        const float top=(float)r.getY()+24,bottom=(float)r.getBottom()-28,h=bottom-top;
+        const float top=(float)layout_.plot.y+1,h=(float)layout_.plot.h-2,bottom=top+h;
         const int col=r.getWidth()/2;
-        text(g,action<-.05f?"UP":"GR",{r.getX(),r.getY(),col,20},10);
+        const bool upward=action<0;
+        text(g,upward?"UP":"GR",{r.getX(),r.getY(),col,20},10);
         text(g,"OUT",{r.getX()+col,r.getY(),col,20},10);
         const int barW=layout_.portrait?8:12;
         const float gx=(float)r.getX()+col*0.25f,ox=gx+col;
         g.setColour(juce::Colour(0xff30323e));
         g.fillRect(gx,top,(float)barW,h);g.fillRect(ox,top,(float)barW,h);
-        const float level=juce::jlimit(0.0f,1.0f,(output+66)/72);
-        g.setColour(juce::Colour(0xffffce54));g.fillRect(ox,bottom-h*level,(float)barW,h*level);
-        const float extent=h*.5f*juce::jlimit(0.0f,1.0f,std::abs(action)/30);
-        g.setColour(action>=0?juce::Colour(0xffff2995):juce::Colour(0xff76dab0));
-        g.fillRect(gx,action>=0?top+h*.5f-extent:top+h*.5f,(float)barW,extent);
-        g.setColour(juce::Colour(0xffa1a4b2));g.drawHorizontalLine((int)(top+h*.5f),gx-2,gx+barW+2);
-        text(g,juce::String(action<-.05f?"+":"-")+juce::String(std::abs(action),1),
-             {r.getX(),r.getBottom()-24,col,18},9);
-        text(g,output < -99 ? "-inf":juce::String(output,1),{r.getX()+col,r.getBottom()-24,col,18},9);
+        const float outY=top+h*Scale::levelY(output);
+        g.setColour(juce::Colour(0xffffce54));g.fillRect(ox,outY,(float)barW,bottom-outY);
+        if(output>0)
+        {
+            g.setColour(juce::Colour(0xffff5366));
+            g.fillRect(ox,top,(float)barW,3.0f);
+        }
+        const float extent=h*Scale::reductionY(std::abs(action));
+        g.setColour(upward?juce::Colour(0xff76dab0):juce::Colour(0xffff6689));
+        g.fillRect(gx,upward?bottom-extent:top,(float)barW,extent);
+        g.setColour(juce::Colour(0xffb9bac5));
+        g.setFont(juce::Font(juce::FontOptions(9.0f)));
+        auto value=juce::Rectangle<int>(r.getX(),(int)bottom,col,16);
+        const auto prefix=action<-.05f?"+":action>=.05f?"-":"";
+        g.drawText(juce::String(prefix)+juce::String(std::abs(action),1),value,juce::Justification::centred);
+        g.drawText(output < -99 ? "-inf":juce::String(output,1),value.translated(col,0),juce::Justification::centred);
     }
     float freqX(float f) const
     { return layout_.eq.x+layout_.eq.w*(std::log(juce::jlimit(20.0f,20000.0f,f)/20.0f)/std::log(1000.0f)); }

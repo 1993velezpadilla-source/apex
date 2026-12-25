@@ -10,7 +10,7 @@ public:
     static constexpr int toggleEraser = 0x41505831, togglePrevious = 0x41505832, toggleCurve = 0x41505833;
     static bool isPencil(const juce::MouseEvent& e) noexcept
     {
-       #if JUCE_IOS
+       #if JUCE_IOS || JUCE_ANDROID
         return e.source.isPen();
        #elif defined(APEX_TEST_CONFIGURATION)
         return e.originalComponent && bool(e.originalComponent->getProperties()["apexTestPencil"]);

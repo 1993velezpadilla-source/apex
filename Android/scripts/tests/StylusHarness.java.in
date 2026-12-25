@@ -1,0 +1,120 @@
+// Host-side event fixture. The production peer dispatch is inserted verbatim
+// except for the JNI declaration. All callbacks record their physical values.
+class StylusHarness extends View {
+    long host = 42;
+    static String calls = "";
+    void handleApexPen(long h, int a, float x, float y, long t) {
+        calls += "P" + a + " ";
+        if (a != MotionEvent.ACTION_CANCEL && a != MotionEvent.ACTION_HOVER_EXIT)
+            assert x == 108 && y == 212 : x + "," + y;
+    }
+    void handleMouseDown(long h, int i, float x, float y, long t) { calls += "D" + i + " "; }
+    void handleMouseDrag(long h, int i, float x, float y, long t) { calls += "M" + i + " "; }
+    void handleMouseUp(long h, int i, float x, float y, long t) { calls += "U" + i + " "; }
+    void handleAccessibilityHover(long h, int a, float x, float y, long t) { calls += "TalkBack "; }
+    void expect(String expected) {
+        assert calls.trim().equals(expected) : "Expected " + expected + ", received " + calls;
+        calls = "";
+    }
+    // PEER
+
+    public static void main(String[] args) {
+        StylusHarness v = new StylusHarness();
+        int pen = MotionEvent.TOOL_TYPE_STYLUS, eraser = MotionEvent.TOOL_TYPE_ERASER;
+        int finger = 1, mouse = 3;
+        for (int other : new int[] {0, finger, mouse}) {
+            MotionEvent event = new MotionEvent(7, other);
+            assert !v.onHoverEvent(event);
+            assert v.onResolvePointerIcon(event, 0).type == 1000;
+        }
+        v.expect("");
+        v.onHoverEvent(new MotionEvent(9, pen));
+        v.onHoverEvent(new MotionEvent(7, pen));
+        assert v.onResolvePointerIcon(new MotionEvent(7, pen), 0).type == 0;
+        v.onHoverEvent(new MotionEvent(10, pen));
+        v.onTouchEvent(new MotionEvent(0, pen));
+        v.onHoverEvent(new MotionEvent(10, pen)); // late exit cannot release a pressed pen
+        v.onTouchEvent(new MotionEvent(2, pen));
+        v.onTouchEvent(new MotionEvent(1, pen));
+        v.expect("P9 P7 P10 P0 P2 P1");
+        assert apexReleasedSource(new MotionEvent(1, eraser)) == 100;
+        assert apexReleasedSource(new MotionEvent(1, finger)) == 5;
+
+        for (int api : new int[] {26, 35}) {
+            Build.VERSION.SDK_INT = api;
+            v.onTouchEvent(new MotionEvent(0, finger));
+            v.onTouchEvent(new MotionEvent(5, finger, eraser));
+            v.onTouchEvent(new MotionEvent(2, finger, eraser));
+            v.onTouchEvent(new MotionEvent(6, eraser, finger)); // same IDs, new indices
+            v.onTouchEvent(new MotionEvent(1, eraser));
+            v.expect("D5 P0 M5 P2 U5 P1");
+        }
+        v.onTouchEvent(new MotionEvent(0, pen));
+        v.onTouchEvent(new MotionEvent(3, pen));
+        v.onTouchEvent(new MotionEvent(1, pen)); // stale lift
+        v.expect("P0 P3");
+        v.onTouchEvent(new MotionEvent(0, pen));
+        MotionEvent palm = new MotionEvent(1, pen);
+        palm.flags = MotionEvent.FLAG_CANCELED;
+        v.onTouchEvent(palm);
+        assert apexReleasedSource(palm) == -1;
+        v.expect("P0 P3");
+        v.onHoverEvent(new MotionEvent(7, eraser));
+        v.onTouchEvent(new MotionEvent(0, finger));
+        v.onTouchEvent(new MotionEvent(1, finger));
+        v.expect("P7 P10 D5 U5");
+        v.onTouchEvent(new MotionEvent(0, pen));
+        v.onWindowFocusChanged(false);
+        v.onTouchEvent(new MotionEvent(2, pen));
+        v.onTouchEvent(new MotionEvent(1, pen));
+        v.onHoverEvent(new MotionEvent(7, pen));
+        v.onDetachedFromWindow();
+        v.expect("P0 P3 P7 P10");
+        v.accessibilityManager.exploring = true;
+        v.onHoverEvent(new MotionEvent(7, pen));
+        assert v.onResolvePointerIcon(new MotionEvent(7, pen), 0).type == 1000;
+        v.expect("TalkBack");
+    }
+}
+
+class MotionEvent {
+    static final int ACTION_DOWN=0, ACTION_UP=1, ACTION_MOVE=2, ACTION_CANCEL=3, ACTION_POINTER_DOWN=5,
+        ACTION_POINTER_UP=6, ACTION_HOVER_MOVE=7, ACTION_HOVER_ENTER=9, ACTION_HOVER_EXIT=10;
+    static final int TOOL_TYPE_STYLUS=2, TOOL_TYPE_ERASER=4, FLAG_CANCELED=32;
+    int[] tools;
+    int action, flags;
+    MotionEvent(int a, int... t) { action=a; tools=t; }
+    int getActionMasked() { return action; }
+    int getPointerCount() { return tools.length; }
+    int getPointerId(int i) { return tools[i] == 1 ? 5 : 12; }
+    int getActionIndex() { return tools.length-1; }
+    int getToolType(int i) { return tools[i]; }
+    int getFlags() { return flags; }
+    long getEventTime() { return 77; }
+    float getX(int i) { return getPointerId(i) == 12 ? 8 : 3; }
+    float getY(int i) { return getPointerId(i) == 12 ? 12 : 9; }
+    float getRawX() { return 100 + getX(0); }
+    float getRawY() { return 200 + getY(0); }
+    float getRawX(int i) { assert Build.VERSION.SDK_INT >= 29; return 100 + getX(i); }
+    float getRawY(int i) { assert Build.VERSION.SDK_INT >= 29; return 200 + getY(i); }
+}
+class PointerIcon {
+    static final int TYPE_NULL = 0;
+    final int type;
+    PointerIcon(int t) { type=t; }
+    static PointerIcon getSystemIcon(Object context, int type) { return new PointerIcon(type); }
+}
+class View {
+    View accessibilityManager=this;
+    boolean exploring;
+    boolean isTouchExplorationEnabled() { return exploring; }
+    Object getContext() { return this; }
+    void getLocationOnScreen(int[] p) { p[0]=100; p[1]=200; }
+    void onWindowFocusChanged(boolean focused) {}
+    void onDetachedFromWindow() {}
+    PointerIcon onResolvePointerIcon(MotionEvent e, int i) { return new PointerIcon(1000); }
+    boolean onHoverEvent(MotionEvent e) { return false; }
+    boolean onTouchEvent(MotionEvent e) { return false; }
+}
+class Build { static class VERSION { static int SDK_INT = 35; } }
+class android { static class os { static class SystemClock { static long uptimeMillis() { return 77; } } } }

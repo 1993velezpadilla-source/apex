@@ -7,6 +7,16 @@
 using APEX::PrecisionC3::UI::Layout;
 int main()
 {
+    using Scale=APEX::PrecisionC3::UI::ScopeScale;
+    static_assert(Scale::levelY(-120)==1 && Scale::levelY(6)==0);
+    static_assert(Scale::reductionY(0)==0 && Scale::reductionY(60)==1);
+    static_assert(Scale::boostY(0)==1 && Scale::boostY(-60)==0);
+    static_assert(Scale::reductionY(12)==Scale::levelY(-12));
+    static_assert(Scale::reductionY(12)<Scale::levelY(-24));
+    static_assert(Scale::reductionY(12)>Scale::reductionY(6));
+    static_assert(Scale::boostY(-36)<Scale::boostY(-24));
+    static_assert(Scale::boostY(6)==1 && Scale::reductionY(-6)==0);
+    for(int h=24;h<1024;++h)assert(h/Scale::ticks(h)>=16);
     int cases=0;
     // Usable client areas, after OS/host chrome; includes the Pixel front screen
     // in both orientations. A large scroll canvas is explicitly a failure.

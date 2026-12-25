@@ -36,6 +36,12 @@ on:
       - "Android/Tests/ApexOboeInputContinuityTests.cpp"
       - "Android/scripts/enable_immersive_fullscreen.py"
       - "Android/scripts/configure_android_frame_tiles.py"
+      - "Android/scripts/configure_android_stylus.py"
+      - "Android/scripts/tests/test_android_stylus.py"
+      - "Android/scripts/tests/StylusHarness.java.in"
+      - "Android/Source/ApexAndroidStylus.h"
+      - "Android/Source/ApexAndroidStylus.java.inc"
+      - "My DAW/DAW_Core/Tests/Standalone/PrecisionCLayoutTests.cpp"
       - "Android/scripts/pin_full_exporter_ndk.py"
       - "Android/scripts/configure_gradle_repositories.py"
       - "Android/scripts/tests/test_gradle_repositories.py"
@@ -194,6 +200,7 @@ jobs:
           python3 Android/scripts/enable_document_truncation.py third_party/JUCE
           python3 Android/scripts/fix_mp3_frame_lengths.py third_party/JUCE
           python3 Android/scripts/test_oboe_processing_buffers.py third_party/JUCE
+          python3 Android/scripts/tests/test_android_stylus.py -v
           g++ -std=c++17 -O2 -Wall -Wextra -Werror Android/Tests/ApexOboeInputContinuityTests.cpp -o /tmp/apex-oboe-continuity
           /tmp/apex-oboe-continuity
           g++ -std=c++17 -O2 -Wall -Wextra -Werror "My DAW/DAW_Core/Tests/Standalone/PrecisionCLayoutTests.cpp" -o /tmp/apex-precision-c-layout
@@ -393,6 +400,8 @@ jobs:
             grep -qx 'lib/arm64-v8a/libjuce_jni.so' <<< "$entries"
             grep -qx 'lib/arm64-v8a/libApexImportOpus.so' <<< "$entries"
             grep -qx 'classes.dex' <<< "$entries"
+            # A build with just JUCE's embedded stock DEX cannot dispatch pens.
+            unzip -p "$output" 'classes*.dex' | LC_ALL=C grep -aF handleApexPen > /dev/null
             rm -f "$unsigned" "$aligned"
             echo "Validated release-optimized ORIGINAL APEX: $output"
           done < <(find "My DAW/DAW_Core/Builds/AndroidFull/app/build/outputs/apk" \

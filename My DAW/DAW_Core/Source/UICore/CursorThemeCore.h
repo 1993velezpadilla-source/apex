@@ -86,7 +86,7 @@ public:
     }
 
     /** Decode our cached image cursors for a platform that has no native
-     * custom-cursor drawing (iPad Pencil). Never substitute system artwork. */
+     * custom-cursor drawing for styluses. Never substitute system artwork. */
     static CursorKind kindForCursor(juce::MouseCursor cursor)
     {
         if (cursor == getHand()) return CursorKind::Hand;
@@ -696,8 +696,8 @@ private:
     }
 };
 
-/** iOS has no JUCE custom hardware cursor. Draw the exact cached APEX
-    artwork above the current JUCE peer only for a real pen event. The
+/** iOS and Android share the same cached APEX artwork. Draw it above
+    the current JUCE peer only for a real pen event. The
     component never participates in hit testing, focus or drag ownership. */
 class PencilCursorOverlay final : private juce::Component
 {
@@ -733,7 +733,7 @@ private:
         if (!root->getLocalBounds().contains(position)) { hide(); return; }
 
         // Evaluate after the target handled the event, using its own
-        // LookAndFeel (not the main mouse source, which is a finger on iOS).
+        // LookAndFeel (the main source on mobile is a finger).
         auto cursor = target->getLookAndFeel().getMouseCursorFor(*target);
         if (cursor == juce::MouseCursor::NoCursor) { hide(); return; }
         for (int t = juce::MouseCursor::NormalCursor; t < juce::MouseCursor::NumStandardCursorTypes; ++t)

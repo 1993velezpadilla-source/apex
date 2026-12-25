@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Install the APEX dirty-region renderer into the pinned Android JUCE peer."""
+"""Install the APEX renderer and stylus support into the pinned Android JUCE peer."""
 import argparse
 from pathlib import Path
+
+if __package__:
+    from .configure_android_stylus import configure_stylus
+else:
+    from configure_android_stylus import configure_stylus
 
 
 def replace(text: str, old: str, new: str) -> str:
@@ -469,6 +474,7 @@ def add_direct_timeline_canvas(peer: str) -> str:
 
 def configure(root: Path) -> None:
     gui = root / "modules/juce_gui_basics"
+    configure_stylus(gui)
     add_overlay_paint_bounds(gui / "components/juce_Component.h")
     configure_component_paint_probe(gui)
     mark_horizontal_move_repaints(gui / "components/juce_Component.cpp")

@@ -1092,9 +1092,10 @@ public:
         apexAndroidBootLog ("02 creating fast first-paint Android window");
        #endif
         mainWindow.reset (new MainWindow (getApplicationName(), splashScreen_ == nullptr));
-       #if JUCE_IOS
+       #if JUCE_IOS || JUCE_ANDROID
         pencilCursor_ = std::make_unique<DAW::PencilCursorOverlay>();
-       #else
+       #endif
+       #if !JUCE_IOS
         grabCursorRefresh_ = std::make_unique<DAW::GrabCursorRefresh>();
        #endif
        #if JUCE_WINDOWS
@@ -1805,7 +1806,7 @@ public:
 
     void suspended() override
     {
-       #if JUCE_IOS
+       #if JUCE_IOS || JUCE_ANDROID
         if (pencilCursor_) pencilCursor_->hide();
        #endif
         if (mainWindow)
@@ -1852,9 +1853,10 @@ public:
        #if JUCE_WINDOWS
         timelineNavigationReplay_.reset();
        #endif
-       #if JUCE_IOS
+       #if JUCE_IOS || JUCE_ANDROID
         pencilCursor_.reset();
-       #else
+       #endif
+       #if !JUCE_IOS
         grabCursorRefresh_.reset();
        #endif
         mainWindow = nullptr; // (deletes our window)
@@ -2590,9 +2592,10 @@ private:
     juce::URL pendingAppleProject_;
    #endif
     std::unique_ptr<MainWindow> mainWindow;
-   #if JUCE_IOS
+   #if JUCE_IOS || JUCE_ANDROID
     std::unique_ptr<DAW::PencilCursorOverlay> pencilCursor_;
-   #else
+   #endif
+   #if !JUCE_IOS
     std::unique_ptr<DAW::GrabCursorRefresh> grabCursorRefresh_;
    #endif
     DAWSplashScreen* splashScreen_ = nullptr;
