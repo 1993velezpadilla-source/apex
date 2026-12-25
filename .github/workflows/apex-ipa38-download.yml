@@ -1,0 +1,113 @@
+name: APEX 38 direct IPA
+on:
+  push:
+    branches: [downloads/ios-38-ipa]
+    paths: ['.github/workflows/apex-ipa38-download.yml']
+permissions:
+  contents: read
+jobs:
+  device:
+    name: Verify and publish the iPad and iPhone device package
+    runs-on: macos-15
+    timeout-minutes: 80
+    env:
+      SDK: iphoneos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c72fc3297f499f8aad29fb14c3920e6ee90656ce
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify packaging rules
+        run: python3 Apple/test_device_ipa.py
+      - name: Fetch pinned JUCE for both SDKs
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          test "$(git rev-parse HEAD)" = "c72fc3297f499f8aad29fb14c3920e6ee90656ce"
+          test "$(git -C third_party/JUCE rev-parse HEAD)" = "29396c22c93392d6738e021b83196283d6e4d850"
+      - &configure_apple
+        timeout-minutes: 25
+        name: Configure shared DAW for the selected iOS SDK
+        run: |
+          set -euo pipefail
+          arch=arm64
+          if [[ "$SDK" == iphonesimulator ]]; then arch="$(uname -m)"; fi
+          cmake -S Apple -B apple-build -G Xcode -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_SYSROOT="$SDK" \
+            -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+      - name: Check the AUv3 host against the simulator SDK before the full link
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          core="My DAW/DAW_Core/Source"
+          cat > "$RUNNER_TEMP/JuceHeader.h" <<'HEADER'
+          #pragma once
+          #include <juce_audio_utils/juce_audio_utils.h>
+          #include <juce_gui_extra/juce_gui_extra.h>
+          namespace ProjectInfo { inline constexpr auto projectName = "APEX", versionString = "1.0.0", companyName = "Xziel"; inline constexpr int versionNumber = 65536; }
+          HEADER
+          flags=(-std=c++17 -fsyntax-only -w -fblocks -target "$(uname -m)-apple-ios15.0-simulator"
+              -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -I"$GITHUB_WORKSPACE/apple-build/ios-juce/modules"
+              -Ithird_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK
+              -I"$core" -I"$core/ThirdParty" -I"$core/ThirdParty/signalsmith-stretch"
+              -I"$core/ThirdParty/signalsmith-linear" -I"$RUNNER_TEMP" -DJUCE_PLUGINHOST_AU=1
+              -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DNDEBUG=1 -DJUCE_STANDALONE_APPLICATION=1
+              -DDONT_SET_USING_JUCE_NAMESPACE=1 -DJUCE_WEB_BROWSER=0 -DJUCE_USE_CURL=0
+              -DJUCE_STRICT_REFCOUNTEDPOINTER=1 -DAPEX_ENABLE_PLUGIN_SANDBOX=0
+              -DAPEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1 -DAPEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC=1
+              -DAPEX_PDC_V2_PRODUCTION_CANDIDATE=1 -DJUCE_PLUGINHOST_VST3=0 -DAPEX_IOS_FILES_DELEGATE=1)
+          editor="My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor"
+          xcrun --sdk iphonesimulator clang++ "${flags[@]}" "$GITHUB_WORKSPACE/apple-build/ios-juce/modules/juce_gui_basics/juce_gui_basics.mm"
+          xcrun --sdk iphonesimulator clang++ "${flags[@]}" "$editor/ArrangementToolbarCore.cpp" \
+              "$editor/ArrangementViewCore.cpp" "$core/PluginHostCore/PluginChainCore.cpp" \
+              "$core/AppCore/ApplicationCore.cpp" "$core/PluginSafetyCore/PluginSehGuardCore.cpp" \
+              "$core/MainComponent.cpp" -x objective-c++ "$core/Main.cpp" Apple/AudioUnitEditor.mm
+      - &typecheck_apple
+        name: Type-check the microphone bridge against this SDK and JUCE first
+        run: |
+          set -euo pipefail
+          target="arm64-apple-ios15.0"
+          if [[ "$SDK" == iphonesimulator ]]; then target="$(uname -m)-apple-ios15.0-simulator"; fi
+          xcrun --sdk "$SDK" clang++ -std=c++17 -fsyntax-only -fblocks -x objective-c++ \
+            -target "$target" -isysroot "$(xcrun --sdk "$SDK" --show-sdk-path)" \
+            -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DNDEBUG=1 \
+            -Ithird_party/JUCE/modules -I"My DAW/DAW_Core/Source" Apple/MicrophonePermission.mm
+      - &compile_apple
+        name: Compile APEX and verify document types and orientations
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/compile.log"
+          cmake --build apple-build --config Release --target APEX --parallel 3 -- \
+            -sdk "$SDK" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO > "$log" 2>&1 || {
+              grep -E 'error:|Undefined symbols|fatal error|ld: ' "$log" | tail -60 || true
+              tail -40 "$log"
+              exit 1
+            }
+          app=$(python3 Apple/project_bundle.py locate apple-build "$SDK" Apple/ProjectDocuments.plist)
+          echo "APP=$GITHUB_WORKSPACE/$app" >> "$GITHUB_ENV"
+          xcrun vtool -show-build "$app/APEX"
+      - name: Package the unprovisioned arm64 device app for local signing
+        run: |
+          set -euo pipefail
+          mkdir -p Payload
+          ditto --norsrc --noextattr "$APP" Payload/APEX.app
+          ipa="APEX-Magenta-Universal-38.ipa"
+          cp apple-build/APEX.entitlements "${ipa%.ipa}.entitlements"
+          python3 Apple/sign_auv3_host.py prepare Payload/APEX.app "${ipa%.ipa}.entitlements"
+          zip -qryX "$ipa" Payload
+          c++ -std=c++17 Apple/test_host_signing.cpp -o "$RUNNER_TEMP/inspect-claims"
+          python3 Apple/check_device_ipa.py "$ipa" --inspector "$RUNNER_TEMP/inspect-claims"
+          shasum -a 256 "$ipa" > "$ipa.sha256"
+      - name: Provide the unmodified IPA without an outer ZIP
+        id: ipa
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: APEX-Magenta-Universal-38.ipa
+          if-no-files-found: error
+          archive: false
+          retention-days: 90
+      - name: Show the GitHub download
+        run: echo '[APEX-Magenta-Universal-38.ipa](${{ steps.ipa.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
