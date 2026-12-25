@@ -151,6 +151,16 @@ static void documentStreams()
     }
 
     using Theme = DAW::CursorThemeCore;
+    const auto builtCursors = [] {
+        int n=0;
+        for (int i=0; i<static_cast<int>(Theme::CursorKind::NumKinds); ++i)
+            if (Theme::imageForDisplay(static_cast<Theme::CursorKind>(i)).isValid()) ++n;
+        return n;
+    };
+    const auto arrow = Theme::getDefaultArrow();
+    const auto beforeHover = builtCursors();
+    require(Theme::kindForCursor(arrow)==Theme::CursorKind::Arrow, "Pen hover lost arrow artwork");
+    require(builtCursors()==beforeHover, "Identifying an arrow generated unrelated cursors");
     require(Theme::getStandard(juce::MouseCursor::PointingHandCursor) == Theme::getDefaultArrow(), "Click target uses grab cursor");
     require(Theme::getStandard(juce::MouseCursor::LeftRightResizeCursor) == Theme::getResizeWE(), "Resize fell back to system artwork");
     juce::Image hover, grab;

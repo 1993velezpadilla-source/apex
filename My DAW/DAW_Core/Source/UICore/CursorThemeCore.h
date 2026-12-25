@@ -87,20 +87,26 @@ public:
 
     /** Decode our cached image cursors for a platform that has no native
      * custom-cursor drawing for styluses. Never substitute system artwork. */
-    static CursorKind kindForCursor(juce::MouseCursor cursor)
+    static CursorKind kindForCursor(const juce::MouseCursor& cursor)
     {
-        if (cursor == getHand()) return CursorKind::Hand;
-        if (cursor == getDraggingHand() || cursor == getGrabPulseB()) return CursorKind::DragHand;
-        if (cursor == getCrosshair()) return CursorKind::Crosshair;
-        if (cursor == getResizeNS()) return CursorKind::ResizeNS;
-        if (cursor == getResizeWE()) return CursorKind::ResizeWE;
-        if (cursor == getResizeNWSE()) return CursorKind::ResizeNWSE;
-        if (cursor == getResizeNESW()) return CursorKind::ResizeNESW;
-        if (cursor == getSizeAll()) return CursorKind::SizeAll;
-        if (cursor == getIBeam()) return CursorKind::IBeam;
-        if (cursor == getWait()) return CursorKind::Wait;
+        // Calling a cursor factory to compare handles rasterises that entire
+        // design. On the first pen hover only inspect already-built cursors.
+        for (int i = 0; i < static_cast<int>(CursorKind::NumKinds); ++i)
+        {
+            const auto kind = static_cast<CursorKind>(i);
+            if (matches(cursor, kind))
+                return kind == CursorKind::GrabHandB ? CursorKind::DragHand : kind;
+        }
         return CursorKind::Arrow;
     }
+
+    static bool matches(const juce::MouseCursor& cursor, CursorKind kind)
+    {
+        if (kind == CursorKind::NumKinds) return false;
+        const auto& art = artworkFor(kind);
+        return art.img.isValid() && cursor == art.cursor;
+    }
+
     static juce::MouseCursor getIBeam()         { static const auto c = buildIBeam();    return c; }
     static juce::MouseCursor getResizeNS()      { static const auto c = buildResizeAxis(0.0f,     CursorKind::ResizeNS);   return c; }
     static juce::MouseCursor getResizeWE()      { static const auto c = buildResizeAxis(1.570796f, CursorKind::ResizeWE);   return c; }
@@ -201,6 +207,7 @@ private:
     struct CursorArtwork
     {
         juce::Image img, retina;
+        juce::MouseCursor cursor;
         int hotX = 0;
         int hotY = 0;
     };
@@ -222,6 +229,7 @@ private:
                                              juce::jlimit(0, kSize - 1, hotY));
         auto& a = artworkFor(kind);
         a.img  = img;
+        a.cursor = cursor;
         a.hotX = juce::jlimit(0, kSize - 1, hotX);
         a.hotY = juce::jlimit(0, kSize - 1, hotY);
         return cursor;
@@ -431,7 +439,8 @@ private:
         }
         a.img = a.retina.rescaled(kSize, kSize, juce::Graphics::highResamplingQuality);
         a.hotX = a.hotY = 16;
-        return juce::MouseCursor(a.retina, a.hotX, a.hotY, 2.f);
+        a.cursor = juce::MouseCursor(a.retina, a.hotX, a.hotY, 2.f);
+        return a.cursor;
     }
 
     static juce::MouseCursor buildHand(bool open)
@@ -631,7 +640,8 @@ public:
 
         // A grab target owns the open pose until the press belongs to that
         // component. Do not close the hand on unrelated buttons or touch.
-        if (cursor == CursorThemeCore::getHand() || cursor == CursorThemeCore::getDraggingHand()
+        if (CursorThemeCore::matches(cursor, CursorThemeCore::CursorKind::Hand)
+            || CursorThemeCore::matches(cursor, CursorThemeCore::CursorKind::DragHand)
             || cursor == juce::MouseCursor::DraggingHandCursor)
             return grabDown(component) ? CursorThemeCore::getDraggingHand() : CursorThemeCore::getHand();
 
