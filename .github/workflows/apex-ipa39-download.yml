@@ -1,0 +1,32 @@
+name: APEX 39 direct IPA
+on:
+  push:
+    branches: [downloads/ios-39-ipa]
+    paths: ['.github/workflows/apex-ipa39-download.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  publish-ipa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the original device build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ipa=APEX-Magenta-Universal-39.ipa
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17870911900/zip" > "$RUNNER_TEMP/device.zip"
+          unzip -p "$RUNNER_TEMP/device.zip" "$ipa" > "$ipa"
+          echo "f5a8e230068ea7c43741b804d813b295d12c7fd24c35a1902c92b884e764db2a  $ipa" | sha256sum --check -
+      - name: Provide the unmodified IPA without an outer ZIP
+        id: ipa
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: APEX-Magenta-Universal-39.ipa
+          if-no-files-found: error
+          archive: false
+          retention-days: 90
+      - name: Show the GitHub download
+        run: echo '[APEX-Magenta-Universal-39.ipa](${{ steps.ipa.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
