@@ -131,6 +131,7 @@ jobs:
           adb shell getprop ro.product.cpu.abilist
           adb shell settings put secure immersive_mode_confirmations confirmed
           adb shell wm fixed-to-user-rotation enabled
+          sleep 15
           adb shell wm density 200
           adb shell wm size 1000x1600
           adb shell wm user-rotation lock 1
@@ -140,6 +141,30 @@ jobs:
           adb shell am start -W -n com.xziel.apex.fulltest/.ApexImmersiveActivity
           sleep 32
           adb shell dumpsys window | grep -E 'CurrentFocus|FocusedApp'
+          python3 - <<'FOCUS'
+          import re, subprocess, time, xml.etree.ElementTree as ET
+          def shell(*args):
+              return subprocess.check_output(["adb","shell",*args],text=True,timeout=30)
+          for attempt in range(16):
+              time.sleep(2)
+              ws=shell('dumpsys','window')
+              lines=[line for line in ws.splitlines() if "mCurrentFocus=" in line]
+              if any("Not Responding: com.xziel.apex" in line for line in lines):
+                  raise RuntimeError('APEX stopped responding')
+              if any("Application Not Responding: com.google.android.apps.nexuslauncher}" in line for line in lines):
+                  xml=shell("uiautomator","dump","/dev/tty")
+                  if "Pixel Launcher" not in xml or "</hierarchy>" not in xml: continue
+                  root=ET.fromstring(xml[xml.index("<hierarchy"):xml.index("</hierarchy>")+12])
+                  for node in root.iter("node"):
+                      if node.get("resource-id")=="android:id/aerr_wait" and node.get("text")=="Wait":
+                          x,y,u,v=map(int,re.findall(r"\d+",node.get("bounds","")))
+                          if "Application Not Responding: com.google.android.apps.nexuslauncher}" in shell('dumpsys','window'):
+                              shell('input','tap',str((x+u)//2),str((y+v)//2))
+                          break
+                  continue
+              if any("com.xziel.apex.fulltest/" in line for line in lines): break
+          else: raise RuntimeError('The tablet is not focused on APEX')
+          FOCUS
           adb shell am instrument -w dev.apex.stylusqa/.Probe | tee evidence/check.txt
           adb shell pidof com.xziel.apex.fulltest
           grep -q HOVER_PASS evidence/check.txt
