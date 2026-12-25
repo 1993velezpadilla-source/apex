@@ -1,4 +1,5 @@
 #pragma once
+#include "../CommandCore/PluginEditScope.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Precision C. Original JUCE hierarchy informed by published dynamics
 // workflows (NOT FabFilter artwork/source). Real host controls, true DSP
@@ -1084,6 +1085,7 @@ private:
     }
     void apply(const Snapshot& data)
     {
+        ::DAW::PluginEditScope editBatch;
         for(int i=0;i<ParameterCount;++i)
         {
             auto& p=processor_.getC3Parameter(i);

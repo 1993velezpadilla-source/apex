@@ -491,6 +491,7 @@ public:
                 draggingHeaderMix_ = true;
                 headerMixMoving_ = !ApexPointerPolicy::isDirect(e);
                 dragStartPos_ = e.getScreenPosition();
+                syncHeaderMixFromChain();
                 dragStartValue_ = chainMixValue_;
                 return;
             }
@@ -913,19 +914,92 @@ private:
         repaint(bypassBtnBounds_);
     }
 
+    // Track Vocal Tune is stored per clip, outside the insert chain. One click
+    // must still restore both the tune clips and the original mixed rack state.
+    class TuneBypassCommand final : public Command
+    {
+    public:
+        TuneBypassCommand(juce::String description, std::function<bool(bool)> apply)
+            : description_(std::move(description)), apply_(std::move(apply)) {}
+        juce::String getDescription() const override { return description_; }
+        juce::String getCategory() const override { return "Plugin"; }
+        void execute() override { (void)tryExecute(); }
+        void undo() override { (void)tryUndo(); }
+        bool tryExecute() override { return apply_(false); }
+        bool tryUndo() override { return apply_(true); }
+
+    private:
+        juce::String description_;
+        std::function<bool(bool)> apply_;
+    };
+
+    void editRackBypass(bool bypass, bool includeInserts)
+    {
+        if (!track_ || !chain_) return;
+        juce::StringArray changedClips;
+        for (const auto& id : tuneClipsOnTrack())
+            if (tuneIntegration->isBypassedForClip(id) != bypass)
+                changedClips.add(id);
+
+        if (changedClips.isEmpty())
+        {
+            if (includeInserts) chain_->editAllActiveSlotsBypassed(bypass);
+            return;
+        }
+
+        struct InsertState { juce::String id; bool bypassed, mixBypassed; };
+        std::vector<InsertState> inserts;
+        if (includeInserts)
+            for (int i = 0; i < chain_->getNumSlots(); ++i)
+                if (auto* slot = chain_->getSlot(i); slot && slot->isEffectBypassed() != bypass)
+                    inserts.push_back({slot->getPluginInstanceId(), slot->isBypassed(), slot->getSlotMixBypass()});
+
+        juce::Component::SafePointer<MixerPluginSidePanel> panel(this);
+        auto apply = [panel, trackId = track_->getID(), bypass, changedClips, inserts = std::move(inserts)](bool undo)
+        {
+            // Resolve the original track, even when another track is selected.
+            // Validate every target before mutating any part of the group.
+            if (!panel || !panel->trackManager_ || !panel->tuneIntegration || !panel->tuneClipLabel) return false;
+            auto* track = panel->trackManager_->getTrack(trackId);
+            auto* chain = track ? track->getPluginChain() : nullptr;
+            if (!chain) return false;
+            auto* tune = panel->tuneIntegration;
+            const auto liveClips = tune->trackTuneClips();
+            for (const auto& id : changedClips)
+                if (!liveClips.contains(id) || panel->tuneClipLabel(trackId, id).isEmpty()) return false;
+
+            std::vector<int> indices;
+            for (const auto& insert : inserts)
+            {
+                int index = 0;
+                for (; index < chain->getNumSlots(); ++index)
+                    if (auto* slot = chain->getSlot(index); slot && slot->getPluginInstanceId() == insert.id)
+                        break;
+                if (index == chain->getNumSlots()) return false;
+                indices.push_back(index);
+            }
+
+            // Raw setters here replay the command without recording sub-edits.
+            for (size_t i = 0; i < inserts.size(); ++i)
+            {
+                chain->setSlotBypassed(indices[i], undo ? inserts[i].bypassed : bypass);
+                if (undo) chain->setSlotMixBypass(indices[i], inserts[i].mixBypassed);
+            }
+            for (const auto& id : changedClips)
+                tune->setBypassedForClip(id, undo ? !bypass : bypass);
+            return true;
+        };
+
+        juce::String description = bypass ? "Bypass " : "Enable ";
+        description += includeInserts ? "Track Effects" : "Vocal Tune";
+        CommandManager::getInstance().executeChecked(std::make_unique<TuneBypassCommand>(description, std::move(apply)));
+    }
+
     void toggleAllEffects()
     {
         refreshTuneRows();
-        const bool bypass = !allEffectsBypassed();
-        chain_->setAllActiveSlotsBypassed(bypass);
-        if (tuneIntegration && !tuneRows_.isEmpty())
-        {
-            const auto clips = tuneClipsOnTrack();
-            for (const auto& id : clips)
-                if (tuneIntegration->isBypassedForClip(id) != bypass)
-                    tuneIntegration->toggleEffectBypass(id);
-            refreshTuneRows();
-        }
+        editRackBypass(!allEffectsBypassed(), true);
+        refreshTuneRows();
         syncBypassHeader();
         repaint(bypassBtnBounds_);
         repaintVisibleSlotWidgets();
@@ -940,15 +1014,17 @@ private:
 
     void syncHeaderMixFromChain()
     {
-        chainMixValue_ = chain_ ? chain_->getChainOutputMix() : 1.0f;
+        const float current = chain_ ? chain_->getChainOutputMix() : 1.0f;
+        if (chainMixValue_ == current) return;
+        chainMixValue_ = current;
+        repaint(mixSliderBounds_);
     }
 
     void applyChainMixValue(float newValue)
     {
         if (chain_ == nullptr) return;
-        chainMixValue_ = juce::jlimit(0.0f, 1.0f, newValue);
-        chain_->setChainOutputMix(chainMixValue_);
-        repaint(getLocalBounds().removeFromTop(getViewportTop()));
+        chain_->editChainOutputMix(juce::jlimit(0.0f, 1.0f, newValue));
+        syncHeaderMixFromChain();
     }
 
     int insertionAt(int panelY) const
@@ -1101,9 +1177,7 @@ private:
                 bool allBypassed = !current.isEmpty();
                 for (const auto& id : current)
                     allBypassed = allBypassed && tuneIntegration->isBypassedForClip(id);
-                for (const auto& id : current)
-                    if (tuneIntegration->isBypassedForClip(id) == allBypassed)
-                        tuneIntegration->toggleEffectBypass(id);
+                editRackBypass(!allBypassed, false);
                 refreshTuneRows();
                 syncBypassHeader();
             };
@@ -1164,6 +1238,7 @@ private:
         const auto now = juce::Time::getMillisecondCounter();
         if (now - lastTuneRefresh_ >= 350) { lastTuneRefresh_ = now; refreshTuneRows(); }
         syncBypassHeader();
+        syncHeaderMixFromChain();
         swipe_.advance(eyeRail().limit);
         advanceDragAutoScroll();
 
@@ -1419,7 +1494,7 @@ private:
                         const auto value = fxpanel::wetAfterDrag(dragStartMix_, float(delta.y));
                         if (chain->getSlotMix(index_) != value)
                         {
-                            chain->setSlotMix(index_, value);
+                            chain->editSlotMix(index_, value);
                             repaint();
                         }
                     }
@@ -1431,7 +1506,7 @@ private:
                 if (!chain || !chain->hasPlugin(index_)) return;
                 const auto wet = fxpanel::wetAfterDrag(dragStartMix_, float(e.getScreenPosition().y - dragStartPos_.y));
                 if (chain->getSlotMix(index_) == wet) return;
-                chain->setSlotMix(index_, wet);
+                chain->editSlotMix(index_, wet);
                 repaint();
                 clickedForToggle_ = false;
                 return;
@@ -1482,7 +1557,7 @@ private:
             if (!chain) return;
             if (auto* slot = chain->getSlot(index_))
             {
-                chain->setSlotBypassed(index_, !slot->isEffectBypassed());
+                chain->editSlotBypassed(index_, !slot->isEffectBypassed());
                 owner_.syncBypassHeader();
                 repaint();
             }
@@ -1539,12 +1614,13 @@ private:
 
             juce::Component::SafePointer<SlotWidget> safeThis(this);
             ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
-                [safeThis](int r)
+                [safeThis, expectedId = slot->getPluginInstanceId()](int r)
                 {
                      if (!safeThis) return;
                      auto* chain = safeThis->owner_.chain_;
                      if (!chain) return;
                      auto* slot = chain->getSlot(safeThis->index_);
+                     if (!slot || slot->getPluginInstanceId() != expectedId) return;
 
                      if (r == 1) safeThis->owner_.openSlotEditor(safeThis->index_);
                      else if (r == 20)
@@ -1559,17 +1635,7 @@ private:
                           safeThis->owner_.showPluginBrowserForSlot(
                               safeThis->index_, PluginExecutionMode::Sandboxed, false);
                       }
-                     else if (r == 2)
-                    {
-                        if (slot)
-                        {
-                            if (safeThis->owner_.onPluginChainEditRequested)
-                                safeThis->owner_.onPluginChainEditRequested(*chain, [chain, safeThis]() { chain->setSlotBypassed(safeThis->index_, !chain->getSlot(safeThis->index_)->isEffectBypassed()); }, slot->isEffectBypassed() ? "Enable Plugin" : "Bypass Plugin");
-                            else
-                                chain->setSlotBypassed(safeThis->index_, !slot->isEffectBypassed());
-                            safeThis->repaint();
-                        }
-                    }
+                     else if (r == 2) safeThis->toggleBypass();
                     else if (r == 3) { safeThis->owner_.requestSlotMove(safeThis->index_, safeThis->index_ - 1); safeThis->owner_.rebuildSlots(); }
                     else if (r == 4) { safeThis->owner_.requestSlotMove(safeThis->index_, safeThis->index_ + 1); safeThis->owner_.rebuildSlots(); }
                     else if (r == 10) { if (safeThis->owner_.onPluginChainEditRequested) safeThis->owner_.onPluginChainEditRequested(*chain, [chain, safeThis]() { chain->removePlugin(safeThis->index_); }, "Remove Plugin"); else chain->removePlugin(safeThis->index_); safeThis->owner_.rebuildSlots(); }
@@ -1673,18 +1739,25 @@ private:
                     return;
                 }
                 int slotIndex = -1;
-                if (targetSlot >= 0)
+                auto insert = [&]
                 {
-                    if (chain->loadPlugin(targetSlot, description, insertOptions,
-                                          safePanel->scanner_.getFormatManager(), error))
-                        slotIndex = targetSlot;
-                }
+                    if (targetSlot >= 0)
+                    {
+                        if (chain->loadPlugin(targetSlot, description, insertOptions,
+                                              safePanel->scanner_.getFormatManager(), error))
+                            slotIndex = targetSlot;
+                    }
+                    else
+                    {
+                        slotIndex = chain->appendPlugin(
+                            description, insertOptions,
+                            safePanel->scanner_.getFormatManager(), error);
+                    }
+                };
+                if (safePanel->onPluginChainEditRequested)
+                    safePanel->onPluginChainEditRequested(*chain, insert, targetSlot >= 0 ? "Replace Plugin" : "Add Plugin");
                 else
-                {
-                    slotIndex = chain->appendPlugin(
-                        description, insertOptions,
-                        safePanel->scanner_.getFormatManager(), error);
-                }
+                    insert();
 
                 if(!safePanel||safePanel->chain_!=expectedChain)return;
                 safePanel->rebuildSlots();

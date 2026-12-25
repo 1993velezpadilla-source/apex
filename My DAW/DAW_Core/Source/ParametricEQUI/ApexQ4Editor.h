@@ -1,5 +1,6 @@
 #pragma once
 // APEX Prism EQ native editor, shared by desktop and touch hosts.
+#include "../CommandCore/PluginEditScope.h"
 #include "PrismPresets.h"
 #include "PrismSpectrumProjection.h"
 #include "../ParametricEQCore/ParametricEQProcessor.h"
@@ -2501,6 +2502,7 @@ private:
     }
     void resetToFlat()
     {
+        ::DAW::PluginEditScope editBatch;
         // Preset reset previously skipped the editor's undo stack.
         // Treat it as ONE host-automated command across all active bands.
         if (auditionHolding_)
@@ -2523,6 +2525,7 @@ private:
     }
     void deleteSelectedBands()
     {
+        ::DAW::PluginEditScope editBatch;
         if (selected_ < 0) return;
         if (auditionHolding_)
         {
@@ -2548,6 +2551,7 @@ private:
     }
     void nudgeSelectedBands (int direction, bool fine)
     {
+        ::DAW::PluginEditScope editBatch;
         const bool frequency = direction == juce::KeyPress::leftKey
                             || direction == juce::KeyPress::rightKey;
         const bool positive = direction == juce::KeyPress::rightKey
@@ -2759,6 +2763,7 @@ private:
     void createBand (juce::Point<float> pt, bool dynamic = false,
                      bool spectral = false, bool bell = false)
     {
+        ::DAW::PluginEditScope editBatch;
         int slot = -1;
         for (int i = 0; i < kMaxBands; ++i)
             if (! param (parameterIndex (i, BandParameterOffset::Enabled))->getBool())
@@ -3536,6 +3541,7 @@ private:
     }
     void restore (const Snapshot& s)
     {
+        ::DAW::PluginEditScope editBatch;
         for (int i = 0; i < kNumParameters; ++i)
             if (param (i)->getValue() != s[static_cast<std::size_t> (i)])
                 param (i)->setValueNotifyingHost (s[static_cast<std::size_t> (i)]);
@@ -3586,6 +3592,7 @@ private:
     }
     void loadPreset (int index)
     {
+        ::DAW::PluginEditScope editBatch;
         if (index < 0 || index >= static_cast<int> (std::size (PrismPresets::bank))
             || dragBand_ >= 0 || gainRingGestureBand_ >= 0 || rangeDragBand_ >= 0)
             return;

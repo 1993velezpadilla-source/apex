@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <functional>
 #include "Command.h"
+#include "PluginEditScope.h"
 #include "../ActionCore/ActionManager.h"
 #include "../ActionCore/ActionID.h"
 
@@ -65,16 +66,18 @@ public:
         // Try to merge with top of undo stack (coalesces rapid edits like drag).
         // Time-gated: an old top entry means the previous gesture ended - the
         // new command must become its own undo step.
-        if (!undoStack_.empty())
+        if (!undoStack_.empty() && redoStack_.empty())
         {
             auto& top = undoStack_.back();
             const auto sinceLast = juce::Time::getCurrentTime() - top.timestamp;
 
-            if (sinceLast.inMilliseconds() <= kMergeWindowMs && top.cmd->mergeWith(*cmd))
+            if ((sinceLast.inMilliseconds() <= kMergeWindowMs || top.cmd->continuesGesture(*cmd))
+                && top.cmd->mergeWith(*cmd))
             {
                 // Keep the entry timestamp rolling so an in-progress drag can
                 // exceed the window in total while still coalescing.
                 top.timestamp = juce::Time::getCurrentTime();
+                if (top.cmd->hasNoEffect()) undoStack_.pop_back();
                 listeners_.call([](Listener& l) { l.undoHistoryChanged(); });
                 return true;
             }
@@ -107,6 +110,7 @@ public:
     {
         if (undoRedoBlocked_ && undoRedoBlocked_()) return false;
         if (undoStack_.empty()) return false;
+        juce::ScopedValueSetter<bool> replay(PluginEditScope::replaying,true);
         auto entry = std::move(undoStack_.back());
         undoStack_.pop_back();
         if (!entry.cmd->tryUndo())
@@ -124,6 +128,7 @@ public:
     {
         if (undoRedoBlocked_ && undoRedoBlocked_()) return false;
         if (redoStack_.empty()) return false;
+        juce::ScopedValueSetter<bool> replay(PluginEditScope::replaying,true);
         auto entry = std::move(redoStack_.back());
         redoStack_.pop_back();
         if (!entry.cmd->tryExecute())

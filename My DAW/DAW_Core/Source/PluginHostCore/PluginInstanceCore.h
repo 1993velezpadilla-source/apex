@@ -1,5 +1,6 @@
 #pragma once
 #include "AndroidPluginFullscreen.h"
+#include "../CommandCore/PluginEditHistory.h"
 #include "../VocalTuneCore/ApexTuneTransferAudio.h"
 #include "NativeFactoryPresets.h"
 #include "BypassInputHistory.h"
@@ -1390,6 +1391,20 @@ public:
         if (pluginInstanceId.isNotEmpty())
             pluginInstanceId_ = pluginInstanceId;
     }
+    void bindEditHistory(const PluginEdit::Target& target)
+    {
+        editTarget_=target;
+        parameterHistory_.bind(target,plugin_.get(),trackId_,pluginInstanceId_);
+    }
+    // Separate from the raw setter used by automation and project load.
+    void editSlotMix(float mix)
+    {
+        if (!std::isfinite(mix)) return;
+        const float before=getSlotMixNormalized();
+        setSlotMixNormalized(mix);
+        PluginEdit::record(editTarget_,trackId_,PluginEdit::Kind::Wet,"Plugin Wet",
+            {{pluginInstanceId_,{},-1,before,getSlotMixNormalized()}},PluginEdit::gestureId());
+    }
     void setSlotMixNormalized(float mix) noexcept { slotMixNormalized_.store(juce::jlimit(0.0f, 1.0f, mix), std::memory_order_relaxed); }
     float getSlotMixNormalized() const noexcept { return slotMixNormalized_.load(std::memory_order_relaxed); }
     void setSlotMixBypass(bool bypass) noexcept { slotMixBypass_.store(bypass, std::memory_order_relaxed); }
@@ -1765,6 +1780,7 @@ public:
                                     LastTouchedPluginParameterCore* lastTouchedCore)
     {
         trackId_ = trackId;
+        if (!editTarget_.expired()) parameterHistory_.bind(editTarget_,plugin_.get(),trackId_,pluginInstanceId_);
         pluginSlotIndex_ = pluginSlotIndex;
         gestureCore_ = gestureCore;
         lastTouchedCore_ = lastTouchedCore;
@@ -2471,6 +2487,7 @@ private:
                 + " detail=" + detail);
         };
 
+        if (!editorWindow_) parameterHistory_.refresh(plugin_.get());
         logOpen("entered",
                 "parentValid=" + juce::String(parent != nullptr ? 1 : 0)
                 + " pluginValid=" + juce::String(plugin_ != nullptr ? 1 : 0)
@@ -2576,7 +2593,7 @@ private:
         window->onSetSlotMix = [weak, this](float value)
         {
             if (weak.lock())
-                setSlotMixNormalized(value);
+                editSlotMix(value);
         };
         window->onGetSlotBypass = [weak, this]() -> bool
         {
@@ -2719,6 +2736,7 @@ public:
         std::unique_ptr<juce::Component> editor = editorWindow_->takeNativeEditor();
         editorWindow_.reset();
         editor.reset();
+        if (parameterListenersRegistered_ && plugin_) parameterHistory_.finish(*plugin_);
 
         if (onEditorClosed) onEditorClosed();
     }
@@ -2973,6 +2991,8 @@ private:
     int pluginSlotIndex_ = -1;
     PluginAutomationGestureCore* gestureCore_ = nullptr;
     LastTouchedPluginParameterCore* lastTouchedCore_ = nullptr;
+    PluginEdit::Target editTarget_;
+    PluginParameterHistory parameterHistory_;
     bool parameterListenersRegistered_ = false;
     std::atomic<float> slotMixNormalized_ { 1.0f };
     std::atomic<bool> slotMixBypass_ { false };
@@ -2996,8 +3016,10 @@ private:
         for (int i = 0; i < params.size(); ++i)
         {
             auto* p = params[i];
-            if (p == nullptr || !p->isAutomatable())
-                continue;
+            if (p == nullptr || (static_cast<int>(p->getCategory()) >> 16)==2)
+                continue; // Meter notifications are never project edits.
+            p->addListener(this);
+            if (!p->isAutomatable()) continue;
 
             ParameterInfo info;
             info.parameterIndex = i;
@@ -3010,7 +3032,6 @@ private:
             info.isDiscrete = p->isDiscrete();
             info.isBoolean = p->isBoolean();
             parameterInfos_.add(info);
-            p->addListener(this);
         }
         parameterListenersRegistered_ = true;
         // Keys + cached RT bindings are built here (message thread) — never
@@ -3110,6 +3131,12 @@ private:
 
     void parameterValueChanged(int parameterIndex, float newValue) override
     {
+        if (PluginParameterHistory::onMessageThread() && plugin_)
+        {
+            if (auto* parameter=plugin_->getParameters()[parameterIndex])
+                parameterHistory_.value(*parameter,parameterIndex,newValue,editorWindow_!=nullptr);
+            if (PluginEditScope::replaying) return;
+        }
         if (gestureCore_ == nullptr || lastTouchedCore_ == nullptr)
             return;
 
@@ -3123,6 +3150,12 @@ private:
 
     void parameterGestureChanged(int parameterIndex, bool gestureIsStarting) override
     {
+        if (PluginParameterHistory::onMessageThread() && plugin_)
+        {
+            if (PluginEditScope::replaying) return;
+            if (auto* parameter=plugin_->getParameters()[parameterIndex])
+                parameterHistory_.gesture(*parameter,parameterIndex,gestureIsStarting);
+        }
         if (gestureCore_ == nullptr || lastTouchedCore_ == nullptr || plugin_ == nullptr)
             return;
 

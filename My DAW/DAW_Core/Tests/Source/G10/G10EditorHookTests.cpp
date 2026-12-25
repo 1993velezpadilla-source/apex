@@ -307,6 +307,21 @@ public:
             expect (content != nullptr, "responsive content exists");
             if (content == nullptr) continue;
             expect (! content->isTransformed(), "controls use native hit targets");
+            using Geometry = APEX::ApexEqPlotGeometry;
+            auto* surface = g10->getAnalyzerSurface();
+            const auto plot = Geometry::plotBounds ((float) surface->getWidth(), (float) surface->getHeight());
+            const auto hint = Geometry::hintBounds (surface->getLocalBounds());
+            expect ((float) hint.getY() >= plot.getBottom() + 12.0f && surface->getLocalBounds().contains (hint),
+                    "parametric hint stays below both the graph and its frequency labels");
+            for (bool highPass : { true, false })
+            {
+                const auto p = Geometry::offHandle (plot, highPass);
+                const float radius = Geometry::kCutRadius + 3.0f; // highlight and dark outline
+                expect (plot.contains (juce::Rectangle<float> (p.x - radius, p.y - radius,
+                                                               2.0f * radius, 2.0f * radius)),
+                        "highlighted cutoff handle fits completely inside the graph");
+            }
+
             expect (content->getWidth() <= size.first && content->getWidth() >= size.first - 12,
                     "content uses the available width");
             expect (content->getHeight() >= size.second, "tall portrait has no letterbox");
@@ -541,10 +556,8 @@ public:
         const auto plot = APEX::ApexEqPlotGeometry::plotBounds ((float) surface->getWidth(),
                                                           (float) surface->getHeight());
         const juce::Point<float> emptyGraphPoint (surface->freqToX (1000.0f), surface->gainToY (0.0f));
-        const juce::Point<float> hpfOffPoint (plot.getX() + APEX::ApexEqPlotGeometry::kOffHandleInset,
-                                              surface->gainToY (0.0f));
-        const juce::Point<float> lpfOffPoint (plot.getRight() - APEX::ApexEqPlotGeometry::kOffHandleInset,
-                                              surface->gainToY (0.0f));
+        const auto hpfOffPoint = APEX::ApexEqPlotGeometry::offHandle (plot, true);
+        const auto lpfOffPoint = APEX::ApexEqPlotGeometry::offHandle (plot, false);
 
         auto assertPointRoutesToSurface = [&] (const juce::Point<float>& surfaceLocal, const char* what)
         {
@@ -558,6 +571,31 @@ public:
         assertPointRoutesToSurface (hpfOffPoint, "HPF OFF handle");
         assertPointRoutesToSurface (lpfOffPoint, "LPF OFF handle");
 
+        // Inspect the overlay alone so the spectrum cannot hide a faint or
+        // missing control. Allow for different fonts and antialiasing.
+        const auto brightPixels = [surface] (juce::Rectangle<int> area)
+        {
+            juce::Image overlay (juce::Image::ARGB, surface->getWidth(), surface->getHeight(), true);
+            juce::Graphics g (overlay);
+            static_cast<juce::Component&> (*surface).paint (g);
+            int count = 0;
+            for (int y = area.getY(); y < area.getBottom(); ++y)
+                for (int x = area.getX(); x < area.getRight(); ++x)
+                {
+                    const auto pixel = overlay.getPixelAt (x, y);
+                    if (pixel.getAlpha() > 130 && pixel.getBlue() > 140)
+                        ++count;
+                }
+            return count;
+        };
+        for (const auto p : { hpfOffPoint, lpfOffPoint })
+            expect (brightPixels (juce::Rectangle<int> (21, 21).withCentre (p.roundToInt())) >= 36,
+                    "each disabled cutoff control is visible before hover");
+        const auto hint = APEX::ApexEqPlotGeometry::hintBounds (surface->getLocalBounds());
+        expect (brightPixels (hint) > 40, "parametric EQ gesture visible on an empty graph");
+        surface->mouseDoubleClick (makeEvent (hint.getCentre().toFloat(), 2));
+        expectEquals (surface->getEnabledBellCount(), 0, "double-clicking the hint leaves the graph unchanged");
+
         // ---- Interaction proof (through the real surface handlers) ------------
         // Double-click empty graph -> Bell1 created via the model -> parameter.
         surface->mouseDown (makeEvent (emptyGraphPoint, 1));
@@ -565,6 +603,7 @@ public:
         surface->mouseDoubleClick (makeEvent (emptyGraphPoint, 2));
         expect (proc.getG10Parameter (APEX::G10::kBell1Enabled)->getBool(),
                 "double-click empty graph creates Bell1 (enabled false -> true)");
+        expectEquals (brightPixels (hint), 0, "gesture hint clears after the first parametric band");
 
         // Bell drag: grab the new bell node and drag right/up.
         const auto bellPos = juce::Point<float> (surface->freqToX (1000.0f), surface->gainToY (0.0f));
@@ -601,15 +640,6 @@ public:
         surface->mouseUp (makeEvent (lpfOffPoint + juce::Point<float> (-120.0f, 0.0f), 1));
         expect (proc.getG10Parameter (APEX::G10::kLpf)->getValue() < 1.0f,
                 "dragging LPF OFF handle left engages LPF");
-
-        // ---- Handle containment: FULL visible handle inside plotBounds --------
-        const float radius = 6.0f; // active handle radius (worst case)
-        const float hpfX = plot.getX() + APEX::ApexEqPlotGeometry::kOffHandleInset;
-        const float lpfX = plot.getRight() - APEX::ApexEqPlotGeometry::kOffHandleInset;
-        expect (hpfX - radius >= plot.getX() && hpfX + radius <= plot.getRight(),
-                "HPF OFF handle fully inside plotBounds (no edge clipping)");
-        expect (lpfX - radius >= plot.getX() && lpfX + radius <= plot.getRight(),
-                "LPF OFF handle fully inside plotBounds (no edge clipping)");
 
         // ---- Axis label clearance (layout proof) ------------------------------
         expect (plot.getX() >= 32.0f, "left axis reserve fits dB labels");
@@ -1351,7 +1381,9 @@ public:
             setParam (APEX::G10::kBell3Bypass, 0.0f);
             setParam (APEX::G10::kHpf, G10MiniEqCore::hpfNormFromHz (200.0f));
             setParam (APEX::G10::kLpf, G10MiniEqCore::kLpfOffNorm); // OFF sentinel
-            surface->refresh();
+            g10->timerCallback();
+            expectEquals (surface->getSelectedBellIndex(), -1, "external disable clears the selected bell");
+            expect (! surface->getBellPanel()->isVisible(), "undoing band creation retires its inspector");
 
             const float hpfHz = G10MiniEqCore::hpfHzFromNorm (
                 proc.getG10Parameter (APEX::G10::kHpf)->getValue());
@@ -1414,18 +1446,27 @@ public:
             // Both are building from the same parameters, so they must match.
         }
 
-        // ---- Resize preserves alignment ------------------------------------
+        // Restore the band externally, then select it again. Resize must
+        // exercise a live inspector, even after undo cleared the old one.
+        setParam (APEX::G10::kBell1Enabled, 1.0f);
+        g10->timerCallback();
+        const auto pos = surface->getBellNodePosition (0);
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(),
+                                             pos, juce::ModifierKeys(), 1, 0, 0, 0, 0,
+                                             surface, surface, now, pos, now, 1, false);
+        surface->mouseDown (event);
+        surface->mouseUp (event);
+        expectEquals (surface->getSelectedBellIndex(), 0, "restored band can be selected again");
+
         for (const auto& sz : { std::pair<int,int>{1500,918}, {800,490}, {1400,700}, {700,700} })
         {
             editor->setSize (sz.first, sz.second);
             surface->refresh();
             auto* panel = surface->getBellPanel();
-            if (panel != nullptr && panel->isVisible())
-            {
-                const auto b = panel->getBounds();
-                expect (b.getX() >= 0 && b.getRight() <= surface->getWidth(),
-                        "inspector contained after resize to " + juce::String (sz.first) + "x" + juce::String (sz.second));
-            }
+            expect (panel != nullptr && panel->isVisible() && surface->getLocalBounds().contains (panel->getBounds()),
+                    "inspector visible and contained after resize to " + juce::String (sz.first)
+                    + "x" + juce::String (sz.second));
         }
     }
     // ------------------------------------------------------------------

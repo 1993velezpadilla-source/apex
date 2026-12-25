@@ -1,4 +1,5 @@
 #pragma once
+#include "../CommandCore/PluginEditScope.h"
 #include <JuceHeader.h>
 #include <array>
 
@@ -248,6 +249,7 @@ inline Bank find(const juce::PluginDescription& d)
 // after a version change must never result in a partial recall.
 inline bool recall(juce::AudioProcessor& processor, Bank b, int index, bool compareOnly = false)
 {
+    ::DAW::PluginEditScope editBatch;
     if (index < 0 || index >= b.count) return false;
     std::array<juce::AudioProcessorParameterWithID*, 14> targets{};
     std::array<float, 14> normal{};

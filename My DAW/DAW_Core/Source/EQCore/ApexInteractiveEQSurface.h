@@ -1,6 +1,7 @@
 #pragma once
 #include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
+#include "../CommandCore/PluginEditScope.h"
 
 namespace APEX {
 
@@ -50,8 +51,22 @@ struct ApexEqPlotGeometry
     // Node affordances: OFF handles sit fully INSIDE the plot with a visible
     // radius and a larger forgiving hit radius. Never at x=0 / x=width.
     static constexpr float kOffHandleInset = 12.0f;  // from plot edge to center
+    static constexpr float kCutRadius      = 8.0f;
     static constexpr float kNodeRadius     = 5.0f;   // visible radius
     static constexpr float kHitRadius      = 14.0f;  // interaction radius
+
+    // Leave the analyzer's frequency scale (the first 12 px below the
+    // baseline) intact. The hint lives entirely in the unused footer.
+    static juce::Rectangle<int> hintBounds (juce::Rectangle<int> bounds) noexcept
+    {
+        return bounds.reduced (10, 2).removeFromBottom (16);
+    }
+
+    static juce::Point<float> offHandle (juce::Rectangle<float> plot, bool highPass) noexcept
+    {
+        return { highPass ? plot.getX() + kOffHandleInset : plot.getRight() - kOffHandleInset,
+                 juce::jmin (plot.getY() + plot.getHeight() * 0.82f, plot.getBottom() - kCutRadius - 3.0f) };
+    }
 
     static juce::Rectangle<float> plotBounds (float width, float height) noexcept
     {
@@ -605,6 +620,18 @@ public:
         re-anchors to the node at the same cadence. */
     void refresh()
     {
+        // Undo or automation can remove a band without going through
+        // deleteBell. Retire its inspector before focus loss commits a
+        // stale numeric edit to a now-unused slot.
+        const int index = getSelectedBellIndex();
+        if (index >= 0 && (index >= model_.maxBells || ! model_.bells[index].getEnabled
+                           || model_.bells[index].getEnabled() < 0.5f))
+        {
+            selectedKind_ = NodeKind::none;
+            selectedIndex_ = -1;
+            if (bellPanel_ != nullptr)
+                bellPanel_->closeEditorsQuietly();
+        }
         rebuildCurve();
         updateBellPanel();
         repaint();
@@ -683,6 +710,7 @@ public:
 
     void runBellCommand (BellCommand cmd, int bellIndex)
     {
+        ::DAW::PluginEditScope editBatch;
         if (bellIndex < 0 || bellIndex >= model_.maxBells)
             return;
         const auto& bell = model_.bells[bellIndex];
@@ -740,6 +768,15 @@ public:
         if (! bell.getFreqNorm || ! bell.getEnabled || bell.getEnabled() < 0.5f)
             return {};
         return getNominalCurvePointAtHz (model_.normToFreq (bell.getFreqNorm()));
+    }
+
+    // Painting and inspector placement share the visible cutoff positions.
+    juce::Point<float> getCutoffPoint (bool highPass, float hz) const noexcept
+    {
+        if (hz > 0.0f)
+            return getNominalCurvePointAtHz (hz);
+        const auto plot = ApexEqPlotGeometry::plotBounds ((float) getWidth(), (float) getHeight());
+        return ApexEqPlotGeometry::offHandle (plot, highPass);
     }
 
     /** Surface-local position of the selected node (panel anchor; empty
@@ -892,6 +929,8 @@ private:
         drawHpfLpfNodes (g);
         drawBellNodes (g);
         drawStatusMessage (g);
+        if (model_.maxBells > 0 && getEnabledBellCount() == 0)
+            drawCreationHint (g);
     }
 
     void drawNominalCurve (juce::Graphics& g)
@@ -906,47 +945,42 @@ private:
         g.strokePath (curvePath_, juce::PathStrokeType (1.1f));
     }
 
-    void drawHpfLpfNodes (juce::Graphics& g)
+    void drawCreationHint (juce::Graphics& g) const
     {
-        const float hpfNorm = model_.getHpfNorm();
-        const float lpfNorm = model_.getLpfNorm();
-        const bool hpfActive = hpfNorm > 0.0f;
-        const bool lpfActive = lpfNorm < 1.0f;
-
-        // OFF handles: always visible near the graph edges, fully inside the
-        // plot, dimmer than active, clearly draggable (larger hit target).
-        if (! hpfActive)
-        {
-            const auto plot = ApexEqPlotGeometry::plotBounds ((float) getWidth(), (float) getHeight());
-            const float x = plot.getX() + ApexEqPlotGeometry::kOffHandleInset;
-            drawCutoffHandle (g, x, "HPF\nOFF", NodeKind::hpf, 0, false);
-        }
-        else
-        {
-            drawCutoffNode (g, model_.hpfNormToHz (hpfNorm), "HPF", NodeKind::hpf, 0);
-        }
-
-        if (! lpfActive)
-        {
-            const auto plot = ApexEqPlotGeometry::plotBounds ((float) getWidth(), (float) getHeight());
-            const float x = plot.getRight() - ApexEqPlotGeometry::kOffHandleInset;
-            drawCutoffHandle (g, x, "LPF\nOFF", NodeKind::lpf, 1, false);
-        }
-        else
-        {
-            drawCutoffNode (g, model_.lpfNormToHz (lpfNorm), "LPF", NodeKind::lpf, 1);
-        }
+        const auto area = ApexEqPlotGeometry::hintBounds (getLocalBounds());
+        const bool compact = area.getWidth() < 400;
+       #if JUCE_IOS || JUCE_ANDROID
+        const char* action = compact ? "Double-tap to add a band"
+                                     : "Double-tap the graph to add a band";
+       #else
+        const char* action = compact ? "Double-click or tap twice to add a band"
+                                     : "Double-click or double-tap the graph to add a band";
+       #endif
+        const auto font = juce::Font (juce::FontOptions (compact ? 11.0f : 12.0f));
+        const auto titleFont = font.boldened();
+        const int titleWidth = titleFont.getStringWidth ("PARAMETRIC EQ") + 2;
+        const int messageWidth = juce::jmin (area.getWidth() - titleWidth - 10, font.getStringWidth (action) + 3);
+        if (messageWidth <= 0) return;
+        const auto message = area.withTrimmedLeft (area.getWidth() - messageWidth);
+        g.setFont (titleFont);
+        g.setColour (juce::Colour (0xFFD7BDED));
+        g.drawText ("PARAMETRIC EQ", message.withX (message.getX() - titleWidth - 10).withWidth (titleWidth),
+                    juce::Justification::centredRight);
+        g.setFont (font);
+        g.setColour (juce::Colour (0xFFCBC5D6));
+        g.drawFittedText (action, message, juce::Justification::centredRight, 1);
     }
 
-    // APEX-owned angular cut glyph shared by the HPF/LPF nodes and their OFF
-    // handles: HPF = rising chevron (cuts below), LPF = mirrored falling
-    // chevron (cuts above). Deliberately NOT circular — the user must
-    // immediately distinguish HPF / Bell / LPF.
-    // APEX cut-filter control point: a compact angular DIAMOND with a
-    // directional cut slash (HPF slash rises = cuts below, LPF slash falls
-    // = cuts above). Deliberately NOT circular — Bells own the circle, so
-    // HPF / Bell / LPF are identified instantly. States: OFF dim / ACTIVE
-    // strong / SELECTED premium APEX highlight.
+    void drawHpfLpfNodes (juce::Graphics& g)
+    {
+        const auto plot = ApexEqPlotGeometry::plotBounds ((float) getWidth(), (float) getHeight());
+        const float hp = model_.getHpfNorm();
+        const float lp = model_.getLpfNorm();
+        drawCutoff (g, plot, NodeKind::hpf, 0, hp > 0.0f ? model_.hpfNormToHz (hp) : 0.0f);
+        drawCutoff (g, plot, NodeKind::lpf, 1, lp < 1.0f ? model_.lpfNormToHz (lp) : 0.0f);
+    }
+
+    // Cut filters use mirrored slashes in diamonds. Bell nodes remain round.
     static void buildCutGlyph (juce::Path& diamond, juce::Line<float>& slash,
                                float x, float y, float s, bool isHpf) noexcept
     {
@@ -963,92 +997,56 @@ private:
                                        x + s * 0.55f, y + s * 0.5f);
     }
 
-    void drawCutoffNode (juce::Graphics& g, float hz, const juce::String& label,
-                         NodeKind kind, int index)
+    void drawCutoff (juce::Graphics& g, juce::Rectangle<float> plot, NodeKind kind, int index, float hz)
     {
-        const float x = freqToX (hz);
-        const float y = gainToY (nominalDbAtHz (hz));
-        const bool selected = (selectedKind_ == kind && selectedIndex_ == index);
-        const bool hovered = (hoverKind_ == kind && hoverIndex_ == index);
-        const bool active = selected || hovered;
-        const bool isHpf = (kind == NodeKind::hpf);
+        const bool highPass = kind == NodeKind::hpf;
+        const bool enabled = hz > 0.0f;
+        const bool selected = selectedKind_ == kind && selectedIndex_ == index;
+        const bool highlighted = selected || (hoverKind_ == kind && hoverIndex_ == index);
+        const auto p = getCutoffPoint (highPass, hz);
+        const float radius = ApexEqPlotGeometry::kCutRadius + (highlighted ? 1.0f : 0.0f);
+        const auto accent = juce::Colour (highlighted ? 0xFFF7EBFF : enabled ? 0xFFE0C0FF : 0xFFBDA2DB);
+        const auto ink = juce::Colour (0xFF14101D);
+        g.setColour (accent.withAlpha (highlighted ? 0.55f : 0.24f));
+        g.drawLine (p.x, plot.getY(), p.x, plot.getBottom(), 1.0f);
 
-        // Vertical marker line.
-        juce::Path marker;
-        marker.startNewSubPath (x, y - 13.0f);
-        marker.lineTo (x, y + 13.0f);
-        g.setColour (selected ? juce::Colour (0xE0C8A8E8)
-                    : active ? juce::Colour (0xA0B8A0D8)
-                             : juce::Colour (0x70B8A0D8));
-        g.strokePath (marker, juce::PathStrokeType (selected ? 2.0f : 1.1f));
-
-        // Selected aura.
-        if (selected)
-        {
-            g.setColour (juce::Colour (0x24C8A8E8));
-            g.drawEllipse (x - 10.5f, y - 10.5f, 21.0f, 21.0f, 3.0f);
-        }
-
-        // Diamond body + directional cut slash (intentional, elegant, and
-        // immediately recognizable as a cutoff filter).
-        const float s = selected ? 5.5f : 4.5f;
+        // A dark keyline keeps the diamond legible over a loud spectrum.
+        // Hollow means off, filled means the filter is processing audio.
         juce::Path diamond;
         juce::Line<float> slash;
-        buildCutGlyph (diamond, slash, x, y, s, isHpf);
-        g.setColour (selected ? juce::Colour (0xFFE0C8F0)
-                    : active ? juce::Colour (0xC8B8A0D8)
-                             : juce::Colour (0x90B8A0D8));
-        g.strokePath (diamond, juce::PathStrokeType (selected ? 2.0f : 1.3f,
-                      juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (juce::Colour (0xD8141419));
+        buildCutGlyph (diamond, slash, p.x, p.y, radius, highPass);
+        g.setColour (ink);
+        g.strokePath (diamond, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved));
+        g.setColour (enabled ? accent : ink);
         g.fillPath (diamond);
-        g.setColour (selected ? juce::Colour (0xFFC8A8E8)
-                    : active ? juce::Colour (0xC0B8A0D8)
-                             : juce::Colour (0x80B8A0D8));
-        g.drawLine (slash, selected ? 1.8f : 1.2f);
+        g.setColour (accent);
+        g.strokePath (diamond, juce::PathStrokeType (highlighted ? 2.3f : 1.8f, juce::PathStrokeType::curved));
+        g.setColour (enabled ? ink : accent);
+        g.drawLine (slash, 2.0f);
 
-        if (active)
+        const juce::String label (highPass ? "HPF" : "LPF");
+        if (highlighted)
         {
-            drawNodeLabel (g, label + "\n" + formatHz (hz), x, y - 16.0f,
-                          false, kind, index);
+            const auto text = label + "  " + (enabled ? formatHz (hz) : juce::String ("OFF"));
+            g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+            const float w = g.getCurrentFont().getStringWidth (text) + 10.0f;
+            const float x = juce::jlimit (plot.getX(), juce::jmax (plot.getX(), (float) getWidth() - w - 3.0f),
+                                           p.x - w * 0.5f);
+            // On shallow landscape hosts the readout fits beside the point.
+            const bool above = p.y >= 31.0f;
+            const float left = above ? x : (p.x < plot.getCentreX() ? p.x + 13.0f : p.x - w - 13.0f);
+            const juce::Rectangle<float> bounds (left, above ? p.y - 29.0f : p.y - 8.0f, w, 16.0f);
+            g.setColour (ink);
+            g.fillRoundedRectangle (bounds, 4.0f);
+            g.setColour (accent);
+            g.drawText (text, bounds, juce::Justification::centred);
         }
-    }
-
-    void drawCutoffHandle (juce::Graphics& g, float x, const juce::String& label,
-                           NodeKind kind, int index, bool /*active*/)
-    {
-        // OFF handle: the SAME diamond cut-control family, dim but clearly
-        // visible, fully INSIDE the plot (never at x=0 / x=width).
-        const auto plot = ApexEqPlotGeometry::plotBounds ((float) getWidth(), (float) getHeight());
-        const float y = plot.getY() + plot.getHeight() * 0.82f;
-        const bool selected = (selectedKind_ == kind && selectedIndex_ == index);
-        const bool hovered = (hoverKind_ == kind && hoverIndex_ == index);
-        const bool active = selected || hovered;
-        const bool isHpf = (kind == NodeKind::hpf);
-
-        // Subtle vertical line at the graph edge (inside the plot).
-        g.setColour (active ? juce::Colour (0x50B8A0D8) : juce::Colour (0x22B8A0D8));
-        g.drawLine (x, plot.getY() + 6.0f, x, plot.getBottom() - 4.0f, 0.6f);
-
-        const float s = selected ? 4.6f : 3.8f;
-        juce::Path diamond;
-        juce::Line<float> slash;
-        buildCutGlyph (diamond, slash, x, y, s, isHpf);
-        g.setColour (active ? juce::Colour (0xA0B8A0D8) : juce::Colour (0x48B8A0D8));
-        g.strokePath (diamond, juce::PathStrokeType (selected ? 1.8f : 1.1f,
-                      juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (juce::Colour (0xB0141419));
-        g.fillPath (diamond);
-        g.setColour (active ? juce::Colour (0x80B8A0D8) : juce::Colour (0x38B8A0D8));
-        g.drawLine (slash, 1.0f);
-
-        if (active)
+        else if (! enabled)
         {
-            g.setFont (juce::Font (8.5f));
-            g.setColour (juce::Colour (0x80B8A0D8));
-            const float tw = g.getCurrentFont().getStringWidth ("OFF");
-            g.drawSingleLineText ("OFF", juce::roundToInt (x - tw * 0.5f),
-                                  juce::roundToInt (y + 12.0f));
+            g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+            g.setColour (accent);
+            g.drawText (label, juce::Rectangle<float> (p.x - 12.0f, p.y - 24.0f, 24.0f, 12.0f),
+                        juce::Justification::centred);
         }
     }
 
@@ -1124,26 +1122,6 @@ private:
             g.drawSingleLineText (tag, juce::roundToInt (x - tw * 0.5f),
                                   juce::roundToInt (y - r - 2.0f));
         }
-    }
-
-    void drawNodeLabel (juce::Graphics& g, const juce::String& text, float x, float y,
-                        bool small, NodeKind, int)
-    {
-        const float fontSize = small ? 8.5f : 9.5f;
-        g.setFont (juce::Font (fontSize, juce::Font::bold));
-        const float w = g.getCurrentFont().getStringWidth (text) + 8.0f;
-        const float h = fontSize + 6.0f;
-        float bx = juce::jlimit (0.0f, (float) getWidth() - w, x - w / 2.0f);
-        float by = y - h - 4.0f;
-        if (by < 0.0f)
-            by = y + 14.0f;
-        if (by + h > (float) getHeight())
-            by = (float) getHeight() - h;
-
-        g.setColour (juce::Colour (0xC0000000));
-        g.fillRoundedRectangle (bx, by, w, h, 3.0f);
-        g.setColour (juce::Colour (0xD8D8D8D8));
-        g.drawText (text, juce::Rectangle<float> (bx, by, w, h), juce::Justification::centred);
     }
 
     void drawStatusMessage (juce::Graphics& g)
@@ -1249,6 +1227,8 @@ private:
 
     HitResult hitTestNodes (const juce::Point<float>& pos) const
     {
+        if (pos.y >= ApexEqPlotGeometry::hintBounds (getLocalBounds()).getY())
+            return {};
         // Bells first (topmost), then HPF/LPF.
         for (int i = model_.maxBells - 1; i >= 0; --i)
         {
@@ -1274,7 +1254,7 @@ private:
             else
             {
                 const auto plot = ApexEqPlotGeometry::plotBounds ((float) getWidth(), (float) getHeight());
-                x = plot.getX() + ApexEqPlotGeometry::kOffHandleInset;
+                x = ApexEqPlotGeometry::offHandle (plot, true).x;
             }
             if (std::abs (pos.x - x) <= ApexEqPlotGeometry::kHitRadius)
                 return { NodeKind::hpf, 0 };
@@ -1290,7 +1270,7 @@ private:
             else
             {
                 const auto plot = ApexEqPlotGeometry::plotBounds ((float) getWidth(), (float) getHeight());
-                x = plot.getRight() - ApexEqPlotGeometry::kOffHandleInset;
+                x = ApexEqPlotGeometry::offHandle (plot, false).x;
             }
             if (std::abs (pos.x - x) <= ApexEqPlotGeometry::kHitRadius)
                 return { NodeKind::lpf, 1 };
@@ -1486,6 +1466,9 @@ public:
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
+        // The caption itself is never a create/reset target.
+        if (e.position.y >= ApexEqPlotGeometry::hintBounds (getLocalBounds()).getY())
+            return;
         const auto hit = hitTestNodes (e.position);
         trace ("mouseDoubleClick pos=" + juce::String (e.position.x, 1) + "," + juce::String (e.position.y, 1)
                + " hit=" + describeHit (hit));
@@ -1981,6 +1964,14 @@ inline void BellControlPanel::updatePosition()
                                            nodePad * 2.0f, nodePad * 2.0f);
     const auto& m = owner_.getModel();
     const int selected = owner_.getSelectedBellIndex();
+    const float hp = m.getHpfNorm();
+    const float lp = m.getLpfNorm();
+    const float diameter = 2.0f * (ApexEqPlotGeometry::kCutRadius + 3.0f);
+    const juce::Rectangle<float> handle (diameter, diameter);
+    const juce::Rectangle<float> cutoffBounds[] {
+        handle.withCentre (owner_.getCutoffPoint (true, hp > 0.0f ? m.hpfNormToHz (hp) : 0.0f)),
+        handle.withCentre (owner_.getCutoffPoint (false, lp < 1.0f ? m.lpfNormToHz (lp) : 0.0f))
+    };
 
     float bestScore = std::numeric_limits<float>::max();
     juce::Rectangle<float> bestRect;
@@ -2016,29 +2007,11 @@ inline void BellControlPanel::updatePosition()
                     score += 4000.0f;
             }
         }
-        // HPF / LPF handles.
-        if (m.getHpfNorm && m.hpfNormToHz)
-        {
-            const float hp = m.getHpfNorm();
-            if (hp > 0.0f)
-            {
-                const auto hpPos = owner_.getNominalCurvePointAtHz (m.hpfNormToHz (hp));
-                const juce::Rectangle<float> hr (hpPos.x - 8.0f, hpPos.y - 8.0f, 16.0f, 16.0f);
-                if (r.intersects (hr))
-                    score += 3000.0f;
-            }
-        }
-        if (m.getLpfNorm && m.lpfNormToHz)
-        {
-            const float lp = m.getLpfNorm();
-            if (lp < 1.0f)
-            {
-                const auto lpPos = owner_.getNominalCurvePointAtHz (m.lpfNormToHz (lp));
-                const juce::Rectangle<float> lr (lpPos.x - 8.0f, lpPos.y - 8.0f, 16.0f, 16.0f);
-                if (r.intersects (lr))
-                    score += 3000.0f;
-            }
-        }
+        // Prefer a placement that keeps both cutoff handles discoverable,
+        // including the disabled handles at the edges of the graph.
+        for (const auto& handle : cutoffBounds)
+            if (r.intersects (handle))
+                score += 3000.0f;
 
         // Curve avoidance: a narrow peak or deep cut is content, not
         // wallpaper (mild — never allowed to outweigh usability).

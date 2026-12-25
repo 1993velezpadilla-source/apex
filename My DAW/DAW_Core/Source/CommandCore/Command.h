@@ -38,6 +38,9 @@ public:
     /** Optional: merge with a subsequent command of the same type.
      *  Return true if merged (the other command will be discarded).
      *  Useful for coalescing rapid parameter changes (e.g., fader drags). */
+    // Explicit pointer ownership survives a pause during a held drag.
+    virtual bool continuesGesture(const Command&) const { return false; }
+    virtual bool hasNoEffect() const { return false; }
     virtual bool mergeWith(const Command& /*subsequent*/) { return false; }
 
     /** Category for grouping in undo history (e.g., "Edit", "Track", "Routing"). */

@@ -1,4 +1,5 @@
 #pragma once
+#include "../CommandCore/PluginEditScope.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Bubblegum Limiter. Original JUCE implementation, visually inspired by
 // the professional limiter WORKFLOW, not FabFilter branding or proprietary art.
@@ -788,6 +789,7 @@ private:
     }
     void recall(const Snapshot& state)
     {
+        ::DAW::PluginEditScope editBatch;
         for(int i=0;i<Count;++i)
         {
             auto& p=param(i);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AutomationParameterCore.h"
+#include "../CommandCore/PluginEditScope.h"
 #include "AutomationParameterRegistryCore.h"
 #include "AutomationGestureQueueCore.h"
 #include "AutomationClockCore.h"
@@ -148,6 +149,8 @@ namespace apex::automation
                 parameter->writeValue (newValue, ChangeSource::Plugin);
             }
 
+            // Restore the mirror without recording an Undo as a live automation movement.
+            if (DAW::PluginEditScope::replaying) return;
             AutomationGestureQueue::Event e;
             e.paramID         = id;
             e.kind            = AutomationGestureQueue::EventKind::ValueChange;

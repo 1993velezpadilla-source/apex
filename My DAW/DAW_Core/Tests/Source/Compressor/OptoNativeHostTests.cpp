@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../../../Source/CommandCore/ClipCommands.h"
 #include "../../../Source/PluginHostCore/ApexNativePluginFormat.h"
 #include "../../../Source/CompressorCore/ApexOptoLevelerProcessor.h"
 #include "../../../Source/CompressorCore/ApexOptoVuScale.h"
@@ -1244,6 +1245,8 @@ public:
             live.setPlayHead(nullptr);
         }
 
+        testPluginHistory(opto, manager);
+
         beginTest("Actual APEX PluginChain insert/process/save/reopen with native Opto 2A");
         {
             DAW::PluginChainCore trackChain;
@@ -1340,6 +1343,140 @@ public:
             (double)signal.getSample(0,127)/0.75,
             (double)signal.getSample(1,127)/0.25, 1.e-5);
         comp.releaseResources();
+    }
+
+private:
+    void testPluginHistory(const juce::PluginDescription& opto, juce::AudioPluginFormatManager& manager)
+    {
+        using namespace APEX::Compressor;
+        beginTest("Undo follows Opto editor gestures and arranger edits in chronological order");
+        expect(DAW::PluginParameterHistory::onMessageThread());
+        if (!DAW::PluginParameterHistory::onMessageThread()) return;
+
+        DAW::ClipManager clips;
+        DAW::PluginChainCore chain;
+        auto route = std::make_shared<DAW::PluginEdit::Route>(
+            [&chain](const DAW::PluginEdit& edit, bool forward) { return chain.applyPluginEdit(edit, forward); });
+        auto& history = DAW::CommandManager::getInstance();
+        history.clearHistory();
+        struct ClearHistory
+        {
+            ~ClearHistory() { DAW::CommandManager::getInstance().clearHistory(); }
+        } clearBeforeFixtureDestruction;
+
+        const juce::String trackId = "opto.history.test";
+        chain.setEditHistoryTarget(route);
+        chain.setAutomationContext(trackId, nullptr, nullptr);
+        chain.prepare(48000.0, 128);
+        juce::String error;
+        for (int i = 0; i < 2; ++i)
+        {
+            const int index = chain.appendPlugin(opto, manager, error);
+            expectEquals(index, i, error);
+            if (index != i) return;
+        }
+        auto* live = dynamic_cast<OptoProcessor*>(chain.getSlot(0)->getProcessor());
+        auto* duplicate = dynamic_cast<OptoProcessor*>(chain.getSlot(1)->getProcessor());
+        expect(live && duplicate && live != duplicate);
+        if (!live || !duplicate || live == duplicate) return;
+        auto& gain = live->getParameterAt(Gain);
+        auto& peak = live->getParameterAt(PeakReduction);
+        const float originalGain = gain.getValue(), originalPeak = peak.getValue();
+        const float untouchedGain = duplicate->getParameterAt(Gain).getValue();
+        auto* clip = clips.createEmptyClip(trackId, "History", 0, 4800);
+        expect(clip != nullptr);
+        if (!clip) return;
+        history.execute(std::make_unique<DAW::ClipEditCommand>(clips, clip->getID(), 0, 4800, 960, 4800));
+        expect(clip->getStartPosition() == 960);
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> editor(live->createEditor());
+            juce::Slider* knob = nullptr;
+            if (editor)
+                for (auto* child : editor->getChildren())
+                    if (child->getName() == "GAIN") knob = dynamic_cast<juce::Slider*>(child);
+            expect(knob && knob->onDragStart && knob->onDragEnd);
+            if (!knob || !knob->onDragStart || !knob->onDragEnd) return;
+            knob->onDragStart();
+            knob->setValue(8.5, juce::sendNotificationSync);
+            knob->setValue(12.5, juce::sendNotificationSync);
+            knob->onDragEnd();
+        }
+        expectWithinAbsoluteError(gain.getUnits(), 12.5f, 1.e-5f);
+        expectEquals(history.getUndoCount(), 2, "One drag adds a single step after the clip move");
+
+        // A raw reorder changes the slot number without changing either processor.
+        // Closing the editor and moving the insert must preserve the command target.
+        expect(chain.moveSlot(0, 1));
+        expect(history.undo());
+        expectEquals(gain.getValue(), originalGain);
+        expectEquals(duplicate->getParameterAt(Gain).getValue(), untouchedGain);
+        expect(clip->getStartPosition() == 960, "First Undo must leave the arranger intact");
+        expect(history.undo());
+        expect(clip->getStartPosition() == 0);
+        gain.beginChangeGesture();
+        gain.setValueNotifyingHost(originalGain);
+        gain.endChangeGesture();
+        expectEquals(history.getUndoCount(), 0);
+        expectEquals(history.getRedoCount(), 2, "A no-op gesture must preserve Redo");
+        expect(history.redo());
+        expect(clip->getStartPosition() == 960);
+        expectEquals(gain.getValue(), originalGain);
+        expect(history.redo());
+        expectWithinAbsoluteError(gain.getUnits(), 12.5f, 1.e-5f);
+
+        beginTest("A compound plugin edit restores every changed parameter in one step");
+        const float editedGain = gain.getValue();
+        {
+            DAW::PluginEditScope batch;
+            gain.beginChangeGesture();
+            gain.setValueNotifyingHost(.6f);
+            gain.endChangeGesture();
+            peak.beginChangeGesture();
+            peak.setValueNotifyingHost(.8f);
+            peak.endChangeGesture();
+        }
+        expectEquals(history.getUndoCount(), 3);
+        expect(history.undo());
+        expectEquals(gain.getValue(), editedGain);
+        expectEquals(peak.getValue(), originalPeak);
+        expect(history.redo());
+        expectEquals(gain.getValue(), .6f);
+        expectEquals(peak.getValue(), .8f);
+
+        beginTest("Slot wet, chain wet and editor bypass replay independently on the same inserts");
+        const float slotWet = chain.getSlotMix(1), chainWet = chain.getChainOutputMix();
+        {
+            DAW::PluginEditScope drag;
+            chain.editSlotMix(1, .75f);
+            chain.editSlotMix(1, .25f);
+        }
+        chain.editChainOutputMix(.5f);
+        chain.getSlot(1)->requestEditorBypass(true);
+        expectEquals(history.getUndoCount(), 6);
+        expect(chain.getSlot(1)->isEffectBypassed());
+        expect(history.undo());
+        expect(!chain.getSlot(1)->isEffectBypassed());
+        expectEquals(chain.getChainOutputMix(), .5f);
+        expect(history.undo());
+        expectEquals(chain.getChainOutputMix(), chainWet);
+        expectEquals(chain.getSlotMix(1), .25f);
+        expect(history.undo());
+        expectEquals(chain.getSlotMix(1), slotWet);
+        expect(history.redo());
+        expectEquals(chain.getSlotMix(1), .25f);
+        expect(history.redo());
+        expectEquals(chain.getChainOutputMix(), .5f);
+        expect(history.redo());
+        expect(chain.getSlot(1)->isEffectBypassed() && !chain.getSlot(0)->isEffectBypassed());
+        expect(chain.getSlot(0)->getProcessor() == duplicate && chain.getSlot(1)->getProcessor() == live);
+        expectEquals(duplicate->getParameterAt(Gain).getValue(), untouchedGain);
+        expectEquals(history.getUndoCount(), 6);
+        expectEquals(history.getRedoCount(), 0);
+
+        route.reset();
+        expect(!history.undo(), "A retired plugin route cannot fall through to an older command");
+        expectEquals(history.getUndoCount(), 6);
+        expectEquals(history.getRedoCount(), 0);
     }
 };
 

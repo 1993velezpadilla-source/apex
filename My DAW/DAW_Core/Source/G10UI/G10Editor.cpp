@@ -1,3 +1,4 @@
+#include "../CommandCore/PluginEditScope.h"
 #include "G10Editor.h"
 #include "G10LookAndFeel.h"
 #include "../G10Core/G10Processor.h"
@@ -143,6 +144,7 @@ G10Editor::G10Editor (G10Processor& processor)
         };
         model.createBellAt = [this] (float freqNorm, float gainNorm)
         {
+            ::DAW::PluginEditScope editBatch;
             for (int b = 0; b < G10MiniEqCore::kMaxBells; ++b)
             {
                 const int base = kBell1Enabled + b * 4;

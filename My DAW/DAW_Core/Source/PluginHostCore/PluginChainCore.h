@@ -1010,6 +1010,78 @@ public:
         notifyChanged();
     }
 
+    // These entry points are for user edits, never for restoring a session
+    // or rendering automation. The route resolves the current track without
+    // retaining a chain or creating a missing one during Undo.
+    void setEditHistoryTarget(PluginEdit::Target route)
+    {
+        editTarget_=std::move(route);
+        for (const auto& slot:slots_) if (slot) slot->bindEditHistory(editTarget_);
+    }
+
+    void editSlotMix(int index,float wet)
+    {
+        if (auto* slot=getSlot(index)) slot->editSlotMix(wet);
+    }
+
+    void editChainOutputMix(float wet)
+    {
+        if (!std::isfinite(wet)) return;
+        const float before=getChainOutputMix();
+        setChainOutputMix(wet);
+        PluginEdit::record(editTarget_,trackId_,PluginEdit::Kind::ChainWet,"FX Chain Mix",
+            {{{},{},-1,before,getChainOutputMix()}},PluginEdit::gestureId());
+    }
+
+    void editSlotBypassed(int index,bool bypass)
+    {
+        if (getSlot(index)) editBypass(index,bypass);
+    }
+
+    void editAllActiveSlotsBypassed(bool bypass) { editBypass(-1,bypass); }
+
+    bool applyPluginEdit(const PluginEdit& edit,bool forward)
+    {
+        if (edit.track!=trackId_ || edit.changes.empty()) return false;
+        if (edit.kind==PluginEdit::Kind::ChainWet)
+        {
+            const auto& d=edit.changes.front();
+            setChainOutputMix(forward?d.after:d.before);
+            return true;
+        }
+        // Resolve every target first. A stale command must never update
+        // another insert that happens to occupy the same slot number.
+        struct Resolved { int slot; juce::AudioProcessorParameter* param; float value; };
+        std::vector<Resolved> resolved;
+        for (const auto& d:edit.changes)
+        {
+            int index=0;
+            for (;index<getNumSlots();++index)
+                if (auto* s=getSlot(index);s && s->getPluginInstanceId()==d.instance) break;
+            if (index>=getNumSlots()) return false;
+            juce::AudioProcessorParameter* param=nullptr;
+            if (edit.kind==PluginEdit::Kind::Parameter)
+            {
+                auto* processor=getSlot(index)->getProcessor();
+                if (!processor) return false;
+                param=PluginParameterHistory::resolve(*processor,d);
+                if (!param) return false;
+            }
+            resolved.push_back({index,param,forward?d.after:d.before});
+        }
+        for (const auto& r:resolved)
+        {
+            if (r.param) r.param->setValueNotifyingHost(r.value);
+            else if (edit.kind==PluginEdit::Kind::Wet) setSlotMix(r.slot,r.value);
+            else
+            {
+                setSlotBypassed(r.slot,(static_cast<int>(r.value)&1)!=0);
+                setSlotMixBypass(r.slot,(static_cast<int>(r.value)&2)!=0);
+            }
+        }
+        return true;
+    }
+
     void setSlotMix(int slotIndex, float mixNormalized)
     {
         if (auto* slot = getSlot(slotIndex))
@@ -2318,6 +2390,25 @@ private:
         return true;
     }
 
+    PluginEdit::Target editTarget_;
+
+    void editBypass(int selected,bool bypass)
+    {
+        // Keep the old editor-only bypass bit for projects from earlier builds.
+        const auto state=[](const PluginInstanceCore& p)
+        { return float((p.isBypassed()?1:0) | (p.getSlotMixBypass()?2:0)); };
+        std::vector<PluginEdit::Delta> changes;
+        for (int i=0;i<getNumSlots();++i)
+            if (auto* slot=getSlot(i);slot && (selected<0 || selected==i) && slot->isEffectBypassed()!=bypass)
+            {
+                const float before=state(*slot);
+                setSlotBypassed(i,bypass);
+                changes.push_back({slot->getPluginInstanceId(),{},-1,before,state(*slot)});
+            }
+        PluginEdit::record(editTarget_,trackId_,PluginEdit::Kind::Bypass,
+            selected<0?"FX Chain Bypass":"Plugin Bypass",std::move(changes),PluginEditScope::next());
+    }
+
     // Message-thread canonical state (UI reads/writes this directly)
     std::vector<std::shared_ptr<PluginInstanceCore>> slots_;
     // Message-thread routing by identity survives reordering and never
@@ -2329,7 +2420,7 @@ private:
                 for (int i = 0; i < (int) slots_.size(); ++i)
                     if (slots_[(size_t)i].get() == &instance)
                     {
-                        setSlotBypassed(i, bypass);
+                        editSlotBypassed(i, bypass);
                         return;
                     }
             });
@@ -3371,7 +3462,11 @@ public:
         auto snap = std::make_shared<Snapshot>();
         snap->slots = slots_;  // cheap: copies shared_ptrs, not plugins
         for (const auto& slot : slots_)
-            if (slot) slot->bindEditorBypass(editorBypassAction_);
+            if (slot)
+            {
+                slot->bindEditorBypass(editorBypassAction_);
+                slot->bindEditHistory(editTarget_);
+            }
         snap->bypassCores.reserve(bypassCores_.size());
         for (auto& core : bypassCores_)
             snap->bypassCores.push_back(core.get());

@@ -3,9 +3,12 @@
 #include "PluginPlayheadInfoCore.h"
 #include "HostedPluginIsolationCore.h"
 #include "../ClipCore/Clip.h"
+#include "../CommandCore/PluginEditHistory.h"
 #include "../PluginSafetyCore/PluginSafeLoadWrapperCore.h"
 #include "../PluginSafetyCore/PluginSehGuardCore.h"
 #include "../PluginStorageCore/PluginDescriptionPersistenceCore.h"
+#include <algorithm>
+#include <cstdint>
 #include <map>
 #include <functional>
 #include <stdexcept>
@@ -29,7 +32,7 @@ public:
         bool reusedExisting = false;
     };
 
-    struct Entry
+    struct Entry : private juce::AudioProcessorListener
     {
         juce::String instanceId;
         ClipID clipId;
@@ -46,6 +49,57 @@ public:
         int mainOutputChannels = 0;
         std::atomic<bool> processFaulted { false };
         juce::MemoryBlock unresolvedState;      // opaque state retained when plugin is missing
+
+        ~Entry() override
+        {
+            if (listening_ && instance) instance->removeListener(this);
+        }
+
+    private:
+        friend class ClipRegionPluginCore;
+        PluginParameterHistory history_;
+        juce::Component::SafePointer<juce::AudioProcessorEditor> openEditor_;
+        bool listening_ = false, current_ = false;
+
+        void bindHistory(const PluginEdit::Target& route)
+        {
+            if (!instance || listening_) return;
+            history_.bind(route, instance.get(), clipId, instanceId);
+            instance->addListener(this);
+            listening_ = true;
+        }
+
+        static bool isEditable(juce::AudioProcessorParameter* param)
+        {
+            // JUCE reserves category group 2 for meter readouts.
+            return param != nullptr && (static_cast<int>(param->getCategory()) >> 16) != 2;
+        }
+
+        void audioProcessorParameterChanged(juce::AudioProcessor* processor, int index, float value) override
+        {
+            if (!PluginParameterHistory::onMessageThread() || !current_) return;
+            if (auto* param = processor->getParameters()[index]; isEditable(param))
+                history_.value(*param, index, value, openEditor_ != nullptr || processor->getActiveEditor() != nullptr);
+        }
+
+        void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor* processor, int index) override
+        {
+            gesture(processor, index, true);
+        }
+
+        void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor* processor, int index) override
+        {
+            gesture(processor, index, false);
+        }
+
+        void gesture(juce::AudioProcessor* processor, int index, bool starting)
+        {
+            if (!PluginParameterHistory::onMessageThread() || !current_) return;
+            if (auto* param = processor->getParameters()[index]; isEditable(param))
+                history_.gesture(*param, index, starting);
+        }
+
+        void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override {}
     };
 
     struct EntryInfo
@@ -273,6 +327,17 @@ public:
         return nullptr;
     }
 
+    // The native editor is owned by a separate document window. The host's
+    // guarded createEditor() path doesn't populate JUCE's active editor field.
+    void observeEditor(const ClipID& clipId, const juce::String& instanceId, juce::AudioProcessorEditor* editor)
+    {
+        if (auto* entry = findEntryById(clipId, instanceId); entry && entry->instance)
+        {
+            entry->history_.refresh(entry->instance.get());
+            entry->openEditor_ = editor;
+        }
+    }
+
     std::vector<EntryInfo> getEntriesForClip(const ClipID& clipId) const
     {
         std::vector<EntryInfo> result;
@@ -448,7 +513,8 @@ public:
         clearAllEntries();
         for (const auto& [clipId, saved] : parsed)
         {
-            const auto loaded = loadForClip(clipId, saved.description, formatManager);
+            // Bind history only after the saved ID and initial parameter state are restored.
+            const auto loaded = loadForClip(clipId, saved.description, formatManager, false);
             bool usable = loaded.success && loaded.instance != nullptr;
             if (usable && saved.state.getSize() > 0)
             {
@@ -571,6 +637,42 @@ public:
         return success;
     }
 
+    /** Restore a single insert in place. Keep the other live processors and
+        their editors intact, and publish only a fully restored chain. */
+    bool insertSavedEntry(const ClipID& clipId, const EntryStateSnapshot& saved, int index,
+                          juce::AudioPluginFormatManager& manager)
+    {
+        if (clipId.isEmpty() || index < 0 || saved.instanceId.isEmpty()) return false;
+        auto existing = entriesByClip_.find(clipId);
+        const bool wasMissing = existing == entriesByClip_.end();
+        const auto previousSize = wasMissing ? 0u : existing->second.size();
+        if (static_cast<size_t>(index) > previousSize || findEntryById(clipId, saved.instanceId)) return false;
+
+        // appendSnapshotEntries may fail after creating the processor (e.g.
+        // a rejected preset). Until the final rotation only the tail is new.
+        size_t insertion = previousSize;
+        try
+        {
+            if (appendSnapshotEntries(clipId, {saved}, manager, true))
+            {
+                auto& entries = entriesByClip_.at(clipId);
+                std::rotate(entries.begin() + index, entries.end() - 1, entries.end());
+                insertion = static_cast<size_t>(index);
+                publishEntries();
+                return true;
+            }
+        }
+        catch (...) {}
+
+        if (auto it = entriesByClip_.find(clipId); it != entriesByClip_.end())
+        {
+            auto& entries = it->second;
+            if (entries.size() > previousSize) entries.erase(entries.begin() + insertion);
+            if (wasMissing && entries.empty()) entriesByClip_.erase(it);
+        }
+        return false;
+    }
+
     /** Clone a chain into a distinct clip-keyed runtime chain. */
     bool cloneClipState(const ClipID& sourceClipId,
                         const ClipID& targetClipId,
@@ -593,10 +695,25 @@ public:
         return mapping;
     }
 
+    // Message-thread revision for the clip FX panel, including Undo and Redo.
+    std::uint64_t editRevision() const noexcept { return editRevision_; }
+
     void setBypassed(const ClipID& clipId, const juce::String& instanceId, bool bypassed)
     {
         if (auto* entry = findEntryById(clipId, instanceId))
-            entry->bypassed.store (bypassed, std::memory_order_release);
+            if (entry->bypassed.exchange(bypassed, std::memory_order_acq_rel) != bypassed)
+                ++editRevision_;
+    }
+
+    void editBypassed(const ClipID& clipId, const juce::String& instanceId, bool bypassed)
+    {
+        auto* entry = findEntryById(clipId, instanceId);
+        if (!entry) return;
+        const bool before = entry->bypassed.exchange(bypassed, std::memory_order_acq_rel);
+        if (before == bypassed) return;
+        ++editRevision_;
+        PluginEdit::record(editRoute_, clipId, PluginEdit::Kind::Bypass, "Clip FX Bypass",
+                           {{instanceId, {}, -1, float(before), float(bypassed)}}, PluginEditScope::next());
     }
 
     /** Move one clip's live processor to a new index without recreating it.
@@ -760,6 +877,36 @@ public:
     }
 
 private:
+    // Clip FX use a separate weak route. PluginEdit's owner key is the clip
+    // ID, so moving the clip to another track doesn't redirect history.
+    bool applyPluginEdit(const PluginEdit& edit, bool forward)
+    {
+        if (edit.changes.empty()) return false;
+        if (edit.kind == PluginEdit::Kind::Bypass)
+        {
+            const auto& change = edit.changes.front();
+            if (edit.changes.size() != 1 || !findEntryById(edit.track, change.instance)) return false;
+            setBypassed(edit.track, change.instance, (forward ? change.after : change.before) != 0.f);
+            return true;
+        }
+        if (edit.kind != PluginEdit::Kind::Parameter) return false;
+
+        // Resolve the entire gesture first, including linked/multiband edits.
+        // A missing effect or parameter must not partially modify another one.
+        std::vector<std::pair<juce::AudioProcessorParameter*, float>> resolved;
+        for (const auto& change : edit.changes)
+        {
+            auto* entry = findEntryById(edit.track, change.instance);
+            if (!entry || !entry->instance) return false;
+            auto* param = PluginParameterHistory::resolve(*entry->instance, change);
+            if (!Entry::isEditable(param)) return false;
+            resolved.emplace_back(param, forward ? change.after : change.before);
+        }
+        for (const auto& [param, value] : resolved)
+            param->setValueNotifyingHost(value);
+        return true;
+    }
+
     static void configureEntryProcessBuffers(Entry& entry)
     {
         if (entry.instance == nullptr)
@@ -786,6 +933,7 @@ private:
     juce::MidiBuffer scratchMidi_;
     uint64_t nextInstanceId_ = 1;
     uint64_t editPreparationGeneration_ = 0;
+    std::uint64_t editRevision_ = 0;
 
     // ── C4: published immutable entries for the audio thread ─────────────
     using EntriesSnapshot = std::map<ClipID, std::vector<std::shared_ptr<Entry>>>;
@@ -793,6 +941,8 @@ private:
     // Retired snapshot destroyed at the NEXT publish (message thread), so the
     // audio thread is never the last owner of a replaced snapshot.
     std::shared_ptr<const EntriesSnapshot> retiredEntriesSnapshot_;
+    std::shared_ptr<PluginEdit::Route> editRoute_ = std::make_shared<PluginEdit::Route>(
+        [this](const PluginEdit& edit, bool forward) { return applyPluginEdit(edit, forward); });
 
     /** MESSAGE THREAD only. Publishes the current entries as an immutable
      *  snapshot (shared ownership keeps entries alive for in-flight blocks). */
@@ -804,11 +954,25 @@ private:
             auto& vec = (*snap)[clipId];
             vec.reserve (entries.size());
             for (const auto& e : entries)
-                if (e) vec.push_back (e);
+                if (e)
+                {
+                    e->bindHistory(editRoute_);
+                    vec.push_back(e);
+                }
         }
         std::shared_ptr<const EntriesSnapshot> immutable = std::move (snap);
         auto old = std::atomic_exchange_explicit (&publishedEntries_, immutable, std::memory_order_acq_rel);
+        // Update message-thread membership only after the new snapshot is
+        // complete. Detached processors can outlive their clip in edit history.
+        if (old)
+            for (const auto& group : *old)
+                for (const auto& entry : group.second)
+                    entry->current_ = false;
+        for (const auto& group : *immutable)
+            for (const auto& entry : group.second)
+                entry->current_ = true;
         retiredEntriesSnapshot_ = std::move (old);
+        ++editRevision_;
     }
 
     Entry* findEntryByInstance(const ClipID& clipId,

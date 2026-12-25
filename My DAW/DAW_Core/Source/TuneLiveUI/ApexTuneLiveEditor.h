@@ -1,4 +1,5 @@
 #pragma once
+#include "../CommandCore/PluginEditScope.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX native dark editor; included at the END of ApexTuneLiveProcessor.h.
 // Uses hosted JUCE parameter gestures, preserving APEX automation Write/Read.
@@ -578,6 +579,7 @@ private:
         setParameter(index,static_cast<float>(value)/static_cast<float>(max));
     }
     void applyStyle(VocalStyle style) {
+        ::DAW::PluginEditScope editBatch;
         const auto& profile=preset(style);
         setParameter(Processor::kAmount,processor_.usesSpectralTracking()?1.0f:profile.amount);
         setParameter(Processor::kSpeed,profile.retune);

@@ -316,6 +316,7 @@ public:
         auto it = pluginChains_.find(trackId);
         if (it != pluginChains_.end()) return it->second.get();
         auto chain = std::make_shared<PluginChainCore>();
+        chain->setEditHistoryTarget(pluginEditRoute_);
         chain->setAutomationManager(&automationManager_);
         chain->setPlayheadInfoCore(&pluginPlayheadInfoCore_);
         chain->setAutomationContext(trackId, &pluginAutomationGestureCore_, &lastTouchedPluginParameterCore_);
@@ -579,6 +580,12 @@ private:
     std::function<void()> beforeClipFxProjectReset_;
     std::function<void(const ClipID&)> beforeClipFxClipRemoved_;
     std::map<TrackID, std::shared_ptr<PluginChainCore>> pluginChains_;
+    std::shared_ptr<PluginEdit::Route> pluginEditRoute_=std::make_shared<PluginEdit::Route>(
+        [this](const PluginEdit& edit,bool forward)
+        {
+            const auto it=pluginChains_.find(edit.track);
+            return it!=pluginChains_.end() && it->second && it->second->applyPluginEdit(edit,forward);
+        });
     int pluginChainPublicationBatchDepth_ = 0;
     FaderRangeCore faderRangeCore_;
     TrackPeakMeterManagerCore trackPeakMeterManager_;

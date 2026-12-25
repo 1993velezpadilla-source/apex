@@ -6,6 +6,7 @@
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "PluginHostCore/PluginInstanceCore.h"
 #include "MainComponent.h"
+#include "CommandCore/ClipPluginEdit.h"
 #include "SelectionCore/TrackSelectionGesture.h"
 #include "DeviceCore/DeviceCapabilityCore.h"
 #if JUCE_IOS
@@ -3062,6 +3063,36 @@ MainComponent::MainComponent()
             appCore_.markProjectDirty("plugin_clip_fx_changed");
         };
         clipPropertiesWindow_->getPanel().onBeforeClipFxRemoved = closeClipFxEditorWindow;
+        using ClipEdit = DAW::ClipPluginEdit;
+        ClipEdit::Lookup lookup = [safe = juce::Component::SafePointer<MainComponent>(this)]
+            (const DAW::ClipID& id) -> ClipEdit::Host
+        {
+            if (!safe || !safe->appCore_.getClipManager().getClip(id)) return {};
+            return { &safe->appCore_.getClipRegionPluginCore(),
+                     &safe->appCore_.getPluginScanner().getFormatManager() };
+        };
+        auto editClipInsert = [lookup, closeClipFxEditorWindow](ClipEdit::Operation op, const DAW::ClipID& id,
+                                                               const juce::String& plugin, int from, int to)
+        {
+            return CommandManager::getInstance().executeChecked(std::make_unique<ClipEdit>(
+                lookup, closeClipFxEditorWindow, op, id, plugin, from, to));
+        };
+        clipPropertiesWindow_->getPanel().onRemoveClipInsert = [this, editClipInsert]
+            (const DAW::ClipID& id, const juce::String& plugin)
+        {
+            const auto slots = appCore_.getClipRegionPluginCore().getEntriesForClip(id);
+            for (int i = 0; i < (int)slots.size(); ++i)
+                if (slots[(size_t)i].instanceId == plugin)
+                    return editClipInsert(ClipEdit::Operation::Remove, id, plugin, i, -1);
+            return false;
+        };
+        clipPropertiesWindow_->getPanel().onMoveClipInsert = [this, editClipInsert]
+            (const DAW::ClipID& id, int from, int to)
+        {
+            const auto slots = appCore_.getClipRegionPluginCore().getEntriesForClip(id);
+            return from >= 0 && from < (int)slots.size() &&
+                   editClipInsert(ClipEdit::Operation::Move, id, slots[(size_t)from].instanceId, from, to);
+        };
 
         // Do NOT activate automation mode here. Opening clip properties must
         // not switch the clip into the automation editor — that made every
@@ -3114,6 +3145,7 @@ MainComponent::MainComponent()
                 return;
             }
 
+            appCore_.getClipRegionPluginCore().observeEditor(c.getID(), windowKey, rawEditor);
             auto window = std::make_unique<ClipRegionPluginWindow>(
                 title, appCore_.getTransport(), getTopLevelComponent(),
                 DAW::PluginInstanceCore::PluginEditorWindow::mobileWorkspace());
@@ -3182,7 +3214,7 @@ MainComponent::MainComponent()
 
             clipRegionPluginWindows_.push_back(std::move(window));
         };
-        clipPropertiesWindow_->getPanel().onOpenClipRegionPlugin = [this, openClipRegionPluginEditor](DAW::Clip& c, const juce::PluginDescription& desc)
+        clipPropertiesWindow_->getPanel().onOpenClipRegionPlugin = [this, openClipRegionPluginEditor, editClipInsert](DAW::Clip& c, const juce::PluginDescription& desc)
         {
             if (dynamic_cast<DAW::AudioClip*>(&c) == nullptr)
                 return;
@@ -3203,6 +3235,7 @@ MainComponent::MainComponent()
             auto entries = appCore_.getClipRegionPluginCore().getEntriesForClip(c.getID());
             if (entries.empty()) return;
             auto instanceId = entries.back().instanceId;
+            editClipInsert(ClipEdit::Operation::Added, c.getID(), instanceId, (int)entries.size()-1, -1);
             auto* entry = appCore_.getClipRegionPluginCore().findEntryById(c.getID(), instanceId);
             if (entry != nullptr && entry->instance != nullptr)
                 openClipRegionPluginEditor(c, *entry->instance, instanceId, desc.name + " - Clip: " + c.getName());

@@ -84,15 +84,72 @@ struct C4Colors
     }
 };
 
-// ---------------------------------------------------------------------------
-// C4Knob — compact rotary with label + value readout (angle drag).
-// ---------------------------------------------------------------------------
-
-class C4Knob final : public juce::Component
+// The parameter belongs to the processor, which outlives the editor. A drag
+// produces one host gesture, even when a window closes before the pointer lifts.
+// Display refreshes never go through this path.
+class C4ParameterControl : public juce::Component
 {
 public:
     using ChangeCallback = std::function<void (float normalized)>;
 
+    ~C4ParameterControl() override { finishGesture(); }
+
+    void setChangeCallback (ChangeCallback cb, C4Parameter* parameter = nullptr)
+    {
+        finishGesture();
+        parameter_ = parameter;
+        onChange_ = std::move (cb);
+    }
+
+    void mouseUp (const juce::MouseEvent&) override { finishGesture(); }
+
+protected:
+    void publishValue (float value, bool complete)
+    {
+        if (parameter_ != nullptr)
+        {
+            if (! gestureActive_)
+            {
+                gestureActive_ = true;
+                parameter_->beginChangeGesture();
+            }
+            parameter_->setValueNotifyingHost (value);
+            if (complete)
+                finishGesture();
+        }
+        if (onChange_)
+            onChange_ (value);
+    }
+
+private:
+    void finishGesture()
+    {
+        if (gestureActive_)
+        {
+            gestureActive_ = false;
+            parameter_->endChangeGesture();
+        }
+    }
+
+    C4Parameter* parameter_ = nullptr;
+    bool gestureActive_ = false;
+    ChangeCallback onChange_;
+};
+
+inline void toggleC4Parameter (C4Parameter& parameter)
+{
+    parameter.beginChangeGesture();
+    parameter.setValueNotifyingHost (parameter.getValue() >= 0.5f ? 0.0f : 1.0f);
+    parameter.endChangeGesture();
+}
+
+// ---------------------------------------------------------------------------
+// C4Knob — compact rotary with label + value readout (angle drag).
+// ---------------------------------------------------------------------------
+
+class C4Knob final : public C4ParameterControl
+{
+public:
     C4Knob (const juce::String& label, juce::Colour core, juce::Colour halo,
             double minValue = 0.0, double maxValue = 1.0)
         : label_ (label), core_ (core), halo_ (halo), min_ (minValue), max_ (maxValue)
@@ -109,7 +166,6 @@ public:
     float getValue() const noexcept { return value_; }
 
     void setText (const juce::String& t) { valueText_ = t; repaint(); }
-    void setChangeCallback (ChangeCallback cb) { onChange_ = std::move (cb); }
 
     void paint (juce::Graphics& g) override
     {
@@ -165,15 +221,13 @@ public:
     {
         const float delta = (float) (e.getDistanceFromDragStartY() * 0.005f);
         value_ = juce::jlimit (0.0f, 1.0f, dragStartValue_ - delta);
-        if (onChange_)
-            onChange_ (value_);
+        publishValue (value_, false);
         repaint();
     }
     void mouseDoubleClick (const juce::MouseEvent&) override
     {
         value_ = (float) ((((max_ + min_) * 0.5) - min_) / (max_ - min_));
-        if (onChange_)
-            onChange_ (value_);
+        publishValue (value_, true);
         repaint();
     }
 
@@ -184,7 +238,6 @@ private:
     float value_ = 0.0f;
     float dragStartValue_ = 0.0f;
     juce::String valueText_;
-    ChangeCallback onChange_;
 };
 
 // ---------------------------------------------------------------------------
@@ -194,11 +247,9 @@ private:
 // centers.
 // ---------------------------------------------------------------------------
 
-class C4ConsoleFader final : public juce::Component
+class C4ConsoleFader final : public C4ParameterControl
 {
 public:
-    using ChangeCallback = std::function<void (float normalized)>;
-
     C4ConsoleFader (juce::Colour core, juce::Colour halo, bool horizontal = false,
                     float valueMin = -15.0f, float valueMax = 15.0f)
         : core_ (core), halo_ (halo), horizontal_ (horizontal),
@@ -214,7 +265,6 @@ public:
     }
 
     float getValue() const noexcept { return value_; }
-    void setChangeCallback (ChangeCallback cb) { onChange_ = std::move (cb); }
 
     /** Live readout (e.g. "+3.0 dB") drawn next to the thumb. Vertical
         faders only; the horizontal BLOOM fader has its own rail readout. */
@@ -331,15 +381,13 @@ public:
                                                   : -e.getDistanceFromDragStartY())
                                      * 0.004f);
         value_ = juce::jlimit (0.0f, 1.0f, dragStartValue_ + delta);
-        if (onChange_)
-            onChange_ (value_);
+        publishValue (value_, false);
         repaint();
     }
     void mouseDoubleClick (const juce::MouseEvent&) override
     {
         value_ = (float) ((((max_ + min_) * 0.5) - min_) / (max_ - min_));
-        if (onChange_)
-            onChange_ (value_);
+        publishValue (value_, true);
         repaint();
     }
 
@@ -350,7 +398,6 @@ private:
     float value_ = 0.5f;
     float dragStartValue_ = 0.5f;
     juce::String valueText_;
-    ChangeCallback onChange_;
 };
 
 // ---------------------------------------------------------------------------
@@ -382,25 +429,21 @@ public:
                                               info->freqMinHz, info->freqMaxHz);
         freqKnob_->setValue (freqParam->getValue());
         freqKnob_->setText (freqParam->getText (freqParam->getValue(), 0));
-        freqKnob_->setChangeCallback ([this] (float v)
+        freqKnob_->setChangeCallback ([this, freqParam] (float v)
         {
-            auto* p = param (freqIndexOf (band_));
-            p->setValueNotifyingHost (v);
-            freqKnob_->setText (p->getText (v, 0));
+            freqKnob_->setText (freqParam->getText (v, 0));
             if (onGesture_) onGesture_();
-        });
+        }, freqParam);
         addAndMakeVisible (freqKnob_.get());
 
         gainFader_ = std::make_unique<C4ConsoleFader> (core, halo);
         gainFader_->setValue (gainParam->getValue());
         gainFader_->setValueText (gainParam->getText (gainParam->getValue(), 0));
-        gainFader_->setChangeCallback ([this] (float v)
+        gainFader_->setChangeCallback ([this, gainParam] (float v)
         {
-            auto* p = param (gainIndexOf (band_));
-            p->setValueNotifyingHost (v);
-            gainFader_->setValueText (p->getText (v, 0)); // live dB readout
+            gainFader_->setValueText (gainParam->getText (v, 0)); // live dB readout
             if (onGesture_) onGesture_();
-        });
+        }, gainParam);
         addAndMakeVisible (gainFader_.get());
 
         gainLabel_.setText ("GAIN", juce::dontSendNotification);
@@ -416,14 +459,11 @@ public:
                                                qParam->getMinValue(), qParam->getMaxValue());
             qKnob_->setValue (qParam->getValue());
             qKnob_->setText (qParam->getText (qParam->getValue(), 0));
-            qKnob_->setChangeCallback ([this] (float v)
+            qKnob_->setChangeCallback ([this, qParam] (float v)
             {
-                auto* p = param (band_ == (int) C4BandId::Sculpt
-                                 ? C4ParamIndex::kSculptQ : C4ParamIndex::kBiteQ);
-                p->setValueNotifyingHost (v);
-                qKnob_->setText (p->getText (v, 0));
+                qKnob_->setText (qParam->getText (v, 0));
                 if (onGesture_) onGesture_();
-            });
+            }, qParam);
             addAndMakeVisible (qKnob_.get());
         }
         else
@@ -435,7 +475,7 @@ public:
             {
                 auto* p = param (band_ == (int) C4BandId::Weight
                                  ? C4ParamIndex::kWeightMode : C4ParamIndex::kOpenMode);
-                p->setValueNotifyingHost (p->getValue() >= 0.5f ? 0.0f : 1.0f);
+                toggleC4Parameter (*p);
                 refresh();
                 if (onGesture_) onGesture_();
             };
@@ -558,12 +598,10 @@ public:
 
         auto* bloom = proc.getC4Parameter (C4ParamIndex::kBloom);
         fader_.setValue (bloom->getValue());
-        fader_.setChangeCallback ([this] (float v)
+        fader_.setChangeCallback ([this, bloom] (float v)
         {
-            auto* p = proc_.getC4Parameter (C4ParamIndex::kBloom);
-            p->setValueNotifyingHost (v);
-            valueLabel_.setText (p->getText (v, 0), juce::dontSendNotification);
-        });
+            valueLabel_.setText (bloom->getText (v, 0), juce::dontSendNotification);
+        }, bloom);
         addAndMakeVisible (fader_);
 
         valueLabel_.setText (bloom->getText (bloom->getValue(), 0), juce::dontSendNotification);
@@ -800,12 +838,10 @@ public:
             knob->setText (p->getText (p->getValue(), 0));
             auto* raw = knob.get();
             knobs_.push_back ({ idx, std::move (knob) });
-            raw->setChangeCallback ([this, idx, raw] (float v)
+            raw->setChangeCallback ([p, raw] (float v)
             {
-                auto* p = proc_.getC4Parameter (idx);
-                p->setValueNotifyingHost (v);
                 raw->setText (p->getText (v, 0));
-            });
+            }, p);
             addAndMakeVisible (raw);
             return raw;
         };
@@ -819,7 +855,7 @@ public:
         autoGainButton_.onClick = [this]
         {
             auto* p = proc_.getC4Parameter (C4ParamIndex::kAutoGain);
-            p->setValueNotifyingHost (p->getValue() >= 0.5f ? 0.0f : 1.0f);
+            toggleC4Parameter (*p);
             refresh();
         };
         addAndMakeVisible (autoGainButton_);
@@ -829,7 +865,7 @@ public:
         bypassButton_.onClick = [this]
         {
             auto* p = proc_.getC4Parameter (C4ParamIndex::kBypass);
-            p->setValueNotifyingHost (p->getValue() >= 0.5f ? 0.0f : 1.0f);
+            toggleC4Parameter (*p);
             refresh();
         };
         addAndMakeVisible (bypassButton_);

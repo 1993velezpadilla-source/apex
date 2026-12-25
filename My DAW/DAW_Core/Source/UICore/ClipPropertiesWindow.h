@@ -1257,6 +1257,8 @@ public:
     /** Message-thread notification after a successful clip-FX chain edit. */
     std::function<void()>                                             onClipFxChanged;
     std::function<void(const juce::String&)>                          onBeforeClipFxRemoved;
+    std::function<bool(const ClipID&, const juce::String&)> onRemoveClipInsert;
+    std::function<bool(const ClipID&, int, int)> onMoveClipInsert;
     // Both Clip Properties and the arrangement S button call the SAME
     // non-persistent solo state in ArrangementViewCore. Do not setMute here.
     std::function<bool(const Clip&)>                                  isClipSoloed;
@@ -1453,7 +1455,7 @@ public:
             if (!clip_ || !clipRegionPluginCore_) return;
             if (auto* entry = clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId))
             {
-                clipRegionPluginCore_->setBypassed(clip_->getID(), instanceId, !entry->bypassed);
+                clipRegionPluginCore_->editBypassed(clip_->getID(), instanceId, !entry->bypassed);
                 if (onClipFxChanged) onClipFxChanged();
             }
             refreshActivePlugins();
@@ -1464,8 +1466,15 @@ public:
             if (!clip_ || !clipRegionPluginCore_) return;
             if (clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId) == nullptr)
                 return;
-            if (onBeforeClipFxRemoved) onBeforeClipFxRemoved(instanceId);
-            clipRegionPluginCore_->removeEntry(clip_->getID(), instanceId);
+            if (onRemoveClipInsert)
+            {
+                if (!onRemoveClipInsert(clip_->getID(), instanceId)) return;
+            }
+            else
+            {
+                if (onBeforeClipFxRemoved) onBeforeClipFxRemoved(instanceId);
+                clipRegionPluginCore_->removeEntry(clip_->getID(), instanceId);
+            }
             if (onClipFxChanged) onClipFxChanged();
             refreshActivePlugins();
         };
@@ -1480,7 +1489,8 @@ public:
                 --fromIndex;
                 --toIndex;
             }
-            if (clipRegionPluginCore_->moveEntry(clip_->getID(), fromIndex, toIndex))
+            if (onMoveClipInsert ? onMoveClipInsert(clip_->getID(), fromIndex, toIndex)
+                                 : clipRegionPluginCore_->moveEntry(clip_->getID(), fromIndex, toIndex))
             {
                 if (onClipFxChanged) onClipFxChanged();
                 refreshActivePlugins();
@@ -1798,7 +1808,7 @@ private:
             if (!clip_ || !clipRegionPluginCore_) return;
             if (auto* entry = clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId))
             {
-                clipRegionPluginCore_->setBypassed(clip_->getID(), instanceId, !entry->bypassed);
+                clipRegionPluginCore_->editBypassed(clip_->getID(), instanceId, !entry->bypassed);
                 if (onClipFxChanged) onClipFxChanged();
             }
             refreshActivePlugins();
@@ -1809,8 +1819,15 @@ private:
             if (!clip_ || !clipRegionPluginCore_) return;
             if (clipRegionPluginCore_->findEntryById(clip_->getID(), instanceId) == nullptr)
                 return;
-            if (onBeforeClipFxRemoved) onBeforeClipFxRemoved(instanceId);
-            clipRegionPluginCore_->removeEntry(clip_->getID(), instanceId);
+            if (onRemoveClipInsert)
+            {
+                if (!onRemoveClipInsert(clip_->getID(), instanceId)) return;
+            }
+            else
+            {
+                if (onBeforeClipFxRemoved) onBeforeClipFxRemoved(instanceId);
+                clipRegionPluginCore_->removeEntry(clip_->getID(), instanceId);
+            }
             if (onClipFxChanged) onClipFxChanged();
             refreshActivePlugins();
         };
@@ -1959,6 +1976,7 @@ private:
 
     static constexpr const char* tuneRowId_ = "apex.vocal-tune.clip";
     int tuneRowState_ = -1;
+    std::uint64_t clipFxRevision_ = 0;
     int currentTuneState() const
     {
         return clip_ && tuneIntegration ? tuneIntegration->localTuneStatus(clip_->getID()) : -1;
@@ -1968,6 +1986,7 @@ private:
         activePlugins_.clear();
         if (clip_ != nullptr && clipRegionPluginCore_ != nullptr)
             activePlugins_ = clipRegionPluginCore_->getEntriesForClip(clip_->getID());
+        clipFxRevision_ = clipRegionPluginCore_ ? clipRegionPluginCore_->editRevision() : 0;
         tuneRowState_ = currentTuneState();
         if (tuneRowState_ >= 0)
             activePlugins_.insert(activePlugins_.begin(), {tuneRowId_, "Vocal Tune", "APEX", "Clip", tuneRowState_ == 0});
@@ -1985,7 +2004,9 @@ private:
     void timerCallback() override
     {
         updateRefreshTimerRate();
-        if (isShowing() && tuneRowState_ != currentTuneState()) refreshActivePlugins();
+        if (isShowing() && (tuneRowState_ != currentTuneState() ||
+            (clipRegionPluginCore_ && clipFxRevision_ != clipRegionPluginCore_->editRevision())))
+            refreshActivePlugins();
 
         // Update FX panel position if it's visible (follows window movement)
         if (fxFloatingPanel_ && fxFloatingPanel_->isVisible())

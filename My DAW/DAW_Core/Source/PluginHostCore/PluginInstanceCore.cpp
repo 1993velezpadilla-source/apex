@@ -758,8 +758,10 @@ bool PluginInstanceCore::restorePluginState(const juce::MemoryBlock& state,
         return false;
     }
 
+    juce::ScopedValueSetter<bool> guard(PluginEditScope::replaying,true);
     const auto result = DAW::safelySetStateInformation(
         plugin_.get(), state.getData(), static_cast<int>(state.getSize()));
+    parameterHistory_.refresh(plugin_.get());
     if (result.succeeded)
         return true;
 

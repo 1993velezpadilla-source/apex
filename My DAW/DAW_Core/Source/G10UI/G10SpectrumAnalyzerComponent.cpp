@@ -449,7 +449,7 @@ void G10SpectrumAnalyzerComponent::rebuildStaticCache()
     g.setFont (juce::Font (10.0f, juce::Font::plain));
     constexpr float dbLabels[] = { 0.0f, -12.0f, -24.0f, -36.0f, -48.0f };
     constexpr int kNumDbLabels = sizeof (dbLabels) / sizeof (dbLabels[0]);
-    const int dbLabelStep = smallScale ? 2 : 1; // omit -12/-36 at small scale
+    const int dbLabelStep = (smallScale || plotHeight < 60.0f) ? 2 : 1; // keep labels apart in short hosts
     for (int i = 0; i < kNumDbLabels; i += dbLabelStep)
     {
         const float db = dbLabels[i];

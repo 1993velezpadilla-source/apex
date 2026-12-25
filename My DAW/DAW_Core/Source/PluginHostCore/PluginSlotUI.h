@@ -212,20 +212,22 @@ private:
         juce::Component::SafePointer<PluginSlotUI> safeThis(this);
         PluginPickerSheet::show(*this,list,
              [safeThis, chainPtr, scannerPtr, capturedSlot,
+              original=chain_.getSlot(capturedSlot) ? chain_.getSlot(capturedSlot)->getPluginInstanceId() : juce::String(),
              #if JUCE_IOS && JUCE_PLUGINHOST_AU
               weakChain=chain_.weak_from_this(),
-              original=chain_.getSlot(capturedSlot) ? chain_.getSlot(capturedSlot)->getPluginInstanceId() : juce::String(),
              #endif
               requestedMode, preserveCurrentMode](const juce::PluginDescription& desc)
              {
                 if (!safeThis) return;
                #if JUCE_IOS && JUCE_PLUGINHOST_AU
+                auto chain = weakChain.lock();
+                if (!chain) return;
+               #endif
+                auto* current = chainPtr->getSlot(capturedSlot);
+                if (current ? current->getPluginInstanceId() != original : original.isNotEmpty()) return;
+               #if JUCE_IOS && JUCE_PLUGINHOST_AU
                 if (PluginChainCore::isAudioUnit(desc))
                 {
-                    auto chain = weakChain.lock();
-                    if (!chain) return;
-                    auto* current = chain->getSlot(capturedSlot);
-                    if (current ? current->getPluginInstanceId() != original : original.isNotEmpty()) return;
                     chain->loadAudioUnitAsync(current ? capturedSlot : -1, desc, scannerPtr->getFormatManager(),
                         [safeThis, weakChain](int index, juce::String error)
                         {
@@ -244,9 +246,8 @@ private:
                  juce::String err;
                  PluginInsertOptions insertOptions;
                  insertOptions.executionMode = requestedMode;
-                  if (preserveCurrentMode)
-                      if (auto* current = chainPtr->getSlot(capturedSlot))
-                          insertOptions.executionMode = current->getExecutionMode();
+                 if (preserveCurrentMode && current)
+                     insertOptions.executionMode = current->getExecutionMode();
                    if (insertOptions.executionMode == PluginExecutionMode::Sandboxed
                        && ! PluginHostingProductPolicyCore::kSandboxUserFeatureEnabled)
                    {
@@ -287,13 +288,13 @@ private:
         {
             juce::PopupMenu::Item b("Bypass");
             b.isTicked = bypassed;
-            b.action = [safeThis, bypassed]
+            b.action = [safeThis, expectedId = slot->getPluginInstanceId()]
             {
-                if (safeThis)
-                {
-                    safeThis->chain_.setSlotBypassed(safeThis->slotIndex_, !bypassed);
-                    safeThis->repaint();
-                }
+                if (!safeThis) return;
+                auto* current = safeThis->chain_.getSlot(safeThis->slotIndex_);
+                if (!current || current->getPluginInstanceId() != expectedId) return;
+                safeThis->chain_.editSlotBypassed(safeThis->slotIndex_, !current->isEffectBypassed());
+                if (safeThis) safeThis->repaint();
             };
             menu.addItem(b);
         }
@@ -313,9 +314,11 @@ private:
         menu.addItem(20, "Remove Plugin");
 
         ApexRadialContextMenu::show(std::move(menu), this,
-            screenPos, [safeThis](int result)
+            screenPos, [safeThis, expectedId = slot->getPluginInstanceId()](int result)
              {
                  if (!safeThis) return;
+                 auto* current = safeThis->chain_.getSlot(safeThis->slotIndex_);
+                 if (!current || current->getPluginInstanceId() != expectedId) return;
                  if (result == 30)
                  {
                      safeThis->showPluginBrowser(PluginExecutionMode::InProcess, true);
@@ -332,10 +335,7 @@ private:
                       safeThis->showPluginBrowser(PluginExecutionMode::Sandboxed, false);
                       return;
                   }
-                 // Re-read slot at callback time — avoids dangling pointer if
-                // rebuildInlineSlots() was called while the menu was open.
-                auto* slot = safeThis->chain_.getSlot(safeThis->slotIndex_);
-                if (result == 10) { if (slot) slot->openEditor(safeThis->getTopLevelComponent()); }
+                if (result == 10) current->openEditor(safeThis->getTopLevelComponent());
                 else if (result == 20) { safeThis->chain_.removePlugin(safeThis->slotIndex_); if (safeThis) safeThis->repaint(); }
             });
     }
