@@ -3064,7 +3064,8 @@ MainComponent::MainComponent()
         };
         clipPropertiesWindow_->getPanel().onBeforeClipFxRemoved = closeClipFxEditorWindow;
         using ClipEdit = DAW::ClipPluginEdit;
-        ClipEdit::Lookup lookup = [safe = juce::Component::SafePointer<MainComponent>(this)]
+        juce::Component::SafePointer<MainComponent> clipFxOwner(this);
+        ClipEdit::Lookup lookup = [safe = clipFxOwner]
             (const DAW::ClipID& id) -> ClipEdit::Host
         {
             if (!safe || !safe->appCore_.getClipManager().getClip(id)) return {};
