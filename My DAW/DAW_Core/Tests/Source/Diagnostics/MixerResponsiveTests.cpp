@@ -606,7 +606,58 @@ public:
         row.setSelected(false);
         expect(!row.needsPresentationTick());
 
-        beginTest("RGB pulse follows every corner and leaves a bright selection at rest");
+        beginTest("Selection keeps custom hues and neutral tracks without white flashes");
+        for (const auto swatch : {juce::Colour(0xff08ad58), juce::Colour(0xff175ab2), juce::Colour(0xff923ede),
+                                 juce::Colour(0xffef4427), juce::Colour(0xffffcc07), juce::Colours::black,
+                                 juce::Colours::white, juce::Colours::grey})
+        {
+            const DAW::champagne::TrackTones tones(swatch);
+            expect(tones.low.getBrightness() < tones.mid.getBrightness());
+            expect(tones.mid.getBrightness() < tones.high.getBrightness());
+            for (const auto shade : {tones.low, tones.mid, tones.high})
+            {
+                expect(shade.getBrightness() <= .89f);
+                if (swatch.getSaturation() == 0.f)
+                    expect(shade.getSaturation() == 0.f);
+                else
+                {
+                    const auto d = std::abs(swatch.getHue() - shade.getHue());
+                    expect(juce::jmin(d, 1.f-d) < .01f && shade.getSaturation() > .35f);
+                }
+            }
+        }
+
+        beginTest("Every moving highlight on a green track stays green");
+        {
+            juce::Image frame(juce::Image::RGB, 192, 58, true, juce::SoftwareImageType{});
+            const auto rim = DAW::hardware::bezel::rowRim(192.f,58.f,true);
+            { juce::Graphics g(frame); rim.paint(g, {.32f,1.f}, juce::Colour(0xff00cc00)); }
+            int illuminated = 0;
+            bool allGreen = true;
+            for (int y = 0; y < frame.getHeight(); ++y)
+                for (int x = 0; x < frame.getWidth(); ++x)
+                {
+                    const auto pixel = frame.getPixelAt(x,y);
+                    if (pixel.getBrightness() < .1f) continue;
+                    ++illuminated;
+                    allGreen = allGreen && pixel.getGreen() > juce::jmax(pixel.getRed(), pixel.getBlue())
+                                         && pixel.getBrightness() <= .89f;
+                }
+            expect(illuminated > 50 && allGreen);
+        }
+
+        beginTest("The mixer crown, rails and foot keep the charcoal finish");
+        {
+            juce::Image stripImage(juce::Image::RGB, 180, 640, true, juce::SoftwareImageType{});
+            { juce::Graphics g(stripImage); DAW::hardware::chassis(g,180,640,96,85,false,juce::Colours::black,false); }
+            float brightest = 0.f;
+            for (int y = 0; y < stripImage.getHeight(); ++y)
+                for (int x = 0; x < stripImage.getWidth(); ++x)
+                    brightest = juce::jmax(brightest, stripImage.getPixelAt(x,y).getBrightness());
+            expect(brightest > .25f && brightest < .65f);
+        }
+
+        beginTest("Track-coloured pulse follows every corner and leaves a distinct selection at rest");
         for (auto bounds : {juce::Rectangle<int>(44,24), juce::Rectangle<int>(192,58),
                             juce::Rectangle<int>(160,24), juce::Rectangle<int>(96,310),
                             juce::Rectangle<int>(136,530)})
@@ -615,11 +666,11 @@ public:
             const bool header = w == 44 || w == 192;
             const auto rim = w > h ? DAW::hardware::bezel::rowRim((float)w, (float)h, header)
                 : DAW::hardware::bezel::columnFrame((float)w, (float)h, (float)(h/8), (float)(h/10)).rim;
+            const juce::Colour tint(0xff43e6ff);
             const auto face = [&](bool selected)
             {
                 juce::Image image(juce::Image::RGB, w, h, true, juce::SoftwareImageType{});
                 juce::Graphics g(image);
-                const juce::Colour tint(0xff43e6ff);
                 if (header) DAW::hardware::headerChassis(g,w,h,tint,selected);
                 else DAW::hardware::chassis(g,w,h,h/8,h/10,w>h,tint,selected);
                 return image;
@@ -652,7 +703,7 @@ public:
                 juce::RectangleList<int> dirty;
                 rim.damage(before, pulse, bounds, [&](auto b) { dirty.add(b); });
                 auto frame = idle.createCopy();
-                { juce::Graphics g(frame); rim.paint(g, pulse); }
+                { juce::Graphics g(frame); rim.paint(g, pulse, tint); }
                 int changed = 0;
                 bool contained = true;
                 for (int y = 0; y < h; ++y)

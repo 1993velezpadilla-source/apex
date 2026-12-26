@@ -77,12 +77,13 @@ std::string restoreSystemOutput()
     return {};
 }
 
-static bool builtInOutput(AVAudioSessionRouteDescription* route)
+static OutputPath outputPath(AVAudioSessionRouteDescription* route)
 {
+    if (route.outputs.count == 0) return OutputPath::unavailable;
     for (AVAudioSessionPortDescription* port in route.outputs)
         if ([port.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker]
-            || [port.portType isEqualToString:AVAudioSessionPortBuiltInReceiver]) return true;
-    return false;
+            || [port.portType isEqualToString:AVAudioSessionPortBuiltInReceiver]) return OutputPath::builtIn;
+    return OutputPath::external;
 }
 
 void watchHeadphoneRemoval(std::function<void()> callback)
@@ -97,7 +98,9 @@ void watchHeadphoneRemoval(std::function<void()> callback)
         queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification* note)
     {
         AVAudioSessionRouteDescription* old=note.userInfo[AVAudioSessionRouteChangePreviousRouteKey];
-        if (old.outputs.count && !builtInOutput(old) && builtInOutput([AVAudioSession sharedInstance].currentRoute))
+        const auto reason=[note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+        if (shouldStopMonitoring(outputPath(old), outputPath([AVAudioSession sharedInstance].currentRoute),
+                                 reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable))
             callback();
     }];
 }

@@ -18,6 +18,16 @@ struct AudioRoute
     std::vector<InputRoute> inputs;
     int current = -1;
 };
+enum class OutputPath { unavailable, builtIn, external };
+
+// iOS can report an empty route during an unplug, or omit the old route.
+// Cut monitoring on the first loss, before the speaker fallback completes.
+constexpr bool shouldStopMonitoring(OutputPath previous, OutputPath current, bool deviceRemoved) noexcept
+{
+    return current != OutputPath::external
+        && (previous == OutputPath::external || deviceRemoved);
+}
+
 AudioRoute audioRoute();
 std::string selectInput(const InputRoute&);
 std::string restoreSystemOutput();

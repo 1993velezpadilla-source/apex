@@ -48,6 +48,8 @@ jobs:
           "$RUNNER_TEMP/check-layout"
           g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/RecordedAutomationEditTests.cpp' -o "$RUNNER_TEMP/check-automation"
           "$RUNNER_TEMP/check-automation"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/AutomationPanelTests.cpp' -o "$RUNNER_TEMP/check-panel"
+          "$RUNNER_TEMP/check-panel"
           g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/FadeBendWorkflowTests.cpp' -o "$RUNNER_TEMP/check-fades"
           "$RUNNER_TEMP/check-fades"
           python3 Apple/test_device_ipa.py

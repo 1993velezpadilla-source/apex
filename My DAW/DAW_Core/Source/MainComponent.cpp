@@ -3759,12 +3759,25 @@ MainComponent::MainComponent()
     mixerScrollGesture_.attach(mixerViewport_, *timelineViewport_, *trackList_);
     addMouseListener(&mixerScrollGesture_, true);
     if (auto* core = arrangement_->getCore())
+    {
+        core->automationHost = this;
+        core->automationSendTitle = [this](const DAW::TrackID& id, const juce::String& key) -> juce::String
+        {
+            auto& graph=appCore_.getRoutingGraph();
+            if (auto* source=graph.getNodeByTrackId(id))
+                for (auto* link : graph.getOutputConnections(source->id))
+                    if (link && key.startsWith("track."+id+".send."+link->id+"."))
+                        if (auto* target=graph.getNode(link->destNodeId))
+                            return target->name+(key.endsWith(".bypass") ? " Bypass" : " Send");
+            return {};
+        };
         core->onLaneTarget = [this](const DAW::TrackID& id)
         {
             if (trackList_)
                 for (auto* row : trackList_->getTrackRows())
                     if (row && row->getTrackID()==id) { row->openLaneTargetMenu(); break; }
         };
+    }
     auto bindTrackMenus = [this]
     {
         for (auto* strip : mixerPanel_->getStrips())
@@ -11780,8 +11793,6 @@ void MainComponent::sizeTimelineContent(bool updateHeight)
         const int trackCount = juce::jmax(1, arrangement_->getNumLanes());
         for (int i = 0; i < trackCount; ++i)
             contentHeight += arrangement_->getLaneHeight(i);
-        if (auto* core = arrangement_->getCore())
-            contentHeight = juce::jmax(contentHeight, core->expandedAutomationBottom());
         height = juce::jmax(juce::jmax(1, timelineViewport_->getHeight()) + 1, contentHeight);
     }
     arrangement_->setSize(width, height);

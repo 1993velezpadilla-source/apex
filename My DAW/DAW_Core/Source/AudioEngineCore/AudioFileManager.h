@@ -1,6 +1,9 @@
 #pragma once
 #include "AudioImportFormatsCore.h"
 #include <JuceHeader.h>
+#if JUCE_ANDROID
+ #include "ClipPreviewRaster.h"
+#endif
 #include "../UtilityCore/Types.h"
 #include <memory>
 #include <list>
@@ -55,7 +58,11 @@ public:
         // Rendered pixel image at a fixed height — hardware-scaled to fit the lane.
         // Cache key: (ovStart, ovEnd, colour). Height is NOT in the key, so
         // vertical zoom never triggers a rebuild.
+       #if JUCE_ANDROID
+        static constexpr int kOverviewImgH = ClipPreviewRaster::height;
+       #else
         static constexpr int kOverviewImgH = 1024;
+       #endif
         mutable juce::Image  overviewImage;
         mutable int          overviewOvStart = -1;
         mutable int          overviewOvEnd   = -1;
@@ -545,8 +552,10 @@ public:
             if (!dynValid)
             {
                 const int fixedH = CachedAudio::kOverviewImgH;
+               #if JUCE_ANDROID
+                cached.overviewImage = {};
+               #endif
                 cached.dynamicImage = juce::Image(juce::Image::ARGB, imgW, fixedH, true);
-                cached.dynamicImage.clear(juce::Rectangle<int>(0, 0, imgW, fixedH));
                 juce::Image::BitmapData bd(cached.dynamicImage, juce::Image::BitmapData::writeOnly);
                 const float midY   = fixedH * 0.5f;
                 const float halfH  = fixedH * 0.38f;
@@ -625,8 +634,16 @@ public:
         const int ovEnd   = juce::jlimit(ovStart + 1, cols,
                                 (int)((double)(sourceOffset + effectiveNumSourceSamples) / total * cols));
 
-        // Rebuild only when colour or clip range changes — vertical zoom is a free rescale.
+        // Android Clip Properties used to retain a 64 MiB ARGB image for a
+        // full clip, even in a 430 px panel. Cache the reduced raster by width
+        // bucket and retain the original peak arrays for every other consumer.
+       #if JUCE_ANDROID
+        const int rasterWidth = ClipPreviewRaster::width(imgW, ovEnd - ovStart);
+       #else
+        const int rasterWidth = ovEnd - ovStart;
+       #endif
         const bool imageValid = cached.overviewImage.isValid()
+                                && cached.overviewImage.getWidth() == rasterWidth
                                 && cached.overviewOvStart == ovStart
                                 && cached.overviewOvEnd   == ovEnd
                                 && cached.overviewColour  == colour.getARGB()
@@ -641,7 +658,12 @@ public:
         if (!imageValid)
         {
             const int fixedH = CachedAudio::kOverviewImgH;
-            const int imgW   = ovEnd - ovStart;
+            const int imgW   = rasterWidth;
+           #if JUCE_ANDROID
+            cached.dynamicImage = {};
+            const auto* lows = cached.getRawMinRef().data() + ovStart;
+            const auto* highs = cached.getRawMaxRef().data() + ovStart;
+           #endif
             cached.overviewImage = juce::Image(juce::Image::ARGB, imgW, fixedH, true);
 
             // Write pixels directly — avoids JUCE Graphics → D2D FillRectangle →
@@ -651,11 +673,22 @@ public:
             const float halfH = fixedH * 0.38f;
             for (int col = 0; col < imgW; ++col)
             {
+               #if JUCE_ANDROID
+                const int drawCol = col;
+                const auto peak = ClipPreviewRaster::sample(lows, highs, ovEnd - ovStart,
+                    col, imgW, visual.reversed, [&](int i, int n)
+                    {
+                        return juce::jmax(0.0f, visual.gainLinear) * getFadeGainForColumn(i, n);
+                    });
+                float y0 = midY - peak.high * halfH;
+                float y1 = midY - peak.low * halfH;
+               #else
                 const int drawCol = visual.reversed ? (imgW - 1 - col) : col;
                 const float totalGain = juce::jmax(0.0f, visual.gainLinear)
                                         * getFadeGainForColumn(drawCol, imgW);
                 float y0 = midY - (cached.getRawMaxRef()[ovStart + col] * totalGain) * halfH;
                 float y1 = midY - (cached.getRawMinRef()[ovStart + col] * totalGain) * halfH;
+               #endif
                 if (y1 - y0 < 1.f) { y0 -= 0.5f; y1 += 0.5f; }
                 const int py0 = juce::jlimit(0, fixedH - 1, (int)y0);
                 const int py1 = juce::jlimit(py0, fixedH - 1, (int)(y1 + 0.5f));
@@ -680,7 +713,7 @@ public:
         g.drawImage(cached.overviewImage,
                     (int)bounds.getX(), (int)bounds.getY(),
                     (int)bounds.getWidth(), height,
-                    0, 0, ovEnd - ovStart, CachedAudio::kOverviewImgH);
+                    0, 0, rasterWidth, CachedAudio::kOverviewImgH);
     }
 
     /** Remove cached data for a clip. */

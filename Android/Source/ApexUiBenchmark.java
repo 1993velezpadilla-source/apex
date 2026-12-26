@@ -300,6 +300,9 @@ public final class ApexUiBenchmark implements Choreographer.FrameCallback {
                     // Keep window timings separate from native gesture state.
                     JSONObject windowMetrics = new JSONObject();
                     windowMetrics.put("phase", entry.getString("phase"));
+                    // The two state snapshots plus percentiles can exceed logcat's
+                    // record size. The host merges both records using the phase.
+                    windowMetrics.put("after", entry.remove("after"));
                     windowMetrics.put("windowDrawMs", summarize(draw, count));
                     windowMetrics.put("windowTotalMs", summarize(total, count));
                     windowMetrics.put("windowGpuMs", summarize(gpu, gpuCount));

@@ -814,7 +814,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         if (useLegacyMixerSkin() && selectionVisual_.isSelected() && !quickSendModeActive_)
         {
             const auto rim = getLocalBounds().toFloat().reduced(2.f);
-            g.setGradientFill(champagne::spectrum(rim));
+            const auto tint = track_.isMaster() ? juce::Colour(0xffff168d) : track_.getColor();
+            g.setGradientFill(champagne::trackGradient(rim, champagne::TrackTones(tint)));
             g.drawRoundedRectangle(rim, 8.f, 3.f);
         }
     }
@@ -2821,7 +2822,7 @@ private:
             g.drawImageTransformed(cachedPremiumBase_,juce::AffineTransform::scale(1.f/density));
         }
         if (selected && selectionPulse_.strength > 0.f)
-            selectionRim().paint(g, selectionPulse_);
+            selectionRim().paint(g, selectionPulse_, accent);
         if (!quickMix_ && l.crown > 0)
             paintHardwareEye(g,hardware::eyeArea(w,l.crown));
     }

@@ -1523,6 +1523,7 @@ void trackRemoved(const TrackID& trackID) override
             return;
         if (core_) core_->refreshTrackHeights();
         refreshBrushButton();
+        if (core_ && visibleAutomationTargets_.count(trackID)) core_->clearAutomationLanes(trackID);
         visibleAutomationTargets_.erase(trackID);
         lastSyncedTrackColours_.erase(trackID);
 

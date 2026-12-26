@@ -7,6 +7,7 @@
 #include "../DeviceCore/DeviceSessionCore.h"
 #if JUCE_IOS
  #include "../DeviceCore/IOSMicrophone.h"
+ #include <limits>
 #endif
 #if JUCE_ANDROID
  #include "../DeviceCore/TakeDiagnosticsCore.h"
@@ -506,6 +507,7 @@ private:
     ::DAW::UI::ApexChoiceBox routeInput_,routeOutput_;
     ios::AudioRoute routes_;
     ios::InputRoute preferredMic_;
+    int nextMicId_ = 1;
     void timerCallback() override
     {
         if (!isVisible() || applyInFlight_ || routeInput_.isPopupActive() || routeOutput_.isPopupActive()) return;
@@ -536,12 +538,16 @@ private:
                 if (!connected) preferredMic_={};
             }
             routeInput_.clear(juce::dontSendNotification);
-            int index=1;
+            // The touch sheet can complete asynchronously after a hot-plug.
+            // Never let its old row ID select a replacement microphone.
             for (const auto& mic : next.inputs)
-                routeInput_.addItem(juce::String::fromUTF8(mic.name.c_str()),index++);
+            {
+                routeInput_.addItem(juce::String::fromUTF8(mic.name.c_str()), nextMicId_);
+                nextMicId_ = nextMicId_ == (std::numeric_limits<int>::max)() ? 1 : nextMicId_ + 1;
+            }
         }
         routeInput_.setTextWhenNothingSelected(next.inputs.empty() ? "No input available" : "Choose microphone");
-        routeInput_.setSelectedId(next.current+1,juce::dontSendNotification);
+        routeInput_.setSelectedItemIndex(next.current,juce::dontSendNotification);
         routes_=std::move(next);
         const bool enabled=!recordingInProgress || !recordingInProgress();
         routeInput_.setEnabled(enabled && !routes_.inputs.empty());
@@ -551,8 +557,8 @@ private:
     void applyRoute(bool input)
     {
         if (applyInFlight_ || (recordingInProgress && recordingInProgress())) { timerCallback(); return; }
-        const int index=routeInput_.getSelectedId()-1;
-        if (input && (index<0 || index>=(int)routes_.inputs.size())) return;
+        const int index=routeInput_.getSelectedItemIndex();
+        if (input && (index<0 || index>=(int)routes_.inputs.size())) { timerCallback(); return; }
         if (!input && routeOutput_.getSelectedId()!=2) return;
         if (beforeDeviceMutation_) beforeDeviceMutation_();
         const auto error=input ? ios::selectInput(routes_.inputs[(size_t)index]) : ios::restoreSystemOutput();

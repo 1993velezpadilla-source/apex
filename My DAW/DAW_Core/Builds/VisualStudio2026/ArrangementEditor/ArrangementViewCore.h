@@ -285,7 +285,8 @@ namespace ArrangementEditor
         bool zoomWheel(const juce::MouseEvent&, const juce::MouseWheelDetails&);
         std::function<void(bool)> onZoomLayout;
         std::function<void(const DAW::TrackID&)> onLaneTarget;
-        int expandedAutomationBottom() const;
+        juce::Component::SafePointer<juce::Component> automationHost;
+        std::function<juce::String(const DAW::TrackID&, const juce::String&)> automationSendTitle;
         std::function<void()> onZoomPresented;
        #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
         std::function<void()> onDisplayFrame;

@@ -1,4 +1,5 @@
 #include "../../../../Apple/ApexPencilContact.h"
+#include "../../Source/DeviceCore/IOSMicrophone.h"
 #include "../../Source/AutomationCore/AutomationPencilPath.h"
 #include "../../Source/UICore/ArrangementHeaderLayout.h"
 #include "../../Source/UICore/ApexRadialSelection.h"
@@ -405,8 +406,23 @@ static void checkTabletMatrix()
     std::printf("PASS: %d tablet Matrix grids, mobile opt-in and header hit targets.\n",cases);
 }
 
+static void checkIosMonitorGuard()
+{
+    using DAW::ios::OutputPath;
+    using DAW::ios::shouldStopMonitoring;
+    CHECK(shouldStopMonitoring(OutputPath::external, OutputPath::builtIn, false));
+    CHECK(shouldStopMonitoring(OutputPath::external, OutputPath::unavailable, false));
+    CHECK(shouldStopMonitoring(OutputPath::unavailable, OutputPath::builtIn, true));
+    CHECK(shouldStopMonitoring(OutputPath::unavailable, OutputPath::unavailable, true));
+    CHECK(!shouldStopMonitoring(OutputPath::external, OutputPath::external, true));
+    CHECK(!shouldStopMonitoring(OutputPath::builtIn, OutputPath::external, false));
+    CHECK(!shouldStopMonitoring(OutputPath::unavailable, OutputPath::builtIn, false));
+    CHECK(!shouldStopMonitoring(OutputPath::builtIn, OutputPath::builtIn, false));
+}
+
 int main()
 {
+    checkIosMonitorGuard();
     checkMatrixHeader();
     checkTabletMatrix();
     checkPencilRelease();

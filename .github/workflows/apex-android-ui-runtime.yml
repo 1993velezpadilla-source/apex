@@ -26,6 +26,8 @@ on:
       - "Android/scripts/configure_android_frame_tiles.py"
       - "Android/scripts/pin_full_exporter_ndk.py"
       - "Android/scripts/run_ui_runtime_benchmark.py"
+      - "Android/scripts/tests/test_low_end_profile.py"
+      - "Android/Tests/ClipPreviewRasterTests.cpp"
       - "Android/scripts/test_adaptive_window.py"
       - "Android/scripts/check_plugin_window.py"
       - "Android/scripts/test_project_cold_open.py"
@@ -137,6 +139,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Check constrained device validation and preview peak reduction
+        if: github.ref_name == 'feature/android-port-workflow-20261226'
+        run: |
+          python3 Android/scripts/tests/test_low_end_profile.py
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror Android/Tests/ClipPreviewRasterTests.cpp -o "$RUNNER_TEMP/clip-preview-test"
+          "$RUNNER_TEMP/clip-preview-test"
 
       - name: Install Projucer and Android build dependencies
         timeout-minutes: 6
@@ -385,7 +394,9 @@ jobs:
         if: github.ref_name == 'feature/android-port-workflow-20261226'
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          # API 35 raised the guest to 2560 MiB even with -memory 2048.
+          # Keep the 2 GiB limit verifiable on the non-foldable API 33 phone.
+          api-level: 33
           arch: x86_64
           target: google_apis
           profile: pixel_6

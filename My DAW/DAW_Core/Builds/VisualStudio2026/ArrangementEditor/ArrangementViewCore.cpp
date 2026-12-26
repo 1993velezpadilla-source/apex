@@ -6,6 +6,7 @@
 #include "ArrangementViewCore.h"
 #include "ArrangementToolCursor.h"
 #include "RecordedAutomationLane.h"
+#include "AutomationPanelGeometry.h"
 #include "../../../Source/UICore/ArrangementHeaderLayout.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "../../../Source/UICore/AutomationPointVisual.h"
@@ -200,27 +201,7 @@ namespace ArrangementEditor
         }
     }
 
-    struct ArrangementViewCore::LaneStack final : juce::Component
-    {
-        static constexpr int heightPerLane = 108;
-        struct Row
-        {
-            juce::Label title;
-            juce::String key;
-            std::unique_ptr<DAW::AutomationLaneContainerComponent> samples;
-            std::unique_ptr<RecordedAutomationLane> beats;
-        };
-        DAW::TrackID track;
-        std::vector<std::unique_ptr<Row>> rows;
-        LaneStack() { setOpaque(true); setInterceptsMouseClicks(true,true); }
-        void paint(juce::Graphics& g) override
-        {
-            g.fillAll(juce::Colour(0xff11161c));
-            g.setColour(juce::Colour(0xff303842));
-            for (int y=0; y<getHeight(); y+=heightPerLane)
-                g.drawHorizontalLine(y,0.f,(float)getWidth());
-        }
-    };
+    #include "AutomationPanel.h"
 
    #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
     class ArrangementViewCore::ViewportPaintCache final : public juce::CachedComponentImage
@@ -925,6 +906,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::undoHistoryChanged()
     {
+        invalidateLaneStack();
         // Force an immediate, synchronous refresh of the timeline so undo/redo
         // is visible in real-time instead of waiting for the next paint tick.
         rebuildClipRenderers();
@@ -1125,6 +1107,9 @@ namespace ArrangementEditor
         m_playheadTimeSeconds = timeSeconds;
         const int newX = timeToScreenX(timeSeconds);
         m_ruler.setPlayheadPosition(timeSeconds);
+        if (laneStack && laneStack->isVisible() && !laneStack->minimised && oldX!=newX)
+            for (const int x : {oldX,newX})
+                laneStack->repaint(laneStack->lineX(x)-7,0,15,laneStack->getHeight());
         if (oldX == newX)
             return;
 
@@ -3681,7 +3666,6 @@ namespace ArrangementEditor
             entry.second->target.toFront(false);
             entry.second->arrow.toFront(false);
         }
-        if (laneStack) laneStack->toFront(false);
 
         // Keep the occlusion mask below the actual controls, but above every
         // scrollable clip/automation component.
@@ -10601,40 +10585,55 @@ void ArrangementViewCore::configureLaneControls(const DAW::TrackID& id, const ju
 
 void ArrangementViewCore::removeLaneControls(const DAW::TrackID& id)
 {
+    const auto ctl=laneControls.find(id);
+    const auto old=ctl!=laneControls.end() ? ctl->second->parameter : juce::String();
     laneControls.erase(id);
-    if (laneStack && laneStack->track==id) setLaneStack({});
+    if (laneStack && laneStack->track==id)
+    {
+        auto* t=laneStack->current();
+        // Target changes hide the previous inline lane before showing the next.
+        if (!t || !t->isAutomationVisible() || t->getActiveAutomationParameterId()==old)
+            setLaneStack({});
+    }
 }
 
 void ArrangementViewCore::invalidateLaneStack()
 {
-    if (laneStack)
-        for (const auto& row : laneStack->rows)
-            if (row->samples) row->samples->invalidateAllCurvePaths();
-}
-
-int ArrangementViewCore::expandedAutomationBottom() const
-{
-    if (!laneStack) return 0;
-    const auto bounds=getTrackLaneBounds(laneStack->track);
-    return bounds.isEmpty() ? 0 : bounds.getBottom()+LaneStack::heightPerLane*(int)laneStack->rows.size();
+    if (!laneStack) return;
+    for (const auto& row : laneStack->rows)
+        if (row->samples) row->samples->invalidateAllCurvePaths();
+    laneStack->body.repaint();
 }
 
 void ArrangementViewCore::setLaneStack(const DAW::TrackID& id)
 {
-    laneStack.reset();
+    auto previous=std::move(laneStack);
     const auto controls=laneControls.find(id);
     auto* track=m_engineTrackManager ? m_engineTrackManager->getTrack(id) : nullptr;
     if (!track || !m_automationHelper || !m_automationManager || controls==laneControls.end())
     {
-        presentTrackHeights();
+        layoutLaneStack(false);
         return;
     }
-    auto stack=std::make_unique<LaneStack>();
+    auto stack=std::make_unique<LaneStack>(*this);
     stack->track=id;
-    stack->addMouseListener(&m_automationNavigation,false);
-    juce::StringArray keys;
+    if (previous)
+    {
+        stack->request=previous->request;
+        stack->maximised=previous->maximised;
+        stack->waves=previous->waves;
+        stack->ghost.setToggleState(stack->waves,juce::dontSendNotification);
+        if (previous->track==id)
+        {
+            stack->drafts=previous->drafts;
+            stack->minimised=previous->minimised;
+        }
+    }
+    stack->active=controls->second->parameter;
+    stack->drafts.addIfNotAlreadyThere(stack->active);
+    auto keys=stack->drafts;
     for (const auto& sampleLane : m_automationManager->getLanes())
-        if (sampleLane.trackId==id && sampleLane.isEnabled() && !sampleLane.points.empty()
+        if (sampleLane.trackId==id && !sampleLane.points.empty()
             && !sampleLane.getParameterId().startsWith("clip."))
             keys.addIfNotAlreadyThere(sampleLane.getParameterId());
 
@@ -10646,32 +10645,45 @@ void ArrangementViewCore::setLaneStack(const DAW::TrackID& id)
         {
             if (!hasApexAutomationLane(pair.second)) continue;
             auto key=pair.first;
+            const auto mirror="plugin."+id+".core.";
+            if (key.startsWith(mirror) && keys.contains(key.substring(mirror.length()))) continue;
             for (auto name : {"volume","pan","mute","solo"})
                 if (key=="track."+id+"."+name) key=juce::String("track.")+name;
             keys.addIfNotAlreadyThere(key);
         }
     auto order=track->getAutomationParameterOrder();
     for (const auto& key : keys) order.addIfNotAlreadyThere(key);
-    const auto active=controls->second->parameter;
-    const auto primaryId=apexIdForVisibleTarget(id,active);
+    std::set<apex::automation::ParameterID> seen;
+    int send=0;
     const bool brush=track->isAutomationBrushEnabled();
     for (const auto& key : order)
     {
-        if (key==active || !keys.contains(key)) continue;
+        if (!keys.contains(key)) continue;
         const auto ppq=apexIdForVisibleTarget(id,key);
-        if (ppq!=apex::automation::kInvalidParameterID && ppq==primaryId) continue;
-        auto row=std::make_unique<LaneStack::Row>();
+        if (ppq!=apex::automation::kInvalidParameterID && !seen.insert(ppq).second) continue;
+        auto row=std::make_unique<LaneStack::Row>(*stack);
+        row->title=laneTitle(key,id);
+        row->colour=getAutomationLaneColour(key,track->getColor());
+        if (key=="track.volume") row->colour=juce::Colour(0xff22e6f4);
+        if (key=="track.pan") row->colour=juce::Colour(0xffca95ff);
+        if (key.startsWith("track."+id+".send."))
+        {
+            const auto label=automationSendTitle ? automationSendTitle(id,key) : juce::String();
+            if (label.isNotEmpty()) row->title=label;
+            row->colour=juce::Colour((send++%2)==0 ? 0xffff59ab : 0xffffbf35);
+        }
         row->key=key;
         const auto* sampleLane=m_automationManager->findLane(id,key);
-        if (sampleLane && sampleLane->isEnabled() && !sampleLane->points.empty())
+        if ((sampleLane && !sampleLane->points.empty()) || !hasApexAutomationLane(ppq))
         {
             auto& editor=row->samples;
             editor=std::make_unique<DAW::AutomationLaneContainerComponent>(*m_automationHelper,id);
-            editor->addMouseListener(&m_automationNavigation,true);
             editor->setPencilSnap(pencilGrid(id));
-            editor->addLane(key).setTrackBrush(brush);
+            auto& lane=editor->addLane(key);
+            lane.setTrackBrush(brush);
+            lane.setPanelColour(row->colour);
             editor->setLaneVisible(key,true);
-            stack->addAndMakeVisible(*editor);
+            row->plot.addAndMakeVisible(*editor);
         }
         else
         {
@@ -10689,23 +10701,21 @@ void ArrangementViewCore::setLaneStack(const DAW::TrackID& id)
             };
             if (!valid() || !hasApexAutomationLane(ppq)) continue;
             row->beats=std::make_unique<RecordedAutomationLane>(key,ppq,pencilGrid(id),valid,brush);
-            row->beats->addMouseListener(&m_automationNavigation,false);
-            stack->addAndMakeVisible(*row->beats);
+            row->beats->panelBackground=true;
+            row->plot.addAndMakeVisible(*row->beats);
         }
-        row->title.setText(laneTitle(key,id),juce::dontSendNotification);
-        row->title.setColour(juce::Label::textColourId,getAutomationLaneColour(key,track->getColor()));
-        row->title.setInterceptsMouseClicks(false,false);
-        stack->addAndMakeVisible(row->title);
+        stack->body.addAndMakeVisible(*row);
         stack->rows.push_back(std::move(row));
     }
-    const bool empty=stack->rows.empty();
-    if (!empty)
-    {
-        laneStack=std::move(stack);
-        addAndMakeVisible(*laneStack);
-    }
-    presentTrackHeights();
-    if (empty && onLaneTarget) onLaneTarget(id);
+    if (stack->rows.empty()) { layoutLaneStack(false); return; }
+    laneStack=std::move(stack);
+    if (auto* host=automationHost.getComponent()) host->addAndMakeVisible(*laneStack);
+    else addAndMakeVisible(*laneStack);
+    layoutLaneStack(true);
+    laneStack->toFront(false);
+    for (auto& row : laneStack->rows)
+        if (row->key==laneStack->active)
+            laneStack->viewport.setViewPosition(0,juce::jmax(0,row->getBottom()-laneStack->viewport.getHeight()));
 }
 
 void ArrangementViewCore::layoutLaneStack(bool configure)
@@ -10731,18 +10741,17 @@ void ArrangementViewCore::layoutLaneStack(bool configure)
     auto* track=m_engineTrackManager ? m_engineTrackManager->getTrack(stack.track) : nullptr;
     stack.setVisible(track && !b.isEmpty() && track->isAutomationVisible() && !m_viewOnlyMode);
     if (!stack.isVisible()) return;
-    stack.setBounds(b.getX(),b.getBottom(),b.getWidth(),(int)stack.rows.size()*LaneStack::heightPerLane);
-    int y=0;
+    stack.position();
+    if (!configure)
+    {
+        if (stack.lastScroll!=m_viewportScrollX) stack.timeline();
+        return;
+    }
     const auto tool=m_toolState.getActiveTool();
     for (const auto& row : stack.rows)
     {
-        row->title.setBounds(m_viewportScrollX+4,y,juce::jmin(b.getWidth(),320),20);
-        const juce::Rectangle<int> editorBounds(0,y+20,b.getWidth(),LaneStack::heightPerLane-21);
-        y+=LaneStack::heightPerLane;
-        if (!configure) continue;
         if (auto* editor=row->samples.get())
         {
-            editor->setBounds(editorBounds);
             editor->setPointTools(tool==EditorTool::Draw,tool==EditorTool::Eraser);
             editor->setSamplesPerPixel(juce::jmax(1.0,m_engineSampleRate/juce::jmax(1.0,m_zoom.getPixelsPerSecond())));
             editor->setZoomLevel(m_zoom.getPixelsPerSecond());
@@ -10751,12 +10760,12 @@ void ArrangementViewCore::layoutLaneStack(bool configure)
         }
         else if (auto* lane=row->beats.get())
         {
-            lane->setBounds(editorBounds);
             lane->configure(m_engineSampleRate,m_tempoBpm,m_zoom.getPixelsPerSecond(),
-                getAutomationLaneColour(row->key,track->getColor()),tool==EditorTool::Eraser);
-            lane->setEditable(!track->isAutomationMuted());
+                row->colour,tool==EditorTool::Eraser);
         }
     }
+    stack.syncPower();
+    stack.timeline();
 }
 
 void ArrangementViewCore::showAutomationLane(

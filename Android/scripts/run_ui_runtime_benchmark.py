@@ -492,6 +492,22 @@ def run_case(output: Path, renderer: str, scene: str, repeat: int,
     return result
 
 
+def capture_low_end_profile(output: Path) -> None:
+    memory = adb("shell", "cat", "/proc/meminfo")
+    match = re.search(r"^MemTotal:\s+(\d+)\s+kB", memory, re.MULTILINE)
+    if not match:
+        raise RuntimeError("No guest MemTotal available to verify the requested RAM limit")
+    ram_kib = int(match[1])
+    cores = int(adb("shell", "nproc").strip())
+    profile = {"guest_visible_KiB": ram_kib, "guest_online_cpus": cores,
+               "api_level": int(adb("shell", "getprop", "ro.build.version.sdk").strip()),
+               "architecture": adb("shell", "getprop", "ro.product.cpu.abi").strip()}
+    print("Guest profile", profile, flush=True)
+    (output / "profile.json").write_text(json.dumps(profile, indent=2))
+    if cores != 2 or not 1450 * 1024 <= ram_kib <= 2048 * 1024:
+        raise RuntimeError("AVD did not boot with the requested CPU and memory limits")
+
+
 def profile_summary(phases):
     rows = []
     for phase in phases:
@@ -499,7 +515,7 @@ def profile_summary(phases):
         a, b = start.get("audioXRuns", -1), end.get("audioXRuns", -1)
         # A negative count or a reset between samples means the delta is unknown.
         rows.append({"phase": phase["phase"], "ui_p95_ms": phase["ui_interval_p95_ms"],
-                     "window_p95_ms": phase["windowTotalMs"]["p95"],
+                     "window_p95_ms": phase["windowTotalMs"]["p95"] if phase["windowTotalMs"]["count"] else None,
                      "audio_callbacks": end["audioCallbacks"] - start["audioCallbacks"],
                      "xruns": b - a if b >= a >= 0 else None})
     return rows
@@ -515,14 +531,7 @@ def main() -> int:
         raise RuntimeError("Refusing benchmark data reset: target is not an emulator")
     args.output.mkdir(parents=True, exist_ok=True)
     if args.low_end:
-        ram_kib = int(re.search(r"MemTotal:\s+(\d+)", adb("shell", "cat", "/proc/meminfo"))[1])
-        cores = int(adb("shell", "nproc").strip())
-        profile = {"guest_visible_KiB": ram_kib, "guest_online_cpus": cores,
-                   "architecture": adb("shell", "getprop", "ro.product.cpu.abi").strip()}
-        print("Guest profile", profile, flush=True)
-        (args.output / "profile.json").write_text(json.dumps(profile, indent=2))
-        if cores != 2 or not 1450 * 1024 <= ram_kib <= 2048 * 1024:
-            raise RuntimeError("AVD did not boot with the requested CPU and memory limits")
+        capture_low_end_profile(args.output)
     # AOSP's first immersive-mode tutorial and Pixel Launcher's cold-boot ANR
     # obscured the first run. This disposable emulator has no home-screen task
     # under test. Do not suppress APEX ANRs or dismiss errors from the app.
@@ -650,7 +659,7 @@ def main() -> int:
                 slow, key=lambda entry: entry[4], reverse=True)[:12]:
             print(f"[SLOW-UI-CALLBACK] {scene} {renderer} pass={repeat} "
                   f"phase={phase} p95={value:.1f}ms", flush=True)
-    else:
+    elif results:
         print("[PERFORMANCE-NOT-PROVEN] 60Hz callback intervals met in the "
               "emulator; actual Pixel Fold frame presentation still untested",
               flush=True)

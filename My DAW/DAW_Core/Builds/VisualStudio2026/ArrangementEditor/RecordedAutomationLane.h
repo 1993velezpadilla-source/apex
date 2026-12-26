@@ -73,6 +73,7 @@ public:
     }
 
     const juce::String parameter;
+    bool panelBackground=false;
 
     bool ownsPencilEdit() const noexcept { return before_ != nullptr; }
 
@@ -252,8 +253,11 @@ public:
         const auto current = read(id_);
         if (!current || pixels_ <= 0. || bpm_ <= 0.) return;
         const auto& lane = before_ ? preview_ : *current;
-        g.fillAll(juce::Colour(0xe00e111b));
-        g.fillAll(colour_.withAlpha(.16f));
+        if (!panelBackground)
+        {
+            g.fillAll(juce::Colour(0xe00e111b));
+            g.fillAll(colour_.withAlpha(.16f));
+        }
         const auto clip = g.getClipBounds().expanded(12);
         auto first = std::lower_bound(lane.begin(), lane.end(), (float)clip.getX(),
             [this](const Point& p, float x) { return at(p).x < x; });

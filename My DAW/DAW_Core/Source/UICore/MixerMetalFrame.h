@@ -81,10 +81,10 @@ inline void enamel(juce::Graphics& g, const juce::Path& face, float w, float h, 
     edge(g, face, Ink(0x608c8b96), line * .66f);
 }
 
-inline void perimeter(juce::Graphics& g, const juce::Path& path, bool selected, float line)
+inline void perimeter(juce::Graphics& g, const juce::Path& path, bool selected, float line, Ink track)
 {
     if (selected)
-        champagne::contour(g, path, line);
+        champagne::contour(g, path, line, track);
     else
         edge(g, path, Ink(0x668c8c99), line * .62f);
 }
@@ -98,6 +98,16 @@ inline champagne::Rim rowRim(float w, float h, bool header = false)
     return {{{{cut,a},{w-cut,a},{w-a,corner},{w-a,h-corner},
                {w-cut,h-a},{cut,h-a},{a,h-corner},{a,corner}}},
             juce::jlimit(.86f, 2.1f, .0092f*u)};
+}
+
+// Match the metal at the foot of the strip. Only the coloured seams and
+// the eye retain their bright highlights.
+inline Ramp charcoal(Point start, Point end)
+{
+    Ramp metal(Ink(0xff272629), start, Ink(0xff141316), end, false);
+    metal.addColour(.35, Ink(0xff59575b));
+    metal.addColour(.45, Ink(0xff353438));
+    return metal;
 }
 
 inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, bool header = false)
@@ -115,7 +125,7 @@ inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, b
     steel.addColour(.56, Ink(0xff434145));
     steel.addColour(.79, Ink(0xff252428));
     steel.addColour(.94, Ink(0xff69676c));
-    g.setGradientFill(steel);
+    g.setGradientFill(header ? steel : charcoal({0.f,0.f}, {w,0.f}));
     g.fillPath(outer);
 
     const float x = .061f*u, y = a + rowRail*u, shoulder = rowShoulder*u;
@@ -123,7 +133,7 @@ inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, b
     for (bool bottom : {false, true})
     {
         const float ridge = bottom ? h - y : a;
-        g.setGradientFill(Ramp::vertical(Ink(0x44ffffff), ridge, Ink(0x99000000), ridge + y - a));
+        g.setGradientFill(Ramp::vertical(Ink(header ? 0x44ffffff : 0x10ffffff), ridge, Ink(0x99000000), ridge + y - a));
         g.fillRect(cut, ridge, w - 2*cut, y - a);
         for (bool right : {false, true})
         {
@@ -133,11 +143,11 @@ inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, b
             bevel.addColour(.36, Ink(0xff78767b));
             bevel.addColour(.62, Ink(bottom ? 0xff8b888e : 0xffd6d3d6));
             bevel.addColour(.76, Ink(0xff646267));
-            g.setGradientFill(bevel);
+            g.setGradientFill(header ? bevel : charcoal(p(cut,a),p(x,end)));
             g.fillPath(wing);
             g.setColour(Ink(0x990d0b11));
             g.fillPath(facet({p(x,end), p(bend,top), p(shoulder,y), p(.11f*u,.226f*u)}));
-            g.setColour(Ink(0x99fafaff));
+            g.setColour(Ink(header ? 0x99fafaff : 0x6bbdb9c0));
             g.drawLine({p(a,corner), p(x,end)}, line * .52f);
             g.drawLine({p(cut,a), p(shoulder,y)}, line * .56f);
         }
@@ -154,7 +164,7 @@ inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, b
             const auto elbow = p(bend,top);
             seam(g, facet({p(shoulder,y), elbow, p(x,end)}, false), elbow, track, line);
         }
-    perimeter(g, outer, selected, line);
+    perimeter(g, outer, selected, line, track);
 }
 
 struct ColumnFrame
@@ -189,14 +199,7 @@ inline void column(juce::Graphics& g, float w, float h, float head, float foot, 
     const float base = tip.y - lift, side = .054f*w, apex = side + shoulder;
     const float line = frame.rim.line, a = frame.rim.corners[0].y;
     const auto outer = frame.rim.path();
-    Ramp steel = Ramp::vertical(Ink(0xff77757a), a, Ink(0xff3d3b3e), h);
-    steel.addColour(.18, Ink(0xff242327));
-    steel.addColour(.40, Ink(0xff7e7a7f));
-    steel.addColour(.43, Ink(0xffb8b4b8));
-    steel.addColour(.46, Ink(0xff6d6a6e));
-    steel.addColour(.72, Ink(0xff38363a));
-    steel.addColour(.88, Ink(0xff8a878b));
-    g.setGradientFill(steel);
+    g.setGradientFill(charcoal({0.f,a}, {0.f,h}));
     g.fillPath(outer);
 
     for (bool right : {false, true})
@@ -206,26 +209,18 @@ inline void column(juce::Graphics& g, float w, float h, float head, float foot, 
         {
             const auto bevel = facet({p(a+shoulder,a), p(a,.73f*crown), p(side,crown),
                                       p(side+.32f*shoulder,.75f*crown), p(apex,2*a)});
-            Ramp shine(Ink(0xff29272d), p(a+shoulder,a), Ink(0xff514e52), p(side,crown), false);
-            shine.addColour(.12, Ink(0xff726f74));
-            shine.addColour(.29, Ink(0xff504e53));
-            shine.addColour(.59, Ink(right ? 0xffb9b6bc : 0xff88858b));
-            shine.addColour(.74, Ink(0xffdfdbdf));
-            g.setGradientFill(shine);
+            g.setGradientFill(charcoal(p(a+shoulder,a), p(side,crown)));
             g.fillPath(bevel);
             g.setColour(Ink(0xb20d0b11));
             g.fillPath(facet({p(side,crown), p(side+.32f*shoulder,.75f*crown), p(apex,2*a),
                                p(.72f*side+.32f*shoulder,.70f*crown)}));
-            g.setColour(Ink(0xaffffeff));
+            g.setColour(Ink(0x6bbdb9c0));
             g.drawLine({p(a,.73f*crown), p(side,crown)}, line*.48f);
             g.drawLine({p(a+shoulder,a), p(apex,2*a)}, line*.72f);
         }
         const auto sole = facet({p(a,base+.12f*lift), p(a+ankle,h-a), p(.5f*w,h-a),
                                  p(.5f*w,tip.y), p(.268f*w,base+.65f*lift), p(side,base)});
-        Ramp shadow(Ink(0xff272629), p(a,base), Ink(0xff141316), p(.5f*w,h), false);
-        shadow.addColour(.35, Ink(0xff59575b));
-        shadow.addColour(.45, Ink(0xff353438));
-        g.setGradientFill(shadow);
+        g.setGradientFill(charcoal(p(a,base), p(.5f*w,h)));
         g.fillPath(sole);
         const Point hinge = p(.24f*w,base+.71f*lift);
         g.setGradientFill(Ramp(Ink(0x5529282c), p(a,base), Ink(0xa1000000), hinge, false));
@@ -235,12 +230,9 @@ inline void column(juce::Graphics& g, float w, float h, float head, float foot, 
         const auto fillet = facet({p(side,base), p(.268f*w,base+.65f*lift), p(.5f*w,tip.y),
                                    p(.5f*w,tip.y+.51f*(h-tip.y)), p(.24f*w,base+.71f*lift),
                                    p(a,base+.12f*lift)});
-        Ramp cut(Ink(0xffddd9de), p(a,base), Ink(0xff504d52), p(.5f*w,tip.y), false);
-        cut.addColour(.19, Ink(0xff514f54));
-        cut.addColour(.54, Ink(0xffa7a2a8));
-        g.setGradientFill(cut);
+        g.setGradientFill(charcoal(p(a,base), p(.5f*w,tip.y)));
         g.fillPath(fillet);
-        g.setColour(Ink(0x67ffffff));
+        g.setColour(Ink(0x6bbdb9c0));
         g.drawLine({p(side,crown), p(side,base)}, line*.75f);
     }
     const float knee = side + .32f*shoulder;
@@ -257,7 +249,7 @@ inline void column(juce::Graphics& g, float w, float h, float head, float foot, 
         }
     // In the smallest dock the end of the V can be only a pixel from the
     // selection outline. Always leave the track's own colour on top.
-    perimeter(g, outer, selected, line);
+    perimeter(g, outer, selected, line, track);
     const Point joint(tip.x,tip.y);
     seam(g, facet({{.343f*w,tip.y-.238f*lift}, joint, {.657f*w,tip.y-.238f*lift}}, false),
          joint, track, line);

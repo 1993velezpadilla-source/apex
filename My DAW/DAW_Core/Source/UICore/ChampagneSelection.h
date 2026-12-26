@@ -27,23 +27,33 @@ struct Pulse
 
 inline juce::Colour highlight() noexcept { return juce::Colour(0xffb8fffa); }
 
-// The entire group stays bright even between glints. Bake the spectrum
-// once into the chassis, without changing the track's identifying colour.
-inline juce::ColourGradient spectrum(juce::Rectangle<float> bounds)
+// Keep the channel hue even on the brightest moving highlight. Desaturated
+// and neutral tracks stay muted instead of acquiring an arbitrary hue.
+struct TrackTones
 {
-    using Ink = juce::Colour;
-    juce::ColourGradient rim(Ink(0xffff397c), bounds.getTopLeft(),
-                             Ink(0xffff55d0), bounds.getBottomRight(), false);
-    rim.addColour(.14, Ink(0xffff7654));
-    rim.addColour(.27, Ink(0xffffeb70));
-    rim.addColour(.42, Ink(0xff4dff87));
-    rim.addColour(.58, Ink(0xff28fff5));
-    rim.addColour(.75, Ink(0xff55abff));
-    rim.addColour(.88, Ink(0xffb475ff));
+    juce::Colour low, mid, high;
+
+    explicit TrackTones(juce::Colour track) noexcept
+    {
+        float hue, saturation, brightness;
+        track.getHSB(hue, saturation, brightness);
+        const float peak = .69f + .14f * saturation + .05f * brightness;
+        low  = juce::Colour::fromHSV(hue, saturation, peak * .53f, 1.f);
+        mid  = juce::Colour::fromHSV(hue, saturation * .91f, peak * .84f, 1.f);
+        high = juce::Colour::fromHSV(hue, saturation * .67f, peak, 1.f);
+    }
+};
+
+inline juce::ColourGradient trackGradient(juce::Rectangle<float> bounds, const TrackTones& tones)
+{
+    juce::ColourGradient rim(tones.mid, bounds.getTopLeft(), tones.mid, bounds.getBottomRight(), false);
+    rim.addColour(.24, tones.high);
+    rim.addColour(.48, tones.low);
+    rim.addColour(.77, tones.high);
     return rim;
 }
 
-inline void contour(juce::Graphics& g, const juce::Path& outer, float line)
+inline void contour(juce::Graphics& g, const juce::Path& outer, float line, juce::Colour track)
 {
     if (outer.isEmpty() || line <= 0.f) return;
     using Stroke = juce::PathStrokeType;
@@ -51,19 +61,20 @@ inline void contour(juce::Graphics& g, const juce::Path& outer, float line)
     {
         g.strokePath(outer, Stroke(line * width, Stroke::curved, Stroke::rounded));
     };
-    auto rim = spectrum(outer.getBounds());
+    const TrackTones tones(track);
+    auto rim = trackGradient(outer.getBounds(), tones);
     auto glow = rim;
     glow.multiplyOpacity(.20f);
     g.setGradientFill(glow);
     stroke(10.f);
     stroke(6.f);
-    // Dark keyline and white filament keep adjacent, similarly coloured
+    // Dark keyline and tinted filament keep adjacent, similarly coloured
     // tracks distinguishable even in a 24-pixel-high folded header.
     g.setColour(juce::Colour(0xc8080816));
     stroke(5.9f);
     g.setGradientFill(rim);
     stroke(4.15f);
-    g.setColour(juce::Colour(0xd9ffffff));
+    g.setColour(tones.high.withAlpha(.76f));
     stroke(1.25f);
 }
 
@@ -134,23 +145,22 @@ struct Rim
             if (!area.isEmpty()) repaint(area);
     }
 
-    void paint(juce::Graphics& g, Pulse pulse) const
+    void paint(juce::Graphics& g, Pulse pulse, juce::Colour track) const
     {
+        const TrackTones tones(track);
         visit(pulse, [&](size_t, const Span& s)
         {
             if (!g.clipRegionIntersects(s.area)) return;
-            using Ink = juce::Colour;
-            // Project the same ramp along each edge, including across the
-            // closing corner. Only the leading filament reaches pure white.
-            juce::ColourGradient light(Ink(0x00ff228c), s.tail, Ink(0xffffffff), s.head, false);
-            light.addColour(.14, Ink(0xe3ff228c));
-            light.addColour(.30, Ink(0xffff6230));
-            light.addColour(.44, Ink(0xffffeb30));
-            light.addColour(.57, Ink(0xff19ff80));
-            light.addColour(.70, Ink(0xff00eeff));
-            light.addColour(.82, Ink(0xff6966ff));
-            light.addColour(.90, Ink(0xffff4bff));
-            light.addColour(.96, Ink(0xffffffff));
+            // Reuse the same peaks across corners; the leading one is the lightest.
+            juce::ColourGradient light(tones.low.withAlpha(0.f), s.tail, tones.high, s.head, false);
+            light.addColour(.14, tones.low);
+            light.addColour(.30, tones.mid);
+            light.addColour(.44, tones.low);
+            light.addColour(.57, tones.mid);
+            light.addColour(.70, tones.low);
+            light.addColour(.82, tones.mid);
+            light.addColour(.90, tones.low);
+            light.addColour(.96, tones.high);
             light.multiplyOpacity(pulse.strength);
             const juce::Line<float> span(s.from,s.to);
             auto glow = light;

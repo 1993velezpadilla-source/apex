@@ -109,6 +109,7 @@ public:
         if (pencilHover_) { pencilHover_.reset(); repaint(); }
     }
 
+    void setPanelColour(juce::Colour value) { panelColour_=value; }
     void setPointTools(bool draw, bool erase)
     {
         if (drawTool_ != draw || eraseTool_ != erase)
@@ -379,8 +380,7 @@ public:
         const auto b = getLocalBounds().toFloat();
         juce::ColourGradient fill(juce::Colour(0x70132A3C), b.getX(), b.getY(),
                                   juce::Colour(0x520B1521), b.getX(), b.getBottom(), false);
-        g.setGradientFill(fill);
-        g.fillRect(b);
+        if (panelColour_.isTransparent()) { g.setGradientFill(fill); g.fillRect(b); }
 
         g.setColour(juce::Colour(0x627CD7EB));
         g.drawHorizontalLine(0, 0.f, b.getWidth());
@@ -412,7 +412,7 @@ public:
 
             g.setColour(juce::Colours::black.withAlpha(0.45f));
             g.strokePath(*curvePath_, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour(juce::Colours::cyan.brighter(0.25f));
+            g.setColour(panelColour_.isTransparent() ? juce::Colours::cyan.brighter(0.25f) : panelColour_);
             g.strokePath(*curvePath_, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
@@ -1023,7 +1023,7 @@ private:
             if (x >= bounds.getX() && x <= bounds.getRight())
             {
                 const bool selected = (int)i == selectedPointIndex_;
-                drawAutomationPoint(g, x, y, selected ? juce::Colours::yellow : juce::Colours::cyan, selected);
+                drawAutomationPoint(g, x, y, selected ? juce::Colours::yellow : (panelColour_.isTransparent() ? juce::Colours::cyan : panelColour_), selected);
             }
         }
     }
@@ -1179,6 +1179,7 @@ private:
         repaint();
     }
     std::optional<juce::MouseInputSource> pointer_;
+    juce::Colour panelColour_ { juce::Colours::transparentBlack };
     bool drawTool_ = false, eraseTool_ = false;
     bool eraseOnTap_ = false;
     int64_t eraseTime_ = -1;

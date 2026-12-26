@@ -385,7 +385,7 @@ public:
 
     bool isMasterRow() const { return track_.isMaster(); }
     void setChannelNumber(int channel) { channelNumber_ = channel; }
-    void openLaneTargetMenu() { showAutomationTargetMenu(); }
+    void openLaneTargetMenu() { showAutomationTargetMenu(true); }
     void openMixerTrackMenu(juce::Component& anchor)
     {
         contextScreenPoint_ = anchor.getScreenBounds().getCentre();
@@ -2546,7 +2546,7 @@ public:
         drawHeaderSelector(g, bounds, label, track_.getColor(), hovered);
     }
 
-    void showAutomationTargetMenu()
+    void showAutomationTargetMenu(bool fromLane = false)
     {
         juce::PopupMenu menu;
         juce::Component::SafePointer<TrackRow> safeThis(this);
@@ -2738,9 +2738,15 @@ public:
 
         ApexRadialContextMenu::show(std::move(menu), this,
             localPointToGlobal(automationTargetBounds_.toNearestInt().getCentre()),
-            [safeThis, order, clipInfos, sendKeys, pluginParamKeys](int result)
+            [safeThis, order, clipInfos, sendKeys, pluginParamKeys, fromLane](int result)
         {
             if (!safeThis || result == 0) return;
+            auto choose=[&](const juce::String& key)
+            {
+                // Choosing the current target from Add Lane keeps its editor open.
+                if (fromLane && safeThis->track_.getActiveAutomationParameterId()==key) return;
+                ApexRadialSelection::toggleTarget(safeThis->track_,key);
+            };
             if (result >= 8000 && result < 8000 + (int)clipInfos.size() * 2)
             {
                 const int ci = (result - 8000) / 2;
@@ -2751,19 +2757,19 @@ public:
                     // [FUTURE UPDATE] Stretch selection disabled until implemented:
                     if (!isPitch) return; // stretch automation hidden for now
                     const auto paramId = AutomationLaneCore::makeClipPitchParameterId(ce.first);
-                    ApexRadialSelection::toggleTarget(safeThis->track_, paramId);
+                    choose(paramId);
                 }
             }
-            else if (result == 101) ApexRadialSelection::toggleTarget(safeThis->track_, "track.volume");
-            else if (result == 102) ApexRadialSelection::toggleTarget(safeThis->track_, "track.pan");
+            else if (result == 101) choose("track.volume");
+            else if (result == 102) choose("track.pan");
             else if (result == 203 || result == 204) safeThis->selectAutomationTool(result);
-            else if (result == 105) ApexRadialSelection::toggleTarget(safeThis->track_, "track.mute");
-            else if (result == 106) ApexRadialSelection::toggleTarget(safeThis->track_, "track.solo");
-            else if (result == 104) ApexRadialSelection::toggleTarget(safeThis->track_, "track.tape_stop");
-            else if (result == 103) ApexRadialSelection::toggleTarget(safeThis->track_, "instrument.main");
-            else if (result >= 1100 && result < 1200) ApexRadialSelection::toggleTarget(safeThis->track_, AutomationManagerCore::makePluginSlotMixId(result - 1100));
-            else if (result >= 1500 && result < 1500 + (int)pluginParamKeys.size()) ApexRadialSelection::toggleTarget(safeThis->track_, pluginParamKeys[(size_t)(result - 1500)]);
-            else if (result >= 1400 && result < 1400 + (int)sendKeys.size()) ApexRadialSelection::toggleTarget(safeThis->track_, sendKeys[(size_t)(result - 1400)]);
+            else if (result == 105) choose("track.mute");
+            else if (result == 106) choose("track.solo");
+            else if (result == 104) choose("track.tape_stop");
+            else if (result == 103) choose("instrument.main");
+            else if (result >= 1100 && result < 1200) choose(AutomationManagerCore::makePluginSlotMixId(result - 1100));
+            else if (result >= 1500 && result < 1500 + (int)pluginParamKeys.size()) choose(pluginParamKeys[(size_t)(result - 1500)]);
+            else if (result >= 1400 && result < 1400 + (int)sendKeys.size()) choose(sendKeys[(size_t)(result - 1400)]);
             else if (result == 1300)
             {
                 const auto last = LastTouchedPluginParameterCore::getInstance().get();

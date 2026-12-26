@@ -69,7 +69,7 @@ public:
             headerChassis(g, w, h, tint, selected);
         }
         if (selected && pulse.strength > 0.f)
-            bezel::rowRim((float)w, (float)h, true).paint(g, pulse);
+            bezel::rowRim((float)w, (float)h, true).paint(g, pulse, tint);
     }
 private:
     juce::Image surface;
