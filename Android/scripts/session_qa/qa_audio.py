@@ -124,6 +124,39 @@ def _log(text):
     return pulses, frames, failures, starts
 
 
+# Benchmark-only Oboe polls. Keep only numbers and never copy arbitrary logs.
+_AUDIO_STATS = re.compile(
+    r"^\s*(\d{9,}\.\d+)\s+[^\n]*?\bAPEX_AUDIO_STATS\s*:\s*"
+    r"id=(\d+) poll=(\d+) block=(\d+) frames=(\d+) queue=(\d+) "
+    r"calls=(\d+) late=(\d+) in=(-?\d+) out=(-?\d+) short=(\d+) lost=(\d+)$")
+
+
+def native_samples(text):
+    return [(float(m[1]), *map(int, m.groups()[1:]))
+            for m in map(_AUDIO_STATS.fullmatch, text.splitlines()) if m]
+
+
+def native_delta(first, last):
+    """Use only whole polls inside the window on one continuous stream."""
+    if not first or not last:
+        return None
+    start=first[-1]
+    rows=[r for r in last if r[0]>start[0]]
+    if len(rows)<2 or not start[1] or not start[3]:
+        return None
+    prev=start
+    for r in rows:
+        if (r[1]!=prev[1] or r[3]!=prev[3] or r[0]<=prev[0] or r[2]!=prev[2]+8
+            or r[2]%8 or r[6]<prev[6] or r[7]<prev[7] or r[10]<prev[10] or r[11]<prev[11]):
+            return None
+        prev=r
+    a,b=rows[0],rows[-1]
+    return dict(seconds=round(b[0]-a[0],3),block=a[3],last_frames=b[4],
+                queue_first=a[5],queue_last=b[5],calls=b[6]-a[6],late=b[7]-a[7],
+                input_xruns=_delta(a[8],b[8]),output_xruns=_delta(a[9],b[9]),
+                short_reads=b[10]-a[10],missing_input_frames=b[11]-a[11])
+
+
 def snapshot(adb,pid):
     """Read app counters without retaining any private diagnostics in results."""
     pid = str(pid)
@@ -139,8 +172,8 @@ def snapshot(adb,pid):
     track_stats = {}
     tracks = _tracks(read("shell","dumpsys","media.audio_flinger"),pid,track_stats)
     log = read("logcat","-d","--pid="+pid,"-v","epoch","-s","AAudio:D","AudioTrack:D",
-               "AudioStreamTrack:D","OboeAudio:D","APEX_ANDROID_BOOT:I","EGL_emulation:D")
-    return dict(t=time.monotonic(),cpu=_cpu(ticks),pid=pid,tracks=tracks,track_stats=track_stats,log=_log(log),
+               "AudioStreamTrack:D","OboeAudio:D","APEX_ANDROID_BOOT:I","EGL_emulation:D","APEX_AUDIO_STATS:I")
+    return dict(t=time.monotonic(),cpu=_cpu(ticks),pid=pid,tracks=tracks,track_stats=track_stats,log=_log(log),native=native_samples(log),
                 frames=_integer(gfx,r"Total frames rendered:\s*(\d+)"),
                 janky=_integer(gfx,r"Janky frames:\s*(\d+)"),
                 gfx_epoch=_integer(gfx,r"Stats since:\s*(\d+)"))
@@ -165,6 +198,7 @@ def summarize(before,after):
     if elapsed<=0:
         return out
     out['measurement_s'] = round(elapsed,3)
+    out["native_audio"] = native_delta(before.get("native"),after.get("native"))
     a, b = before["cpu"], after["cpu"]
     if a and b and a[0]==b[0]:
         used, total = _delta(a[1],b[1]), _delta(a[2],b[2])
