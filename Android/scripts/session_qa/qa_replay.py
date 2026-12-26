@@ -608,7 +608,8 @@ def configure():
     cores=int(shell('nproc'))
     ram=number(shell('cat','/proc/meminfo'),r'^MemTotal:\s*(\d+)')
     # MemTotal excludes memory reserved by the kernel. Reject a smaller AVD.
-    require(arch=='x86_64' and api==33 and cores==2 and ram and 3584*1024<=ram<=4096*1024,'emulator_profile')
+    requested=int(os.environ.get('QA_CORES','2'))
+    require(requested in (2,4) and arch=='x86_64' and api==33 and cores==requested and ram and 3584*1024<=ram<=4096*1024,'emulator_profile')
     report['profile']=dict(configured_mib=4096,guest_visible_kib=ram,api=api,arch='x86_64',cores=cores)
     require('package:'+pkg not in shell('pm','list','packages').splitlines(),'existing_installation')
     report['apk_sha256']={}

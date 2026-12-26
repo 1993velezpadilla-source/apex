@@ -48,12 +48,14 @@ test -r /dev/kvm && test -w /dev/kvm
 echo no | avdmanager create avd --force -n sessionqa -k 'system-images;android-33;google_apis;x86_64' --device pixel_6 >"$private/setup.log" 2>&1
 avd="$ANDROID_AVD_HOME/sessionqa.avd/config.ini"
 sed -i '/^hw.ramSize=/d; /^hw.cpu.ncore=/d' "$avd"
-printf '\nhw.ramSize=4096\nhw.cpu.ncore=2\n' >> "$avd"
+export QA_CORES="${QA_CORES:-2}"
+[[ "$QA_CORES" == 2 || "$QA_CORES" == 4 ]]
+printf '\nhw.ramSize=4096\nhw.cpu.ncore=%s\n' "$QA_CORES" >> "$avd"
 adb start-server
-emulator -avd sessionqa -port 5554 -grpc 8554 -grpc-use-token -accel on -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
+emulator -avd sessionqa -port 5554 -grpc 8554 -grpc-use-token -accel on -no-window -gpu swiftshader_indirect -cores "$QA_CORES" -memory 4096 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
 qpid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true; wait "$qpid" || true' EXIT
-echo "Starting the 4 GiB two-core emulator"
+echo "Starting the 4 GiB $QA_CORES-core emulator"
 for i in {1..200}; do
     if ! kill -0 "$qpid" 2>/dev/null; then
         echo 'Android emulator exited during boot'

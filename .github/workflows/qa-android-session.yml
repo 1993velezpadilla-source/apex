@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     env:
+      # 2 is the constrained control. Repeat on 4 while keeping RAM fixed.
+      QA_CORES: '4'
       BASELINE_RUN_ID: '51999100570'
       BASELINE_SHA256: '1644d49e3f3053e0fd6512519273b9361cdd4c6dc2a52c6762580d036a8fe885'
       # Leave both candidate fields empty for baseline alone, or pin a second APK for ABBA.
