@@ -1,0 +1,92 @@
+diff -ru up/AltStore/Info.plist testsrc/AltStore/Info.plist
+--- up/AltStore/Info.plist	2026-12-26 15:02:21.279080133 +0000
++++ testsrc/AltStore/Info.plist	2026-12-26 15:02:21.680928745 +0000
+@@ -312,5 +312,7 @@
+ 			</dict>
+ 		</dict>
+ 	</array>
++	<key>CFBundleDisplayName</key>
++	<string>Lanzadera</string>
+ </dict>
+ </plist>
+diff -ru "up/AltStore/My Apps/MyAppsViewController.swift" "testsrc/AltStore/My Apps/MyAppsViewController.swift"
+--- "up/AltStore/My Apps/MyAppsViewController.swift"	2026-12-26 15:02:20.954675500 +0000
++++ "testsrc/AltStore/My Apps/MyAppsViewController.swift"	2026-12-26 15:02:21.679338552 +0000
+@@ -94,6 +94,11 @@
+     override func viewDidLoad()
+     {
+         super.viewDidLoad()
++        #if os(iOS)
++        let pick = UIBarButtonItem(title: "Install IPA", style: .plain, target: self, action: #selector(sideloadApp(_:)))
++        pick.accessibilityHint = "Elegir un IPA desde Archivos"
++        navigationItem.leftBarButtonItem = pick
++        #endif
+         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+         
+         // Allows us to intercept delegate callbacks.
+@@ -1152,6 +1157,21 @@
+     
+     @IBAction func sideloadApp(_ sender: UIBarButtonItem)
+     {
++        #if os(iOS)
++        let cellular = CellularRefreshManager.shared
++        if cellular.isEnabled {
++            presentDocumentPicker()
++            return
++        }
++        let note = "Necesitas emparejamiento y LocalDevVPN. Configura los atajos \(cellular.turnOffDataShortcutName) y \(cellular.turnOnDataShortcutName). La conexión puede interrumpirse temporalmente. Si falla, vuelve a activar los datos manualmente."
++        let alert = UIAlertController(title: "Modo celular experimental", message: note, preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
++        alert.addAction(UIAlertAction(title: "Activar y abrir Archivos", style: .default) { [weak self] _ in
++            CellularRefreshManager.shared.setEnabled(true)
++            self?.presentDocumentPicker()
++        })
++        present(alert, animated: true)
++        #else
+         InstallAppDialog.presentSourceSelection(
+             from: self,
+             barButtonItem: sender,
+@@ -1166,6 +1186,7 @@
+                 self?.sideloadApp(at: url) { _ in }
+             }
+         )
++        #endif
+     }
+     
+     #if !os(tvOS)
+@@ -1173,7 +1194,7 @@
+     {
+         let supportedTypes = UTType.types(tag: "ipa", tagClass: .filenameExtension, conformingTo: nil)
+         
+-        let documentPickerViewController = UIDocumentPickerViewController(forOpeningContentTypes: supportedTypes, asCopy: true)
++        let documentPickerViewController = UIDocumentPickerViewController(forOpeningContentTypes: supportedTypes.isEmpty ? [.data] : supportedTypes, asCopy: true)
+         documentPickerViewController.delegate = self
+         self.present(documentPickerViewController, animated: true, completion: nil)
+     }
+@@ -3025,6 +3046,13 @@
+     {
+         guard let fileURL = urls.first else { return }
+         
++        guard fileURL.pathExtension.lowercased() == "ipa",
++              let count = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, count > 0 else {
++            let alert = UIAlertController(title: "IPA no disponible", message: "Elige un archivo .ipa descargado y con contenido.", preferredStyle: .alert)
++            alert.addAction(UIAlertAction(title: "Cerrar", style: .cancel))
++            present(alert, animated: true)
++            return
++        }
+         InstallAppDialog.present(ipaURL: fileURL, from: self) { [weak self] in
+             self?.sideloadApp(at: fileURL) { (result) in
+                 debugLog("Sideloaded app at \(fileURL) with result: \(result)")
+diff -ru up/AltStore/TabBarController.swift testsrc/AltStore/TabBarController.swift
+--- up/AltStore/TabBarController.swift	2026-12-26 15:02:21.137455190 +0000
++++ testsrc/AltStore/TabBarController.swift	2026-12-26 15:02:21.667532725 +0000
+@@ -106,6 +106,9 @@
+         self.sourcesViewController = sourcesNavigationController.viewControllers.first as? SourcesViewController
+         
+         self.configureSidebarIfNeeded()
++        #if os(iOS)
++        self.select(.myApps)
++        #endif
+     }
+     
+     override func viewWillAppear(_ animated: Bool)
