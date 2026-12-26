@@ -29,6 +29,20 @@ constexpr bool lowMemoryClass(int totalMiB, bool lowRamDevice) noexcept
     return lowRamDevice || (totalMiB > 0 && totalMiB <= 2048);
 }
 
+// Use the smaller control tiles on 4 GiB phones too. Keep transport and
+// selection timing at full speed unless Android reports a low-memory device.
+struct GraphicsPolicy
+{
+    bool compactTiles;
+    bool reducedAnimation;
+};
+
+constexpr GraphicsPolicy graphicsPolicy(int totalMiB, bool lowRamDevice) noexcept
+{
+    const bool low = lowMemoryClass(totalMiB, lowRamDevice);
+    return { low || (totalMiB > 0 && totalMiB <= 4096), low };
+}
+
 #if defined(JUCE_ANDROID) && JUCE_ANDROID
 // Included by the Android GUI module after JUCE's JNI bindings.
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK) \
@@ -62,22 +76,21 @@ static bool referenceGraphics(JNIEnv* env) noexcept
 
 // First call from the UI peer after attachment. No activity, service or
 // thread-local JNIEnv is retained across frames or configuration changes.
-static bool lowMemoryDevice(JNIEnv* env) noexcept
+static GraphicsPolicy deviceGraphics(JNIEnv* env) noexcept
 {
     if (env == nullptr)
-        return false;
+        return {};
 
-    static const bool low = [env]
+    static const auto policy = [env]() -> GraphicsPolicy
     {
        #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
         if (referenceGraphics(env))
-            return false;
+            return {};
        #endif
         const int totalMiB = SystemStats::getMemorySizeInMegabytes();
-        if (lowMemoryClass(totalMiB, false))
-            return true;
-        if (env->ExceptionCheck())
-            return false;
+        const auto byRam = graphicsPolicy(totalMiB, false);
+        if (byRam.reducedAnimation || env->ExceptionCheck())
+            return byRam;
 
         const auto failed = [env]
         {
@@ -88,18 +101,18 @@ static bool lowMemoryDevice(JNIEnv* env) noexcept
         };
         const auto context = getAppContext();
         if (failed() || context == nullptr)
-            return false;
+            return byRam;
         const auto service = javaString("activity");
         if (failed() || service == nullptr)
-            return false;
+            return byRam;
         const LocalRef<jobject> manager(env->CallObjectMethod(
             context.get(), AndroidContext.getSystemService, service.get()));
         if (failed() || manager == nullptr)
-            return false;
+            return byRam;
         const auto markedLow = env->CallBooleanMethod(manager.get(), ProfileActivityManager.isLowRamDevice);
-        return !failed() && lowMemoryClass(totalMiB, markedLow != 0);
+        return graphicsPolicy(totalMiB, !failed() && markedLow != 0);
     }();
-    return low;
+    return policy;
 }
 #endif
 }
@@ -109,7 +122,7 @@ namespace juce
 {
 bool apexAndroidLowMemoryGraphicsEnabled() noexcept
 {
-    return apexAndroidProfile::lowMemoryDevice(getEnv());
+    return apexAndroidProfile::deviceGraphics(getEnv()).reducedAnimation;
 }
 }
 #endif

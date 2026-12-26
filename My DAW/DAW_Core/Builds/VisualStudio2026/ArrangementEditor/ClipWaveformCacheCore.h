@@ -19,6 +19,14 @@ namespace ArrangementEditor
         std::vector<float> minPeaks;
         std::vector<float> maxPeaks;
         DAW::AudioFileManager::CachedAudioHandle overview;
+        std::shared_ptr<const juce::AudioBuffer<float>> processed;
+
+        // Owned by the immutable snapshot. Never borrow the original dry
+        // source for a processed waveform, or decode a file during paint.
+        const juce::AudioBuffer<float>* detailBuffer() const noexcept
+        {
+            return overview ? &overview->getBufferRef() : processed.get();
+        }
 
         const std::vector<float>& minimums() const noexcept
         {
@@ -71,21 +79,28 @@ namespace ArrangementEditor
         // Used when OfflineHQ cache completes or clip is bounced.
         // Runs peak extraction on a background thread, then fires onPeaksReady.
         void requestPeaksFromBuffer(const juce::AudioBuffer<float>& processedBuffer,
-                                     int targetWidth,
+                                     int /*targetWidth*/,
                                      bool startWorker = true)
         {
-            // Capture buffer on message thread (copy)
+            // Borrowed buffers may refer to caller-owned channel storage.
+            juce::AudioBuffer<float> owned;
+            owned.makeCopyOf(processedBuffer);
+            requestOwnedBuffer(std::move(owned), 44100.0, startWorker);
+        }
+
+        // A bounce already owns its PCM. Transfer it all the way into the
+        // snapshot, without a second whole-clip allocation on the UI thread.
+        void requestOwnedBuffer(juce::AudioBuffer<float>&& processedBuffer,
+                                double sourceRate, bool startWorker)
+        {
             {
                 juce::ScopedLock sl(bufferLock_);
-                pendingBuffer_.makeCopyOf(processedBuffer);
+                pendingBuffer_ = std::move(processedBuffer);
+                pendingBufferRate_ = sourceRate > 0.0 ? sourceRate : 44100.0;
                 hasPendingBuffer_ = true;
-                pendingBufferWidth_ = targetWidth;
             }
             if (startWorker)
-            {
-                startThread(juce::Thread::Priority::background);
-                notify();
-            }
+                requestPeaksUpdate();
         }
 
         // Wake the worker when an offscreen buffer becomes drawable.
@@ -96,9 +111,14 @@ namespace ArrangementEditor
                 notify();
                 return;
             }
-            if (!m_requestPending && m_sourcePath.empty() && !hasPendingBuffer())
-                return;
-            m_requestPending = true;
+            // A deferred bounce has its own queue. A spurious file request
+            // would replace the processed peaks on the next worker wake.
+            if (!hasPendingBuffer())
+            {
+                if (!m_requestPending && m_sourcePath.empty())
+                    return;
+                m_requestPending = true;
+            }
             startThread(juce::Thread::Priority::background);
             notify();
         }
@@ -157,7 +177,7 @@ namespace ArrangementEditor
         // For buffer-based peak generation
         juce::CriticalSection    bufferLock_;
         juce::AudioBuffer<float> pendingBuffer_;
-        int                      pendingBufferWidth_ = 0;
+        double                   pendingBufferRate_ = 44100.0;
         bool                     hasPendingBuffer_ = false;
         std::shared_ptr<void>    lifetimeToken_;
 

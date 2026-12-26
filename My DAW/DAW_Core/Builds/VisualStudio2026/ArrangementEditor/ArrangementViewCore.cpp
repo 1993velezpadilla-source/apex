@@ -944,7 +944,9 @@ namespace ArrangementEditor
             if (m_suppressEngineClipCreation)
                 return;
 
-            rebuildClipRenderers();
+            // Bind the new ID before the first paint request. Duplicate/paste
+            // previously started a second file scan before PCM was available.
+            const juce::ScopeGuard rebuildOnExit { [this] { rebuildClipRenderers(); } };
 
             if (m_engineClipManager == nullptr || m_engineAudioFiles == nullptr)
                 return;
@@ -7364,7 +7366,9 @@ namespace ArrangementEditor
         juce::AudioBuffer<float> src((int)reader->numChannels, srcLen);
         reader->read(&src, 0, srcLen, 0, true, true);
 
-        m_bounceCore.onBounceComplete = [this, clipId = clip->id]
+        // The bounce stretches decoded frames without changing the file rate.
+        const double sourceRate = reader->sampleRate > 0.0 ? reader->sampleRate : m_engineSampleRate;
+        m_bounceCore.onBounceComplete = [this, clipId = clip->id, sourceRate]
             (const ArrangementClipModel& newModel, juce::AudioBuffer<float>&& buf)
         {
             // Update clip, update waveform from bounced buffer
@@ -7375,10 +7379,9 @@ namespace ArrangementEditor
             // Update waveform from the processed audio
             if (auto* renderer = findClipRendererFor(clipId))
             {
-                const int w = renderer->getWidth();
                 const bool activateNow = renderer->isVisible()
                     && renderer->shouldRenderWaveform();
-                renderer->getWaveformCache().requestPeaksFromBuffer(buf, w, activateNow);
+                renderer->getWaveformCache().requestOwnedBuffer(std::move(buf), sourceRate, activateNow);
                 renderer->setHQRendered(true);
                 renderer->setRenderingStretch(false);
             }

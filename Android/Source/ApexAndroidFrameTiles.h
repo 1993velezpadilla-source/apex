@@ -689,7 +689,7 @@ private:
         // keep a clock or meter update from uploading a whole 384px square.
         constexpr int tileSize = apexAndroidProfile::tileEdge;
         compactChrome = compareChrome && opaque && pixelDivisor == 1
-                     && scrollArea.isEmpty() && apexAndroidProfile::lowMemoryDevice(env);
+                     && scrollArea.isEmpty() && apexAndroidProfile::deviceGraphics(env).compactTiles;
         const int width = smallerDimension(clip.getWidth());
         const int height = smallerDimension(clip.getHeight());
         if ((int64)width * height > 16'000'000)
@@ -1049,7 +1049,7 @@ public:
        #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
         if (initialOrResized)
             __android_log_print(ANDROID_LOG_INFO, "APEX_FRAME_PROFILE", "compact=%d direct=%d",
-                                (int)apexAndroidProfile::lowMemoryDevice(env), (int)directTimelineCanvas);
+                                (int)apexAndroidProfile::deviceGraphics(env).compactTiles, (int)directTimelineCanvas);
         static long long frames = 0, directFrames = 0, updatedPixels = 0;
         directFrames += !directArea.isEmpty();
         updatedPixels += getUpdatedTilePixels();

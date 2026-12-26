@@ -3,6 +3,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <vector>
 int main()
 {
     using G=DAW::PlaylistWaveformGeometryCore;
@@ -40,5 +41,50 @@ int main()
     }
     const auto fractional=G::sourceWindow(0,1,17.25,200.75,false);
     assert(fractional.valid && fractional.first==17.25 && fractional.last==200.75); ++checks;
+    // At 48 kHz and 16000 px/s a 20.48 s take has only one overview
+    // bucket per 20 columns. A single-sample impulse must occupy one column.
+    using Detail=G::Detail;
+    std::vector<float> left(983040,0), right(983040,0);
+    const float* channels[]={left.data(),right.data()};
+    const int base=491520;
+    left[base-1]=1.0f;
+    left[base+99]=0.97f;
+    right[base+109]=-0.88f;
+    left[base+2880]=-1.0f;
+    for (int width : {960,1920,2880,5760}) for (bool reverse : {false,true})
+    {
+        const auto d=Detail::borrow(channels,2,int(left.size()),base,base+2880,2880./width,60.);
+        assert(d); ++checks;
+        for (int x=0;x<width;++x)
+        {
+            auto w=G::sourceWindow(double(x)/width,double(x+1)/width,base,base+2880,reverse);
+            float lo,hi;
+            d.read(w.first,w.last,lo,hi);
+            assert(lo>=-0.88f && hi<=0.97f && lo<=hi); ++checks;
+            const auto pixel=reverse?width-1-x:x;
+            if (width<=2880)
+            {
+                assert(hi==(pixel==int(99.5*width/2880)?0.97f:0.0f)); ++checks;
+                assert(lo==(pixel==int(109.5*width/2880)?-0.88f:0.0f)); ++checks;
+            }
+        }
+    }
+    const auto dry=Detail::borrow(channels,1,int(left.size()),base,base+2880,3.,60.);
+    float lo,hi;
+    left[base]=0.15f; left[base+1]=0.2f; left[base+2]=0.3f;
+    dry.read(base,base+3,lo,hi);
+    assert(lo==0.15f && hi==0.3f); ++checks;
+    dry.read(base+0.5,base+1.0,lo,hi);
+    assert(lo==0.15f && std::abs(hi-0.175f)<1.e-6f); ++checks;
+    assert(!Detail::borrow(nullptr,1,5,0,5,1,1)); ++checks;
+    assert(!Detail::borrow(channels,0,5,0,5,1,1)); ++checks;
+    assert(!Detail::borrow(channels,1,5,5,6,1,1)); ++checks;
+    assert(!Detail::borrow(channels,1,5,0,5,1024,8000)); ++checks;
+    assert(Detail::borrow(channels,1,5,0,5,3,0.01)); ++checks;
+    // The final partial column still owns the very last sample.
+    right.back()=-0.42f;
+    const auto tail=Detail::borrow(channels,2,int(left.size()),983037,983040,1.5,60.);
+    tail.read(983038.5,983040.,lo,hi);
+    assert(lo==-0.42f && hi==0.0f); ++checks;
     std::cout<<"Playlist source-window/reverse/fade geometry: "<<checks<<" checks passed\n";
 }

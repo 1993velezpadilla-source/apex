@@ -1225,26 +1225,45 @@ private:
         const int begin=std::max(dirty.getX(),static_cast<int>(std::max(left,static_cast<double>(dirty.getX()))));
         const int end=std::min(dirty.getRight(),static_cast<int>(std::min(right,static_cast<double>(dirty.getRight()))));
         const double width=right-left;
+        if (end<=begin) return;
+        const auto& pcm=audio->getBufferRef();
+        const auto detail=PlaylistWaveformGeometryCore::Detail::borrow(
+            pcm.getArrayOfReadPointers(),pcm.getNumChannels(),total,first,last,used/width,double(total)/count);
         const auto length=clip.getProcessedTimelineLength();
         const float centre=top+height*0.5f, half=height*0.42f;
         juce::RectangleList<float> columns;
-        columns.ensureStorageAllocated(std::max(0,end-begin));
-        for (int x=begin;x<end;++x)
+        columns.ensureStorageAllocated(end-begin);
+        bool havePrev=false;
+        float prevTop=0, prevBottom=0;
+        for (int x=begin-(detail?1:0);x<end;++x)
         {
             const auto range=PlaylistWaveformGeometryCore::sourceWindow(
                 (x-left)/width,(x+1.0-left)/width,first,last,clip.isReversed());
             if (!range.valid) continue;
-            const int a=std::clamp(static_cast<int>(std::floor(range.first*count/total)),0,count-1);
-            const int b=std::clamp(static_cast<int>(std::ceil(range.last*count/total))-1,a,count-1);
-            float minimum=low[static_cast<size_t>(a)], maximum=high[static_cast<size_t>(a)];
-            for (int k=a+1;k<=b;++k)
-            { minimum=std::min(minimum,low[static_cast<size_t>(k)]); maximum=std::max(maximum,high[static_cast<size_t>(k)]); }
+            float minimum, maximum;
+            if (detail)
+                detail.read(range.first,range.last,minimum,maximum);
+            else
+            {
+                const int a=std::clamp(static_cast<int>(std::floor(range.first*count/total)),0,count-1);
+                const int b=std::clamp(static_cast<int>(std::ceil(range.last*count/total))-1,a,count-1);
+                minimum=low[static_cast<size_t>(a)];
+                maximum=high[static_cast<size_t>(a)];
+                for (int k=a+1;k<=b;++k)
+                { minimum=std::min(minimum,low[static_cast<size_t>(k)]); maximum=std::max(maximum,high[static_cast<size_t>(k)]); }
+            }
             const float gain=clip.getGain()*PlaylistWaveformGeometryCore::fadeGain(
                 (x+0.5-left)/width*length,length,clip.getFadeInLength(),clip.getFadeOutLength(),
                 clip.getFadeInCurve(),clip.getFadeOutCurve());
             const float upper=centre-std::clamp(maximum*gain,-1.0f,1.0f)*half;
             const float lower=centre-std::clamp(minimum*gain,-1.0f,1.0f)*half;
-            columns.addWithoutMerging({static_cast<float>(x),std::min(upper,lower),1.0f,std::max(1.0f,std::abs(lower-upper))});
+            const float y1=havePrev?std::min(upper,prevBottom):upper;
+            const float y2=havePrev?std::max(lower,prevTop):lower;
+            prevTop=upper;
+            prevBottom=lower;
+            havePrev=bool(detail);
+            if (x>=begin)
+                columns.addWithoutMerging({static_cast<float>(x),std::min(y1,y2),1.0f,std::max(1.0f,std::abs(y2-y1))});
         }
         g.setColour(juce::Colour(0xff99e8ff).withAlpha(clip.isMuted()?0.35f:0.85f));
         g.fillRectList(columns);

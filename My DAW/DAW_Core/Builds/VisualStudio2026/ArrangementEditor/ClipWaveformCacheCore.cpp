@@ -166,6 +166,7 @@ namespace ArrangementEditor
         if (!file.existsAsFile())
         {
             juce::CriticalSection::ScopedLockType lock(peaksLock_);
+            if (cachedOverviewSource_ || (m_peaks && m_peaks->processed)) return;
             m_peaks.reset();
             return;
         }
@@ -177,6 +178,7 @@ namespace ArrangementEditor
         if (!reader)
         {
             juce::CriticalSection::ScopedLockType lock(peaksLock_);
+            if (cachedOverviewSource_ || (m_peaks && m_peaks->processed)) return;
             m_peaks.reset();
             return;
         }
@@ -185,6 +187,7 @@ namespace ArrangementEditor
         if (totalSamples <= 0 || m_targetWidth <= 0)
         {
             juce::CriticalSection::ScopedLockType lock(peaksLock_);
+            if (cachedOverviewSource_ || (m_peaks && m_peaks->processed)) return;
             m_peaks.reset();
             return;
         }
@@ -251,6 +254,7 @@ namespace ArrangementEditor
         // This ensures paint() never accesses partially-written peak data
         {
             juce::CriticalSection::ScopedLockType lock(peaksLock_);
+            if (cachedOverviewSource_ || (m_peaks && m_peaks->processed)) return;
             m_peaks.reset();
             fresh.valid = true;
             m_peaks = std::make_shared<const WaveformPeakData>(std::move(fresh));
@@ -265,28 +269,32 @@ namespace ArrangementEditor
     bool ClipWaveformCacheCore::generatePendingBufferPeaks()
     {
         juce::AudioBuffer<float> buffer;
-        int targetWidth = 0;
+        double sourceRate = 44100.0;
         {
             juce::ScopedLock lock(bufferLock_);
             if (!hasPendingBuffer_ || threadShouldExit())
                 return false;
             hasPendingBuffer_ = false;
             buffer = std::move(pendingBuffer_);
-            targetWidth = pendingBufferWidth_;
+            sourceRate = pendingBufferRate_;
         }
 
         const int totalSamples = buffer.getNumSamples();
         const int channels = buffer.getNumChannels();
-        if (totalSamples <= 0 || channels <= 0 || targetWidth <= 0)
+        if (totalSamples <= 0 || channels <= 0)
             return true;
 
         // Build peaks in local struct first, then lock when updating m_peaks
         WaveformPeakData fresh;
         fresh.totalSamples = totalSamples;
 
-        const int samplesPerPeak = juce::jmax(1, totalSamples / targetWidth);
-        fresh.samplesPerPeak   = samplesPerPeak;
-        const int numPeaks       = totalSamples / samplesPerPeak;
+        // Fixed, bounded overview even if the clip is millions of pixels
+        // wide. Ceiling divisions include a short final bucket without overflow.
+        constexpr int maxColumns = DAW::AudioFileManager::CachedAudio::kOverviewCols;
+        const int samplesPerPeak = 1 + (totalSamples - 1) / maxColumns;
+        fresh.samplesPerPeak = samplesPerPeak;
+        fresh.sourceSampleRate = sourceRate;
+        const int numPeaks = 1 + (totalSamples - 1) / samplesPerPeak;
 
         fresh.minPeaks.resize(numPeaks, 0.f);
         fresh.maxPeaks.resize(numPeaks, 0.f);
@@ -306,6 +314,8 @@ namespace ArrangementEditor
             fresh.minPeaks[i] = minVal;
             fresh.maxPeaks[i] = maxVal;
         }
+
+        fresh.processed = std::make_shared<const juce::AudioBuffer<float>>(std::move(buffer));
 
         // A new request can arrive while peaks are computed. Keep the
         // previous display until the latest buffer has been processed.

@@ -344,7 +344,7 @@ private:
             auto* clip = clips_.recreateClipFromStateWithId(state, id);
             if (auto* audio = dynamic_cast<AudioClip*>(clip))
                 if (audio->getSourceFile().existsAsFile())
-                    audioFiles_.loadForClip(id, audio->getSourceFile(), false);
+                    audioFiles_.loadForClip(id, audio->getSourceFile(), true); // Include the waveform on undo/redo.
         }
         TrackPlaylistCompCore::publishPlaybackVisibility(tracks_, clips_);
     }

@@ -70,7 +70,7 @@ public:
             if(audioFiles_)
             {
                 if(!t.sourceFile.existsAsFile() || audioFiles_->hasAudio(t.currentId)) return false;
-                auto audio=audioFiles_->prepareAudioFile(t.sourceFile,false);
+                auto audio=audioFiles_->prepareAudioFile(t.sourceFile,true); // Restore waveform as on first load.
                 const auto end=(juce::int64)t.state.getProperty("sourceEndSample",juce::int64(0));
                 if(!audio.result.success || audio.result.numSamples<end) return false;
                 prepared.push_back(std::move(audio));

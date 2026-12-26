@@ -1445,7 +1445,7 @@ namespace ArrangementEditor
 
         const float centreY   = areaTop + areaH * 0.5f;
         const float halfHeight = areaH * 0.42f;
-        const float clipW     = (float)full.getWidth();
+        const double clipW = full.getWidth();
 
         // The component width already includes the timeline stretch. Map the
         // complete retained source interval across that width exactly once.
@@ -1500,10 +1500,10 @@ namespace ArrangementEditor
         const int64_t fadeOutSamp = m_model->fadeOutSamples(visualSampleRate);
         const bool hasFade = fadeInSamp > 0 || fadeOutSamp > 0;
         const bool reversed = m_model->reversed;
-        const auto getFadeGainAtPixel = [&](int px) -> float
+        const auto getFadeGainAtPixel = [&](double centre) -> float
         {
             return DAW::PlaylistWaveformGeometryCore::fadeGain(
-                (static_cast<double>(px) + 0.5) / clipW * clipLengthSamples,
+                centre / clipW * clipLengthSamples,
                 clipLengthSamples, fadeInSamp, fadeOutSamp,
                 static_cast<int>(m_model->fadeInCurve),
                 static_cast<int>(m_model->fadeOutCurve));
@@ -1518,22 +1518,23 @@ namespace ArrangementEditor
 
         // â”€â”€ Pro waveform rendering â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         TimelinePaintMetrics::ScopedTimer waveformTimer(TimelinePaintMetrics::waveformDurationNs);
-        // Each pixel column covers a fractional RANGE of peak columns.
-        //  â€¢ Zoomed out (>=1 peak per pixel): aggregate min/max across ALL
-        //    covered peaks so no transient is ever skipped (no aliasing).
-        //  â€¢ Zoomed in (<1 peak per pixel): linearly interpolate between
-        //    adjacent peaks so the wave stays smooth instead of stepping.
-        //  â€¢ Adjacent columns are connected (each column overlaps the
-        //    previous one's range) so the waveform reads as a continuous
-        //    shape at any zoom â€” the same approach used by pro editors.
-
-        const double peaksPerPixel = (endPeak - firstPeak) / static_cast<double>(clipW);
-
-        // The Graphics clip region already excludes the offscreen part of
-        // the component. Avoid walking cached peaks for pixels that cannot
-        // possibly be drawn. This matters for wide, zoomed arrangements.
-        const int startPx = dirty.getX() - full.getX();
-        const int endPx = dirty.getRight() - full.getX();
+        using Detail = DAW::PlaylistWaveformGeometryCore::Detail;
+        const auto* pcm = peaks.detailBuffer();
+        const auto density = used / clipW;
+        const auto detail = pcm ? Detail::borrow(pcm->getArrayOfReadPointers(),
+            pcm->getNumChannels(), pcm->getNumSamples(), firstSample, lastSample,
+            density, samplesPerPeak) : Detail{};
+        // At high zoom a Retina/HiDPI pixel can represent a single sample.
+        // Anchor the subdivision grid to the clip, including partial repaints.
+        const int subdivisions = detail && density <= 16.0
+            ? juce::jlimit(1, 3, juce::roundToInt(g.getInternalContext().getPhysicalPixelScaleFactor()))
+            : 1;
+        const double columnWidth = 1.0 / subdivisions;
+        const int64_t columns = int64_t(full.getWidth()) * subdivisions;
+        const double samplesPerColumn = used / double(columns);
+        const double peaksPerPixel = (endPeak - firstPeak) / double(columns);
+        const int64_t startPx = int64_t(dirty.getX() - full.getX()) * subdivisions;
+        const int64_t endPx = int64_t(dirty.getRight() - full.getX()) * subdivisions;
 
         // JUCE explicitly recommends fillRectList() for many same-colour
         // rectangles. The old path called Graphics::fillRect once PER
@@ -1545,22 +1546,28 @@ namespace ArrangementEditor
         const bool batchColumns = endPx - startPx >= 12;
         juce::RectangleList<float> waveformColumns;
         if (batchColumns)
-            waveformColumns.ensureStorageAllocated(endPx - startPx);
+            waveformColumns.ensureStorageAllocated(int(endPx - startPx));
         TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformDrawCalls);
         float prevTop = 0.f, prevBot = 0.f;
         bool  havePrev = false;
 
         // Include the preceding column when drawing a partial stripe so
         // the connected waveform has the same edge as a full paint.
-        for (int px = juce::jmax(0, startPx - 1); px < endPx; ++px)
+        for (int64_t px = std::max<int64_t>(0, startPx - 1); px < endPx; ++px)
         {
             // Map output pixel â†’ source peak range
-            const int visualPx = reversed ? (full.getWidth() - 1 - px) : px;
+            const auto visualPx = reversed ? columns - 1 - px : px;
             const double fStart = firstPeak + static_cast<double>(visualPx) * peaksPerPixel;
 
             float rawMin, rawMax;
 
-            if (peaksPerPixel >= 1.0)
+            if (detail)
+            {
+                detail.read(firstSample + double(visualPx) * samplesPerColumn,
+                            firstSample + double(visualPx + 1) * samplesPerColumn,
+                            rawMin, rawMax);
+            }
+            else if (peaksPerPixel >= 1.0)
             {
                 // Aggregate every peak column under this pixel
                 int i0 = static_cast<int>(std::floor(fStart));
@@ -1594,7 +1601,7 @@ namespace ArrangementEditor
             }
 
             // â”€â”€ APPLY VISUAL TRANSFORMS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-            const float fadeGain = hasFade ? getFadeGainAtPixel(px) : 1.0f;
+            const float fadeGain = hasFade ? getFadeGainAtPixel((double(px) + 0.5) * columnWidth) : 1.0f;
             const float totalGain = clipGainLinear * fadeGain;
 
             const float displayMin = rawMin * totalGain;
@@ -1624,11 +1631,11 @@ namespace ArrangementEditor
                 bot = mid + 0.5f;
             }
 
-            const float x = (float)(full.getX() + px);
+            const float x = float(full.getX() + double(px) * columnWidth);
             if (batchColumns)
-                waveformColumns.addWithoutMerging({ x, top, 1.0f, bot - top });
+                waveformColumns.addWithoutMerging({ x, top, float(columnWidth), bot - top });
             else
-                g.fillRect(x, top, 1.0f, bot - top);
+                g.fillRect(x, top, float(columnWidth), bot - top);
 
             // Red clipping markers are NOT a source-waveform decoration.
             // ArrangementViewCore now paints only playback-observed output
