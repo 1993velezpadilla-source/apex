@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - "feature/android-port-workflow-20261226"
       - "feature/android-port-adaptive-screen-20261220"
       - "feature/android-port-bubblegum-dials-20261220"
       - "feature/android-port-bubblegum-side-tabs-20261220"
@@ -380,7 +381,24 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Measure APEX on a two-core 2 GiB Android emulator
+        if: github.ref_name == 'feature/android-port-workflow-20261226'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          cores: 2
+          ram-size: 2048M
+          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 2048 -no-boot-anim -camera-back none -camera-front none
+          # The action launches each script line in a separate shell.
+          script: python3 Android/scripts/run_ui_runtime_benchmark.py --low-end --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
+
       - name: Exercise the production APEX UI on Android
+        if: github.ref_name != 'feature/android-port-workflow-20261226'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

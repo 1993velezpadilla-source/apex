@@ -198,13 +198,13 @@ def validate_result(result: dict, scene: str, renderer: str,
             if phase["before"][key] != phase["after"][key]:
                 raise ValueError(f"{phase['phase']} unexpectedly changed {key}")
     before, after = phases[0]["before"], phases[0]["after"]
-    if suppress_master_preview:
-        if after["masterPreviewDirtyPixels"] != before["masterPreviewDirtyPixels"]:
-            raise ValueError("Master preview still invalidated during disabled A/B run")
-        if after["masterPreviewUpdateCalls"] != before["masterPreviewUpdateCalls"]:
-            raise ValueError("Master preview still updated during disabled A/B run")
-    elif scene in ("playback", "recording") and after["masterPreviewDirtyPixels"] <= before["masterPreviewDirtyPixels"]:
-        raise ValueError("No visible master preview changes during active horizontal scroll")
+    # The master is a mixer channel now. Check every phase, with and
+    # without the diagnostic override, for regressions in the arranger.
+    for phase in phases:
+        for metric in ("masterPreviewDirtyPixels", "masterPreviewUpdateCalls",
+                       "masterPreviewPaintCalls", "masterPreviewBinsDrawn"):
+            if phase["after"][metric] != phase["before"][metric]:
+                raise ValueError(f"Master waveform still active in {phase['phase']} ({metric})")
     if scene == "recording":
         if (not before.get("recording") or not after.get("recording")
                 or not after.get("recordingInputAvailable")
@@ -348,7 +348,6 @@ def run_case(output: Path, renderer: str, scene: str, repeat: int,
              legacy_full_tree_raster: bool = False,
              pan_replay: str = "normal", cold_scroll_replay: bool = False,
              prepare_edges: bool = True, ruler_atlas: bool = False) -> dict:
-    # Only a disposable CI emulator may disable the master waveform.
     variant = "retained-scroll" if retain_translated_timeline else (
         "precise-damage" if precise_arranger_damage else (
             "horizontal-reuse" if reuse_horizontal_bitmaps else renderer))
@@ -493,14 +492,37 @@ def run_case(output: Path, renderer: str, scene: str, repeat: int,
     return result
 
 
+def profile_summary(phases):
+    rows = []
+    for phase in phases:
+        start, end = phase["before"], phase["after"]
+        a, b = start.get("audioXRuns", -1), end.get("audioXRuns", -1)
+        # A negative count or a reset between samples means the delta is unknown.
+        rows.append({"phase": phase["phase"], "ui_p95_ms": phase["ui_interval_p95_ms"],
+                     "window_p95_ms": phase["windowTotalMs"]["p95"],
+                     "audio_callbacks": end["audioCallbacks"] - start["audioCallbacks"],
+                     "xruns": b - a if b >= a >= 0 else None})
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("android-ui-runtime-evidence"))
+    parser.add_argument("--low-end", action="store_true")
     args = parser.parse_args()
     if adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
         raise RuntimeError("Refusing benchmark data reset: target is not an emulator")
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.low_end:
+        ram_kib = int(re.search(r"MemTotal:\s+(\d+)", adb("shell", "cat", "/proc/meminfo"))[1])
+        cores = int(adb("shell", "nproc").strip())
+        profile = {"guest_visible_KiB": ram_kib, "guest_online_cpus": cores,
+                   "architecture": adb("shell", "getprop", "ro.product.cpu.abi").strip()}
+        print("Guest profile", profile, flush=True)
+        (args.output / "profile.json").write_text(json.dumps(profile, indent=2))
+        if cores != 2 or not 1450 * 1024 <= ram_kib <= 2048 * 1024:
+            raise RuntimeError("AVD did not boot with the requested CPU and memory limits")
     # AOSP's first immersive-mode tutorial and Pixel Launcher's cold-boot ANR
     # obscured the first run. This disposable emulator has no home-screen task
     # under test. Do not suppress APEX ANRs or dismiss errors from the app.
@@ -528,6 +550,11 @@ def main() -> int:
                     result = run_case(args.output, renderer, scene, repeat,
                                       precise_arranger_damage=True,
                                       cold_scroll_replay=cold, prepare_edges=False, ruler_atlas=atlas)
+                    if args.low_end:
+                        summary = profile_summary(result["phases"])
+                        (args.output / f"{name}-metrics.json").write_text(json.dumps(summary, indent=2))
+                        (args.output / f"{name}-memory.txt").write_text(adb("shell", "dumpsys", "meminfo", PACKAGE))
+                        print(name, "virtual device counters", summary, flush=True)
                     results.append(result)
                     print(f"Runtime gesture/surface checks passed: {name}", flush=True)
                 except Exception as error:
@@ -564,7 +591,7 @@ def main() -> int:
             scans_per_scroll = clip_checks / scroll_events if scroll_events else 0.0
             print(f"{result['scene']} {result['variant']} "
                   f"pass {result['repeat']} "
-                  f"master={'off' if result.get('master_preview_suppressed') else 'on'} "
+                  "master-preview=absent "
                   f"{phase['phase']} "
                   f"p95={phase['ui_interval_p95_ms']:.1f} ms, "
                   f"worst={phase['ui_interval_worst_ms']:.1f} ms, "
