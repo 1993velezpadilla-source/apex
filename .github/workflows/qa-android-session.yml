@@ -17,11 +17,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     env:
-      BASELINE_RUN_ID: '51995589058'
-      BASELINE_SHA256: 'ee0faa0eb1379d5052fcf0d05bb996970109ef97920983cb243dab410b97e69d'
+      BASELINE_RUN_ID: '51999100570'
+      BASELINE_SHA256: '1644d49e3f3053e0fd6512519273b9361cdd4c6dc2a52c6762580d036a8fe885'
       # Leave both candidate fields empty for baseline alone, or pin a second APK for ABBA.
-      CANDIDATE_RUN_ID: ''
-      CANDIDATE_SHA256: ''
+      CANDIDATE_RUN_ID: '52001425230'
+      CANDIDATE_SHA256: '89d5848065fcd52dfbd68a29629176bd4e6a120afd927608e1faf2872cf236d6'
     steps:
       - uses: actions/checkout@v4
         with:
