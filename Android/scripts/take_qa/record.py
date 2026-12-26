@@ -150,7 +150,10 @@ def exercise(path,row):
             if 'RESULT ' in log: break
             time.sleep(.75)
         row['finished_gestures']='RESULT ' in log
-        shell('input','keyevent','KEYCODE_SPACE')
+        # Use the portrait transport Stop button. A focused edit control
+        # can consume the space key after a pinch or a vertical gesture.
+        check('1080x2400' in shell('wm','size'),'unexpected_screen')
+        shell('input','tap','690','2226')
         time.sleep(3)
         stop.set()
         worker.join(5)
@@ -160,9 +163,17 @@ def exercise(path,row):
         files=[f for f in files if re.fullmatch(r'rec_[a-zA-Z0-9{}_\-]+\.wav',f)]
         check(len(files)==1,'take_count')
         name=base+'/'+files[0]
-        data=adb('exec-out','cat',name,binary=True)
-        time.sleep(.65)
-        check(int(shell('stat','-c','%s',name))==len(data),'take_not_closed')
+        for attempt in range(3):
+            data=adb('exec-out','cat',name,binary=True)
+            time.sleep(1)
+            size=int(shell('stat','-c','%s',name))
+            row.setdefault('read_windows',[]).append((len(data),size))
+            if size==len(data) and len(data)>8 and struct.unpack_from('<I',data,4)[0]+8==len(data):
+                break
+            if size>len(data):
+                shell('input','tap','690','2226')
+            time.sleep(2)
+        check(len(data)==size,'take_not_closed')
         row['wav']=sample_wav(data)
         runtime=adb('logcat','-d','-v','raw')
         row['late_pcm_messages']=runtime.count('pcm_read was late')
