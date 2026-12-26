@@ -26,6 +26,20 @@ int main()
                             Image::fadeGain(p,256,151,142,shape,other))<1.e-6);
         }
     }
+    using DAW::mobile::fadeGrip;
+    for (float span : {0.f,.05f,1.f,11.99f,12.f,28.f,100.f})
+        for (float mid : {.25f,.5f,.75f})
+        {
+            assert(!fadeGrip(false,true,span,mid,160,84,16).visible);
+            const auto left=fadeGrip(true,true,span,mid,160,84,16);
+            const auto right=fadeGrip(true,false,span,mid,160,84,16);
+            assert(left.visible==(span>0.f) && right.visible==left.visible);
+            if (left.visible)
+            {
+                assert(left.x>=14.f && right.x<=146.f && left.x<right.x);
+                assert(left.x+right.x==160.f && left.y==right.y && left.y==84.f-68.f*mid);
+            }
+        }
     for (bool phone : {false,true})
         for (int w=1; w<=1024; ++w)
         {
@@ -36,5 +50,5 @@ int main()
                 assert(b.x+b.width<h.nameX && b.x+b.width<w && h.button(2).x+h.button(2).width<b.x);
             else assert(b.width==0);
         }
-    std::puts("PASS legacy fade shapes, 2001 bends, preview/audio, 2048 clip widths");
+    std::puts("PASS legacy fade shapes, 2001 bends, preview/audio, short fade handles, 2048 clip widths");
 }

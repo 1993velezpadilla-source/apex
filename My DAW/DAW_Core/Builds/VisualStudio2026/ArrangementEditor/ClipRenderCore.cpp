@@ -230,7 +230,7 @@ namespace ArrangementEditor
 
         // Layer 11b: Interactive handles (fade corners, edge resize, volume btn)
         drawClipHandles(g);
-        // M / S / V occupy x=2..48 at the LEFT edge. The header
+        // M / S / V / F share the left edge. The header
         // remains visible on every horizontal pan, but those buttons do
         // not need to be rebuilt when we repaint a distant clip column.
         if (headerVisible && dirty.intersects(juce::Rectangle<int>(0, 0, juce::jmin(getWidth(), 4 * (kHeaderButtonW + 2) + 2), clipHeaderHeight())))
@@ -477,12 +477,13 @@ namespace ArrangementEditor
         if (!fadeEditing()) return {};
         const auto length = incoming ? m_model->fadeInLength : m_model->fadeOutLength;
         const float w = juce::jmin(float(getWidth()), float(length * m_zoom.getPixelsPerSecond()));
-        if (w < 12.f) return {};
+        if (w <= 0.f) return {};
         const int shape = int(incoming ? m_model->fadeInCurve : m_model->fadeOutCurve);
-        const float y = getHeight() - (getHeight()-clipHeaderHeight()) *
-            DAW::SoundEngine::ApexClipGainFadeCore::curve(.5f, shape);
-        const float x = incoming ? w*.5f : getWidth() - w*.5f;
-        return juce::Rectangle<float>(10.f,10.f).withCentre({x,y});
+        const auto grip=DAW::mobile::fadeGrip(fadeEditing(),incoming,w,
+            DAW::SoundEngine::ApexClipGainFadeCore::curve(.5f,shape),
+            getWidth(),getHeight(),clipHeaderHeight());
+        if (!grip.visible) return {};
+        return juce::Rectangle<float>(10.f,10.f).withCentre({grip.x,grip.y});
     }
 
     ClipRenderCore::Zone ClipRenderCore::hitTestZone(juce::Point<int> pos, bool direct) const
@@ -495,6 +496,11 @@ namespace ArrangementEditor
         if (!m_model->locked && !m_automationActive && headerButtonRect(3).contains(pos)) return Zone::FadeBtn;
         if (fadeEditing() && pos.y >= clipHeaderHeight())
         {
+            // Keep length controls and the trim grips reachable when zoomed out.
+            if (fadeInHandleRect().contains(pos)) return Zone::FadeIn;
+            if (fadeOutHandleRect().contains(pos)) return Zone::FadeOut;
+            if (trimMarkerRect(true).contains(pos.toFloat())) return Zone::ResizeLeft;
+            if (trimMarkerRect(false).contains(pos.toFloat())) return Zone::ResizeRight;
             const auto a = bendHandle(true), b = bendHandle(false);
             const float r = direct ? 12.f : 7.f;
             const auto da = a.isEmpty() ? 1.e6f : a.getCentre().getDistanceFrom(pos.toFloat());
@@ -1832,6 +1838,14 @@ namespace ArrangementEditor
             const auto bend = bendHandle(incoming);
             if (!bend.isEmpty())
             {
+                const auto length=incoming ? m_model->fadeInLength : m_model->fadeOutLength;
+                const auto half=float(length*m_zoom.getPixelsPerSecond()*.5);
+                if (half<14.f)
+                {
+                    g.setColour(juce::Colour(0xff58e1f1));
+                    g.drawLine(incoming ? half : getWidth()-half,bend.getCentreY(),
+                               bend.getCentreX(),bend.getCentreY(),1.f);
+                }
                 g.setColour(juce::Colour(0xff081823));
                 g.fillEllipse(bend.expanded(1.5f));
                 g.setColour(juce::Colour(0xff58e1f1));
@@ -1879,7 +1893,6 @@ namespace ArrangementEditor
             }
         }
 
-        // Curve handles removed â€” fades are straight ramps now.
     }
 
     void ClipRenderCore::drawTrimTooltip(juce::Graphics& g)

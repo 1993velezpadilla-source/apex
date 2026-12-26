@@ -5,6 +5,9 @@
 #include <JuceHeader.h>
 #include <thread>
 #include "../DeviceCore/DeviceSessionCore.h"
+#if JUCE_IOS
+ #include "../DeviceCore/IOSMicrophone.h"
+#endif
 #if JUCE_ANDROID
  #include "../DeviceCore/TakeDiagnosticsCore.h"
 #endif
@@ -15,7 +18,7 @@
 namespace DAW {
 
 class AudioDevicePanelUI : public juce::Component
-                       #if JUCE_ANDROID
+                       #if JUCE_ANDROID || JUCE_IOS
                          , private juce::Timer
                        #endif
 {
@@ -98,6 +101,18 @@ public:
         addAndMakeVisible(inputBox_);
         addAndMakeVisible(sampleRateBox_);
         addAndMakeVisible(bufferBox_);
+       #if JUCE_IOS
+        // Keep the JUCE backend identifier for rate/buffer validation.
+        // Only the native route selectors are presented to the musician.
+        outputBox_.setVisible(false);
+        inputBox_.setVisible(false);
+        configureCombo(routeOutput_);
+        configureCombo(routeInput_);
+        addAndMakeVisible(routeOutput_);
+        addAndMakeVisible(routeInput_);
+        routeInput_.onChange=[this] { applyRoute(true); };
+        routeOutput_.onChange=[this] { applyRoute(false); };
+       #endif
 
         configureButton(applyButton_, "Apply");
         configureButton(advancedButton_, juce::String::fromUTF8 (u8"Advanced…"));
@@ -290,11 +305,14 @@ public:
 
    #endif
 
+   #if JUCE_IOS
+    std::function<bool()> recordingInProgress;
+   #endif
     void visibilityChanged() override
     {
         outputReading_.attach(isShowing() ? deviceManager_.getOutputLevelGetter()
                                           : juce::AudioDeviceManager::LevelMeter::Ptr{});
-       #if JUCE_ANDROID
+       #if JUCE_ANDROID || JUCE_IOS
         stopTimer();
        #endif
         if (isVisible())
@@ -424,8 +442,8 @@ public:
         outputReading_.setBounds(rect(panel.meter));
         closeButton_.setBounds(rect(panel.close));
         field(panel.backend, backendLabel_, backendBox_);
-        field(panel.output, outputLabel_, outputBox_);
-        field(panel.input, inputLabel_, inputBox_);
+        field(panel.output, outputLabel_, routeOutput_);
+        field(panel.input, inputLabel_, routeInput_);
         field(panel.rate, sampleRateLabel_, sampleRateBox_);
         field(panel.buffer, bufferLabel_, bufferBox_);
         outputChannelsLabel_.setVisible(false);
@@ -484,6 +502,66 @@ public:
     }
 
 private:
+   #if JUCE_IOS
+    ::DAW::UI::ApexChoiceBox routeInput_,routeOutput_;
+    ios::AudioRoute routes_;
+    ios::InputRoute preferredMic_;
+    void timerCallback() override
+    {
+        if (!isVisible() || applyInFlight_ || routeInput_.isPopupActive() || routeOutput_.isPopupActive()) return;
+        auto next=ios::audioRoute();
+        auto output=juce::String::fromUTF8(next.output.c_str());
+        if (output.isEmpty()) output="No active output";
+        if (routeOutput_.getNumItems()==0 || routeOutput_.getItemText(0)!=output)
+        {
+            routeOutput_.clear(juce::dontSendNotification);
+            routeOutput_.addItem(output,1);
+            routeOutput_.addItem("Use system audio route",2);
+        }
+        routeOutput_.setSelectedId(1,juce::dontSendNotification);
+        bool rebuild=next.inputs.size()!=routes_.inputs.size();
+        for (size_t i=0; !rebuild && i<next.inputs.size(); ++i)
+        {
+            auto& a=next.inputs[i];
+            auto& b=routes_.inputs[i];
+            rebuild=a.port!=b.port || a.source!=b.source || a.name!=b.name;
+        }
+        if (rebuild)
+        {
+            if (!preferredMic_.port.empty())
+            {
+                bool connected=false;
+                for (const auto& mic : next.inputs)
+                    if (mic.port==preferredMic_.port && mic.source==preferredMic_.source) connected=true;
+                if (!connected) preferredMic_={};
+            }
+            routeInput_.clear(juce::dontSendNotification);
+            int index=1;
+            for (const auto& mic : next.inputs)
+                routeInput_.addItem(juce::String::fromUTF8(mic.name.c_str()),index++);
+        }
+        routeInput_.setTextWhenNothingSelected(next.inputs.empty() ? "No input available" : "Choose microphone");
+        routeInput_.setSelectedId(next.current+1,juce::dontSendNotification);
+        routes_=std::move(next);
+        const bool enabled=!recordingInProgress || !recordingInProgress();
+        routeInput_.setEnabled(enabled && !routes_.inputs.empty());
+        routeOutput_.setEnabled(enabled);
+    }
+
+    void applyRoute(bool input)
+    {
+        if (applyInFlight_ || (recordingInProgress && recordingInProgress())) { timerCallback(); return; }
+        const int index=routeInput_.getSelectedId()-1;
+        if (input && (index<0 || index>=(int)routes_.inputs.size())) return;
+        if (!input && routeOutput_.getSelectedId()!=2) return;
+        if (beforeDeviceMutation_) beforeDeviceMutation_();
+        const auto error=input ? ios::selectInput(routes_.inputs[(size_t)index]) : ios::restoreSystemOutput();
+        if (error.empty() && input) preferredMic_=routes_.inputs[(size_t)index];
+        if (!error.empty()) statusLabel_.setText(juce::String::fromUTF8(error.c_str()),juce::dontSendNotification);
+        else if (onSettingsConfirmed) onSettingsConfirmed();
+        timerCallback();
+    }
+   #endif
     void configureLabel(juce::Label& label, const juce::String& text)
     {
         label.setText(text, juce::dontSendNotification);
@@ -539,7 +617,10 @@ private:
         repopulateRateAndBufferLists(false);
 
         const bool valid = updateStatusFromValidation();
-       #if JUCE_ANDROID
+       #if JUCE_IOS
+        juce::ignoreUnused(valid);
+        if (isVisible()) { timerCallback(); startTimerHz(1); }
+       #elif JUCE_ANDROID
         if (isVisible() && valid
             && DAW::DevicePanelModelCore::usesAndroidOboeCapabilities(pendingRequest_.typeName))
         {
@@ -1084,7 +1165,18 @@ private:
 
     void finishApply(const DeviceRequest& request, double startedMs)
     {
-        const auto error = session_.commit(request);
+        auto error = session_.commit(request);
+       #if JUCE_IOS
+        if (error.isEmpty() && !preferredMic_.port.empty() && (!recordingInProgress || !recordingInProgress()))
+        {
+            const auto failure=ios::selectInput(preferredMic_);
+            if (!failure.empty())
+            {
+                preferredMic_={};
+                error=juce::String::fromUTF8(failure.c_str());
+            }
+        }
+       #endif
         const auto elapsedMs = juce::Time::getMillisecondCounterHiRes() - startedMs;
 
         applyInFlight_ = false;
@@ -1172,6 +1264,10 @@ private:
 
     void setControlsEnabled(bool enabled)
     {
+       #if JUCE_IOS
+        routeOutput_.setEnabled(enabled && (!recordingInProgress || !recordingInProgress()));
+        routeInput_.setEnabled(routeOutput_.isEnabled() && !routes_.inputs.empty());
+       #endif
         backendBox_.setEnabled(enabled);
         outputBox_.setEnabled(enabled);
         outputChannelsBox_.setEnabled(enabled && outputChannelsBox_.isVisible() && !outputChannelChoices_.isEmpty());

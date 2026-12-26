@@ -2,7 +2,7 @@ name: APEX Universal iOS
 on:
   workflow_dispatch:
   push:
-    branches: [feature/ios-magenta-universal-20261221, feature/android-port-genesis-20-20261221, feature/android-port-universal-genesis-tuner-20261221, feature/android-port-mint-polish-20261223]
+    branches: [feature/ios-magenta-universal-20261221, feature/android-port-genesis-20-20261221, feature/android-port-universal-genesis-tuner-20261221, feature/android-port-mint-polish-20261223, feature/android-port-workflow-20261226]
     paths:
       - '.github/workflows/apex-ios-universal.yml'
       - 'Apple/**'
@@ -28,6 +28,8 @@ jobs:
           "$RUNNER_TEMP/check-layout"
           g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/RecordedAutomationEditTests.cpp' -o "$RUNNER_TEMP/check-automation"
           "$RUNNER_TEMP/check-automation"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror 'My DAW/DAW_Core/Tests/Portable/FadeBendWorkflowTests.cpp' -o "$RUNNER_TEMP/check-fades"
+          "$RUNNER_TEMP/check-fades"
           python3 Apple/test_device_ipa.py
           python3 Apple/test_signed_ipa.py
           python3 Apple/test_build_provisioned.py

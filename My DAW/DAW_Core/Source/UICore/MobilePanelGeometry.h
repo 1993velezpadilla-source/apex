@@ -11,6 +11,19 @@ bool isIPad() noexcept;
 #endif
 struct PanelBounds { int x, y, width, height; };
 
+// Keep a non-zero fade editable even at sub-pixel zoom. Only the grip
+// moves inward. Audio timing and the actual curve endpoints remain exact.
+struct FadeGrip { float x=0, y=0; bool visible=false; };
+inline FadeGrip fadeGrip(bool editing, bool incoming, float span, float gain,
+                         int width, int height, int header) noexcept
+{
+    if (!editing || !(span>0.f) || width<48 || height-header<12) return {};
+    const float inset=std::fmin(width*.5f,std::fmax(14.f,span*.5f));
+    const float y=height-(height-header)*gain;
+    return {incoming ? inset : width-inset,
+            std::fmax(float(header+6),std::fmin(float(height-6),y)),true};
+}
+
 // Per strip. The owner only passes releases that began on its thumb.
 // A completed pair consumes both taps, including on touch-enabled Windows.
 struct FaderTapPair

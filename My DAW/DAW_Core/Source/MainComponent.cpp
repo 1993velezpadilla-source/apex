@@ -6302,6 +6302,18 @@ MainComponent::MainComponent()
     });
 
     juce::Component::SafePointer<MainComponent> safeForAudioInit(this);
+   #if JUCE_IOS
+    DAW::ios::watchHeadphoneRemoval([safeForAudioInit]
+    {
+        if (auto* main=safeForAudioInit.getComponent())
+        {
+            auto& tracks=main->appCore_.getTrackManager();
+            for (int i=0;i<tracks.getNumTracks();++i)
+                if (auto* track=tracks.getTrack(i); track && track->isMonitoring())
+                    track->setMonitoring(false);
+        }
+    });
+   #endif
     // The first paint of StartupPanel must not wait behind device
     // enumeration/initialization. Keep all AudioDeviceManager mutations on
     // JUCE's message thread. Android must grant RECORD_AUDIO before opening
@@ -9919,6 +9931,14 @@ void MainComponent::showAudioDevicePanel()
                         self->prepareForAudioDeviceMutation();
                 });
 
+           #if JUCE_IOS
+            stagedAudioDevicePanel_->recordingInProgress=[safeThis]
+            {
+                auto* main=safeThis.getComponent();
+                return !main || main->appCore_.getTransport().isRecording()
+                    || main->appCore_.getRecordingEngine().isRecording();
+            };
+           #endif
            #if JUCE_ANDROID
             stagedAudioDevicePanel_->setLastTake(lastTake_, appCore_.getTransport().isRecording());
            #endif
@@ -10035,6 +10055,9 @@ void MainComponent::enableAndroidGpuPresentation()
 
 MainComponent::~MainComponent()
 {
+   #if JUCE_IOS
+    DAW::ios::watchHeadphoneRemoval({});
+   #endif
     appCore_.onAutoKeyTracks = {};
     projectDocumentWorkers_.removeAllJobs(true, -1);
     removeMouseListener(&mixerWidthGesture_);
