@@ -725,17 +725,18 @@ public:
                 if (g.clipRegionIntersects(masterEyeBounds_.getSmallestIntegerContainer()))
                     hardware::apexEye(g, masterEyeBounds_, masterLid_);
             }
-            else if (compactPhoneRow_)
+            else
             {
+                if (!compactPhoneRow_)
+                {
+                    drawHeaderSelector(g, playlistBounds_, "WAV", juce::Colour(0xffc5abff), false);
+                    drawAutomationTargetButton(g, automationTargetBounds_, automationTargetHover_);
+                }
                 g.setColour(track_.isMonitoring() ? a.color.activeGreen : a.color.textPrimary);
                 const auto c = phoneMenuBounds_.getCentre();
                 for (int i = -1; i <= 1; ++i) g.fillEllipse(c.x + i * 4.8f - 1.3f, c.y - 1.3f, 2.6f, 2.6f);
             }
-            else
-            {
-                drawHeaderSelector(g, playlistBounds_, "WAV", juce::Colour(0xffc5abff), false);
-                drawAutomationTargetButton(g, automationTargetBounds_, automationTargetHover_);
-            }
+
         }
         else if (TrackRenameEditor::usesWholeRow(getPrimaryHeight()))
             return;
@@ -919,11 +920,14 @@ public:
         const float w = bounds.getWidth();
         const float chipH = juce::jmin(btnH, h * 0.46f);
         const float chipY = bounds.getY() + (h * .5f - chipH) * .5f;
-        const float playlistW = juce::jmin(showTarget ? 54.f : 64.f, w * (showTarget ? .28f : .42f));
-        const float targetW = juce::jmin(50.f, w * .25f);
+        const float menuW = isMaster ? 0.f : juce::jmin(32.f, w * .22f);
+        if (!isMaster) phoneMenuBounds_ = {bounds.getRight()-menuW, bounds.getY(), menuW, h*.5f};
+        const float titleW = juce::jmax(0.f, w - menuW - 3.f);
+        const float playlistW = juce::jmin(showTarget ? 54.f : 64.f, titleW * (showTarget ? .28f : .42f));
+        const float targetW = juce::jmin(50.f, titleW * .25f);
         playlistBounds_ = automationTargetBounds_ = {};
         if (!isMaster)
-            playlistBounds_.setBounds(bounds.getRight() - playlistW, chipY, playlistW, chipH);
+            playlistBounds_.setBounds(bounds.getX() + titleW - playlistW, chipY, playlistW, chipH);
         if (showTarget)
             automationTargetBounds_.setBounds(playlistBounds_.getX() - 4.f - targetW, chipY, targetW, chipH);
 
@@ -1142,7 +1146,7 @@ public:
             }
             return;
         }
-        if (!track_.isMaster() && compactPhoneRow_ && phoneMenuBounds_.contains(e.position))
+        if (!track_.isMaster() && phoneMenuBounds_.contains(e.position))
         {
             contextScreenPoint_ = localPointToGlobal(phoneMenuBounds_.toNearestInt().getCentre());
             notifySelectionForInteraction(e.mods);
@@ -2229,7 +2233,7 @@ public:
     {
         if (leadingSafeInset_ > 0 && p.x < leadingSafeInset_) return 0;
         if (foldedNumber_ >= 0) return getLocalBounds().toFloat().contains(p) ? 5 : 0;
-        if (compactPhoneRow_ && !track_.isMaster() && phoneMenuBounds_.contains(p)) return 1;
+        if (!track_.isMaster() && phoneMenuBounds_.contains(p)) return 1;
         if (muteBounds_.contains(p)) return 2;
         if (soloBounds_.contains(p)) return 3;
         if (track_.isMaster()) return 0;

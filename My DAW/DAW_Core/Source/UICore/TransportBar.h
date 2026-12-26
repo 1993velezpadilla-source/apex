@@ -414,8 +414,16 @@ public:
         playBtn_->tooltipText = "Play / Stop\nStart or stop playback from the current playhead position.";
 
         auto* stopBtn = addBtn("[]", t.apex.color.textMuted,  TransportIcon::Stop,
-               []{ ActionManager::getInstance().dispatch(ActionID::TransportStop); });
-        stopBtn->tooltipText = "Stop\nStop playback or recording. Playhead returns to start if return mode is on.";
+               [lastStop = juce::uint32(0), waiting = false]() mutable
+               {
+                   const auto now = juce::Time::getMillisecondCounter();
+                   const bool twice = waiting && now - lastStop <= (juce::uint32) juce::MouseEvent::getDoubleClickTimeout();
+                   lastStop = now;
+                   waiting = !twice;
+                   ActionManager::getInstance().dispatch(ActionID::TransportStop);
+                   if (twice) ActionManager::getInstance().dispatch(ActionID::TransportJumpStart);
+               });
+        stopBtn->tooltipText = "Stop\nStop playback or recording. Double tap or double click to return to 0:00.";
 
         recBtn_   = addBtn("O",  t.colors.transportRecord, TransportIcon::Record,
                []{ ActionManager::getInstance().dispatch(ActionID::TransportRecord); });
@@ -906,7 +914,7 @@ public:
                 {
                 case TransportIcon::SkipBack:  tip = "Skip to Start\nJump the playhead to the beginning of the project."; break;
                 case TransportIcon::Play:      tip = transport_.isPlaying() ? "Stop\nStop playback and return playhead to start (if return mode is on)." : "Play\nStart playback from the current playhead position."; break;
-                case TransportIcon::Stop:      tip = "Stop\nStop playback or recording. Playhead returns to start if return mode is on."; break;
+                case TransportIcon::Stop:      tip = "Stop\nStop playback or recording. Double tap or double click to return to 0:00."; break;
                 case TransportIcon::Record:    tip = "Record\nStart recording on all armed tracks. Press again to stop recording."; break;
                 case TransportIcon::Loop:      tip = "Loop\nToggle loop mode. When enabled, playback loops between the left and right locators."; break;
                 case TransportIcon::Return:    tip = "Return to Start\nToggle return-to-start. When enabled, the playhead returns to its last start position on stop."; break;
@@ -1512,7 +1520,7 @@ private:
             const auto readout = readoutPosition();
 
             const float readoutH = tb.getHeight();
-            auto barBeatArea = tb.removeFromTop(readoutH * 0.52f);
+            auto barBeatArea = tb.removeFromTop(readoutH * (13.f / 27.f));
 
             // Bar/beat LED — magenta creative-energy emphasis (real transport value)
             static const juce::Font barBeatFont(juce::Font::getDefaultMonospacedFontName(), 13.f, juce::Font::bold);
@@ -1531,8 +1539,12 @@ private:
             const int ms = (int) (totalMs % 1000);
             const auto clockStr = juce::String::formatted("%02d:%02d:%02d.%03d", hh, mm, ss, ms);
 
-            static const juce::Font clockFont(juce::Font::getDefaultMonospacedFontName(), 11.f, juce::Font::bold);
-            g.setFont(clockFont);
+            static const juce::Font clockFont(juce::Font::getDefaultMonospacedFontName(), 14.f, juce::Font::bold);
+            // Keep every digit visible on the narrow phone deck.
+            const auto width = juce::GlyphArrangement::getStringWidth(clockFont, clockStr);
+            const float scale = juce::jmin(1.f, tb.getWidth() / juce::jmax(1.f, (float)width),
+                                            tb.getHeight() / 14.f);
+            g.setFont(clockFont.withHeight(juce::jmax(1.f, 14.f * scale)));
             g.setColour(a.color.cyan.withAlpha(0.20f));
             g.drawText(clockStr, tb.translated(0, 1), juce::Justification::centred);
             g.setColour(a.color.cyan);

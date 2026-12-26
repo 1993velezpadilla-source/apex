@@ -108,8 +108,9 @@ void Track::setPolarityInverted(bool inverted)
 void Track::setArmed(bool shouldBeArmed)
 {
     const bool wasArmed = armed_.exchange(shouldBeArmed, std::memory_order_relaxed);
-    if (shouldBeArmed && !wasArmed)
-        monitoringState_.setMode(InputMonitorMode::On);
+    // Only an arm transition changes monitoring. Direct monitor toggles stay independent.
+    if (shouldBeArmed != wasArmed)
+        monitoringState_.setMode(shouldBeArmed ? InputMonitorMode::On : InputMonitorMode::Off);
     notifyPropertyChanged();
 }
 
