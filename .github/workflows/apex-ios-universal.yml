@@ -176,7 +176,7 @@ jobs:
     # One runner builds both SDKs. Reserving another Mac after the device build
     # can leave the AUv3 integration tests permanently queued.
     concurrency:
-      group: apex-universal-native-${{ github.ref }}
+      group: apex-universal-native-${{ github.ref }}${{ github.ref_name == 'feature/android-port-4gb-wave-20261226' && '-hidpi' || '' }}
       cancel-in-progress: false
     needs: inputs
     if: needs.inputs.outputs.previous == ''

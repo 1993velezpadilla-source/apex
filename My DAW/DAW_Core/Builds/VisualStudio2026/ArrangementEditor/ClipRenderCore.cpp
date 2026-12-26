@@ -1526,24 +1526,34 @@ namespace ArrangementEditor
             density, samplesPerPeak) : Detail{};
         // At high zoom a Retina/HiDPI pixel can represent a single sample.
         // Anchor the subdivision grid to the clip, including partial repaints.
-        const int subdivisions = detail && density <= 16.0
-            ? juce::jlimit(1, 3, juce::roundToInt(g.getInternalContext().getPhysicalPixelScaleFactor()))
-            : 1;
-        const double columnWidth = 1.0 / subdivisions;
-        const int64_t columns = int64_t(full.getWidth()) * subdivisions;
-        const double samplesPerColumn = used / double(columns);
-        const double peaksPerPixel = (endPeak - firstPeak) / double(columns);
-        const int64_t startPx = int64_t(dirty.getX() - full.getX()) * subdivisions;
-        const int64_t endPx = int64_t(dirty.getRight() - full.getX()) * subdivisions;
+        const double scale = detail && density <= 16.0
+            ? juce::jlimit(1.0, 4.0, double(g.getInternalContext().getPhysicalPixelScaleFactor()))
+            : 1.0;
+        const double columns = clipW * scale;
+        const double columnWidth = 1.0 / scale;
+        const double samplesPerColumn = used / columns;
+        const double peaksPerPixel = (endPeak - firstPeak) / columns;
+        const int left = dirty.getX() - full.getX();
+        const int64_t startPx = int64_t(std::floor(left * scale));
+        const int64_t endPx = int64_t(std::ceil((dirty.getRight() - full.getX()) * scale));
+
+        // Use local integer columns. Fractional DPI must not turn adjacent
+        // rectangles into overlapping floats, which defeats Android Canvas
+        // batching and can push peaks sideways far from the clip origin.
+        juce::Graphics::ScopedSaveState columnState(g);
+        g.setOrigin(full.getX() + left, 0);
+        if (scale != 1.0)
+            g.addTransform(juce::AffineTransform::scale(float(columnWidth), 1.0f)
+                .translated(float(double(startPx) * columnWidth - left), 0.0f));
 
         // JUCE explicitly recommends fillRectList() for many same-colour
         // rectangles. The old path called Graphics::fillRect once PER
         // waveform column, triggering repeated graphics-context dispatch,
         // clipping and state machinery during every horizontal pan.
         // Keep the exact floating-point geometry and envelope; never hide
-        // the waveform while moving. Small 1..11px damage strips avoid
+        // the waveform while moving. Small overview damage strips avoid
         // allocating a list when direct rectangles are cheaper.
-        const bool batchColumns = endPx - startPx >= 12;
+        const bool batchColumns = detail || endPx - startPx >= 12;
         juce::RectangleList<float> waveformColumns;
         if (batchColumns)
             waveformColumns.ensureStorageAllocated(int(endPx - startPx));
@@ -1556,15 +1566,15 @@ namespace ArrangementEditor
         for (int64_t px = std::max<int64_t>(0, startPx - 1); px < endPx; ++px)
         {
             // Map output pixel â†’ source peak range
-            const auto visualPx = reversed ? columns - 1 - px : px;
+            const double visualPx = reversed ? columns - 1.0 - double(px) : double(px);
             const double fStart = firstPeak + static_cast<double>(visualPx) * peaksPerPixel;
 
             float rawMin, rawMax;
 
             if (detail)
             {
-                detail.read(firstSample + double(visualPx) * samplesPerColumn,
-                            firstSample + double(visualPx + 1) * samplesPerColumn,
+                detail.read(firstSample + std::max(0.0, visualPx) * samplesPerColumn,
+                            firstSample + std::min(columns, visualPx + 1.0) * samplesPerColumn,
                             rawMin, rawMax);
             }
             else if (peaksPerPixel >= 1.0)
@@ -1631,11 +1641,11 @@ namespace ArrangementEditor
                 bot = mid + 0.5f;
             }
 
-            const float x = float(full.getX() + double(px) * columnWidth);
+            const float x = float(px - startPx);
             if (batchColumns)
-                waveformColumns.addWithoutMerging({ x, top, float(columnWidth), bot - top });
+                waveformColumns.addWithoutMerging({ x, top, 1.0f, bot - top });
             else
-                g.fillRect(x, top, float(columnWidth), bot - top);
+                g.fillRect(x, top, 1.0f, bot - top);
 
             // Red clipping markers are NOT a source-waveform decoration.
             // ArrangementViewCore now paints only playback-observed output

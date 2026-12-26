@@ -100,7 +100,7 @@ jobs:
           path: My DAW/DAW_Core/evidence/boot/*.png
           if-no-files-found: error
       - name: Exercise arranger scrolling and both zoom axes in the Windows EXE
-        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221'
+        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-4gb-wave-20261226'
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = (Resolve-Path '.\Builds\VisualStudio2026\x64\Release\App\DAW_Core.exe').Path
@@ -133,17 +133,27 @@ jobs:
             }
           }
       - name: Upload Windows arranger runtime measurements
-        if: always() && (github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221')
+        if: always() && (github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-4gb-wave-20261226')
         uses: actions/upload-artifact@v4
         with:
           name: APEX-Windows-Arranger-Navigation-${{ github.sha }}
           path: My DAW/DAW_Core/evidence/timeline-navigation/*.json
           if-no-files-found: warn
       - name: Include the audio converter in the standalone desktop toolbar preview
-        if: github.ref_name == 'feature/ios-magenta-universal-20261221'
+        if: github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-4gb-wave-20261226'
         run: python "$env:GITHUB_WORKSPACE/tools/link_audio/package_tools.py" windows "Builds/VisualStudio2026/x64/Release/App/LinkTools"
+      - name: Exercise PCM transients, clip boundaries, reverse and fades on both playlist renderers
+        if: github.ref_name == 'feature/android-port-4gb-wave-20261226'
+        run: .\Scripts\run_apex_tests.ps1 -Configuration Release -Name playlist.waveform.main.alternate.v1 -Seed 0xA9E12026
+      - name: Keep focused waveform test evidence
+        if: always() && github.ref_name == 'feature/android-port-4gb-wave-20261226'
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Waveform-Tests-${{ github.sha }}
+          path: My DAW/DAW_Core/evidence/runs/
+          if-no-files-found: warn
       - name: Upload Windows arranger preview executable
-        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221'
+        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-4gb-wave-20261226'
         uses: actions/upload-artifact@v4
         with:
           name: APEX-${{ github.ref_name == 'feature/ios-magenta-universal-20261221' && 'Toolbar' || 'Zoom-Rewrite' }}-Windows-x64-${{ github.sha }}

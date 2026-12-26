@@ -51,7 +51,7 @@ int main()
     left[base+99]=0.97f;
     right[base+109]=-0.88f;
     left[base+2880]=-1.0f;
-    for (int width : {960,1920,2880,5760}) for (bool reverse : {false,true})
+    for (int width : {960,1200,1440,1680,1920,2160,2520,2640,2880,5760}) for (bool reverse : {false,true})
     {
         const auto d=Detail::borrow(channels,2,int(left.size()),base,base+2880,2880./width,60.);
         assert(d); ++checks;
