@@ -237,8 +237,20 @@ private:
 class OutputGuard
 {
 public:
+    // AAudio can grant a normal mixer track instead of the requested fast
+    // path. In that case a single notification period leaves no scheduling
+    // slack. Only adjust the output queue, never the DSP quantum or the mic.
+    static int standardTarget(int current, int burst, int capacity, int rate) noexcept
+    {
+        if (rate < 8000 || rate > 192000 || burst <= 0 || burst > rate / 40 ||
+            current <= 0 || capacity <= current || capacity < burst)
+            return 0;
+        const int target = std::min(2 * burst, capacity);
+        return current < target ? target : 0;
+    }
+
     int observe(int xruns, int current, int burst, int capacity, int rate,
-                int liveBlock = 0) noexcept
+                int liveBlock = 0, bool standard = false) noexcept
     {
         if (attempted_ || xruns < 0) return 0;
         if (warmup_ > 0 || xruns < last_)
@@ -257,6 +269,18 @@ public:
         }
         if (delta == 1 && !window_) { window_ = 8; return 0; }
         window_ = 0;
+        if (standard)
+        {
+            // One bounded retry after real output faults. Some normal
+            // mixers grant a fractional last period, e.g. 2116 / 960.
+            if (rate < 8000 || rate > 192000 || burst <= 0 || burst > rate / 40 ||
+                current <= 0 || current >= 3 * burst || capacity < burst)
+                return 0;
+            const int target = std::min({capacity, current + burst, 3 * burst, 60 * rate / 1000});
+            if (target <= current) return 0;
+            attempted_ = true;
+            return target;
+        }
         if (rate < 8000 || rate > 192000 || burst <= 0 || burst > 3LL * rate / 1000)
             return 0;
         // In Auto modes allow a third period after repeated, measured

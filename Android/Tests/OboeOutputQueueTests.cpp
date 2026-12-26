@@ -141,6 +141,40 @@ int main()
             require(guard.observe(2, 192, 96, 5760, rate, limit) == 288);
             require(!guard.observe(5, 192, 96, 5760, rate, limit));
         }
+    // Android 13 normal mixer: 20 ms notification and a 2116-frame capacity.
+    using Guard = apex_oboe::OutputGuard;
+    for (int block : apex_oboe::processingSizes)
+    {
+        const int wanted = Guard::standardTarget(block, 960, 2116, 48000);
+        require(std::max(block, wanted) == std::max(block, 1920));
+    }
+    require(Guard::standardTarget(960, 960, 2116, 48000) == 1920);
+    require(Guard::standardTarget(960, 960, 1500, 48000) == 1500);
+    require(Guard::standardTarget(1920, 960, 2116, 48000) == 0);
+    require(Guard::standardTarget(192, 192, 4096, 44100) == 384);
+    require(Guard::standardTarget(0, 960, 2116, 48000) == 0);
+    require(Guard::standardTarget(128, 0, 2116, 48000) == 0);
+    require(Guard::standardTarget(128, 960, 0, 48000) == 0);
+    require(Guard::standardTarget(128, 960, 2116, 0) == 0);
+    require(Guard::standardTarget(128, 1440, 6000, 48000) == 0);
+    for (int grant : {960, 1920, 2116})
+    {
+        Guard normal, fast;
+        for (int i = 0; i < 20; ++i)
+        {
+            require(!normal.observe(12, grant, 960, 2116, 48000, 128, true));
+            require(!fast.observe(12, grant, 960, 2116, 48000, 128));
+        }
+        require(!normal.observe(13, grant, 960, 2116, 48000, 128, true));
+        require(!fast.observe(14, grant, 960, 2116, 48000, 128));
+        require(normal.observe(14, grant, 960, 2116, 48000, 128, true)
+                == (grant == 960 ? 1920 : grant == 1920 ? 2116 : 0));
+        require(!normal.observe(40, grant, 960, 2116, 48000, 128, true));
+    }
+    Guard capped;
+    for (int i = 0; i < 5; ++i)
+        require(!capped.observe(0, 2400, 1200, 5000, 48000, 128, true));
+    require(capped.observe(2, 2400, 1200, 5000, 48000, 128, true) == 2880);
     configure(&pixelBurst, 128);
     require(pixelBurst.actual == 192); // a driver can still round this up
     configure(&pixelBurst, 256);

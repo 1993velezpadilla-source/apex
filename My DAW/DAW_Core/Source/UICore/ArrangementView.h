@@ -16,6 +16,7 @@
 #include "../StateCore/ApplicationState.h"
 #include "../MarkerCore/MarkerManager.h"
 #include "../TransportCore/TransportController.h"
+#include "../TransportCore/TimelineSeekCore.h"
 #include "../AudioEngineCore/AudioFileManager.h"
 #include "../AutomationCore/AutomationManagerCore.h"
 #include "../PluginHostCore/PluginChainCore.h"
@@ -143,8 +144,7 @@ public:
         };
         core_->onPlayheadMoved = [this](double timeSeconds)
         {
-            const auto samples = (SamplePosition)std::llround(timeSeconds * juce::jmax(1.0, core_->m_engineSampleRate));
-            transport_.setPosition(samples);
+            seekToSeconds(timeSeconds);
         };
         core_->onClipGroupSelected = [this](const std::vector<juce::String>& ids)
         {
@@ -397,12 +397,17 @@ trackManager_.addListener(this);
     {
         if (!std::isfinite(sampleRate) || sampleRate < 1.0)
             return;
+        const bool rateChanged = currentEngineSampleRate_ != sampleRate;
         currentEngineSampleRate_ = sampleRate;
 
         if (core_ != nullptr)
             core_->setEngineSampleRate(sampleRate);
+        if (rateChanged)
+            timelineSeek_.rateChanged(transport_, sampleRate);
         mirrorAllEngineClipsIntoArrangement();
     }
+
+    void seekToSeconds(double seconds) { timelineSeek_.seek(transport_, seconds, currentEngineSampleRate_); }
 
     double getEngineSampleRate() const noexcept { return currentEngineSampleRate_; }
 
@@ -2207,6 +2212,7 @@ std::unordered_map<juce::String, juce::Uuid> engineClipIdsToArrangementIds_;
     bool isImportingDroppedFiles_ = false;
     bool importDecodeInFlight_ = false;
     bool isMirroringToArrangement_ = false;
+    TimelineSeekCore timelineSeek_;
     double currentEngineSampleRate_ = 44100.0;
     // REMOVED in F1: lastTimerPlayheadPos_ — playhead repaint is now handled
     // inside ArrangementViewCore::setPlayheadPosition with bounded dirty rects.

@@ -165,7 +165,13 @@ private:
         const auto timeline=apex::VocalPlaybackScope::position;
         const bool usePlayback=playback && !bypass && timeline>=0 &&
             timeline<=std::numeric_limits<std::int64_t>::max()-buffer.getNumSamples();
-        if(playback && !usePlayback)playback->interrupt();
+#if defined(__ANDROID__) || (defined(JUCE_ANDROID) && JUCE_ANDROID)
+        constexpr bool androidAudio=true;
+#else
+        constexpr bool androidAudio=false;
+#endif
+        const bool restOnly=androidAudio && playback && !bypass && !usePlayback;
+        if(playback && !usePlayback && !restOnly)playback->interrupt();
         const bool repeating=usePlayback && playback->repeating(timeline,buffer.getNumSamples(),
                                                                apex::VocalPlaybackScope::loopFrames);
         if(bypass)visual.rangeCapture.interrupt();
@@ -182,11 +188,6 @@ private:
         // Each used dry sample is written before it is read. Avoid clearing
         // a whole 256-frame scratch buffer for each small audio callback.
         std::array<float,256> delayed;
-#if defined(__ANDROID__) || (defined(JUCE_ANDROID) && JUCE_ANDROID)
-        constexpr bool allow16=true;
-#else
-        constexpr bool allow16=false;
-#endif
         for(int offset=0;offset<buffer.getNumSamples();){
             int count=std::min(256,buffer.getNumSamples()-offset);
             if (bypass && bypassBlend < target) count=std::min(count,target-bypassBlend);
@@ -204,7 +205,8 @@ private:
                 offset += count;
                 continue;
             }
-            if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset,repeating,allow16);
+            if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset,repeating,androidAudio);
+            else if(restOnly)playback->renderWithoutReplay(*engine,x+offset,count);
             else engine->process(x+offset,x+offset,count);
             for(int i=0;i<count;++i){
                 if(bypassBlend<target)++bypassBlend;

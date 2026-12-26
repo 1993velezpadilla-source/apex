@@ -1,3 +1,4 @@
+#define APEX_VOCAL_REST_TEST 1
 #include "../Prototype/VocalPlaybackCache.h"
 #include "../../../My DAW/DAW_Core/Source/PluginHostCore/VocalPlaybackScope.h"
 #include <cassert>
@@ -97,6 +98,56 @@ static void adaptive(int sr){
         }
     }
 }
+static void stoppedTrack(int rate,int block){
+    auto cache=VocalPlaybackCache::create();
+    auto ref=std::make_unique<VocalCorrectionPrototype>();
+    auto live=std::make_unique<VocalCorrectionPrototype>();
+    assert(cache);
+    std::array<float,256> input{},out{};
+    const auto reset=[&]{
+        cache->interrupt();
+        for(auto* e:{ref.get(),live.get()})
+            assert(e->prepare(rate,TransportProfile::Live750us,AcquisitionProfile::ExperimentalRecent10ms));
+    };
+    reset();
+    // A loop must not leak into stopped processing. As in the processor,
+    // large callbacks are split into chunks of at most 256 samples.
+    assert(cache->repeating(50000,block,rate));
+    for(int stage=0;stage<10;++stage){
+        const unsigned prior=cache->rests;
+        if(stage==7)reset();
+        Controls c;c.retuneMs=390;c.humanize=.6;c.tracking=30;
+        if(stage>=4)c.vocalRange=VocalRange::AltoTenor;
+        assert(ref->setControls(c)&&live->setControls(c));
+        const bool voice=stage==1||stage==3||stage==5||stage==8||stage==9;
+        for(int pos=0;pos<24576;pos+=block){
+            for(int off=0;off<block;off+=256){
+                const int n=std::min(256,block-off);
+                for(int i=0;i<n;++i){
+                    const int t=pos+off+i;
+                    input[i]=voice?float(.23*std::cos(.035*t)):0.f;
+                    if(stage==2 && t==12001)input[i]=1.e-13f;
+                }
+                if(stage==5){
+                    cache->interrupt();
+                    ref->ingestBypassed(input.data(),n);
+                    live->ingestBypassed(input.data(),n);
+                }else{
+                    ref->process(input.data(),out.data(),n);
+                    if(stage==9)cache->render(*live,input.data(),n,pos+off,false,true);
+                    else cache->renderWithoutReplay(*live,input.data(),n);
+                    assert(!std::memcmp(input.data(),out.data(),sizeof(float)*n));
+                }
+            }
+            if(pos==0||pos%4096==0)assert(VocalPlaybackCache::sameState(*ref,*live));
+        }
+        assert(VocalPlaybackCache::sameState(*ref,*live));
+        assert(cache->reusedBlocks()==0);
+        if(stage==0)assert(!cache->repeating(0,block,0));
+        if(voice)assert(cache->rests==prior);
+        else assert(cache->rests>prior);
+    }
+}
 static void rehearsalWindow(){
     auto c=VocalPlaybackCache::create();
     assert(c);
@@ -122,7 +173,9 @@ int main(){
     assert(apex::VocalPlaybackScope::position==-1);
     for(int sr:{44100,48000,96000}){
         adaptive(sr);
+        for(int n:{16,32,64,96,128,192,256,512,1024,2048})stoppedTrack(sr,n);
         for(int n:{16,32,64,96,128,192,256})test(sr,n);
     }
+    std::puts("Rest: 30 rate/block combinations, voice onset, tails, bypass, reset and resumed playback identical.");
     std::printf("Replay: 21 rate/block combinations, adaptive 16/32/96, changes, bypass and fallback identical. %zu bytes per cache\n",sizeof(VocalPlaybackCache));
 }

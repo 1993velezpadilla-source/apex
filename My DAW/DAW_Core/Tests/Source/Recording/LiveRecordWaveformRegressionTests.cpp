@@ -1,5 +1,7 @@
 #include <JuceHeader.h>
 #include <limits>
+#include "../../../Source/TransportCore/TransportController.h"
+#include "../../../Source/TransportCore/TimelineSeekCore.h"
 #include "../../../Source/RecordingCore/LiveRecordWaveformCore.h"
 #include "../../../Source/RecordingCore/OfflineRenderBarrierCore.h"
 #include "../../../Source/RecordingCore/RecordingCallbackPolicyCore.h"
@@ -62,6 +64,43 @@ public:
                         "waveform missing for block=" + juce::String (blockSize)
                         + " pps=" + juce::String (pps));
             }
+        }
+
+        beginTest ("a ruler seek before device startup stays visible during the first recording pan");
+        {
+            DAW::ApplicationState state;
+            DAW::TransportController transport(state);
+            DAW::TimelineSeekCore seek;
+            seek.seek(transport, 29.0, 44100.0);
+            expectEquals((juce::int64)transport.getPosition(), (juce::int64)1278900);
+            seek.rateChanged(transport, 48000.0);
+            transport.record();
+            expectEquals((juce::int64)transport.getPosition(), (juce::int64)1392000);
+
+            // 100 px/s, viewport moved from 2850 to 3017 with 167904
+            // accepted frames. A stale 44100 Hz cursor ends at x=3014.
+            DAW::LiveRecordWaveformCore waveform;
+            waveform.reset(192, transport.getPosition());
+            waveform.setInputAvailable(true);
+            waveform.setTakeActive(true);
+            for (int i = 0; i < 167904; i += 192)
+                waveform.pushPeak(-0.6f, 0.6f, juce::jmin(192, 167904 - i));
+            const auto span = waveform.getRecordedSpan();
+            juce::Image image(juce::Image::ARGB, 303, 60, true);
+            juce::Graphics g(image);
+            const auto scale = 100.0 / sampleRate;
+            const juce::Rectangle<float> bounds((float)(span.timelineStart * scale - 3017), 0.0f,
+                                                 (float)(span.length * scale), 60.0f);
+            expect(waveform.draw(g, bounds.reduced(2.0f), juce::Colours::white, scale, (double)span.length));
+            expect(image.getPixelAt(4, 30).getAlpha() > 0);
+
+            seek.rateChanged(transport, 96000.0);
+            expectEquals((juce::int64)transport.getPosition(), (juce::int64)1392000);
+            transport.stop();
+            seek.seek(transport, 29.0, 48000.0);
+            transport.setPosition(1392000); // A project may restore the same frame in a new time base.
+            seek.rateChanged(transport, 44100.0);
+            expectEquals((juce::int64)transport.getPosition(), (juce::int64)1392000);
         }
 
         beginTest ("live waveform follows accepted frame counts inside the dirty paint area");

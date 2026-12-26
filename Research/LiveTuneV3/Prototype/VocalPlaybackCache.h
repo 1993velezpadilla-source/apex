@@ -57,6 +57,7 @@ class VocalPlaybackCache {
     std::uint64_t hits=0;
     inline static std::atomic<unsigned> users{0};
     VocalPlaybackCache()=default;
+    void endReplay() noexcept {consecutive=0;verifiedNext=lastEnd=repeatUntil=0;}
     static bool equivalent(const Controls& a,const Controls& b) noexcept {
         return a.a4==b.a4 && a.retuneMs==b.retuneMs && a.humanize==b.humanize &&
                a.root==b.root && a.mask==b.mask && a.flexTune==b.flexTune &&
@@ -91,7 +92,27 @@ public:
         users.fetch_sub(1,std::memory_order_relaxed);
         return {};
     }
-    void interrupt() noexcept {consecutive=zeros=0;verifiedNext=lastEnd=repeatUntil=0;}
+    void interrupt() noexcept {zeros=0;endReplay();}
+    // No timeline is eligible for replay here. Retain ONLY the exact-zero
+    // history across calls, so a stopped/armed track still renders tails and
+    // every incoming sample, without re-analyzing long stretches of zeros.
+    void renderWithoutReplay(Engine& e,float* x,int n) noexcept {
+        endReplay();
+        render(e,x,n,0,false,true);
+    }
+#if defined(APEX_VOCAL_REST_TEST)
+    unsigned rests=0;
+    static bool sameState(const Engine& a,const Engine& b) noexcept {
+        const auto& c=a.controller;
+        const auto& d=b.controller;
+        const auto& s=a.shifter;
+        const auto& t=b.shifter;
+        return State::read(a).fields()==State::read(b).fields() &&
+               c.write==d.write && c.count==d.count && s.write==t.write && s.filled==t.filled &&
+               !std::memcmp(c.ring.data(),d.ring.data(),sizeof(float)*c.ring.size()) &&
+               !std::memcmp(s.history.data(),t.history.data(),sizeof(float)*s.history.size());
+    }
+#endif
     // Once per host block. A straight pass does not populate the PCM ring.
     // A manual short rewind arms it for the region being rehearsed. Long
     // loops do not fit, so they retain only the exact-rest optimization.
@@ -125,6 +146,9 @@ public:
             if(zeros==historySize && c.analyzed && c.held==0 && c.note==-1 &&
                c.desired==0 && c.fundamental==0 && s.delay==s.nominal &&
                !s.fadeLength && s.unvoiced>=int(s.sr*.012)){
+#if defined(APEX_VOCAL_REST_TEST)
+                ++rests;
+#endif
                 if(c.logRatio!=0)
                     for(int i=0;i<n;++i)c.logRatio+=c.coeff*(c.desired-c.logRatio);
                 c.write=(c.write+n)%c.length;

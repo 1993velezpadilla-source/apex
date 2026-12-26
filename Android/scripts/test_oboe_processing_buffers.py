@@ -52,6 +52,17 @@ def main():
     if ("apex_oboe::canTrackDuplex" not in startup or "if (outputAAudio &&" not in startup
             or "loadGuard.observe (bufferSize" not in source or "sessionRef.requestedBlock.load()" not in source):
         raise RuntimeError("Missing duplex capabilities or independent output protection")
+    # A driver is allowed to downgrade LowLatency to the standard mixer.
+    # Check both setup paths and the off-callback retry in the generated code.
+    queue_edit = source.split("bool changeQueue (int frames) override", 1)[1].split("void start() override", 1)[0]
+    poll = source.split("struct LatencyProbe final", 1)[1].split("LatencyProbe latencyProbe", 1)[0]
+    for phase in (startup, queue_edit):
+        if ("apex_oboe::OutputGuard::standardTarget (" not in phase
+                or "out->getPerformanceMode() == oboe::PerformanceMode::None" not in phase):
+            raise RuntimeError("Missing standard mixer guard at startup or live buffer change")
+    if ("sink->getPerformanceMode() == oboe::PerformanceMode::None" not in poll
+            or "requested, standard);" not in poll or "standardTarget" in callback):
+        raise RuntimeError("Standard output retry must run on the latency probe only")
     if (callback.count("apex_oboe::autoLiveBlock (bufferSize)") != 2
             or "idleFrames == numFrames" not in callback
             or not callback.index("owner.process (") < callback.index("idleRecovery.request (")

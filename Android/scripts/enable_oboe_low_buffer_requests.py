@@ -1227,6 +1227,42 @@ revise(OBOE_EDITS, 'void destroyStreams()', '            latencyProbe.shutdown()
             const ScopedLock lock (queueChangeLock);
             if (const int last = requestedBlock.load(); last > 0) bufferSize = last;''')
 
+# Android can decline LowLatency. Base the normal-mixer safety margin on
+# the granted AAudio endpoint, not on its device name or the requested mode.
+# The initial raw request and fast-path handling remain independent.
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '                    out->getBufferCapacityInFrames(), hw > 0 ? hw : sampleRate) : 0;',
+       '''                    out->getBufferCapacityInFrames(), hw > 0 ? hw : sampleRate)
+                : out->getPerformanceMode() == oboe::PerformanceMode::None
+                    ? apex_oboe::OutputGuard::standardTarget (frames, out->getFramesPerBurst(),
+                        out->getBufferCapacityInFrames(), out->getSampleRate()) : 0;''')
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            if (out != nullptr)\n                grantedModes.store',
+       '''            else if (outputAAudio && out->getPerformanceMode() == oboe::PerformanceMode::None)
+            {
+                const int target = apex_oboe::OutputGuard::standardTarget (
+                    sampledQueue.load(), outputBurst, out->getBufferCapacityInFrames(), out->getSampleRate());
+                if (target > 0)
+                {
+                    const auto grant = out->setBufferSizeInFrames (target);
+                    if (grant && grant.value() > 0) sampledQueue.store (grant.value());
+                }
+            }
+            if (out != nullptr)
+                grantedModes.store''')
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                            && sink->getPerformanceMode() == oboe::PerformanceMode::LowLatency)',
+       '''                            && (sink->getPerformanceMode() == oboe::PerformanceMode::LowLatency
+                                || sink->getPerformanceMode() == oboe::PerformanceMode::None))''')
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '''                            const int target = guard.observe (outErrors, sessionRef.sampledQueue.load(),
+                                sink->getFramesPerBurst(), sink->getBufferCapacityInFrames(),
+                                hw > 0 ? hw : sink->getSampleRate(), requested);''',
+       '''                            const bool standard = sink->getPerformanceMode() == oboe::PerformanceMode::None;
+                            const int target = guard.observe (outErrors, sink->getBufferSizeInFrames(),
+                                sink->getFramesPerBurst(), sink->getBufferCapacityInFrames(),
+                                ! standard && hw > 0 ? hw : sink->getSampleRate(), requested, standard);''')
+
 # Reuse JUCE's prepared-client check when a new maximum exceeds the initial
 # one. Fixed clients retain their original bound. All slices are immediate.
 revise(MANAGER_EDITS, 'apexLiveDevice = (',
