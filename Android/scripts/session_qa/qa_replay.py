@@ -30,7 +30,7 @@ sys.dont_write_bytecode = True
 pkg = 'com.xziel.apex.mobileportrait'
 clock = time.monotonic
 end = None
-report = {'schema': 4, 'runs': []}
+report = {'schema': 5, 'runs': []}
 
 
 class ProbeError(Exception):
@@ -269,6 +269,42 @@ def projectlog(pid):
     return adb('logcat','-d','--pid='+pid,'-s','APEX_PROJECT_OPEN:I',optional=True)
 
 
+def frame_numbers(pid,tag,pattern):
+    """Only accept a complete numeric message from this launch's process and tag."""
+    if not re.fullmatch(r'[1-9][0-9]*',pid):
+        return None
+    logs=adb('logcat','-b','main','-d','--pid='+pid,'-v','raw','-s',tag+':I',
+             optional=True,timeout=5)
+    for line in reversed(logs.splitlines()):
+        match=re.fullmatch(pattern,line)
+        if match:
+            return tuple(map(int,match.groups()))
+    return None
+
+
+def frame_profile(pid):
+    values=frame_numbers(pid,'APEX_FRAME_PROFILE',r'compact=([01]) direct=([01])')
+    if values is not None:
+        return dict(compact=values[0],direct=values[1])
+    return None
+
+
+def frame_cost(pid):
+    return frame_numbers(pid,'APEX_FRAME_COST',
+                         r'frames=([0-9]{1,9}) direct=([0-9]{1,9}) pixels=([0-9]{1,16})')
+
+
+def frame_cost_delta(first,last):
+    # These cumulative samples are emitted every 15 frames. They are approximate
+    # boundary deltas, not a second FPS measurement. Skip gaps and counter resets.
+    if first is None or last is None or first[1]>first[0] or last[1]>last[0]:
+        return None
+    frames,direct,pixels=(b-a for a,b in zip(first,last))
+    if frames>0 and 0<=direct<=frames and pixels>=0:
+        return dict(frames=frames,direct=direct,pixels=pixels)
+    return None
+
+
 def restore(row,picked,pid):
     next_check=0
     while clock()<end-45:
@@ -441,11 +477,15 @@ def transport(row,pid):
         start=clock()
         stage(row,'play_command')
         first=qa_audio.snapshot(adb,pid)
+        cost_start=frame_cost(pid)
         # No adb polling, screenshots or memory reads between boundaries.
         time.sleep(args.seconds)
         last=qa_audio.snapshot(adb,pid)
         row['metrics']=qa_audio.summarize(first,last)
         row['playing_s']=elapsed(start)
+        cost=frame_cost_delta(cost_start,frame_cost(pid))
+        if cost is not None:
+            row['frame_cost_delta']=cost
     finally:
         row['audio_output']=capture.finish()
     # Check the play indicator only AFTER closing the PCM and CPU measurement.
@@ -492,7 +532,8 @@ def exercise(row,source,token):
         shell('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+remote,optional=True)
         stage(row,'launch')
         start=clock()
-        response=shell('am','start','-W','-n',pkg+'/.ApexImmersiveActivity',timeout=90)
+        extras=('--ez','apex_reference_graphics','true') if row['build']=='reference' else ()
+        response=shell('am','start','-W','-n',pkg+'/.ApexImmersiveActivity',*extras,timeout=90)
         require('Error:' not in response,'launch_failed')
         row['launch_s']=elapsed(start)
         time.sleep(3)
@@ -516,6 +557,8 @@ def exercise(row,source,token):
         time.sleep(4)
         row['ready_memory']=meminfo()
         row['ready_focus']=focus()
+        if row['build']!='baseline':
+            row['frame_profile']=frame_profile(pid)
         transport(row,pid)
     except Exception as exc:
         row['error']=error_code(exc)
@@ -538,6 +581,10 @@ def exercise(row,source,token):
         row['status']='transport_unconfirmed'
         if row.get('visible_stop'):
             row['status']='passed' if row['audio_output'].get('steady_signal') else 'signal_unconfirmed'
+            if row['status']=='passed' and row['build']!='baseline':
+                expected=dict(compact=int(row['build']=='candidate'),direct=1)
+                if row.get('frame_profile')!=expected:
+                    row['status']='profile_unconfirmed'
     checkpoint()
 
 
@@ -551,8 +598,9 @@ def configure():
     require(arch=='x86_64' and api==33 and cores==2 and ram and 1450*1024<=ram<=2048*1024,'emulator_profile')
     report['profile']=dict(guest_visible_kib=ram,api=api,arch='x86_64',cores=cores)
     require('package:'+pkg not in shell('pm','list','packages').splitlines(),'existing_installation')
-    with zipfile.ZipFile(args.apk) as z:
-        z.getinfo('lib/x86_64/libjuce_jni.so')
+    for apk in (args.apk,args.candidate):
+        with zipfile.ZipFile(apk) as z:
+            z.getinfo('lib/x86_64/libjuce_jni.so')
     shell('input','keyevent','KEYCODE_WAKEUP')
     shell('wm','dismiss-keyguard')
     shell('settings','put','secure','immersive_mode_confirmations','confirmed')
@@ -596,15 +644,16 @@ def main():
             stage(report,'trials')
             size=report['profile']['size']
             density=int(re.findall(r'\d+',shell('wm','density'))[-1])
-            # ABBA balances order and emulator warm-up. Each run is a fresh install.
-            # The last pass opens the unedited session with the candidate.
+            # ABCCBA balances order and emulator warm-up. B and C share one APK.
+            # The seventh fresh install opens the unedited session in auto mode.
             for index,(build,source) in enumerate((
-                    ('baseline',peak),('candidate',peak),('candidate',peak),
-                    ('baseline',peak),('candidate',args.session))):
+                    ('baseline',peak),('reference',peak),('candidate',peak),
+                    ('candidate',peak),('reference',peak),('baseline',peak),
+                    ('candidate',args.session))):
                 if installed:
                     require('Success' in adb('uninstall',pkg,timeout=90),'uninstall_failed')
                     installed=False
-                apk=args.candidate if build=='candidate' else args.apk
+                apk=args.apk if build=='baseline' else args.candidate
                 require('Success' in adb('install','-g',apk,timeout=190),'install_failed')
                 installed=True
                 require(size==list(map(int,re.findall(r'(\d+)x(\d+)',shell('wm','size'))[-1]))
@@ -623,7 +672,7 @@ def main():
     report['status']='failed'
     code=1
     if ('error' not in report and report.get('removed_app') and report.get('original_unchanged')
-            and len(report['runs'])==5 and all(r['status']!='failed' for r in report['runs'])):
+            and len(report['runs'])==7 and all(r['status']!='failed' for r in report['runs'])):
         code=0 if all(r['status']=='passed' for r in report['runs']) else 2
         report['status']='passed' if not code else 'partial'
     stage(report,'complete')
