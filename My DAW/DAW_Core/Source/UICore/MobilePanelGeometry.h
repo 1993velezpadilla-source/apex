@@ -17,11 +17,18 @@ struct FadeGrip { float x=0, y=0; bool visible=false; };
 inline FadeGrip fadeGrip(bool editing, bool incoming, float span, float gain,
                          int width, int height, int header) noexcept
 {
-    if (!editing || !(span>0.f) || width<48 || height-header<12) return {};
-    const float inset=std::fmin(width*.5f,std::fmax(14.f,span*.5f));
-    const float y=height-(height-header)*gain;
-    return {incoming ? inset : width-inset,
-            std::fmax(float(header+6),std::fmin(float(height-6),y)),true};
+    if (!editing || !(span>0.f) || width<100 || height-header<12) return {};
+    // The square length targets are 14 units wide. At short spans the
+    // midpoint would sit underneath a square. Leave a gap for touch and
+    // separate the two midpoints even if both spans fill the clip.
+    float x=std::fmin(width*.5f-8.f,std::fmax(14.f,span*.5f));
+    float y=std::fmax(float(header+6),std::fmin(float(height-6),height-(height-header)*gain));
+    if (span<42.f)
+    {
+        if (height-header>=28) y=std::fmax(y,float(header+22));
+        else x=std::fmin(width*.5f-6.f,std::fmax(14.f,span)+7.f);
+    }
+    return {incoming ? x : width-x,y,true};
 }
 
 // Per strip. The owner only passes releases that began on its thumb.

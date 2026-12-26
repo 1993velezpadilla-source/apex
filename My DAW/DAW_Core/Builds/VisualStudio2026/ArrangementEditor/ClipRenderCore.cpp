@@ -497,8 +497,8 @@ namespace ArrangementEditor
         if (fadeEditing() && pos.y >= clipHeaderHeight())
         {
             // Keep length controls and the trim grips reachable when zoomed out.
-            if (fadeInHandleRect().contains(pos)) return Zone::FadeIn;
-            if (fadeOutHandleRect().contains(pos)) return Zone::FadeOut;
+            if (fadeInHandleRect().withHeight(kHandleSize).contains(pos)) return Zone::FadeIn;
+            if (fadeOutHandleRect().withHeight(kHandleSize).contains(pos)) return Zone::FadeOut;
             if (trimMarkerRect(true).contains(pos.toFloat())) return Zone::ResizeLeft;
             if (trimMarkerRect(false).contains(pos.toFloat())) return Zone::ResizeRight;
             const auto a = bendHandle(true), b = bendHandle(false);
@@ -1840,10 +1840,14 @@ namespace ArrangementEditor
             {
                 const auto length=incoming ? m_model->fadeInLength : m_model->fadeOutLength;
                 const auto half=float(length*m_zoom.getPixelsPerSecond()*.5);
-                if (half<14.f)
+                const float mid=incoming ? half : getWidth()-half;
+                const auto shape=int(incoming ? m_model->fadeInCurve : m_model->fadeOutCurve);
+                const float midY=getHeight()-(getHeight()-clipHeaderHeight())*
+                    DAW::SoundEngine::ApexClipGainFadeCore::curve(.5f,shape);
+                if (std::abs(mid-bend.getCentreX())>.5f || std::abs(midY-bend.getCentreY())>.5f)
                 {
                     g.setColour(juce::Colour(0xff58e1f1));
-                    g.drawLine(incoming ? half : getWidth()-half,bend.getCentreY(),
+                    g.drawLine(mid,midY,
                                bend.getCentreX(),bend.getCentreY(),1.f);
                 }
                 g.setColour(juce::Colour(0xff081823));

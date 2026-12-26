@@ -16,6 +16,26 @@ permissions:
   actions: read
 
 jobs:
+  mac-desktop:
+    if: github.ref_name == 'feature/android-port-workflow-20261226'
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify the shared arranger and mixer in the macOS desktop build
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          cmake -S Apple -B desktop-build -G Xcode \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+          cmake --build desktop-build --config Release --target APEX --parallel 3
   layout:
     runs-on: ubuntu-latest
     steps:

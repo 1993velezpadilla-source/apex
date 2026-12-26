@@ -207,6 +207,7 @@ public:
     {
         if (trackManager_)
             trackManager_->removeListener(this);
+        if (trackManager_ != tm) bypassMemory_.clear();
         trackManager_ = tm;
         if (trackManager_)
             trackManager_->addListener(this);
@@ -214,6 +215,7 @@ public:
 
     void trackRemoved(const TrackID& removedId) override
     {
+        bypassMemory_.erase(removedId);
         if (!track_ || track_->getID() != removedId) return;
 
         // The Track and its PluginChain may be destroyed as soon as this

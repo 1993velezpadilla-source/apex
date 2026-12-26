@@ -1959,6 +1959,7 @@ namespace ArrangementEditor
                 container->setInterceptsMouseClicks(! m_viewOnlyMode, ! m_viewOnlyMode);
         for (auto& entry : m_recordedLanes)
             entry.second->setEditable(!m_viewOnlyMode);
+        layoutLaneStack(true);
 
         if (m_viewOnlyMode)
         {
@@ -10808,6 +10809,7 @@ void ArrangementViewCore::showAutomationLane(
         }
 
         updateAutomationLayout();
+        updateClipAutomationDim();
         repaint();
         DBG("[TIMELINE-RECOVERY] showAutomationLane track=" << trackId << " target=" << parameterId << " owner=apex");
         return;
