@@ -48,12 +48,12 @@ test -r /dev/kvm && test -w /dev/kvm
 echo no | avdmanager create avd --force -n sessionqa -k 'system-images;android-33;google_apis;x86_64' --device pixel_6 >"$private/setup.log" 2>&1
 avd="$ANDROID_AVD_HOME/sessionqa.avd/config.ini"
 sed -i '/^hw.ramSize=/d; /^hw.cpu.ncore=/d' "$avd"
-printf '\nhw.ramSize=2048\nhw.cpu.ncore=2\n' >> "$avd"
+printf '\nhw.ramSize=4096\nhw.cpu.ncore=2\n' >> "$avd"
 adb start-server
-emulator -avd sessionqa -port 5554 -grpc 8554 -grpc-use-token -accel on -no-window -gpu swiftshader_indirect -cores 2 -memory 2048 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
+emulator -avd sessionqa -port 5554 -grpc 8554 -grpc-use-token -accel on -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
 qpid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true; wait "$qpid" || true' EXIT
-echo "Starting the two-core emulator"
+echo "Starting the 4 GiB two-core emulator"
 for i in {1..200}; do
     if ! kill -0 "$qpid" 2>/dev/null; then
         echo 'Android emulator exited during boot'
@@ -74,4 +74,8 @@ adb shell am force-stop com.google.android.apps.nexuslauncher || true
 adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
 adb push "$private/control.jar" /data/local/tmp/control.jar
 adb shell chmod 444 /data/local/tmp/control.jar
-/usr/bin/python3 -B qa_replay.py --apk "$private/preview.apk" --candidate "$private/new.apk" --session "$private/input.apexzip" --seconds 24 --out "$RUNNER_TEMP/metrics.json"
+compare=()
+if [[ -n "${CANDIDATE_RUN_ID:-}" ]]; then
+    compare=(--candidate "$private/new.apk")
+fi
+/usr/bin/python3 -B qa_replay.py --apk "$private/preview.apk" "${compare[@]}" --session "$private/input.apexzip" --seconds 24 --out "$RUNNER_TEMP/metrics.json"

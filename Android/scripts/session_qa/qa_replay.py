@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare the previous and candidate APKs on a disposable English Android 13 AVD.
+"""Measure one or two APKs on a disposable 4 GiB English Android 13 AVD.
 
-Run qa_replay.py --apk /private/app.apk --candidate /private/new.apk --session /private/session.apexzip
+Run qa_replay.py --apk /private/app.apk [--candidate /private/new.apk] --session /private/session.apexzip
                  --out /private/metrics.json [--repo .]
 Only the bounded, aggregate metrics in --out may leave the disposable runner.
 Use Python 3.10+, adb, qa_audio.py and ffmpeg. No adb root required.
@@ -30,7 +30,7 @@ sys.dont_write_bytecode = True
 pkg = 'com.xziel.apex.mobileportrait'
 clock = time.monotonic
 end = None
-report = {'schema': 5, 'runs': []}
+report = {'schema': 7, 'runs': []}
 
 
 class ProbeError(Exception):
@@ -192,7 +192,8 @@ def tap_label(ui,row,reason,*labels):
 
 
 def focus():
-    rows = shell('dumpsys','window',optional=True).splitlines()
+    # The full window dump can prepend a stale launcher focus from LAST ANR.
+    rows = shell('dumpsys','window','displays',optional=True).splitlines()
     line = next((v for v in rows if 'mCurrentFocus=' in v), '')
     if 'documentsui' in line.lower(): return 'documents'
     if 'not responding' in line.lower() or 'error:' in line.lower(): return 'system_dialog'
@@ -458,6 +459,19 @@ def control():
     checkpoint()
 
 
+def continuity(metrics,output):
+    """Keep measurable delivery deficits separate from the transport smoke test."""
+    deficit=metrics.get('audioflinger_underrun_ms')
+    interval=metrics.get('measurement_s')
+    gaps=output.get('zero_spans_10ms')
+    result=dict(missing_percent=None, status='unconfirmed')
+    if deficit is not None and interval and interval>0:
+        result['missing_percent']=round(deficit/(10*interval),4)
+        if gaps is not None and output.get('steady_signal') and not output.get('error'):
+            result['status']='interruptions_observed' if deficit or gaps else 'none_observed'
+    return result
+
+
 def transport(row,pid):
     import qa_audio
     stage(row,'ready_for_play')
@@ -488,7 +502,9 @@ def transport(row,pid):
             row['frame_cost_delta']=cost
     finally:
         row['audio_output']=capture.finish()
-    # Check the play indicator only AFTER closing the PCM and CPU measurement.
+    row['continuity']=continuity(row['metrics'],row['audio_output'])
+    # A single in-play sample, outside the PCM and CPU measurement window.
+    row['playing_memory_after_capture']=meminfo()
     x=markers(frame())
     time.sleep(1.0)
     y=markers(frame())
@@ -532,8 +548,7 @@ def exercise(row,source,token):
         shell('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+remote,optional=True)
         stage(row,'launch')
         start=clock()
-        extras=('--ez','apex_reference_graphics','true') if row['build']=='reference' else ()
-        response=shell('am','start','-W','-n',pkg+'/.ApexImmersiveActivity',*extras,timeout=90)
+        response=shell('am','start','-W','-n',pkg+'/.ApexImmersiveActivity',timeout=90)
         require('Error:' not in response,'launch_failed')
         row['launch_s']=elapsed(start)
         time.sleep(3)
@@ -557,8 +572,7 @@ def exercise(row,source,token):
         time.sleep(4)
         row['ready_memory']=meminfo()
         row['ready_focus']=focus()
-        if row['build']!='baseline':
-            row['frame_profile']=frame_profile(pid)
+        row['frame_profile']=frame_profile(pid)
         transport(row,pid)
     except Exception as exc:
         row['error']=error_code(exc)
@@ -581,10 +595,8 @@ def exercise(row,source,token):
         row['status']='transport_unconfirmed'
         if row.get('visible_stop'):
             row['status']='passed' if row['audio_output'].get('steady_signal') else 'signal_unconfirmed'
-            if row['status']=='passed' and row['build']!='baseline':
-                expected=dict(compact=int(row['build']=='candidate'),direct=1)
-                if row.get('frame_profile')!=expected:
-                    row['status']='profile_unconfirmed'
+            if row['status']=='passed' and row.get('frame_profile') is None:
+                row['status']='profile_unconfirmed'
     checkpoint()
 
 
@@ -595,12 +607,17 @@ def configure():
     arch=shell('getprop','ro.product.cpu.abi')
     cores=int(shell('nproc'))
     ram=number(shell('cat','/proc/meminfo'),r'^MemTotal:\s*(\d+)')
-    require(arch=='x86_64' and api==33 and cores==2 and ram and 1450*1024<=ram<=2048*1024,'emulator_profile')
-    report['profile']=dict(guest_visible_kib=ram,api=api,arch='x86_64',cores=cores)
+    # MemTotal excludes memory reserved by the kernel. Reject a smaller AVD.
+    require(arch=='x86_64' and api==33 and cores==2 and ram and 3584*1024<=ram<=4096*1024,'emulator_profile')
+    report['profile']=dict(configured_mib=4096,guest_visible_kib=ram,api=api,arch='x86_64',cores=cores)
     require('package:'+pkg not in shell('pm','list','packages').splitlines(),'existing_installation')
-    for apk in (args.apk,args.candidate):
+    report['apk_sha256']={}
+    for build,apk in (('baseline',args.apk),('candidate',args.candidate)):
+        if apk is None: continue
         with zipfile.ZipFile(apk) as z:
             z.getinfo('lib/x86_64/libjuce_jni.so')
+        report['apk_sha256'][build]=sha(apk).hex()
+    require(len(set(report['apk_sha256'].values()))==len(report['apk_sha256']),'duplicate_apk')
     shell('input','keyevent','KEYCODE_WAKEUP')
     shell('wm','dismiss-keyguard')
     shell('settings','put','secure','immersive_mode_confirmations','confirmed')
@@ -612,18 +629,24 @@ def configure():
     require(report['profile']['size'][1]>report['profile']['size'][0],'portrait_required')
 
 
+def trial_plan(peak,original,compare):
+    # Fresh installs in ABBA order balance warm-up. Report the original cursor separately.
+    order=('baseline','candidate','candidate','baseline') if compare else ('baseline','baseline')
+    return [(build,peak) for build in order]+[('candidate' if compare else 'baseline',original)]
+
+
 def main():
     global args,dump
     parser=argparse.ArgumentParser()
     parser.add_argument('--apk',type=Path,required=True)
-    parser.add_argument('--candidate',type=Path,required=True)
+    parser.add_argument('--candidate',type=Path)
     parser.add_argument('--session',type=Path,required=True)
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--serial')
     parser.add_argument('--repo',type=Path)
     parser.add_argument('--seconds',type=float,default=15)
     args=parser.parse_args()
-    if args.out.resolve() in (args.apk.resolve(),args.candidate.resolve(),args.session.resolve()): return 1
+    if any(args.out.resolve()==p.resolve() for p in (args.apk,args.candidate,args.session) if p): return 1
     if args.serial: os.environ['ANDROID_SERIAL']=args.serial
     os.umask(0o077)
     args.out.parent.mkdir(exist_ok=True,parents=True)
@@ -644,12 +667,9 @@ def main():
             stage(report,'trials')
             size=report['profile']['size']
             density=int(re.findall(r'\d+',shell('wm','density'))[-1])
-            # ABCCBA balances order and emulator warm-up. B and C share one APK.
-            # The seventh fresh install opens the unedited session in auto mode.
-            for index,(build,source) in enumerate((
-                    ('baseline',peak),('reference',peak),('candidate',peak),
-                    ('candidate',peak),('reference',peak),('baseline',peak),
-                    ('candidate',args.session))):
+            require(size==[1080,2400] and density==420,'unexpected_native_size')
+            trials=trial_plan(peak,args.session,args.candidate is not None)
+            for index,(build,source) in enumerate(trials):
                 if installed:
                     require('Success' in adb('uninstall',pkg,timeout=90),'uninstall_failed')
                     installed=False
@@ -672,7 +692,7 @@ def main():
     report['status']='failed'
     code=1
     if ('error' not in report and report.get('removed_app') and report.get('original_unchanged')
-            and len(report['runs'])==7 and all(r['status']!='failed' for r in report['runs'])):
+            and len(report['runs'])==len(trials) and all(r['status']!='failed' for r in report['runs'])):
         code=0 if all(r['status']=='passed' for r in report['runs']) else 2
         report['status']='passed' if not code else 'partial'
     stage(report,'complete')
