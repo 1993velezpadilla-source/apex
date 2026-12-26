@@ -1059,6 +1059,18 @@ public:
             for (;index<getNumSlots();++index)
                 if (auto* s=getSlot(index);s && s->getPluginInstanceId()==d.instance) break;
             if (index>=getNumSlots()) return false;
+            if (edit.kind == PluginEdit::Kind::Preset)
+            {
+                auto* slot = getSlot(index);
+                juce::String error;
+                if (!slot->restorePluginState(edit.preset(forward),error))
+                {
+                    slot->restorePluginState(edit.preset(!forward),error);
+                    return false;
+                }
+                if (auto* processor = slot->getProcessor()) processor->updateHostDisplay();
+                return true;
+            }
             juce::AudioProcessorParameter* param=nullptr;
             if (edit.kind==PluginEdit::Kind::Parameter)
             {
@@ -2315,6 +2327,67 @@ public:
         refreshAutomationContexts();
         notifyChanged();
         return allSlotsRestored;
+    }
+
+    bool pendingPresetUnits() const
+    {
+       #if JUCE_IOS && JUCE_PLUGINHOST_AU
+        for (const auto& request : pendingAudioUnits_)
+            if (!request.expired()) return true;
+       #endif
+        return false;
+    }
+
+    bool canCapturePreset(juce::String& reason) const
+    {
+        if (!pendingPresetUnits() && deferredRecoverySlots_.empty()) return true;
+        reason = "A plugin is still loading or unavailable. The FX chain was left unchanged.";
+        return false;
+    }
+
+    bool commitPreparedPreset(PluginChainCore& candidate, juce::ValueTree& before,
+                              juce::ValueTree& after, juce::String& reason)
+    {
+        if (!candidate.canCapturePreset(reason) || !canCapturePreset(reason)) return false;
+        if (&candidate == this || candidate.slots_.empty() || sampleRate_ != candidate.sampleRate_
+            || blockSize_ != candidate.blockSize_)
+        {
+            reason = "Audio configuration changed. Please reload the preset.";
+            return false;
+        }
+        if (!candidate.setActiveSidechainBusConfig(sidechainAuxInputBuses_,reason)
+            || !captureStateForPersistence(before,reason)
+            || !candidate.captureStateForPersistence(after,reason)) return false;
+
+        // Only an unpublished, completely restored candidate reaches this point.
+        // Keep previous snapshots alive using the normal slot retirement path.
+        candidate.publishEmptySnapshot();
+        {
+            ControlEditScope edit(*this);
+            if (!edit) { reason = "Audio engine busy. Please retry."; return false; }
+            juce::ScopedValueSetter<bool> replay(PluginEditScope::replaying,true);
+            for (int i = 0; i < getNumSlots(); ++i)
+            {
+                removeSlotAutomation(i);
+                auto& slot = slots_[size_t(i)];
+                if (slot)
+                {
+                    slot->closeEditor();
+                    retiredSlots_.push_back(std::move(slot));
+                }
+                retireBypassCore(std::move(bypassCores_[size_t(i)]));
+            }
+            slots_ = std::move(candidate.slots_);
+            bypassCores_ = std::move(candidate.bypassCores_);
+            activeSidechainAuxInputBuses_ = std::move(candidate.activeSidechainAuxInputBuses_);
+            for (const auto& slot : slots_) attachPlayhead(slot.get());
+            setChainOutputMix(candidate.getChainOutputMix());
+            prepareSidechainScratchCapacity(blockSize_);
+            refreshAutomationContexts();
+            publishSnapshot();
+        }
+        notifyChanged();
+        return true;
     }
 
     /** Compatibility restore wrapper. */

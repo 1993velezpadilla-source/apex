@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../Source/UICore/CursorThemeCore.h"
 #include "../../../Source/ApexHoldRipple.h"
 
 #include "../../../Source/UICore/ApexSelectionSheet.h"
@@ -38,6 +39,17 @@ namespace DAW {
 class AutomationLaneComponent : public juce::Component, public juce::ChangeListener
 {
 public:
+    juce::MouseCursor getMouseCursor() override
+    {
+        using C = DAW::CursorThemeCore;
+        using K = C::CursorKind;
+        if (pen_.brushMode() || freehandArmed_ || freehandDrawing_) return C::getToolCursor(K::BrushTool);
+        if (eraseTool_ || pen_.eraseMode()) return C::getToolCursor(K::EraseTool);
+        if (pen_.curveMode()) return C::getToolCursor(K::CurveTool);
+        if (drawTool_) return C::getToolCursor(K::DrawTool);
+        return C::getDefaultArrow();
+    }
+
     AutomationLaneComponent(AutomationUIHelper& helper,
                            const TrackID& trackId,
                            const juce::String& parameterId)

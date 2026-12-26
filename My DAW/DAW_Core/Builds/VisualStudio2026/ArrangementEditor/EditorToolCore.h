@@ -83,7 +83,13 @@ namespace ArrangementEditor
 
         EditorTool getActiveTool() const { return m_active; }
         bool useTouchBladeSwipe() const noexcept { return touchBladeSwipe_; }
-        void setTouchBladeSwipe(bool enabled) noexcept { touchBladeSwipe_ = enabled; }
+        void setTouchBladeSwipe(bool enabled)
+        {
+            if (touchBladeSwipe_ == enabled) return;
+            touchBladeSwipe_ = enabled;
+            if (m_active == EditorTool::Split)
+                m_listeners.call([](Listener& l) { l.activeToolChanged(EditorTool::Split); });
+        }
 
         juce::Value multipleSelectEnabled { juce::var(false) };
 

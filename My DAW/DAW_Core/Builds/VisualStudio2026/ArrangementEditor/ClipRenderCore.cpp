@@ -11,6 +11,7 @@
 #include "../../../Source/UICore/PlaylistWaveformGeometryCore.h"
 #include "ClipBodyColourCore.h"
 #include "ArrangementViewCore.h"
+#include "ArrangementToolCursor.h"
 #include "EditorToolCore.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
 #include "PatternClipRenderer.h"
@@ -510,11 +511,8 @@ namespace ArrangementEditor
             return setMouseCursor(C::getDefaultArrow());
         auto* view = findParentComponentOfClass<ArrangementViewCore>();
         const auto tool = view ? view->getToolState().getActiveTool() : EditorTool::Select;
-        if (tool == EditorTool::Zoom) return setMouseCursor(C::getHand());
-        if (tool == EditorTool::TimeScrub) return setMouseCursor(C::getResizeWE());
-        if (tool == EditorTool::Draw || tool == EditorTool::Split) return setMouseCursor(C::getCrosshair());
-        if ((tool != EditorTool::Select && tool != EditorTool::Stretch) || !m_selected || m_model->locked)
-            return setMouseCursor(C::getDefaultArrow());
+        if (tool != EditorTool::Select) return setMouseCursor(cursorForTool(tool));
+        if (!m_selected || m_model->locked) return setMouseCursor(C::getDefaultArrow());
         if (z != Zone::None) return setMouseCursor(C::getResizeWE());
         if (e.y < clipHeaderHeight() && !moveGripRect().contains(e.getPosition()))
             return setMouseCursor(C::getDefaultArrow());
@@ -652,11 +650,10 @@ namespace ArrangementEditor
             const bool header = !bladeHandle && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn);
             if (!header && tool != EditorTool::Select && tool != EditorTool::Stretch)
             {
-                if (tool == EditorTool::MultiSelect || DAW::ApexPointerPolicy::isDirect(e))
+                if (tool == EditorTool::Split || tool == EditorTool::MultiSelect || DAW::ApexPointerPolicy::isDirect(e))
                 {
                     if (tool == EditorTool::Split && m_model->locked) return;
-                    if (tool == EditorTool::Split && DAW::ApexPointerPolicy::shouldKineticPan(e)
-                        && view->getToolState().useTouchBladeSwipe())
+                    if (tool == EditorTool::Split && view->getToolState().useTouchBladeSwipe())
                     {
                         m_toolTapPending = true;
                         m_toolTapEpoch = view->getTouchGestureEpoch();
@@ -669,8 +666,8 @@ namespace ArrangementEditor
                         if (auto* vp = findParentComponentOfClass<juce::Viewport>())
                             visible = visible.getIntersection(getLocalArea(vp, vp->getLocalBounds()));
                         view->claimBlade(this);
-                        m_bladeTop = 0;
-                        const int bottom = juce::jmax(1, visible.getBottom() - int(bladeHandleRect().getHeight()));
+                        m_bladeTop = visible.getY();
+                        const int bottom = juce::jmax(m_bladeTop + 1, visible.getBottom() - int(bladeHandleRect().getHeight()));
                         m_bladePreviewY.store(m_bladeTop, std::memory_order_relaxed);
                         m_touchBlade.begin(e.source.getIndex(), e.getScreenX(), e.getScreenY(),
                                            onHandle, bottom-m_bladeTop);

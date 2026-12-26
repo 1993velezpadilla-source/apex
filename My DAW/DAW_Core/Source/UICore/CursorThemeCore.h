@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "ApexToolGlyph.h"
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -34,6 +35,8 @@ public:
     {
         Arrow, Crosshair, Hand, DragHand, GrabHandB, IBeam,
         ResizeNS, ResizeWE, ResizeNWSE, ResizeNESW, SizeAll, Wait,
+        Scissors, RazorArea, EraseTool, DrawTool, GlueTool, MuteTool,
+        StretchTool, ZoomTool, ScrubTool, MultiTool, BrushTool, CurveTool,
         NumKinds
     };
 
@@ -68,7 +71,10 @@ public:
         case CursorKind::ResizeNESW: getResizeNESW();   break;
         case CursorKind::SizeAll:    getSizeAll();      break;
         case CursorKind::Wait:       getWait();         break;
-        default: return false;
+        default:
+            if (kind < CursorKind::Scissors || kind >= CursorKind::NumKinds) return false;
+            getToolCursor(kind);
+            break;
         }
         auto& a = artworkFor(kind);
         if (! a.img.isValid())
@@ -178,6 +184,41 @@ public:
      *     cursors on native surfaces (plugin editor content, other threads).
      *  Message thread only. Idempotent. */
     static void installGlobalCursorTheme();
+
+    // Use the Tools panel artwork on every input device. The small cyan
+    // cross marks the exact edit coordinate without covering it with the tool.
+    static juce::MouseCursor getToolCursor(CursorKind kind)
+    {
+        using G = phoneui::Glyph;
+        static constexpr G glyphs[] = {
+            G::Split, G::Razor, G::Eraser, G::Draw, G::Glue, G::Mute,
+            G::Stretch, G::Zoom, G::Scrub, G::MultiSelect, G::Brush, G::Automation
+        };
+        static_assert(sizeof(glyphs)/sizeof(*glyphs) == int(CursorKind::NumKinds) - int(CursorKind::Scissors));
+        if (kind < CursorKind::Scissors || kind >= CursorKind::NumKinds) return getDefaultArrow();
+        auto& art = artworkFor(kind);
+        if (art.img.isValid()) return art.cursor;
+        const auto glyph = glyphs[int(kind) - int(CursorKind::Scissors)];
+        art.retina = juce::Image(juce::Image::ARGB, 64, 64, true);
+        {
+            juce::Graphics g(art.retina);
+            g.addTransform(juce::AffineTransform::scale(2.f));
+            const juce::Rectangle<float> box(6.f, 6.f, 25.f, 25.f);
+            phoneui::drawGlyph(g, glyph, box, juce::Colour(0xff120c25), 4.9f);
+            phoneui::drawGlyph(g, glyph, box, juce::Colour(0xffed369d), 2.95f);
+            phoneui::drawGlyph(g, glyph, box.translated(0.f,-.35f), juce::Colour(0xfffff1fc), 1.55f);
+            for (const float w : { 3.2f, 1.55f })
+            {
+                g.setColour(juce::Colour(w > 2.f ? 0xff090d22 : 0xff70fffc));
+                g.drawLine(1.f, 4.f, 7.f, 4.f, w);
+                g.drawLine(4.f, 1.f, 4.f, 7.f, w);
+            }
+        }
+        art.img = art.retina.rescaled(32,32,juce::Graphics::highResamplingQuality);
+        art.hotX = art.hotY = 4;
+        art.cursor = juce::MouseCursor(art.retina, 4, 4, 2.f);
+        return art.cursor;
+    }
 
 private:
     CursorThemeCore() = delete;

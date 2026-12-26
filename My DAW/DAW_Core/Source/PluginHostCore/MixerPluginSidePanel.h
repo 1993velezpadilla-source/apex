@@ -1,4 +1,5 @@
 #pragma once
+#include "UserPresetUI.h"
 #include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "../UICore/CursorThemeCore.h"
@@ -75,11 +76,12 @@ public:
     static constexpr int kSlotHeight      = 56;
     static constexpr int kMaxVisibleSlots = 5;
 
+    int presetRow() const noexcept { return getWidth() < 330 ? 32 : 0; }
     int headerHeight() const noexcept { return getHeight() < 166 ? 34 : getHeight() < 213 ? 40 : 56; }
     int controlsHeight() const noexcept { return getHeight() < 166 ? 30 : getHeight() < 213 ? 34 : 50; }
     int addHeight() const noexcept { return getHeight() < 166 ? 30 : getHeight() < 213 ? 34 : 48; }
     int slotHeight() const noexcept { return juce::jlimit(30,kSlotHeight,viewport_.getHeight()-8); }
-    int getViewportTop() const noexcept { return headerHeight() + controlsHeight(); }
+    int getViewportTop() const noexcept { return headerHeight() + presetRow() + controlsHeight(); }
     int getMaxViewportH()  const noexcept { return kMaxVisibleSlots * kSlotHeight + 8; }
 
     std::function<void(const TrackID& srcTrack, int srcSlot,
@@ -126,6 +128,8 @@ public:
     std::function<bool()> isSlimePinned;
     void setPhonePresentation(bool phone) { phonePresentation_ = phone; layoutHeader(); repaint(); }
     std::function<bool()> isRecording;
+    std::function<std::weak_ptr<PluginChainCore>(const TrackID&)> presetChain;
+    std::function<void(PluginChainCore&, const juce::ValueTree&, const juce::ValueTree&)> onChainPresetLoaded;
     std::function<void(PluginChainCore&, const juce::ValueTree&, const juce::ValueTree&)> onChainPasted;
 
     std::function<void(int slotIndex, const juce::ModifierKeys&)> onSlotClickedWithModifiers;
@@ -148,6 +152,8 @@ public:
     explicit MixerPluginSidePanel(PluginScannerCore& scanner)
         : scanner_(scanner)
     {
+        presetButtons_.invoke = [this](juce::Component&, bool save) { showChainPreset(save); };
+        addAndMakeVisible(presetButtons_);
         // One touch owner across plug-ins, Vocal Tune and the space between
         // rows. Don't let JUCE start a second fling behind the eye rail.
         viewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
@@ -229,6 +235,7 @@ public:
 
     void setTrack(Track* track, PluginChainCore* chain)
     {
+        if (track_ != track || chain_ != chain) ++presetEpoch_;
         if (track_ != track) viewport_.setViewPosition(0, 0);
         track_ = track;
         chain_ = chain;
@@ -245,6 +252,7 @@ public:
 
     void clearTrack()
     {
+        ++presetEpoch_;
         track_ = nullptr;
         chain_ = nullptr;
         lastObservedSlotCount_ = -1;
@@ -423,7 +431,7 @@ public:
         cancelPress();
         layoutHeader();
         auto body = getLocalBounds();
-        body.removeFromTop(headerHeight());
+        body.removeFromTop(headerHeight() + presetRow());
         auto strip = body.removeFromTop(controlsHeight());
         strip.removeFromRight(8);
         bypassBtnBounds_ = strip.removeFromLeft(99);
@@ -475,7 +483,7 @@ public:
             return;
         }
 
-        auto controlsArea = getLocalBounds().removeFromTop(getViewportTop()).withTrimmedTop(headerHeight());
+        auto controlsArea = getLocalBounds().removeFromTop(getViewportTop()).withTrimmedTop(headerHeight() + presetRow());
         if (controlsArea.contains(pt))
         {
             if (chain_ == nullptr) return;
@@ -801,6 +809,13 @@ private:
         };
         closeBtnBounds_ = take(icon);
         detachBtnBounds_ = take(icon);
+        if (presetRow() != 0)
+        {
+            auto presetsArea = getLocalBounds().withTrimmedTop(headerHeight()).removeFromTop(presetRow());
+            presetsArea.removeFromRight(juce::jlimit(18,48,getWidth()/6));
+            presetButtons_.setBounds(presetsArea.removeFromRight(190));
+        }
+        else presetButtons_.setBounds(take(row.getWidth() >= 360 ? 184 : 98));
         pasteBounds_ = take(label);
         copyBounds_ = take(label);
         titleBounds_ = row;
@@ -819,6 +834,78 @@ private:
     bool canPaste() const
     {
         return track_ && chain_ && !clipboard_.inserts.empty() && copiedFrom_ != track_->getID();
+    }
+
+    presets::Buttons presetButtons_;
+    std::uint64_t presetEpoch_ = 0;
+
+    void showChainPreset(bool save)
+    {
+        if (!track_ || !chain_ || !presetChain) return;
+        if (isRecording && isRecording()) { presets::error(*this,"Stop recording to manage FX presets."); return; }
+        juce::String reason;
+        if (!chain_->canCapturePreset(reason)) { presets::error(*this,reason); return; }
+        if (save)
+        {
+            juce::ValueTree state;
+            if (!chain_->captureStateForPersistence(state,reason)) { presets::error(*this,reason); return; }
+            if (!state.getNumChildren()) { presets::error(*this,"Add an effect before saving an FX preset."); return; }
+            for (auto slot : state) slot.removeProperty("pluginInstanceId",nullptr);
+            presets::save(*this,"FX",state);
+            return;
+        }
+        const auto weak = presetChain(track_->getID());
+        const auto epoch = ++presetEpoch_;
+        juce::Component::SafePointer<MixerPluginSidePanel> panel(this);
+        presets::load(*this,"FX",[panel,weak,epoch](juce::ValueTree state)
+        {
+            auto live = weak.lock();
+            if (!panel || !live || live.get() != panel->chain_ || epoch != panel->presetEpoch_) return;
+            if (panel->isRecording && panel->isRecording()) return;
+            if (!state.getNumChildren()) { presets::error(*panel,"Empty FX preset."); return; }
+            int index = 0;
+            for (auto slot : state)
+            {
+                if (!slot.hasType("Slot") || !slot.getChildWithName("Description").isValid())
+                { presets::error(*panel,"Invalid FX preset."); return; }
+                slot.setProperty("index",index++,nullptr);
+                slot.setProperty("pluginInstanceId",juce::Uuid().toString(),nullptr);
+            }
+            auto staged = std::make_shared<PluginChainCore>();
+            staged->prepare(live->getPreparedSampleRate(),live->getPreparedBlockSize());
+            juce::String failure;
+            if (!staged->restoreState(state,panel->scanner_.getFormatManager(),failure))
+            {
+                presets::error(*panel,failure.isEmpty() ? "Could not load every plugin." : failure);
+                return;
+            }
+            panel->finishPreset(weak,staged,epoch,juce::Time::getMillisecondCounterHiRes()+60000.);
+        });
+    }
+
+    void finishPreset(std::weak_ptr<PluginChainCore> weak, std::shared_ptr<PluginChainCore> staged,
+                      std::uint64_t epoch, double deadline)
+    {
+        auto live = weak.lock();
+        if (!isShowing() || !live || live.get() != chain_ || epoch != presetEpoch_) return;
+        if (isRecording && isRecording()) { presets::error(*this,"FX load cancelled while recording."); return; }
+        if (staged->pendingPresetUnits())
+        {
+            if (juce::Time::getMillisecondCounterHiRes() >= deadline)
+            { presets::error(*this,"Audio Unit timed out. Your chain was left unchanged."); return; }
+            juce::Component::SafePointer<MixerPluginSidePanel> panel(this);
+            juce::Timer::callAfterDelay(50,[panel,weak,staged,epoch,deadline]
+            {
+                if (panel) panel->finishPreset(weak,staged,epoch,deadline);
+            });
+            return;
+        }
+        juce::ValueTree before, after;
+        juce::String reason;
+        if (!live->commitPreparedPreset(*staged,before,after,reason))
+        { presets::error(*this,reason); return; }
+        if (onChainPresetLoaded) onChainPresetLoaded(*live,before,after);
+        rebuildSlots();
     }
 
     void handleClipboard(HeaderAction action)

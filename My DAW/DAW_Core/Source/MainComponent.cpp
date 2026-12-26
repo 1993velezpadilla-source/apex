@@ -873,6 +873,7 @@ namespace
               transport_(transport),
               ownerComponent_(ownerComponent)
         {
+            addAndMakeVisible(userPresets);
             // Clip effects own a separate editor, without the track Mix and
             // automation strip. Reserve the same draggable title area here.
             setUsingNativeTitleBar(false);
@@ -892,6 +893,18 @@ namespace
                 setAlwaysOnTop(true);
                #endif
             }
+        }
+
+        DAW::presets::Buttons userPresets;
+
+        void resized() override
+        {
+            juce::DocumentWindow::resized();
+            auto bar = getTitleBarArea();
+            for (auto* b : { getMinimiseButton(), getMaximiseButton(), getCloseButton() })
+                if (b && b->isVisible()) bar.setRight(juce::jmin(bar.getRight(), b->getX()));
+            const int w = bar.getWidth() >= 256 ? 184 : bar.getWidth() >= 170 ? 98 : 60;
+            userPresets.setBounds(bar.removeFromRight(w));
         }
 
         void fitWorkspace()
@@ -920,6 +933,7 @@ namespace
             DAW::floatingglass::header(g, grip.toFloat());
             for (auto* b : { getMinimiseButton(), getMaximiseButton(), getCloseButton() })
                 if (b && b->isVisible()) grip.setRight(juce::jmin(grip.getRight(), b->getX()));
+            grip.setRight(juce::jmin(grip.getRight(),userPresets.getX()));
             DAW::PluginInstanceCore::PluginEditorWindow::paintHeaderGrip(g, grip.toFloat(), getName());
         }
 
@@ -3151,6 +3165,32 @@ MainComponent::MainComponent()
                 title, appCore_.getTransport(), getTopLevelComponent(),
                 DAW::PluginInstanceCore::PluginEditorWindow::mobileWorkspace());
             auto* windowRaw = window.get();
+            const auto clipId = c.getID();
+            juce::Component::SafePointer<MainComponent> app(this);
+            windowRaw->userPresets.invoke = [app,clipId,windowKey](juce::Component& anchor, bool save)
+            {
+                if (!app || app->appCore_.getTransport().isRecording()) return;
+                auto* current = app->appCore_.getClipRegionPluginCore().findEntryById(clipId,windowKey);
+                if (!current || !current->instance) return;
+                const auto scope = DAW::presets::key(current->description);
+                if (save)
+                {
+                    juce::MemoryBlock bytes;
+                    try { current->instance->getStateInformation(bytes); }
+                    catch (...) { DAW::presets::error(anchor,"Plugin capture failed."); return; }
+                    DAW::presets::savePlugin(anchor,scope,bytes);
+                    return;
+                }
+                DAW::presets::Safe owner(&anchor);
+                DAW::presets::load(anchor,scope,[app,owner,clipId,windowKey](juce::ValueTree state)
+                {
+                    if (!app || !owner || app->appCore_.getTransport().isRecording()) return;
+                    const auto data = state["data"];
+                    const auto* bytes = data.getBinaryData();
+                    if (!bytes || !app->appCore_.getClipRegionPluginCore().loadPreset(clipId,windowKey,*bytes))
+                        DAW::presets::error(*owner,"Could not restore this clip preset.");
+                });
+            };
             windowRaw->setComponentID(windowKey);
             windowRaw->setContentOwned(editor.release(), true);
             // The owned editor has already sized the window including its
@@ -3833,6 +3873,8 @@ MainComponent::MainComponent()
     mixerViewport_.getHorizontalScrollBar().addListener(this);
     mixerPanel_->onCableRepaintNeeded = [this]
     {
+        if (mixerDocked_ && mixerViewport_.isVisible()
+            && (dockedCableFooter_ > 0) != mixerPanel_->areCablesVisible()) resized();
         cableOverlay_.notifyMotion();
         cableOverlay_.repaint();
     };
@@ -4086,6 +4128,8 @@ MainComponent::MainComponent()
         auto monitorArea = mixerArea.removeFromRight(DAW::MonitorSectionUI::kPreferredWidth);
         monitorSection_->setBounds(monitorArea);
 
+        dockedCableFooter_ = mixerPanel_->areCablesVisible() ? 48 : 0;
+        mixerArea.removeFromBottom(dockedCableFooter_);
         mixerViewport_.setBounds(mixerArea);
         if (mixerDocked_ && slimeSidePanel_ && slimeSidePanel_->isAttached())
             updateSlimeAttachedPosition();
@@ -4452,6 +4496,13 @@ MainComponent::MainComponent()
     pluginSidePanel_->isRecording = [this]
     {
         return appCore_.getTransport().isRecording() || appCore_.getRecordingEngine().isRecording();
+    };
+    pluginSidePanel_->presetChain = [this](const DAW::TrackID& id) { return appCore_.findPresetChain(id); };
+    pluginSidePanel_->onChainPresetLoaded = [this](DAW::PluginChainCore& chain, const juce::ValueTree& before,
+                                                   const juce::ValueTree& after)
+    {
+        CommandManager::getInstance().execute(std::make_unique<PluginChainStateCommand>(
+            chain, appCore_.getPluginScanner().getFormatManager(), before, after, "Load FX Chain Preset", true));
     };
     pluginSidePanel_->onChainPasted = [this](DAW::PluginChainCore& chain, const juce::ValueTree& before,
                                               const juce::ValueTree& after)
@@ -4959,7 +5010,7 @@ MainComponent::MainComponent()
                                    false, bar.canToggleBrush()});
             }
         }
-        entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split touch: Swipe" : "Split touch: Tap",
+        entries.push_back({core->getToolState().useTouchBladeSwipe() ? "Split: Swipe" : "Split: Tap",
             [core] { if (core) { auto& state=core->getToolState(); state.setTouchBladeSwipe(!state.useTouchBladeSwipe()); } }, true});
         auto& toolbar = core->getToolbar();
         entries.push_back({"Snap: " + toolbar.snapLabel(toolbar.getSelectedSnapModeIndex()), [core]
@@ -8165,6 +8216,8 @@ void MainComponent::refreshBubblegumOffscreenState()
         mixerWindow_->refreshToolbar();
     }
     juce::Rectangle<int> lane;
+    if (mixerVisible && mixerDocked_ && dockedCableFooter_ > 0)
+        lane = { mixerBounds.getX(), mixerBounds.getBottom(), mixerBounds.getWidth(), dockedCableFooter_ };
     if (mixerVisible && !mixerDocked_ && mixerWindow_ && !mixerWindow_->isMinimized())
     {
         if (mixerWindow_->isEmbedded())
@@ -11407,6 +11460,8 @@ void MainComponent::resized()
         if (monitorSection_)
             monitorSection_->setBounds(mixerArea.removeFromRight(DAW::MonitorSectionUI::kPreferredWidth));
 
+        dockedCableFooter_ = mixerPanel_->areCablesVisible() ? 48 : 0;
+        mixerArea.removeFromBottom(dockedCableFooter_);
         mixerViewport_.setBounds(mixerArea);
         // MixerPanel::rebuildStrips() owns the Master-aware content width.
         // Keep the PC chassis tip in the visible region above the scrollbar,

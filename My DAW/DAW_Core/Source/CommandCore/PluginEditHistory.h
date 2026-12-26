@@ -12,7 +12,7 @@ namespace DAW
 class PluginEdit final : public Command
 {
 public:
-    enum class Kind { Parameter, Wet, Bypass, ChainWet };
+    enum class Kind { Parameter, Wet, Bypass, ChainWet, Preset };
     struct Delta
     {
         juce::String instance, parameter;
@@ -28,6 +28,22 @@ public:
                std::vector<Delta> values, std::uint64_t gesture)
         : track(std::move(trackId)), kind(type), changes(std::move(values)),
           target_(std::move(target)), description_(std::move(label)), gesture_(gesture) {}
+
+    // Resolve by persistent instance identity on undo, including after a
+    // chain reload. One preset is a single history step, even for opaque state.
+    static bool loadPreset(const Target& target, const juce::String& trackId, const juce::String& id,
+                           const juce::MemoryBlock& before, const juce::MemoryBlock& after)
+    {
+        if (target.expired() || !before.getSize() || !after.getSize()) return false;
+        if (before == after) return true;
+        auto cmd = std::make_unique<PluginEdit>(target,trackId,Kind::Preset,"Load Plugin Preset",
+            std::vector<Delta>{{id,{},-1,0.f,1.f}},PluginEditScope::next());
+        cmd->first_ = false;
+        cmd->oldPreset = before;
+        cmd->newPreset = after;
+        return CommandManager::getInstance().executeChecked(std::move(cmd));
+    }
+    const juce::MemoryBlock& preset(bool forward) const { return forward ? newPreset : oldPreset; }
 
     static std::uint64_t gestureId()
     {
@@ -96,6 +112,7 @@ private:
         juce::ScopedValueSetter<bool> guard(PluginEditScope::replaying,true);
         return (*receiver)(*this,forward);
     }
+    juce::MemoryBlock oldPreset, newPreset;
     Target target_;
     juce::String description_;
     std::uint64_t gesture_;

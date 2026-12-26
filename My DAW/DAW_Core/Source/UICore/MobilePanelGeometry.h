@@ -151,6 +151,8 @@ struct TouchBladeGesture
         if (id != source) { cancel(); return; }
         const int dy = y - startY, dx = x - startX;
         const int absX = dx < 0 ? -dx : dx;
+        // Repositioning the handle requires a fresh press to arm the cut.
+        if (!armed && fromHandle && absX >= 10 && absX >= dy) fromHandle = false;
         if (!armed && fromHandle && dy >= 10 && dy > absX)
             armed = true;
         if (armed) travel = dy < 0 ? 0 : dy > requiredTravel ? requiredTravel : dy;

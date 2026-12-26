@@ -189,6 +189,40 @@ inline void socket(juce::Graphics& g, Point p, Ink tint, float opacity, bool act
     disc(g,p + Point{-.30f*r,-.66f*r},r*.15f,juce::Colours::white.withAlpha(.92f * opacity));
 }
 
+inline void outputSocket(juce::Graphics& g, Point p)
+{
+    const juce::Rectangle<float> body(p.x-12.f,p.y-9.f,24.f,18.f);
+    g.setColour(Ink(0xff0c0c20));
+    g.fillRoundedRectangle(body,5.f);
+    g.setColour(Ink(0xff72fff0));
+    g.drawRoundedRectangle(body,5.f,1.6f);
+    g.drawLine(p.x-5.f,p.y-2.f,p.x,p.y+3.f,2.f);
+    g.drawLine(p.x+5.f,p.y-2.f,p.x,p.y+3.f,2.f);
+}
+
+inline void destinationSocket(juce::Graphics& g, Point p, bool sc, bool connected, bool active,
+                              bool hot, float pulse, Ink send)
+{
+    const auto tint = sc ? Ink(0xff48c8ff) : send.brighter(.35f);
+    const auto ring = hot ? Ink(0xfffaffff) : connected ? tint : Ink(0xffa8aab7);
+    const float r = connected || hot ? 12.5f : 10.5f;
+    if (pulse > .01f) disc(g,p,r+3.f,tint.withAlpha(.42f*pulse));
+    disc(g,p,r+1.f,Ink(0xff090819));
+    disc(g,p,r,ring);
+    disc(g,p,r-1.8f,active ? tint.darker(1.1f) : Ink(0xff262537));
+    g.setColour(connected || hot ? Ink(0xffffffff) : ring);
+    if (sc)
+    {
+        g.setFont(juce::Font(10.f,juce::Font::bold));
+        g.drawText("SC",juce::Rectangle<float>(p.x-11.f,p.y-8.f,22.f,16.f),juce::Justification::centred,false);
+    }
+    else
+    {
+        g.drawLine(p.x-4.4f,p.y,p.x+4.4f,p.y,1.9f);
+        if (!connected) g.drawLine(p.x,p.y-4.4f,p.x,p.y+4.4f,1.9f);
+    }
+}
+
 inline void emptySocket(juce::Graphics& g, Point p, bool highlight)
 {
     const auto ink = Ink(highlight ? 0xffdefff9 : 0xffacb3c1);

@@ -4112,6 +4112,10 @@ constexpr bool touchBladeGestureRegression()
                 g.move(source,x+50,100+height);
                 if(g.travel!=height || !g.release(source,x+50,100+height)) return false;
                 if(g.release(source,x,100+height)) return false;
+                // Re-aiming horizontally disarms the handle until the next press.
+                g.begin(source,x,100,true,height);
+                g.move(source,x+24,102);
+                if (g.release(source,x+24,100+height)) return false;
                 // Pulling back, cancellation, or a second contact cannot cut.
                 g.begin(source,x,100,true,height);
                 g.move(source,x,100+height);

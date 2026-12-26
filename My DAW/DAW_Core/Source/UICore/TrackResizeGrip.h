@@ -69,11 +69,13 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.setColour(juce::Colour(0xfff9e2b6).withAlpha(owner || isMouseOver() ? .9f : .32f));
         const auto strip = getLocalBounds().toFloat();
-        const auto line = horizontal ? strip.withSizeKeepingCentre(2.f, juce::jmin(34.f, strip.getHeight() * .45f))
-                                     : strip.withSizeKeepingCentre(juce::jmin(48.f, strip.getWidth() * .45f), 2.f);
-        g.fillRoundedRectangle(line, 1.f);
+        const auto line = horizontal ? strip.withSizeKeepingCentre(2.4f, juce::jmin(34.f, strip.getHeight() * .45f))
+                                     : strip.withSizeKeepingCentre(juce::jmin(48.f, strip.getWidth() * .45f), 2.4f);
+        g.setColour(juce::Colour(0x79090a18));
+        g.fillRoundedRectangle(line.expanded(1.f), 2.2f);
+        g.setColour(juce::Colour(0xfff9e2b6).withAlpha(owner || isMouseOver() ? 1.f : .58f));
+        g.fillRoundedRectangle(line, 1.2f);
     }
 
 private:

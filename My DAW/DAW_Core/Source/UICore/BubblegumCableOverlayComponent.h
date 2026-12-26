@@ -61,20 +61,18 @@ public:
         float radius = 0.f, gain = 0.f;
         bool active = false;
         juce::Colour tint { 0xffae6aff };
-        bool available = false;
-        bool dial() const noexcept { return isDestination && !isSidechain && !available; }
+        bool socket = false;
+        bool dial() const noexcept { return isDestination && !socket; }
         bool contains(juce::Point<float> p) const noexcept
         {
-            if (radius > 0.f)
-                return std::abs(p.y - point.y) <= MixerSendDial::Lane::touch
-                    && std::abs(p.x - point.x) <= MixerSendDial::Lane::touch;
-            return point.getDistanceFrom(p) <= (available ? 20.f : 12.f);
+            return isDestination && (socket || radius > 0.f)
+                && point.getDistanceFrom(p) <= (socket ? 17.f : MixerSendDial::Lane::touch);
         }
         bool sameRoute(const CableAnchorHit& other) const noexcept
         {
             return sourceTrack == other.sourceTrack && destTrack == other.destTrack && route == other.route
                 && isSidechain == other.isSidechain && isDestination == other.isDestination
-                && available == other.available;
+                && socket == other.socket;
         }
     };
 
@@ -262,7 +260,7 @@ private:
                 includePoint(s.endpoints.destination);
             }
         for (const auto& hit : cableAnchors_)
-            if (hit.isSidechain || hit.available)
+            if (hit.socket)
                 includePoint(hit.point);
         return damage.getIntersection(getLocalBounds());
     }
@@ -295,7 +293,7 @@ private:
 
     std::vector<bubblegum::BubblegumSendRecord> cachedSendRecords_;
     std::vector<bubblegum::CableWorldSnapshot>  cachedSnapshots_;
-    std::vector<CableAnchorHit>                 availableSockets_;
+    std::vector<CableAnchorHit>                 destinationSockets_;
     std::vector<CableAnchorHit>                 cableAnchors_; // rebuilt each frame bake
 
     std::size_t cachedLayoutHash_    = 0;

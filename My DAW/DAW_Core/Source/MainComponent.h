@@ -434,6 +434,7 @@ private:
     static constexpr int kMixerHMax    = 500;
 
     int trackListW_ = 220;  // resizable via drag
+    int dockedCableFooter_ = 0;
     int mixerH_     = 276;  // resizable via drag
 
     // ActionManager RAII registrations — auto-unregister on destruction

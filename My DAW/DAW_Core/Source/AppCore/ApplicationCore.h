@@ -310,6 +310,13 @@ public:
         audioEngine_.publishPluginChainsSnapshot(std::move(snap));
     }
 
+    std::weak_ptr<PluginChainCore> findPresetChain(const TrackID& trackId) const
+    {
+        const auto found = pluginChains_.find(trackId);
+        if (found == pluginChains_.end()) return {};
+        return found->second;
+    }
+
     /** Get or create the plugin chain for a track ID. */
     PluginChainCore* getPluginChain(const TrackID& trackId)
     {
@@ -583,6 +590,8 @@ private:
     std::shared_ptr<PluginEdit::Route> pluginEditRoute_=std::make_shared<PluginEdit::Route>(
         [this](const PluginEdit& edit,bool forward)
         {
+            if (edit.kind == PluginEdit::Kind::Preset && (getTransport().isRecording() || getRecordingEngine().isRecording()))
+                return false;
             const auto it=pluginChains_.find(edit.track);
             return it!=pluginChains_.end() && it->second && it->second->applyPluginEdit(edit,forward);
         });

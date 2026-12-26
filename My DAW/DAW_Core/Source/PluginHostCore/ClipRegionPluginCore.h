@@ -695,6 +695,16 @@ public:
         return mapping;
     }
 
+    bool loadPreset(const ClipID& clip, const juce::String& id, const juce::MemoryBlock& state)
+    {
+        auto* entry = findEntryById(clip,id);
+        if (!entry || !entry->instance) return false;
+        juce::MemoryBlock before;
+        try { entry->instance->getStateInformation(before); }
+        catch (...) { return false; }
+        return PluginEdit::loadPreset(editRoute_,clip,id,before,state);
+    }
+
     // Message-thread revision for the clip FX panel, including Undo and Redo.
     std::uint64_t editRevision() const noexcept { return editRevision_; }
 
@@ -882,6 +892,22 @@ private:
     bool applyPluginEdit(const PluginEdit& edit, bool forward)
     {
         if (edit.changes.empty()) return false;
+        if (edit.kind == PluginEdit::Kind::Preset)
+        {
+            auto* entry = findEntryById(edit.track,edit.changes.front().instance);
+            if (!entry || !entry->instance) return false;
+            const auto restore = [entry](const juce::MemoryBlock& state)
+            {
+                return safelySetStateInformation(entry->instance.get(),state.getData(),int(state.getSize())).succeeded;
+            };
+            const bool ok = restore(edit.preset(forward));
+            if (!ok) restore(edit.preset(!forward));
+            entry->history_.refresh(entry->instance.get());
+            entry->instance->updateHostDisplay();
+            if (entry->openEditor_) entry->openEditor_->repaint();
+            ++editRevision_;
+            return ok;
+        }
         if (edit.kind == PluginEdit::Kind::Bypass)
         {
             const auto& change = edit.changes.front();

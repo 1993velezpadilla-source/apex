@@ -5,6 +5,8 @@
 #include "../../Source/UICore/MixerMetalFrame.h"
 #include "../../Source/UICore/SendTouchGesture.h"
 #include "../../Source/Bubblegum/BubblegumSendStateCore.h"
+#include "../../Source/Bubblegum/BubblegumSidechainStateCore.h"
+#include "../../Builds/VisualStudio2026/ArrangementEditor/ArrangementToolCursor.h"
 #include "../../Builds/VisualStudio2026/ArrangementEditor/EditorToolCore.h"
 #include "../../Source/UICore/CursorThemeCore.h"
 #include "../../Source/ProjectCore/PortableProjectCore.h"
@@ -58,6 +60,18 @@ static void mixerSendSockets()
         "pre-fader send or indirect feedback path offered");
     graph.connect(a->id,c->id,ConnectionType::Sidechain);
     require(canAddMixerSend(graph,"a","c"),"sidechain masked valid separate send");
+    BubblegumSidechainStateCore sidechains;
+    require(canAddMixerSend(graph,"a","b",true) && !canAddMixerSend(graph,"b","a",true),
+            "sidechain coexistence or cycle check");
+    sidechains.createSidechain(graph,"a","b");
+    require(!canAddMixerSend(graph,"a","b",true),"duplicate SC offered");
+    sends.deleteSend(graph,"a","b");
+    require(sidechains.sidechainExists(graph,"a","b") && !sends.sendExists(graph,"a","b"),
+            "send removal affected SC or merely bypassed");
+    sends.createSend(graph,"a","b");
+    sidechains.deleteSidechain(graph,"a","b");
+    require(sends.sendExists(graph,"a","b") && !sidechains.sidechainExists(graph,"a","b"),
+            "SC removal affected audio or merely bypassed");
     sends.deleteSend(graph,"a","b");
     require(canAddMixerSend(graph,"a","b"),"removed send did not free its socket");
 
@@ -69,6 +83,14 @@ static void mixerSendSockets()
         hardware::chassis(g,100,400,44,60,false,juce::Colours::red,true);
         MixerRoutingArt::emptySocket(g,{160,365},false);
         MixerRoutingArt::socket(g,{210,365},juce::Colours::magenta,1.f,true);
+    }
+    for (int tool = int(ArrangementEditor::EditorTool::Split);
+         tool <= int(ArrangementEditor::EditorTool::MultiSelect); ++tool)
+    {
+        using Theme = DAW::CursorThemeCore;
+        const auto kind = Theme::kindForCursor(ArrangementEditor::cursorForTool(ArrangementEditor::EditorTool(tool)));
+        require(int(kind) == int(Theme::CursorKind::Scissors)+tool-1,"wrong tool cursor");
+        require(Theme::imageForDisplay(kind).getWidth() == 64,"stylus cursor resolution");
     }
     auto rimAt = [&](int y) {return image.getPixelAt(2,y);};
     require(rimAt(183).getGreen()>rimAt(183).getRed()

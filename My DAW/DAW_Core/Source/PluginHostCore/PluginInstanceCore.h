@@ -3,6 +3,7 @@
 #include "../CommandCore/PluginEditHistory.h"
 #include "../VocalTuneCore/ApexTuneTransferAudio.h"
 #include "NativeFactoryPresets.h"
+#include "UserPresetUI.h"
 #include "BypassInputHistory.h"
 #include <JuceHeader.h>
 #include "PluginWindowScaleStore.h"
@@ -99,6 +100,7 @@ public:
         std::function<void()> onMinimiseRequested;
         NativeFactoryPresets::Bank factoryBank;
         std::function<float()> onGetSlotMix;
+        presets::Action onUserPreset;
         std::function<void(float)> onSetSlotMix;
         std::function<bool()> onGetSlotBypass;
         std::function<void(bool)> onSetSlotBypass;
@@ -719,6 +721,8 @@ public:
             SafeEditorHost(PluginEditorWindow& owner, juce::Component* editor)
                 : owner_(owner), editor_(editor)
             {
+                userPresets_.invoke = owner_.onUserPreset;
+                addChildComponent(userPresets_);
                 if (owner_.factoryBank.count > 0)
                 {
                     presetButton_.setText("Presets");
@@ -790,6 +794,11 @@ public:
 
             void addCompactActions(std::vector<UI::ApexSelectionSheet::Choice>& choices) const
             {
+                if (owner_.onUserPreset && !userPresets_.isVisible())
+                {
+                    choices.push_back({3,"Save Preset","Current plugin"});
+                    choices.push_back({4,"Load Preset","Current plugin"});
+                }
                 if (owner_.regionEditor_) return;
                 if (owner_.factoryBank.count > 0 && !presetButton_.isVisible())
                     choices.push_back({1, "Presets", {}, true});
@@ -805,6 +814,11 @@ public:
 
             void runCompactAction(int id)
             {
+                if ((id == 3 || id == 4) && owner_.onUserPreset)
+                {
+                    owner_.onUserPreset(*this,id == 3);
+                    return;
+                }
                 if (id == 1) { showFactoryPresets(); return; }
                 if (id == 2) { owner_.minimiseButtonPressed(); return; }
                 if (id >= 10 && id < 14)
@@ -982,6 +996,9 @@ public:
                 latchButton_.setVisible(false);lastTouchedLabel_.setVisible(false);
                 // Region effects have their own clip power, undo and transport.
                 // Do not expose a second, disconnected track mix or automation mode.
+                const int room = header.getWidth() - (owner_.regionEditor_ ? 216 : 292);
+                const int userWidth = !owner_.onUserPreset ? 0 : room >= 184 ? 184 : room >= 98 ? 98 : room >= 62 ? 62 : 0;
+                userPresets_.setVisible(userWidth > 0);
                 if (owner_.regionEditor_)
                 {
                     mixControl_.setVisible(false);
@@ -992,17 +1009,19 @@ public:
                     closeButton_.setBounds(header.removeFromRight(icon));
                     fsButton_.setBounds(header.removeFromRight(icon));
                     gearButton_.setBounds(header.removeFromRight(icon));
+                    userPresets_.setBounds(header.removeFromRight(userWidth));
                     grip_ = header;
                     fitEditor(editorArea);
                     return;
                 }
-                const editorfit::HeaderLayout layout(header.getWidth(), owner_.factoryBank.count > 0);
+                const editorfit::HeaderLayout layout(header.getWidth() - userWidth, owner_.factoryBank.count > 0);
                 grip_ = header.removeFromLeft(layout.grip);
                 auto place = [&header](juce::Component& c, int width)
                 {
                     c.setVisible(width > 0);
                     c.setBounds(header.removeFromLeft(width));
                 };
+                place(userPresets_, userWidth);
                 place(presetButton_, layout.presets);
                 place(mixControl_, layout.mix);
                 place(bypassButton_, layout.bypass);
@@ -1284,6 +1303,7 @@ public:
             FullscreenButton fsButton_;
             CloseButton     closeButton_;
             MixControl      mixControl_;
+            presets::Buttons userPresets_;
             HeaderPillButton presetButton_;
             HeaderPillButton bypassButton_;
             HeaderPillButton readButton_;
@@ -2465,6 +2485,7 @@ public:
     /** Callback: fired when editor is closed (for BubbleTaskbar cleanup). */
     std::function<void()> onEditorClosed;
 
+    void showUserPreset(juce::Component&, bool);
     void openEditor(juce::Component* parent = nullptr)
     {
         openEditorImpl(parent, false);
@@ -2586,6 +2607,10 @@ private:
         }
         logOpen("window_create_success", "windowValid=" + juce::String(window != nullptr ? 1 : 0));
         std::weak_ptr<void> weak = lifetimeToken_;
+        window->onUserPreset = [weak,this](juce::Component& anchor, bool store)
+        {
+            if (weak.lock()) showUserPreset(anchor,store);
+        };
         window->onGetSlotMix = [weak, this]() -> float
         {
             return weak.lock() ? getSlotMixNormalized() : 1.0f;

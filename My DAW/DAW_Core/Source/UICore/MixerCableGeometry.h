@@ -15,6 +15,18 @@ struct MixerCableGeometry
         return { fullWidth * 0.5f, height * 0.979f };
     }
 
+    // Keep the send at the chassis tip. Fit SC and Wet vertically when
+    // possible. With a short footer share the second row, including before
+    // the send exists, so neither button moves after the first tap.
+    struct Terminals { Point sc, wet; };
+    static constexpr Terminals terminals(Point tip, float bottom) noexcept
+    {
+        if (bottom - tip.y >= 84.f)
+            return { {tip.x,tip.y+31.f}, {tip.x,tip.y+65.f} };
+        const auto y = std::min(bottom-14.f, tip.y+33.f);
+        return { {tip.x-14.f,y}, {tip.x+16.f,y} };
+    }
+
     // Shared by the overlay, navigation hit tests and popup anchoring.
     // At a screen edge the tab slides in just enough to remain usable.
     struct Box

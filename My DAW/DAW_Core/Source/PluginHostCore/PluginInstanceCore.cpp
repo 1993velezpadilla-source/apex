@@ -697,6 +697,32 @@ juce::PluginDescription PluginInstanceCore::getDescription() const
     return plugin_ ? plugin_->getPluginDescription() : juce::PluginDescription{};
 }
 
+void PluginInstanceCore::showUserPreset(juce::Component& anchor, bool store)
+{
+    const auto scope = presets::key(getDescription());
+    if (store)
+    {
+        juce::MemoryBlock block;
+        juce::String reason;
+        if (!capturePluginState(block,reason)) { presets::error(anchor,reason); return; }
+        presets::savePlugin(anchor,scope,block);
+        return;
+    }
+    presets::Safe owner(&anchor);
+    std::weak_ptr<void> alive = lifetimeToken_;
+    presets::load(anchor,scope,[this,alive,owner](juce::ValueTree state)
+    {
+        if (!owner || alive.expired()) return;
+        juce::MemoryBlock before;
+        juce::String reason;
+        const auto data = state["data"];
+        const auto* after = data.getBinaryData();
+        if (!after || !capturePluginState(before,reason)
+            || !PluginEdit::loadPreset(editTarget_,trackId_,pluginInstanceId_,before,*after))
+            presets::error(*owner,reason.isEmpty() ? "Could not restore this plugin preset." : reason);
+    });
+}
+
 bool PluginInstanceCore::capturePluginState(juce::MemoryBlock& state,
                                             juce::String& error) const
 {

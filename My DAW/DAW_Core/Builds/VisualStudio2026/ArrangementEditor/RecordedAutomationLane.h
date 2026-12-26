@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../Source/UICore/CursorThemeCore.h"
 
 #include "AutomationUndoRedoCore.h"
 #include "../../../Source/Automation/AutomationLaneStoreCore.h"
@@ -50,6 +51,16 @@ class RecordedAutomationLane final : public juce::Component
     };
 
 public:
+    juce::MouseCursor getMouseCursor() override
+    {
+        using C = DAW::CursorThemeCore;
+        using K = C::CursorKind;
+        if (pen_.brushMode()) return C::getToolCursor(K::BrushTool);
+        if (eraser_ || pen_.eraseMode()) return C::getToolCursor(K::EraseTool);
+        if (pen_.curveMode()) return C::getToolCursor(K::CurveTool);
+        return C::getDefaultArrow();
+    }
+
     RecordedAutomationLane(juce::String target, Id id, std::function<int64_t(int64_t)> grid,
                            std::function<bool()> sameTarget, bool brush = false)
         : parameter(std::move(target)), id_(id), grid_(std::move(grid)), sameTarget_(std::move(sameTarget)),

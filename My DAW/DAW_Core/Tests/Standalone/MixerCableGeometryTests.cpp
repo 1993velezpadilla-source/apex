@@ -21,6 +21,15 @@ struct Active
 int main()
 {
     using Layout = DAW::MixerCableGeometry;
+    for (int height = 38; height <= 104; ++height)
+    {
+        Layout::Point p {48.f,100.f};
+        auto sockets = Layout::terminals(p,p.y+height+3.f);
+        if (sockets.sc.y < p.y+24.f || sockets.wet.y < p.y+24.f
+            || sockets.sc.y+11.f > p.y+height+3.f || sockets.wet.y+13.f > p.y+height+3.f
+            || std::hypot(sockets.wet.x-sockets.sc.x,sockets.wet.y-sockets.sc.y)<29.f)
+            return 12;
+    }
     const auto at = [](Layout::Point p, float x, float y) {
         return std::abs(p.x - x) < 0.001f && std::abs(p.y - y) < 0.001f;
     };

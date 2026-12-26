@@ -4,6 +4,7 @@
 #include "../../../Source/UICore/ApexSelectionSheet.h"
 #include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
+#include "ArrangementToolCursor.h"
 #include "RecordedAutomationLane.h"
 #include "../../../Source/UICore/ArrangementHeaderLayout.h"
 #include "../../../Source/UICore/ApexPhoneToolsVisuals.h"
@@ -3831,42 +3832,13 @@ namespace ArrangementEditor
         DBG("[ArrangementView] Active tool changed to: " << toolName(newTool));
         if (!m_recordedLanes.empty()) updateAutomationLayout(false);
         setMouseCursorForActiveTool();
+        juce::Desktop::getInstance().getMainMouseSource().triggerFakeMove();
         repaint();
     }
 
     void ArrangementViewCore::setMouseCursorForActiveTool()
     {
-        switch (m_toolState.getActiveTool())
-        {
-        case EditorTool::MultiSelect:
-        case EditorTool::Select:
-            setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
-            break;
-        case EditorTool::Split:
-            setMouseCursor(DAW::CursorThemeCore::getCrosshair());
-            break;
-        case EditorTool::RazorEdit:
-            setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
-            break;
-        case EditorTool::Eraser:
-            setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
-            break;
-        case EditorTool::Draw:
-            setMouseCursor(DAW::CursorThemeCore::getCrosshair());
-            break;
-        case EditorTool::Glue:
-            setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
-            break;
-        case EditorTool::Mute:
-            setMouseCursor(DAW::CursorThemeCore::getDefaultArrow());
-            break;
-        case EditorTool::Zoom:
-            setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::DraggingHandCursor));
-            break;
-        case EditorTool::TimeScrub:
-            setMouseCursor(DAW::CursorThemeCore::getStandard(juce::MouseCursor::LeftRightResizeCursor));
-            break;
-        }
+        setMouseCursor(cursorForTool(m_toolState.getActiveTool()));
     }
 
     void ArrangementViewCore::mouseDown(const juce::MouseEvent& e)
@@ -4687,16 +4659,19 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::handleSplitTool(const juce::MouseEvent& e)
     {
+        if (m_toolState.useTouchBladeSwipe()) return;
         auto* clip = findClipAt(e.getPosition());
         if (!clip || clip->locked || m_viewOnlyMode) return;
-
-        const auto clipSnapshot = *clip;
+        const auto snapshot = *clip;
         const double splitTime = snapTimeToGrid(screenXToTime(e.x));
-
-        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ArrangementViewCore>(this), clipSnapshot, splitTime]() mutable
+        const auto epoch = getTouchGestureEpoch();
+        juce::Component::SafePointer<ArrangementViewCore> safe(this);
+        juce::MessageManager::callAsync([safe,snapshot,splitTime,epoch]
         {
-            if (safe != nullptr)
-                safe->performSplit(clipSnapshot, splitTime);
+            if (safe && safe->getTouchGestureEpoch() == epoch
+                && safe->getToolState().getActiveTool() == EditorTool::Split
+                && !safe->getToolState().useTouchBladeSwipe())
+                safe->performSplit(snapshot, splitTime);
         });
     }
 
