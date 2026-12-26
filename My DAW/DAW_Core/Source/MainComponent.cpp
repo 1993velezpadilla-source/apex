@@ -12437,6 +12437,63 @@ juce::var MainComponent::timelineNavigationBenchmarkState(bool finishPhase)
     state->setProperty("framePacing", juce::isApexAndroidFramePacingEnabled());
     state->setProperty("audioCallbacks", static_cast<juce::int64>(audioCallbackTickCounter_.load(std::memory_order_relaxed)));
     state->setProperty("audioXRuns", getOwnedDeviceManager().getXRunCount());
+    #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK && defined(APEX_OBOE_TAKE_COUNTERS)
+    // The legacy total combines endpoint errors and late JUCE slices. Read
+    // each counter on the message thread without resetting take diagnostics.
+    auto& manager = getOwnedDeviceManager();
+    DAW::TakeDiagnostics::Snapshot audio;
+    const auto generation = audioResourceReleaseState_.getGeneration();
+    if (auto* device = manager.getCurrentAudioDevice();
+        device != nullptr && audioResourceReleaseState_.canApplyPreparation(generation))
+    {
+        audio.device = generation;
+        audio.stream = device->getTakeStreamGeneration();
+        audio.rate = juce::roundToInt(device->getCurrentSampleRate());
+        audio.block = device->getCurrentBufferSizeSamples();
+        audio.queue = device->getOutputQueueSizeSamples();
+        audio.cpu = manager.getCallbackOverruns();
+        audio.hasInput = cachedEnabledAudioInputChannels_.load(std::memory_order_acquire) > 0;
+        if (audio.hasInput)
+        {
+            audio.gaps = device->getLiveInputShortReads();
+           #if defined(APEX_CAPTURE_RESERVE)
+            audio.lost = device->getMissingInputFrames();
+           #endif
+        }
+       #if defined(APEX_OBOE_NATIVE_BUDGET)
+        audio.nativeFrames = device->getObservedCallbackFrames();
+        audio.nativeCalls = device->getNativeCallbackCount();
+        audio.nativeLate = device->getNativeOverruns();
+       #endif
+        // Endpoint counts come from a separate poll. A torn or uninitialised
+        // poll is unavailable, even if one of its counts happened to be zero.
+        audio.poll = device->getTakePollSequence();
+        if (audio.hasInput) audio.input = device->getCaptureXRuns();
+        audio.output = device->getPlaybackXRuns();
+        if (audio.poll == 0 || (audio.poll & 1u) != 0 || device->getTakePollSequence() != audio.poll)
+        {
+            audio.poll = 0;
+            audio.input = audio.output = -1;
+        }
+        if (!audio.valid() || device->getTakeStreamGeneration() != audio.stream
+            || !audioResourceReleaseState_.canApplyPreparation(generation))
+            audio = {};
+    }
+    state->setProperty("audioGeneration", static_cast<juce::int64>(audio.device));
+    state->setProperty("audioStream", static_cast<juce::int64>(audio.stream));
+    state->setProperty("audioPoll", static_cast<juce::int64>(audio.poll));
+    state->setProperty("audioRate", audio.rate);
+    state->setProperty("audioBlock", audio.block);
+    state->setProperty("audioQueue", audio.queue);
+    state->setProperty("callbackOverruns", audio.cpu);
+    state->setProperty("nativeFrames", audio.nativeFrames);
+    state->setProperty("nativeCalls", audio.nativeCalls);
+    state->setProperty("nativeLate", audio.nativeLate);
+    state->setProperty("captureXRuns", audio.input);
+    state->setProperty("playbackXRuns", audio.output);
+    state->setProperty("lostInputFrames", audio.lost);
+    state->setProperty("inputGaps", audio.gaps);
+    #endif
    #endif
     if (auto* track = appCore_.getTrackManager().getTrack(0))
     {

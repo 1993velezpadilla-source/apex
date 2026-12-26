@@ -109,6 +109,12 @@ def main():
     if ("timingOnly == newSetup && currentAudioDevice->tryApexBufferChange" not in setup
             or "acceptBlockChange();" not in callback or "queueChangeLock" in callback):
         raise RuntimeError("Only a timing edit may resize the output in place, outside the audio thread")
+    if ("if (bufferSize == 0) return 0;" not in manager
+            or "session->resolveInitialLimit (bufferSize);" not in source
+            or source.index("session->resolveInitialLimit (bufferSize);") > source.index("const auto negotiated =")
+            or "! running || ! session->changeQueue (frames)" not in source
+            or any(k in callback for k in ("APEX_AUDIO_STATS", "resolveInitialLimit", "getMemorySizeInMegabytes"))):
+        raise RuntimeError("Automatic sizing and stream control must stay outside the audio callback")
     start = manager.split("void AudioDeviceManager::audioDeviceAboutToStartInt", 1)[1].split("sendChangeMessage();", 1)[0]
     if "tempBuffer.setSize" not in start:
         raise RuntimeError("Android mix scratch must be reserved before first callback")

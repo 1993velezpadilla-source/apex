@@ -3,7 +3,13 @@
 ## Current Android contract
 
 The device panel offers 32, 64, 128, 256, 512, 1024 and 2048 frames. A new
-Oboe stream defaults to 128. `apex_oboe::processingPreference` maps legacy
+Oboe stream opens with 128 if there is no saved preference. When that stream
+actually gets a standard AAudio mixer with 512 frames or more per burst
+(up to 25 ms) and the device reports at most 4096 MiB, the initial processing
+maximum becomes 256 before client preparation. A 960-frame delivery then
+takes four graph calls instead of eight, without waiting for another delivery.
+Explicit preferences, including 128, still win. The output queue and capture
+negotiation are unchanged by this post-open decision. `apex_oboe::processingPreference` maps legacy
 positive preferences to the nearest entry, choosing the larger on a tie.
 `androidPreferredTiming` and `saveAndroidTiming` in `Source/MainComponent.cpp`
 carry the preferred size and client rate across sessions. Startup retries with

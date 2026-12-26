@@ -1348,6 +1348,61 @@ revise(OBOE_EDITS, 'struct LatencyProbe final', '                               
                                     target, sessionRef.sampledQueue.load());
                                #endif""")
 
+# Distinguish a fresh automatic startup from a saved or manual 128.
+# The same initial 128 request opens both streams. Inspect the actual
+# AAudio grant only after they have opened and before JUCE prepares clients.
+revise(MANAGER_EDITS, 'return jmax (32, bufferSize);',
+       """    if (currentAudioDevice->getTypeName().containsIgnoreCase ("Oboe")
+        && bufferSize > 0 && bufferSize <= 32768)
+        return jmax (32, bufferSize);""",
+       """    if (currentAudioDevice->getTypeName().containsIgnoreCase ("Oboe"))
+    {
+        if (bufferSize == 0) return 0; // automatic, resolved at Oboe open
+        if (bufferSize > 0 && bufferSize <= 32768)
+            return jmax (32, bufferSize);
+    }""")
+revise(OBOE_EDITS, 'int getOutputCallbackSize() const',
+       '        int getOutputCallbackSize() const',
+       """        void resolveInitialLimit (int preference)
+        {
+            if (preference != 0 || outputStream == nullptr || ! outputStream->openedOk())
+                return;
+            const auto sink = outputStream->getNativeStream();
+            if (sink != nullptr && sink->getAudioApi() == oboe::AudioApi::AAudio
+                && sink->getPerformanceMode() == oboe::PerformanceMode::None)
+                bufferSize = apex_oboe::initialProcessingLimit (
+                    preference, sampleRate, sink->getFramesPerBurst(),
+                    SystemStats::getMemorySizeInMegabytes(), true);
+        }
+
+        int getOutputCallbackSize() const""")
+revise(OBOE_EDITS, 'const auto negotiated = session->getOutputCallbackSize();',
+       '            const auto negotiated = session->getOutputCallbackSize();',
+       """            session->resolveInitialLimit (bufferSize);
+            const auto negotiated = session->getOutputCallbackSize();""")
+
+# process() borrows the callback pointer during rendering. Its temporary
+# absence is not a stopped device and must not trigger a microphone reopen.
+revise(OBOE_EDITS, 'bool tryApexBufferChange (int frames)',
+       '! isPlaying() || ! session->changeQueue (frames)',
+       '! running || ! session->changeQueue (frames)')
+
+# Benchmark-only numeric counters. The existing 250 ms timing thread
+# samples each device off the audio thread. Do not log from onAudioReady.
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                    if (! threadShouldExit())\n                        wait (250);',
+       """                   #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+                    if ((sessionRef.takePoll.load() & 7u) == 0u)
+                        __android_log_print (ANDROID_LOG_INFO, "APEX_AUDIO_STATS",
+                            "id=%u poll=%u block=%d frames=%d queue=%d calls=%d late=%d in=%d out=%d short=%d lost=%d",
+                            sessionRef.takeStream.load(), sessionRef.takePoll.load(), sessionRef.requestedBlock.load(),
+                            sessionRef.lastCallbackFrames.load(), sessionRef.sampledQueue.load(), sessionRef.nativeCalls.load(),
+                            sessionRef.nativeLate.load(), inErrors, outErrors,
+                            sessionRef.liveShortReads.load(), sessionRef.missingLiveFrames.load());
+                   #endif
+                    if (! threadShouldExit())
+                        wait (250);""")
+
 PREVIOUS_QUEUE_POLICY = '                // A one-burst queue is especially vulnerable to scheduling jitter.\n                // Start at two bursts, or the requested size if larger.\n                const auto safeRequest = jmax (newBufferSize, 2 * stream->getFramesPerBurst());\n                stream->setBufferSizeInFrames (safeRequest);'
 
 def patch(source, edits):

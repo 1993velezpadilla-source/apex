@@ -123,6 +123,19 @@ int main()
     // Native callbacks may be shorter, larger or a non-multiple of the
     // engine limit. A pull must never consume future input to pad its tail.
     static_assert(apex_oboe::defaultLiveBlock == 128);
+    using apex_oboe::initialProcessingLimit;
+    static_assert(initialProcessingLimit(0, 48000, 960, 4096, true) == 256);
+    static_assert(initialProcessingLimit(0, 48000, 960, 4096, false) == 128);
+    static_assert(initialProcessingLimit(0, 44100, 882, 3900, true) == 256);
+    static_assert(initialProcessingLimit(0, 48000, 960, 4097, true) == 128);
+    static_assert(initialProcessingLimit(0, 48000, 960, 0, true) == 128);
+    static_assert(initialProcessingLimit(0, 48000, 511, 4096, true) == 128);
+    static_assert(initialProcessingLimit(0, 48000, 512, 4096, true) == 256);
+    static_assert(initialProcessingLimit(0, 48000, 1201, 4096, true) == 128);
+    static_assert(initialProcessingLimit(0, 0, 960, 4096, true) == 128);
+    for (int saved = 1; saved <= 32768; ++saved)
+        require(initialProcessingLimit(saved, 48000, 960, 4096, true) == apex_oboe::processingPreference(saved));
+    std::cout << "APEX_STANDARD_AUTO_PASS 960 frames, 8 to 4 graph slices, 32768 explicit preferences preserved\n";
     static_assert(std::size(apex_oboe::processingSizes) == 7);
     int expected = 32;
     for (const int size : apex_oboe::processingSizes)
@@ -145,7 +158,7 @@ int main()
     for(int limit : {16,32,48,64,92,96,128,160,192,256,384,512,768,1024,1536,2048,4096})
     {
         require(apex_oboe::liveCaptureBlock(limit) == (limit <= 256));
-        for(int native : {1,47,96,128,191,192,240,256,288,480,576,1024,1920,8192})
+        for(int native : {1,47,96,128,191,192,240,256,288,480,576,882,960,1024,1920,8192})
         {
             int consumed=0;
             DAW::AudioDeviceBlockAdapterCore::forEachPreparedChunk(native,limit,

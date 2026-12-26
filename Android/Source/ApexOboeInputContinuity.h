@@ -35,6 +35,19 @@ constexpr int processingPreference(int saved) noexcept
     return previous;
 }
 
+// A standard mixer delivering >= 512 frames already owns the whole burst.
+// Reduce repeated graph traversals *within* that burst. This never requests
+// another input read or changes the stream queue. Decide once after open,
+// before JUCE prepares any client. An explicit 128 must stay 128.
+constexpr int initialProcessingLimit(int preference, int rate, int burst, int ramMiB,
+                                     bool standardAAudio) noexcept
+{
+    if (preference == 0 && standardAAudio && ramMiB > 0 && ramMiB <= 4096
+        && rate >= 8000 && rate <= 192000 && burst >= 512 && burst <= rate / 40)
+        return 256;
+    return processingPreference(preference);
+}
+
 enum class CaptureResult { failed, standard, lowLatency };
 
 // Only called at the initial open. The caller closes each rejected candidate
