@@ -492,19 +492,22 @@ def run_case(output: Path, renderer: str, scene: str, repeat: int,
     return result
 
 
-def capture_low_end_profile(output: Path) -> None:
+def capture_low_end_profile(output: Path, requested_mib: int = 2048) -> None:
     memory = adb("shell", "cat", "/proc/meminfo")
     match = re.search(r"^MemTotal:\s+(\d+)\s+kB", memory, re.MULTILINE)
     if not match:
         raise RuntimeError("No guest MemTotal available to verify the requested RAM limit")
     ram_kib = int(match[1])
     cores = int(adb("shell", "nproc").strip())
-    profile = {"guest_visible_KiB": ram_kib, "guest_online_cpus": cores,
+    profile = {"requested_MiB": requested_mib, "guest_visible_KiB": ram_kib, "guest_online_cpus": cores,
                "api_level": int(adb("shell", "getprop", "ro.build.version.sdk").strip()),
                "architecture": adb("shell", "getprop", "ro.product.cpu.abi").strip()}
     print("Guest profile", profile, flush=True)
     (output / "profile.json").write_text(json.dumps(profile, indent=2))
-    if cores != 2 or not 1450 * 1024 <= ram_kib <= 2048 * 1024:
+    # Android reserves some guest RAM. Reject an auto-enlarged device and
+    # never report a 2 or 3 GiB guest as a 4 GiB measurement.
+    minimum = {2048: 1450, 4096: 3584}[requested_mib]
+    if cores != 2 or not minimum * 1024 <= ram_kib <= requested_mib * 1024:
         raise RuntimeError("AVD did not boot with the requested CPU and memory limits")
 
 
@@ -525,13 +528,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("android-ui-runtime-evidence"))
-    parser.add_argument("--low-end", action="store_true")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--low-end", dest="memory_mib", action="store_const", const=2048)
+    profile.add_argument("--memory-mib", type=int, choices=(2048, 4096))
     args = parser.parse_args()
     if adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
         raise RuntimeError("Refusing benchmark data reset: target is not an emulator")
     args.output.mkdir(parents=True, exist_ok=True)
-    if args.low_end:
-        capture_low_end_profile(args.output)
+    if args.memory_mib:
+        capture_low_end_profile(args.output, args.memory_mib)
     # AOSP's first immersive-mode tutorial and Pixel Launcher's cold-boot ANR
     # obscured the first run. This disposable emulator has no home-screen task
     # under test. Do not suppress APEX ANRs or dismiss errors from the app.
@@ -559,7 +564,7 @@ def main() -> int:
                     result = run_case(args.output, renderer, scene, repeat,
                                       precise_arranger_damage=True,
                                       cold_scroll_replay=cold, prepare_edges=False, ruler_atlas=atlas)
-                    if args.low_end:
+                    if args.memory_mib:
                         summary = profile_summary(result["phases"])
                         (args.output / f"{name}-metrics.json").write_text(json.dumps(summary, indent=2))
                         (args.output / f"{name}-memory.txt").write_text(adb("shell", "dumpsys", "meminfo", PACKAGE))

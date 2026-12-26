@@ -946,6 +946,34 @@ public:
                 expect (! published->getRawMinRef().empty());
             }
 
+            beginTest ("project reset releases decoded sources without invalidating retained playback");
+            std::weak_ptr<AudioFileManager::CachedAudio> previousSource = prepared.decodedSource;
+            expect (mgr.prepareAudioFile (sourceFile, true).decodedSource == prepared.decodedSource);
+            prepared.decodedSource.reset();
+            const auto beforeReset = mgr.getChangeGeneration();
+            mgr.clearAll();
+            expect (mgr.getChangeGeneration() > beforeReset);
+            expect (mgr.getCachedAudioSnapshot ("prepared-clip") == nullptr);
+            expect (! previousSource.expired());
+            if (published != nullptr)
+                expectEquals (published->getBufferRef().getNumSamples(), 2048);
+
+            const auto reopened = mgr.prepareAudioFile (sourceFile, true);
+            expect (reopened.result.success);
+            expect (reopened.decodedSource != previousSource.lock(),
+                    "a new project must not reuse the retired source cache");
+            published.reset();
+            mgr.collectRetiredAudioOnControlThread();
+            expect (previousSource.expired(), "the old PCM must be reclaimable after the reader drains");
+
+            std::weak_ptr<AudioFileManager::CachedAudio> unreferenced;
+            {
+                AudioFileManager directImport;
+                unreferenced = directImport.prepareAudioFile (sourceFile, true).decodedSource;
+                expect (! unreferenced.expired());
+                directImport.clearAll();
+                expect (unreferenced.expired(), "an unpublished decode must not survive a project reset");
+            }
             tempDir.deleteRecursively();
         }
 

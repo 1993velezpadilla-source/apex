@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - "feature/android-port-workflow-20261226"
+      - "feature/android-port-4gb-20261226"
       - "feature/android-port-adaptive-screen-20261220"
       - "feature/android-port-bubblegum-dials-20261220"
       - "feature/android-port-bubblegum-side-tabs-20261220"
@@ -26,6 +27,7 @@ on:
       - "Android/scripts/configure_android_frame_tiles.py"
       - "Android/scripts/pin_full_exporter_ndk.py"
       - "Android/scripts/run_ui_runtime_benchmark.py"
+      - "Research/LiveTuneV3/**"
       - "Android/scripts/tests/test_low_end_profile.py"
       - "Android/Tests/ClipPreviewRasterTests.cpp"
       - "Android/scripts/test_adaptive_window.py"
@@ -141,11 +143,13 @@ jobs:
           submodules: recursive
 
       - name: Check constrained device validation and preview peak reduction
-        if: github.ref_name == 'feature/android-port-workflow-20261226'
+        if: github.ref_name == 'feature/android-port-workflow-20261226' || github.ref_name == 'feature/android-port-4gb-20261226'
         run: |
           python3 Android/scripts/tests/test_low_end_profile.py
           g++ -std=c++17 -O2 -Wall -Wextra -Werror Android/Tests/ClipPreviewRasterTests.cpp -o "$RUNNER_TEMP/clip-preview-test"
           "$RUNNER_TEMP/clip-preview-test"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror Research/LiveTuneV3/Tests/VocalPlaybackTests.cpp -o "$RUNNER_TEMP/apex-replay"
+          "$RUNNER_TEMP/apex-replay"
 
       - name: Install Projucer and Android build dependencies
         timeout-minutes: 6
@@ -383,6 +387,15 @@ jobs:
           echo "Produced $found signed X86_64 preview APK(s); real device UX and audio still need QA." >> "$GITHUB_STEP_SUMMARY"
           echo "Release compiler optimizations, signed with temporary debug key. Not a store release." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Upload release-optimized ORIGINAL APEX X86_64 preview APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: android-ui-runtime-apk/APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Enable Android emulator KVM
         shell: bash
         run: |
@@ -390,8 +403,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Measure APEX on a two-core 2 GiB Android emulator
-        if: github.ref_name == 'feature/android-port-workflow-20261226'
+      - name: Measure APEX on a memory-limited two-core Android emulator
+        if: github.ref_name == 'feature/android-port-workflow-20261226' || github.ref_name == 'feature/android-port-4gb-20261226'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           # API 35 raised the guest to 2560 MiB even with -memory 2048.
@@ -403,13 +416,13 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           cores: 2
-          ram-size: 2048M
-          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 2048 -no-boot-anim -camera-back none -camera-front none
+          ram-size: ${{ github.ref_name == 'feature/android-port-4gb-20261226' && '4096' || '2048' }}M
+          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory ${{ github.ref_name == 'feature/android-port-4gb-20261226' && '4096' || '2048' }} -no-boot-anim -camera-back none -camera-front none
           # The action launches each script line in a separate shell.
-          script: python3 Android/scripts/run_ui_runtime_benchmark.py --low-end --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
+          script: python3 Android/scripts/run_ui_runtime_benchmark.py --memory-mib ${{ github.ref_name == 'feature/android-port-4gb-20261226' && '4096' || '2048' }} --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
 
       - name: Exercise the production APEX UI on Android
-        if: github.ref_name != 'feature/android-port-workflow-20261226'
+        if: github.ref_name != 'feature/android-port-workflow-20261226' && github.ref_name != 'feature/android-port-4gb-20261226'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -429,15 +442,6 @@ jobs:
           name: APEX-Android-UI-Runtime-Evidence
           path: android-ui-runtime-evidence/
           if-no-files-found: warn
-          retention-days: 14
-
-      - name: Upload release-optimized ORIGINAL APEX X86_64 preview APK
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
-          path: android-ui-runtime-apk/APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk
-          if-no-files-found: error
           retention-days: 14
 
       - name: Adversarial full native translation-unit error sweep

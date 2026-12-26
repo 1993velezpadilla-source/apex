@@ -13,7 +13,7 @@ spec.loader.exec_module(bench)
 
 
 class LowEndBenchmarkTest(unittest.TestCase):
-    def profile(self, memory, cores, reject=False):
+    def profile(self, memory, cores, reject=False, requested=2048):
         data = {
             ("shell", "cat", "/proc/meminfo"): f"MemTotal:  {memory} kB\nMemFree: 9000 kB",
             ("shell", "nproc"): str(cores),
@@ -24,9 +24,9 @@ class LowEndBenchmarkTest(unittest.TestCase):
                 bench, "adb", side_effect=lambda *args: data[args]):
             if reject:
                 with self.assertRaisesRegex(RuntimeError, "CPU and memory limits"):
-                    bench.capture_low_end_profile(Path(directory))
+                    bench.capture_low_end_profile(Path(directory), requested)
             else:
-                bench.capture_low_end_profile(Path(directory))
+                bench.capture_low_end_profile(Path(directory), requested)
             return json.loads((Path(directory) / "profile.json").read_text())
 
     def test_only_two_core_constrained_guest(self):
@@ -35,6 +35,15 @@ class LowEndBenchmarkTest(unittest.TestCase):
         self.profile(1000000, 2, reject=True)
         # Actual MemTotal from the previous auto-enlarged API 35 guest.
         self.assertEqual(self.profile(2532420, 2, reject=True)["guest_visible_KiB"], 2532420)
+
+    def test_four_gib_guest_cannot_fall_back_to_two_or_three(self):
+        for mib in (3584, 4000, 4096):
+            profile = self.profile(mib * 1024, 2, requested=4096)
+            self.assertEqual(profile["requested_MiB"], 4096)
+            self.assertEqual(profile["guest_visible_KiB"], mib * 1024)
+        for mib in (2048, 3072, 3583, 4097, 6144):
+            self.profile(mib * 1024, 2, reject=True, requested=4096)
+        self.profile(4000 * 1024, 4, reject=True, requested=4096)
 
     def test_no_physical_device_reset(self):
         with patch.object(bench, "adb", return_value="0") as adb, \

@@ -5,8 +5,15 @@
 #include <cstdio>
 #include <vector>
 using namespace apex::v3;
+static int memoryMiB=0;
+static_assert(VocalPlaybackCache::replayFrames(0)==327680);
+static_assert(VocalPlaybackCache::replayFrames(-1)==327680);
+static_assert(VocalPlaybackCache::replayFrames(4097)==327680);
+static_assert(VocalPlaybackCache::replayFrames(4096)==147456);
+static_assert(VocalPlaybackCache::replayFrames(4000)==147456);
+static_assert(VocalPlaybackCache::replayFrames(2048)==147456);
 static void test(int rate,int count){
-    auto cache=VocalPlaybackCache::create();
+    auto cache=VocalPlaybackCache::create(memoryMiB);
     assert(cache);
     auto live=std::make_unique<VocalCorrectionPrototype>();
     auto ref=std::make_unique<VocalCorrectionPrototype>();
@@ -45,7 +52,7 @@ static void test(int rate,int count){
     }
 }
 static void continuous(int loop){
-    auto cache=VocalPlaybackCache::create();
+    auto cache=VocalPlaybackCache::create(memoryMiB);
     auto ref=std::make_unique<VocalCorrectionPrototype>();
     auto live=std::make_unique<VocalCorrectionPrototype>();
     for(auto* e:{ref.get(),live.get()})
@@ -72,7 +79,7 @@ static void continuous(int loop){
     }
 }
 static void adaptive(int sr){
-    auto cache=VocalPlaybackCache::create();
+    auto cache=VocalPlaybackCache::create(memoryMiB);
     auto ref=std::make_unique<VocalCorrectionPrototype>();
     auto live=std::make_unique<VocalCorrectionPrototype>();
     assert(cache);
@@ -99,7 +106,7 @@ static void adaptive(int sr){
     }
 }
 static void stoppedTrack(int rate,int block){
-    auto cache=VocalPlaybackCache::create();
+    auto cache=VocalPlaybackCache::create(memoryMiB);
     auto ref=std::make_unique<VocalCorrectionPrototype>();
     auto live=std::make_unique<VocalCorrectionPrototype>();
     assert(cache);
@@ -149,7 +156,7 @@ static void stoppedTrack(int rate,int block){
     }
 }
 static void rehearsalWindow(){
-    auto c=VocalPlaybackCache::create();
+    auto c=VocalPlaybackCache::create(memoryMiB);
     assert(c);
     for(int i=0;i<12000;i+=128)assert(!c->repeating(i,128,0));
     assert(c->repeating(0,128,0));
@@ -165,9 +172,10 @@ static void rehearsalWindow(){
     {apex::VocalPlaybackScope scope(10,44);assert(apex::VocalPlaybackScope::loopFrames==44);}
     assert(apex::VocalPlaybackScope::loopFrames==0);
 }
-int main(){
+static void checkProfile(){
     rehearsalWindow();
     continuous(96000);continuous(95573);
+    continuous(170011); // fallback on the 4 GiB profile, replay on desktop
     {apex::VocalPlaybackScope outer(401);{apex::VocalPlaybackScope inner(-1);assert(apex::VocalPlaybackScope::position==-1);}
      assert(apex::VocalPlaybackScope::position==401);}
     assert(apex::VocalPlaybackScope::position==-1);
@@ -177,5 +185,19 @@ int main(){
         for(int n:{16,32,64,96,128,192,256})test(sr,n);
     }
     std::puts("Rest: 30 rate/block combinations, voice onset, tails, bypass, reset and resumed playback identical.");
-    std::printf("Replay: 21 rate/block combinations, adaptive 16/32/96, changes, bypass and fallback identical. %zu bytes per cache\n",sizeof(VocalPlaybackCache));
+    std::printf("Replay: 21 rate/block combinations, adaptive 16/32/96, changes, bypass and fallback identical. %zu bytes per cache\n",sizeof(VocalPlaybackCache)+2*sizeof(float)*VocalPlaybackCache::replayFrames(memoryMiB));
+}
+int main(){
+    for(int ram:{0,4096}){
+        memoryMiB=ram;
+        checkProfile();
+        std::array<std::unique_ptr<VocalPlaybackCache>,32> simultaneous;
+        for(auto& p:simultaneous){
+            p=VocalPlaybackCache::create(ram);
+            assert(p && p->repeating(0,128,170011)==(ram==0));
+        }
+        assert(!VocalPlaybackCache::create(ram));
+        simultaneous[0].reset();
+        assert(VocalPlaybackCache::create(ram));
+    }
 }

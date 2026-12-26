@@ -12,9 +12,9 @@ namespace apex::v3 {
 // The hot path has no locks, allocations, retries, workers, or borrowed PCM.
 class VocalPlaybackCache {
     using Engine=VocalCorrectionPrototype;
-    static constexpr unsigned frames=327680, slots=4608;
+    static constexpr unsigned fullFrames=327680, mobileFrames=147456, slots=4608;
     static constexpr int historySize=PitchShifter::capacity;
-    static_assert(historySize>=4096 && frames>2*historySize);
+    static_assert(historySize>=4096 && mobileFrames>2*historySize && mobileFrames<fullFrames);
     struct State {
         double logRatio,desired,hz,coeff,phase,delay,other,period;
         int since,note,held,fadePos,fadeLength,unvoiced;
@@ -49,14 +49,21 @@ class VocalPlaybackCache {
         State before,after;
     };
     // Storage is allocated and touched in prepareToPlay only.
-    std::array<float,frames> dry{},wet{};
+    // Keep the same DSP history and block index on every device. Only the
+    // optional repeat window changes. Longer loops go through the exact DSP.
+    const unsigned frames;
+    const std::unique_ptr<float[]> pcm;
+    float* const dry;
+    float* const wet;
     std::array<Entry,slots> index{};
     std::uint64_t cursor=0, verifiedNext=0;
     int consecutive=0, zeros=0;
     std::uint64_t lastEnd=0, repeatUntil=0;
     std::uint64_t hits=0;
     inline static std::atomic<unsigned> users{0};
-    VocalPlaybackCache()=default;
+    explicit VocalPlaybackCache(unsigned size) noexcept
+        : frames(size), pcm(new(std::nothrow) float[2*size]{}),
+          dry(pcm.get()), wet(dry ? dry+size : nullptr) {}
     void endReplay() noexcept {consecutive=0;verifiedNext=lastEnd=repeatUntil=0;}
     static bool equivalent(const Controls& a,const Controls& b) noexcept {
         return a.a4==b.a4 && a.retuneMs==b.retuneMs && a.humanize==b.humanize &&
@@ -70,24 +77,30 @@ class VocalPlaybackCache {
         int k=e.shifter.write,i=int((at-historySize)%frames),remaining=historySize;
         while(remaining>0){
             const int n=std::min({historySize-k,int(frames)-i,remaining});
-            if(std::memcmp(e.shifter.history.data()+k,dry.data()+i,n*sizeof(float))!=0)return false;
+            if(std::memcmp(e.shifter.history.data()+k,dry+i,n*sizeof(float))!=0)return false;
             k=(k+n)%historySize;i=(i+n)%int(frames);remaining-=n;
         }
         return true;
     }
-    static void store(std::array<float,frames>& dst,unsigned pos,const float* src,int n) noexcept {
+    void store(float* dst,unsigned pos,const float* src,int n) const noexcept {
         const int a=std::min(n,int(frames-pos));
-        std::copy_n(src,a,dst.data()+pos);std::copy_n(src+a,n-a,dst.data());
+        std::copy_n(src,a,dst+pos);std::copy_n(src+a,n-a,dst);
     }
 public:
     ~VocalPlaybackCache(){users.fetch_sub(1,std::memory_order_relaxed);}
     VocalPlaybackCache(const VocalPlaybackCache&)=delete;
     VocalPlaybackCache& operator=(const VocalPlaybackCache&)=delete;
-    static std::unique_ptr<VocalPlaybackCache> create() noexcept {
+    static constexpr unsigned replayFrames(int androidMemoryMiB) noexcept {
+        return androidMemoryMiB>0 && androidMemoryMiB<=4096 ? mobileFrames : fullFrames;
+    }
+    static std::unique_ptr<VocalPlaybackCache> create(int androidMemoryMiB=0) noexcept {
         // Bound the combined insert footprint even on projects with hundreds of clips.
         if(users.fetch_add(1,std::memory_order_relaxed)<32){
-            if(auto* p=new(std::nothrow) VocalPlaybackCache)
-                return std::unique_ptr<VocalPlaybackCache>(p);
+            if(auto* p=new(std::nothrow) VocalPlaybackCache(replayFrames(androidMemoryMiB))){
+                std::unique_ptr<VocalPlaybackCache> cache(p);
+                if(!p->pcm)return {}; // destructor releases the reserved insert
+                return cache;
+            }
         }
         users.fetch_sub(1,std::memory_order_relaxed);
         return {};
@@ -178,8 +191,8 @@ public:
         const bool use=eligible && entry.n==n && entry.position==position &&
             entry.at>=historySize && cursor-entry.at<=frames-historySize &&
             equivalent(controls,entry.controls) && before.fields()==entry.before.fields() &&
-            std::memcmp(x,dry.data()+old,a*sizeof(float))==0 &&
-            std::memcmp(x+a,dry.data(),(n-a)*sizeof(float))==0 &&
+            std::memcmp(x,dry+old,a*sizeof(float))==0 &&
+            std::memcmp(x+a,dry,(n-a)*sizeof(float))==0 &&
             (entry.at==verifiedNext || historyMatches(e,entry.at));
         // A contiguous hit proves the next history by induction, since
         // both engines consumed exactly the same samples. Any discontinuity
@@ -188,7 +201,7 @@ public:
         store(dry,pos,x,n);
         if(use){
             entry.after.apply(e,x,n);
-            std::copy_n(wet.data()+old,a,x);std::copy_n(wet.data(),n-a,x+a);++hits;
+            std::copy_n(wet+old,a,x);std::copy_n(wet,n-a,x+a);++hits;
         }else e.process(x,x,n);
         store(wet,pos,x,n);
         // Don't destroy a good entry during the short reacquisition window.
@@ -196,5 +209,5 @@ public:
         consecutive=std::min(historySize,consecutive+n);cursor+=unsigned(n);
     }
 };
-static_assert(sizeof(VocalPlaybackCache)<4*1024*1024,"per-insert cache budget");
+static_assert(sizeof(VocalPlaybackCache)+2*sizeof(float)*VocalPlaybackCache::replayFrames(0)<4*1024*1024,"per-insert cache budget");
 }

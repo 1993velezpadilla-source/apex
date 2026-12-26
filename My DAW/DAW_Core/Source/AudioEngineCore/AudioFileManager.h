@@ -147,7 +147,8 @@ public:
     PreparedAudio prepareAudioFile(const juce::File& file, bool buildWaveformOverviewNow = false)
     {
         PreparedAudio prepared;
-        if (auto decoded = findDecodedSource(file))
+        std::uint64_t projectGeneration = 0;
+        if (auto decoded = findDecodedSource(file, projectGeneration))
         {
             if (buildWaveformOverviewNow && decoded->rawMin.empty())
                 rebuildWaveformOverview(*decoded);
@@ -178,7 +179,7 @@ public:
             }
             if (buildWaveformOverviewNow)
                 rebuildWaveformOverview(*newDecoded);
-            storeDecodedSource(file, newDecoded, buildWaveformOverviewNow);
+            storeDecodedSource(file, newDecoded, buildWaveformOverviewNow, projectGeneration);
             prepared.decodedSource = std::move(newDecoded);
         }
 
@@ -747,6 +748,15 @@ public:
             cache_.clear();
             bumpCacheGeneration();
         }
+        // Imports and recorded takes keep a project-local decode cache for
+        // undo/redo. Drop its ownership at project reset, outside cacheLock_.
+        // Existing readers still own their snapshots via the retirement list.
+        decltype(sourceCache_) oldSources;
+        {
+            const juce::ScopedWriteLock lock(sourceCacheLock_);
+            ++sourceProjectGeneration_;
+            oldSources.swap(sourceCache_);
+        }
         collectRetiredAudioOnControlThread();
     }
 
@@ -877,9 +887,11 @@ private:
         return sourceIdentityKey(file);
     }
 
-    std::shared_ptr<CachedAudio> findDecodedSource(const juce::File& file) const
+    std::shared_ptr<CachedAudio> findDecodedSource(const juce::File& file,
+                                                    std::uint64_t& projectGeneration) const
     {
         const juce::ScopedReadLock sl(sourceCacheLock_);
+        projectGeneration = sourceProjectGeneration_;
         auto it = sourceCache_.find(makeSourceKey(file));
         if (it == sourceCache_.end())
             return nullptr;
@@ -892,7 +904,7 @@ private:
 
     void storeDecodedSource(const juce::File& file,
                             const std::shared_ptr<CachedAudio>& cached,
-                            bool hasOverview)
+                            bool hasOverview, std::uint64_t projectGeneration)
     {
         if (cached == nullptr)
             return;
@@ -902,7 +914,10 @@ private:
         src.hasOverview = hasOverview;
 
         const juce::ScopedWriteLock sl(sourceCacheLock_);
-        sourceCache_[makeSourceKey(file)] = std::move(src);
+        // A worker that began decoding before clearAll() may still finish.
+        // Its result belongs to the caller, never to the next project's cache.
+        if (projectGeneration == sourceProjectGeneration_)
+            sourceCache_[makeSourceKey(file)] = std::move(src);
     }
 
     // Make a fresh per-clip CachedAudio from a decoded source.
@@ -970,6 +985,7 @@ private:
     void bumpCacheGeneration() noexcept { changeGeneration_.fetch_add (1, std::memory_order_acq_rel); }
 
     mutable juce::ReadWriteLock sourceCacheLock_;
+    std::uint64_t sourceProjectGeneration_ = 0; // guarded by sourceCacheLock_
     std::unordered_map<std::string, DecodedSource> sourceCache_;
 };
 

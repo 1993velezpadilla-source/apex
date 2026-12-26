@@ -49,7 +49,12 @@ public:
         sr=rate;
         setRateAndBufferSizeDetails(rate,block);
         reset();
-        if(ready)playback=VocalPlaybackCache::create();
+        // Inspect installed RAM only during preparation, never in render().
+        int androidMemoryMiB=0;
+#if defined(__ANDROID__) || (defined(JUCE_ANDROID) && JUCE_ANDROID)
+        androidMemoryMiB=juce::SystemStats::getMemorySizeInMegabytes();
+#endif
+        if(ready)playback=VocalPlaybackCache::create(androidMemoryMiB);
         setLatencySamples(ready?engine->nominalDelaySamples():0);
     }
     void reset() override{
@@ -191,13 +196,29 @@ private:
         for(int offset=0;offset<buffer.getNumSamples();){
             int count=std::min(256,buffer.getNumSamples()-offset);
             if (bypass && bypassBlend < target) count=std::min(count,target-bypassBlend);
-            for(int i=0;i<count;++i){
-                float& sample=x[offset+i];
-                if(!std::isfinite(sample))sample=0;
-                if(meter)inputPeak=std::max(inputPeak,std::abs(sample));
-                delayed[i]=bypassHistory[(bypassWrite+int(bypassHistory.size())-delay)%int(bypassHistory.size())];
-                bypassHistory[bypassWrite]=sample;
-                bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
+            // Between bypass fades the delayed tap is never audible. Keep
+            // the complete dry history for a change on the very next frame.
+            const bool steadyWet=androidAudio && !bypass && bypassBlend==0;
+            if(steadyWet){
+                auto* input=x+offset;
+                for(int i=0;i<count;++i){
+                    if(!std::isfinite(input[i]))input[i]=0;
+                    if(meter)inputPeak=std::max(inputPeak,std::abs(input[i]));
+                }
+                const int size=int(bypassHistory.size());
+                const int first=std::min(count,size-bypassWrite);
+                std::copy_n(input,first,bypassHistory.data()+bypassWrite);
+                if(first<count)std::copy_n(input+first,count-first,bypassHistory.data());
+                bypassWrite=(bypassWrite+count)%size;
+            }else{
+                for(int i=0;i<count;++i){
+                    float& sample=x[offset+i];
+                    if(!std::isfinite(sample))sample=0;
+                    if(meter)inputPeak=std::max(inputPeak,std::abs(sample));
+                    delayed[i]=bypassHistory[(bypassWrite+int(bypassHistory.size())-delay)%int(bypassHistory.size())];
+                    bypassHistory[bypassWrite]=sample;
+                    bypassWrite=(bypassWrite+1)%int(bypassHistory.size());
+                }
             }
             if (bypass && bypassBlend == fadeSamples) {
                 engine->ingestBypassed(x + offset, count);
@@ -208,13 +229,15 @@ private:
             if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset,repeating,androidAudio);
             else if(restOnly)playback->renderWithoutReplay(*engine,x+offset,count);
             else engine->process(x+offset,x+offset,count);
-            for(int i=0;i<count;++i){
-                if(bypassBlend<target)++bypassBlend;
-                else if(bypassBlend>target)--bypassBlend;
-                if(bypassBlend==fadeSamples)x[offset+i]=delayed[i];
-                else if(bypassBlend>0) {
-                    const float dry=float(bypassBlend)/float(fadeSamples);
-                    x[offset+i]+=(delayed[i]-x[offset+i])*dry;
+            if(!steadyWet){
+                for(int i=0;i<count;++i){
+                    if(bypassBlend<target)++bypassBlend;
+                    else if(bypassBlend>target)--bypassBlend;
+                    if(bypassBlend==fadeSamples)x[offset+i]=delayed[i];
+                    else if(bypassBlend>0) {
+                        const float dry=float(bypassBlend)/float(fadeSamples);
+                        x[offset+i]+=(delayed[i]-x[offset+i])*dry;
+                    }
                 }
             }
             offset+=count;
