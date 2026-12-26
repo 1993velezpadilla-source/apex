@@ -7,7 +7,6 @@ import os
 import re
 import struct
 import subprocess
-import threading
 import time
 from pathlib import Path
 
@@ -85,56 +84,15 @@ def sample_wav(data):
             real=sum(v*cs[k%48] for k,v in enumerate(chunk))
             imag=sum(v*sn[k%48] for k,v in enumerate(chunk))
             tone+=2*(real**2+imag**2)>.70*w*energy
-    out.update(windows=len(x)//w,active=active,tone=tone,zeros_10ms=count,
+    out.update(peak=round(max(map(abs,x)),7),windows=len(x)//w,active=active,tone=tone,zeros_10ms=count,
                longest_zero_ms=round(longest/48,2),zero_ms=round(silent/48,2))
     return out
 
 
-def inject(stop,stats):
-    import grpc
-    import emulator_controller_pb2 as emu
-    try:
-        roots=[Path(os.environ['XDG_RUNTIME_DIR']),Path('/run/user')/str(os.getuid()),
-               Path.home()/'.android',Path('/tmp')/('android-'+os.environ['USER'])]
-        token=None
-        for root in roots:
-            for f in root.glob('avd/running/pid*.ini'):
-                meta=dict(t.split('=',1) for t in f.read_text().splitlines() if '=' in t)
-                meta={k.strip():v.strip() for k,v in meta.items()}
-                if meta.get('grpc.port')=='8554' and meta.get('grpc.token'):
-                    token=meta['grpc.token']
-                    break
-            if token: break
-        check(token,'missing_receiver')
-        fmt=emu.AudioFormat(samplingRate=48000,channels=emu.AudioFormat.Mono,format=emu.AudioFormat.AUD_FMT_S16)
-        chunk=struct.pack('<960h',*(round(4000*math.sin(2*math.pi*i/48)) for i in range(960)))
-        def packets():
-            n=0
-            tick=time.monotonic()
-            while not stop.is_set() and n<4800:
-                yield emu.AudioPacket(format=fmt,audio=chunk)
-                n+=1
-                stats['packets']=n
-                stop.wait(max(0,tick+n*.020-time.monotonic()))
-        with grpc.insecure_channel('127.0.0.1:8554') as conn:
-            call=conn.stream_unary('/android.emulation.control.EmulatorController/injectAudio',
-                 request_serializer=emu.AudioPacket.SerializeToString,response_deserializer=lambda _: None)
-            call(packets(),metadata=(('authorization','Bearer '+token),),timeout=105)
-            stats['ok']=True
-    except grpc.RpcError as exc:
-        stats['rpc']=exc.code().name
-    except Exception as exc:
-        stats['status']=type(exc).__name__
-
-
 def exercise(path,row):
     check('Success' in adb('install','-g',str(path),timeout=120),'install')
-    stop=threading.Event()
-    row['injection']={}
-    worker=threading.Thread(target=inject,args=(stop,row['injection']),daemon=True)
     try:
         adb('logcat','-c')
-        worker.start()
         shell('am','start','-W','-n',pkg+'/.ApexImmersiveActivity',
               '--es','apex_renderer','optimized-canvas','--es','apex_scene','recording',
               '--ez','apex_precise_arranger_damage','true')
@@ -144,7 +102,11 @@ def exercise(path,row):
             time.sleep(.5)
         check('READY ' in log,'did_not_arm')
         # Let the real gesture benchmark finish before pressing Stop.
-        time.sleep(39)
+        time.sleep(23)
+        # Count only virtual loopback connections. No device or process names.
+        rows=subprocess.check_output(['pactl','list','short','source-outputs'],text=True)
+        row['source_connections']=len(rows.splitlines())
+        time.sleep(16)
         for _ in range(24):
             log=adb('logcat','-d','-v','raw','APEX_UI_BENCH:I','*:S')
             if 'RESULT ' in log: break
@@ -155,8 +117,6 @@ def exercise(path,row):
         check('1080x2400' in shell('wm','size'),'unexpected_screen')
         shell('input','tap','690','2226')
         time.sleep(3)
-        stop.set()
-        worker.join(5)
         row['alive']=bool(shell('pidof',pkg))
         base='/data/user/0/'+pkg+'/.temp/apex-ui-recording/Recordings'
         files=shell('ls','-1',base).splitlines()
@@ -177,10 +137,8 @@ def exercise(path,row):
         row['wav']=sample_wav(data)
         runtime=adb('logcat','-d','-v','raw')
         row['late_pcm_messages']=runtime.count('pcm_read was late')
-        row['status']='complete'
+        row['status']='complete' if row['wav'].get('tone',0)>100 else 'tone_unconfirmed'
     finally:
-        stop.set()
-        if worker.is_alive(): worker.join(5)
         row['uninstalled']='Success' in adb('uninstall',pkg,timeout=60)
 
 

@@ -20,8 +20,8 @@ jobs:
       QA_CORES: '2'
       BASELINE_RUN_ID: '52005341258'
       BASELINE_SHA256: '6f0d013ed8e7b65990aebc6e59c19aceee35807729744d708ec23780cf6211dc'
-      CANDIDATE_RUN_ID: ''
-      CANDIDATE_SHA256: ''
+      CANDIDATE_RUN_ID: '52010597836'
+      CANDIDATE_SHA256: '8ba4b3db5fbfeb887161d9ece78d0ef0150a743403e59009af31cf97c8d048d3'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,7 +60,7 @@ jobs:
             printf '%s  new.apk\n' "$CANDIDATE_SHA256" | sha256sum -c
           fi
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg python3-grpcio python3-protobuf protobuf-compiler libprotobuf-dev > tools.log
+          sudo apt-get install -y --no-install-recommends ffmpeg pulseaudio pulseaudio-utils > tools.log
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" > sdk.log
       - name: Record a synthetic signal and verify finalized WAV
         timeout-minutes: 14

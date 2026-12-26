@@ -10,20 +10,38 @@ mkdir -p "$ANDROID_AVD_HOME" "$private/tmp"
 export TMPDIR="$private/tmp"
 export XDG_RUNTIME_DIR="$private/runtime"
 mkdir -m 700 -p "$XDG_RUNTIME_DIR"
-export PYTHONPATH="$private"
-protoc -I"$ANDROID_HOME/emulator/lib" -I/usr/include --python_out="$private" emulator_controller.proto
+# Use a dedicated server with just two virtual sinks and no physical devices.
+# The emulator reads only the synthetic source. Its speaker has a different sink.
+test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+export PULSE_RUNTIME_PATH="$private/pulse"
+mkdir -m 700 "$PULSE_RUNTIME_PATH"
+pulseaudio -n --daemonize=yes --exit-idle-time=-1 --log-target="file:$private/pulse.log" \
+    -L "module-native-protocol-unix" \
+    -L "module-null-sink sink_name=testtone rate=48000 channels=2" \
+    -L "module-null-sink sink_name=speaker rate=48000 channels=2"
+export PULSE_SERVER="unix:$PULSE_RUNTIME_PATH/native"
+pactl set-default-source testtone.monitor
+pactl set-default-sink speaker
+export PULSE_SOURCE=testtone.monitor PULSE_SINK=speaker
+test "$(pactl get-default-source)" = testtone.monitor
+test "$(pactl list short sources | wc -l)" = 2
+pactl list short sources | awk '$2 !~ /^(testtone|speaker)\.monitor$/ {exit 1}'
+ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=1000:sample_rate=48000" -ac 2 -f s16le - \
+    | pacat --playback --raw --format=s16le --channels=2 --rate=48000 --device=testtone --latency-msec=250 &
+audio_pid=$!
+
 export ANDROID_SERIAL=emulator-5554
 test -r /dev/kvm && test -w /dev/kvm
 echo no | avdmanager create avd --force -n apex_take_ci -k 'system-images;android-33;google_apis;x86_64' --device pixel_6 >"$private/setup.log" 2>&1
 avd="$ANDROID_AVD_HOME/apex_take_ci.avd/config.ini"
-sed -i '/^hw.ramSize=/d; /^hw.cpu.ncore=/d' "$avd"
+sed -i '/^hw.ramSize=/d; /^hw.cpu.ncore=/d; /^hw.audioInput=/d' "$avd"
 export QA_CORES="${QA_CORES:-2}"
 [[ "$QA_CORES" == 2 || "$QA_CORES" == 4 ]]
-printf '\nhw.ramSize=4096\nhw.cpu.ncore=%s\n' "$QA_CORES" >> "$avd"
+printf '\nhw.audioInput=yes\nhw.ramSize=4096\nhw.cpu.ncore=%s\n' "$QA_CORES" >> "$avd"
 adb start-server
-emulator -avd apex_take_ci -port 5554 -grpc 8554 -grpc-use-token -accel on -no-window -gpu swiftshader_indirect -cores "$QA_CORES" -memory 4096 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
+emulator -allow-host-audio -avd apex_take_ci -port 5554 -grpc 8554 -grpc-use-token -accel on -no-window -gpu swiftshader_indirect -cores "$QA_CORES" -memory 4096 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
 qpid=$!
-trap 'adb emu kill >/dev/null 2>&1 || true; wait "$qpid" || true' EXIT
+trap 'adb emu kill >/dev/null 2>&1 || true; wait "$qpid" || true; kill "$audio_pid" 2>/dev/null || true; pulseaudio -k || true' EXIT
 echo "Starting the 4 GiB $QA_CORES-core emulator"
 for i in {1..200}; do
     if ! kill -0 "$qpid" 2>/dev/null; then
@@ -43,4 +61,6 @@ for key in window_animation_scale transition_animation_scale animator_duration_s
 done
 adb shell am force-stop com.google.android.apps.nexuslauncher || true
 adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
+kill -0 "$audio_pid"
+adb emu avd hostmicon || true
 /usr/bin/python3 -B record.py
