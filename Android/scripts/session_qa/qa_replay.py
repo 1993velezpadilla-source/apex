@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise two real-document opens on a disposable English Android 13 AVD.
+"""Compare the previous and candidate APKs on a disposable English Android 13 AVD.
 
-Run qa_replay.py --apk /private/app.apk --session /private/session.apexzip
+Run qa_replay.py --apk /private/app.apk --candidate /private/new.apk --session /private/session.apexzip
                  --out /private/metrics.json [--repo .]
 Only the bounded, aggregate metrics in --out may leave the disposable runner.
 Use Python 3.10+, adb, qa_audio.py and ffmpeg. No adb root required.
@@ -30,7 +30,7 @@ sys.dont_write_bytecode = True
 pkg = 'com.xziel.apex.mobileportrait'
 clock = time.monotonic
 end = None
-report = {'schema': 3, 'runs': []}
+report = {'schema': 4, 'runs': []}
 
 
 class ProbeError(Exception):
@@ -465,6 +465,15 @@ def transport(row,pid):
         (bool(a[2] and b[2]) and not changed(a[2],b[2])) or
         (a[0] is not None and b[0] is not None and abs(a[0]-b[0])<=1))
     row['stopped_memory']=meminfo()
+    # Collect numeric grants without reporting any raw Android metrics or IDs.
+    raw=shell('dumpsys','media.metrics',optional=True)
+    sizes=[]
+    for line in raw.splitlines():
+        if ('setbuffersize' in line.lower() and
+            re.search(r'\bpid\s*[=:]\s*'+str(pid)+r'\b',line,re.I)):
+            length=number(line,r'bufferSizeFrames\s*[=:]\s*(\d+)')
+            if length and 0 < length <= 16384: sizes.append(length)
+    row['observed_output_sizes']=sizes[-8:]
     stage(row,'transport_measured')
 
 
@@ -477,11 +486,6 @@ def exercise(row,source,token):
     try:
         stage(row,'transfer')
         shell('am','force-stop',pkg)
-        # The second trial starts without a recovery overlay or stale source cache.
-        if row['run']>1:
-            require('Success' in shell('pm','clear',pkg),'reset_trial')
-            for perm in ('RECORD_AUDIO','READ_MEDIA_AUDIO','POST_NOTIFICATIONS'):
-                shell('pm','grant',pkg,'android.permission.'+perm,optional=True)
         adb('logcat','-b','main','-b','events','-b','crash','-c')
         adb('push',source,remote,timeout=100)
         require(shell('stat','-c','%s',remote)==str(source.stat().st_size),'transfer_size')
@@ -518,6 +522,9 @@ def exercise(row,source,token):
     finally:
         end=None
         try:
+            if pid.isdigit():
+                messages=adb('logcat','-b','main','-b','crash','-d','--pid='+pid,'-v','raw',optional=True)
+                row['destroyed_mutex_diagnostics']=messages.count('pthread_mutex_lock called on a destroyed mutex')
             row['final_focus']=focus()
             row['health']=health(pid)
             shell('am','force-stop',pkg,optional=True)
@@ -527,7 +534,7 @@ def exercise(row,source,token):
             row['cleanup_error']=error_code(exc)
     healthy=row.get('health')==dict(alive_same_pid=True,anr=False,crash=False)
     row['status']='failed'
-    if healthy and row.get('restored') and row.get('document_removed') and 'error' not in row:
+    if healthy and row.get('restored') and row.get('document_removed') and 'error' not in row and not row.get('destroyed_mutex_diagnostics'):
         row['status']='transport_unconfirmed'
         if row.get('visible_stop'):
             row['status']='passed' if row['audio_output'].get('steady_signal') else 'signal_unconfirmed'
@@ -561,13 +568,14 @@ def main():
     global args,dump
     parser=argparse.ArgumentParser()
     parser.add_argument('--apk',type=Path,required=True)
+    parser.add_argument('--candidate',type=Path,required=True)
     parser.add_argument('--session',type=Path,required=True)
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--serial')
     parser.add_argument('--repo',type=Path)
     parser.add_argument('--seconds',type=float,default=15)
     args=parser.parse_args()
-    if args.out.resolve() in (args.apk.resolve(),args.session.resolve()): return 1
+    if args.out.resolve() in (args.apk.resolve(),args.candidate.resolve(),args.session.resolve()): return 1
     if args.serial: os.environ['ANDROID_SERIAL']=args.serial
     os.umask(0o077)
     args.out.parent.mkdir(exist_ok=True,parents=True)
@@ -584,23 +592,26 @@ def main():
             report['session']=documents(args.session,peak)
             stage(report,'profile')
             configure()
-            stage(report,'install')
-            require('Success' in adb('install','-g',args.apk,timeout=190),'install_failed')
-            installed=True
-            report['version_code']=number(shell('dumpsys','package',pkg),r'versionCode=(\d+)')
             control()
             stage(report,'trials')
+            size=report['profile']['size']
             density=int(re.findall(r'\d+',shell('wm','density'))[-1])
-            w,h=report['profile']['size']
-            for index,source in enumerate([peak,peak]):
-                if index:
-                    shell('wm','size',f'{w//2}x{h//2}')
-                    shell('wm','density',density//2)
-                    time.sleep(3)
-                size=list(map(int,re.findall(r'(\d+)x(\d+)',shell('wm','size'))[-1]))
-                require(size==([w//2,h//2] if index else [w,h]),'resolution_change')
-                row=dict(run=index+1,status='running',position_s=report['session']['positions_s'][1],
-                         size=size,density=int(re.findall(r'\d+',shell('wm','density'))[-1]))
+            # ABBA balances order and emulator warm-up. Each run is a fresh install.
+            # The last pass opens the unedited session with the candidate.
+            for index,(build,source) in enumerate((
+                    ('baseline',peak),('candidate',peak),('candidate',peak),
+                    ('baseline',peak),('candidate',args.session))):
+                if installed:
+                    require('Success' in adb('uninstall',pkg,timeout=90),'uninstall_failed')
+                    installed=False
+                apk=args.candidate if build=='candidate' else args.apk
+                require('Success' in adb('install','-g',apk,timeout=190),'install_failed')
+                installed=True
+                require(size==list(map(int,re.findall(r'(\d+)x(\d+)',shell('wm','size'))[-1]))
+                        and density==int(re.findall(r'\d+',shell('wm','density'))[-1]),'display_mismatch')
+                row=dict(run=index+1,status='running',build=build,
+                         position_s=report['session']['positions_s'][int(source==peak)],
+                         size=size,density=density)
                 report['runs'].append(row)
                 exercise(row,source,'QA'+secrets.token_hex(3))
     except Exception as e:
@@ -612,7 +623,7 @@ def main():
     report['status']='failed'
     code=1
     if ('error' not in report and report.get('removed_app') and report.get('original_unchanged')
-            and len(report['runs'])==2 and all(r['status']!='failed' for r in report['runs'])):
+            and len(report['runs'])==5 and all(r['status']!='failed' for r in report['runs'])):
         code=0 if all(r['status']=='passed' for r in report['runs']) else 2
         report['status']='passed' if not code else 'partial'
     stage(report,'complete')

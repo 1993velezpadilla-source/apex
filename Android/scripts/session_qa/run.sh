@@ -74,4 +74,4 @@ adb shell am force-stop com.google.android.apps.nexuslauncher || true
 adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
 adb push "$private/control.jar" /data/local/tmp/control.jar
 adb shell chmod 444 /data/local/tmp/control.jar
-/usr/bin/python3 -B qa_replay.py --apk "$private/preview.apk" --session "$private/input.apexzip" --seconds 24 --out "$RUNNER_TEMP/metrics.json"
+/usr/bin/python3 -B qa_replay.py --apk "$private/preview.apk" --candidate "$private/new.apk" --session "$private/input.apexzip" --seconds 24 --out "$RUNNER_TEMP/metrics.json"

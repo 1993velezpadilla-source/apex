@@ -40,12 +40,21 @@ jobs:
           run-id: 51965576046
           name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
           path: ${{ runner.temp }}/qa/apk
-      - name: Check binary and install the API 33 image
+      - name: Retrieve the corrected x86_64 package
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51987186313
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: ${{ runner.temp }}/qa/candidate
+      - name: Check both binaries and install the API 33 image
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/qa"
           mv "$(find apk -name '*.apk' -print -quit)" preview.apk
           echo '5a75ab6ee4f87ff6537cece6d37d67ae2d8e785d75e8c1a5b0bb93e76810a10f  preview.apk' | sha256sum -c
+          mv "$(find candidate -name '*.apk' -print -quit)" new.apk
+          echo 'da55c7d1310d92abcef8a036b89d994c334da41429cc08404a511c34092603c3  new.apk' | sha256sum -c
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg python3-grpcio python3-protobuf protobuf-compiler libprotobuf-dev > tools.log
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" > sdk.log
