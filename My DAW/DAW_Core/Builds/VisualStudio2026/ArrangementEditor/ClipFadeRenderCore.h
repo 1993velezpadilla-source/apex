@@ -6,112 +6,55 @@
 #include <JuceHeader.h>
 #include "ArrangementClipModel.h"
 #include "ClipFadeCore.h"
+#include "../../../Source/SoundEngineCore/ApexClipGainFadeCore.h"
 
 namespace ArrangementEditor
 {
     class ClipFadeRenderCore
     {
     public:
-        // Sample the fade gain at a normalized position t in [0,1] for the
-        // given curve value (-1..+1). t=0 = silent end, t=1 = full volume.
-        static float sampleFadeCurve(float t, float curve)
+        static float sampleFadeCurve(float t, float shape)
         {
-            t = juce::jlimit(0.0f, 1.0f, t);
-            // curve = 0 → linear, curve > 0 → exponential (fast start),
-            // curve < 0 → logarithmic (slow start).
-            const float k = juce::jlimit(-0.95f, 0.95f, curve);
-            if (std::abs(k) < 0.01f) return t;
-            const float p = std::pow(2.0f, -3.0f * k); // exponent
-            return std::pow(t, p);
+            return DAW::SoundEngine::ApexClipGainFadeCore::curve(t, int(shape));
         }
 
-        // Build a curved fade ramp path across the fade rectangle.
-        // The path starts at the silent edge (bottom) and rises to the
-        // full-volume edge (top), tracing the fade curve.
-        static juce::Path buildFadePath(const juce::Rectangle<float>& r,
-                                        float curve,
-                                        bool isFadeIn)
+        static juce::Path buildFadePath(const juce::Rectangle<float>& r, float shape, bool in)
         {
             juce::Path path;
-            const int steps = juce::jmax(8, (int)std::round(r.getWidth() * 0.5f));
-            for (int i = 0; i <= steps; ++i)
+            const int n = shape == 0.f ? 1 : juce::jlimit(8, 96, int(r.getWidth()*.5f));
+            for (int i=0; i<=n; ++i)
             {
-                const float t   = (float)i / (float)steps;
-                const float g   = sampleFadeCurve(t, curve);
-                const float xT  = isFadeIn ? t : (1.0f - t);
-                const float x   = r.getX() + xT * r.getWidth();
-                const float y   = r.getBottom() - g * r.getHeight();
-                if (i == 0) path.startNewSubPath(x, y);
-                else        path.lineTo(x, y);
+                const float t = float(i)/float(n);
+                const auto x = r.getX() + (in ? t : 1.f-t) * r.getWidth();
+                const auto y = r.getBottom() - sampleFadeCurve(t, shape)*r.getHeight();
+                if (i == 0) path.startNewSubPath(x,y);
+                else path.lineTo(x,y);
             }
             return path;
         }
 
-        // Draw fade-in: simple linear triangle wedge + straight ramp line.
-        // clipBounds should already exclude the clip header strip so the
-        // fade visual never overlaps the V/M buttons or clip name.
-        static void drawFadeIn(juce::Graphics& g,
-                                const juce::Rectangle<float>& clipBounds,
-                                const ArrangementClipModel& clip,
-                                double pixelsPerSecond,
-                                juce::Colour /*baseColour*/)
+        static void drawRamp(juce::Graphics& g, juce::Rectangle<float> b,
+                             const ArrangementClipModel& clip, double pps, bool in)
         {
-            if (clip.fadeInLength <= 0.0)
-                return;
-
-            float fadeWidthPx = (float)(clip.fadeInLength * pixelsPerSecond);
-            fadeWidthPx = juce::jmin(fadeWidthPx, clipBounds.getWidth());
-            if (fadeWidthPx <= 0.5f) return;
-
-            const juce::Rectangle<float> fadeArea = clipBounds.withWidth(fadeWidthPx);
-            if (!g.clipRegionIntersects(fadeArea.expanded(2.0f).getSmallestIntegerContainer()))
-                return;
-
-            // Dim wedge under the ramp = silenced part of the signal.
-            juce::Path wedge;
-            wedge.startNewSubPath(fadeArea.getX(),     fadeArea.getBottom());
-            wedge.lineTo         (fadeArea.getRight(), fadeArea.getY());
-            wedge.lineTo         (fadeArea.getX(),     fadeArea.getY());
+            const float width = juce::jmin(b.getWidth(), float((in ? clip.fadeInLength : clip.fadeOutLength)*pps));
+            if (width <= .5f) return;
+            const auto r = in ? b.withWidth(width) : b.withLeft(b.getRight()-width);
+            if (!g.clipRegionIntersects(r.expanded(2.f).getSmallestIntegerContainer())) return;
+            auto path = buildFadePath(r, in ? clip.fadeInCurve : clip.fadeOutCurve, in);
+            auto wedge = path;
+            wedge.lineTo(in ? r.getX() : r.getRight(), r.getY());
             wedge.closeSubPath();
-            g.setColour(juce::Colours::black.withAlpha(0.55f));
+            g.setColour(juce::Colours::black.withAlpha(.55f));
             g.fillPath(wedge);
-
-            // Straight white ramp line from bottom-left to top-right.
-            g.setColour(juce::Colours::white.withAlpha(0.9f));
-            g.drawLine(fadeArea.getX(),     fadeArea.getBottom(),
-                       fadeArea.getRight(), fadeArea.getY(), 1.6f);
+            g.setColour(juce::Colours::white.withAlpha(.9f));
+            g.strokePath(path,juce::PathStrokeType(1.6f));
         }
 
-        // Draw fade-out: simple linear triangle wedge + straight ramp line.
-        static void drawFadeOut(juce::Graphics& g,
-                                 const juce::Rectangle<float>& clipBounds,
-                                 const ArrangementClipModel& clip,
-                                 double pixelsPerSecond,
-                                 juce::Colour /*baseColour*/)
-        {
-            if (clip.fadeOutLength <= 0.0)
-                return;
-
-            float fadeWidthPx = (float)(clip.fadeOutLength * pixelsPerSecond);
-            fadeWidthPx = juce::jmin(fadeWidthPx, clipBounds.getWidth());
-            if (fadeWidthPx <= 0.5f) return;
-
-            const juce::Rectangle<float> fadeArea = clipBounds.withLeft(clipBounds.getRight() - fadeWidthPx);
-            if (!g.clipRegionIntersects(fadeArea.expanded(2.0f).getSmallestIntegerContainer()))
-                return;
-
-            juce::Path wedge;
-            wedge.startNewSubPath(fadeArea.getRight(), fadeArea.getBottom());
-            wedge.lineTo         (fadeArea.getX(),     fadeArea.getY());
-            wedge.lineTo         (fadeArea.getRight(), fadeArea.getY());
-            wedge.closeSubPath();
-            g.setColour(juce::Colours::black.withAlpha(0.55f));
-            g.fillPath(wedge);
-
-            g.setColour(juce::Colours::white.withAlpha(0.9f));
-            g.drawLine(fadeArea.getX(),     fadeArea.getY(),
-                       fadeArea.getRight(), fadeArea.getBottom(), 1.6f);
-        }
+        static void drawFadeIn(juce::Graphics& g, const juce::Rectangle<float>& b,
+                               const ArrangementClipModel& c, double pps, juce::Colour)
+        { drawRamp(g,b,c,pps,true); }
+        static void drawFadeOut(juce::Graphics& g, const juce::Rectangle<float>& b,
+                                const ArrangementClipModel& c, double pps, juce::Colour)
+        { drawRamp(g,b,c,pps,false); }
     };
-
-} // namespace ArrangementEditor
+}

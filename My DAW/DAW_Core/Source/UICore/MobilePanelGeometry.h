@@ -259,7 +259,7 @@ struct ClipHeaderLayout
             : PanelBounds{};
     }
 };
-constexpr ClipHeaderLayout clipHeaderLayout(int width, int height, bool phone, bool detailed) noexcept
+constexpr ClipHeaderLayout clipHeaderLayout(int width, int height, bool phone, bool detailed, bool fades = false) noexcept
 {
     if (width <= 0 || height <= 0) return {};
     const int wantedH = phone ? 24 : 20;
@@ -269,7 +269,7 @@ constexpr ClipHeaderLayout clipHeaderLayout(int width, int height, bool phone, b
     const int head = cap < height ? cap : height;
     int count = 0;
     if (detailed && height >= wantedH + 16)
-        for (int n = 1; n <= 3; ++n)
+        for (int n = 1; n <= (fades ? 4 : 3); ++n)
             if (width >= 12 + n * (cell + 2)) count = n;
     return {head,cell,count,5+count*(cell+2)};
 }

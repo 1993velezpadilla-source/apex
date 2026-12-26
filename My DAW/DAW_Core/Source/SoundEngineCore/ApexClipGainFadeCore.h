@@ -8,9 +8,29 @@ namespace DAW::SoundEngine
     // multiplication order and ramp threshold identical to the engine.
     struct ApexClipGainFadeCore
     {
+        // The original four IDs are stable in project files. Extra IDs encode
+        // the bend of a quadratic ramp, shared by preview, playback and glue.
+        static constexpr int validatedShape(int id) noexcept
+        {
+            return id >= 1000 && id <= 3000 ? id : std::clamp(id, 0, 3);
+        }
+        static int fromBend(float bend) noexcept
+        {
+            if (!std::isfinite(bend)) return 0;
+            const int k = int(std::round(std::clamp(bend,-1.f,1.f) * 1000.f));
+            return k == 0 ? 0 : k == -1000 ? 1 : k == 1000 ? 2 : 2000 + k;
+        }
+        static float bend(int id) noexcept
+        {
+            if (id == 1) return -1.f;
+            if (id == 2) return 1.f;
+            return id >= 1000 && id <= 3000 ? (id - 2000) * 0.001f : 0.f;
+        }
         static float curve(float x, int shape = 0) noexcept
         {
             x = std::clamp(x, 0.0f, 1.0f);
+            if (shape >= 1000 && shape <= 3000)
+                return x + bend(shape) * (x * (1.f - x));
             switch (std::clamp(shape, 0, 3))
             {
                 case 1: return x * x;

@@ -350,8 +350,8 @@ void AudioClip::restoreState(const juce::ValueTree& state)
     sourceEndSample_  = static_cast<juce::int64>(state.getProperty("sourceEndSample",   (juce::int64)0));
     fadeInLength_ = (SamplePosition)(juce::int64)state.getProperty(IDs::FADE_IN_LENGTH, 0);
     fadeOutLength_ = (SamplePosition)(juce::int64)state.getProperty(IDs::FADE_OUT_LENGTH, 0);
-    fadeInCurve_.store(juce::jlimit(0, 3, (int)state.getProperty(IDs::FADE_IN_CURVE, 0)), std::memory_order_relaxed);
-    fadeOutCurve_.store(juce::jlimit(0, 3, (int)state.getProperty(IDs::FADE_OUT_CURVE, 0)), std::memory_order_relaxed);
+    fadeInCurve_.store(SoundEngine::ApexClipGainFadeCore::validatedShape((int)state.getProperty(IDs::FADE_IN_CURVE, 0)), std::memory_order_relaxed);
+    fadeOutCurve_.store(SoundEngine::ApexClipGainFadeCore::validatedShape((int)state.getProperty(IDs::FADE_OUT_CURVE, 0)), std::memory_order_relaxed);
 }
 
 //==============================================================================

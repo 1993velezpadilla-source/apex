@@ -1,0 +1,40 @@
+#include "../../Source/UICore/MobilePanelGeometry.h"
+#include "../../Source/UICore/PlaylistWaveformGeometryCore.h"
+#include <cassert>
+#include <cstdio>
+
+int main()
+{
+    using Fade = DAW::SoundEngine::ApexClipGainFadeCore;
+    using Image = DAW::PlaylistWaveformGeometryCore;
+    assert(Fade::curve(.25f,0)==.25f && Fade::curve(.25f,1)==.0625f);
+    assert(Fade::curve(.25f,2)==.4375f && Fade::curve(.25f,3)==.15625f);
+    for (int i=-1000; i<=1000; ++i)
+    {
+        const int shape=Fade::fromBend(i/1000.f);
+        assert(Fade::validatedShape(shape)==shape);
+        assert(std::abs(Fade::bend(shape)-i/1000.f)<1.e-6f);
+        assert(Fade::curve(0,shape)==0 && Fade::curve(1,shape)==1);
+        float prev=0;
+        for(int p=0;p<=256;++p)
+        {
+            const float y=Fade::curve(float(p)/256,shape);
+            assert(y>=prev && y<=1);
+            prev=y;
+            const int other=Fade::fromBend(-i/1000.f);
+            assert(std::abs(Fade::fade(p,256,151,142,shape,other) -
+                            Image::fadeGain(p,256,151,142,shape,other))<1.e-6);
+        }
+    }
+    for (bool phone : {false,true})
+        for (int w=1; w<=1024; ++w)
+        {
+            auto h=DAW::mobile::clipHeaderLayout(w,80,phone,true,true);
+            assert(h.buttonCount<=4);
+            auto b=h.button(3);
+            if(h.buttonCount==4)
+                assert(b.x+b.width<h.nameX && b.x+b.width<w && h.button(2).x+h.button(2).width<b.x);
+            else assert(b.width==0);
+        }
+    std::puts("PASS legacy fade shapes, 2001 bends, preview/audio, 2048 clip widths");
+}

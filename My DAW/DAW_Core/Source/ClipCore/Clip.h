@@ -4,6 +4,7 @@
 #include "../UICore/ForensicAuditWindow.h"
 #include "../StepSequencerCore/StepSequencerTypes.h"
 #include "../SoundEngineCore/ApexClipCrossfadeCore.h"
+#include "../SoundEngineCore/ApexClipGainFadeCore.h"
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -391,12 +392,12 @@ public:
     int getFadeOutCurve() const noexcept { return fadeOutCurve_.load(std::memory_order_relaxed); }
     void setFadeInCurve(int curve)
     {
-        fadeInCurve_.store(juce::jlimit(0, 3, curve), std::memory_order_relaxed);
+        fadeInCurve_.store(SoundEngine::ApexClipGainFadeCore::validatedShape(curve), std::memory_order_relaxed);
         notifyPropertyChanged();
     }
     void setFadeOutCurve(int curve)
     {
-        fadeOutCurve_.store(juce::jlimit(0, 3, curve), std::memory_order_relaxed);
+        fadeOutCurve_.store(SoundEngine::ApexClipGainFadeCore::validatedShape(curve), std::memory_order_relaxed);
         notifyPropertyChanged();
     }
 

@@ -34,7 +34,7 @@ namespace ArrangementEditor
 
         float        fadeInLength    = 0.f;      // seconds
         float        fadeOutLength   = 0.f;      // seconds
-        // Engine fade-shape indices (0..3), not a signed curve parameter.
+        // Engine fade-shape IDs (legacy presets or encoded bend), not a signed curve parameter.
         // Retain the existing float fields for editor snapshot compatibility.
         float        fadeInCurve     = 0.f;
         float        fadeOutCurve    = 0.f;

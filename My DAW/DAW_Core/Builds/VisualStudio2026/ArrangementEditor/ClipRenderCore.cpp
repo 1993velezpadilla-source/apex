@@ -143,6 +143,7 @@ namespace ArrangementEditor
     void ClipRenderCore::setSelected(bool selected)
     {
         m_selected = selected;
+        if (!selected) m_fadeEdit = false;
         repaint();
     }
 
@@ -232,11 +233,20 @@ namespace ArrangementEditor
         // M / S / V occupy x=2..48 at the LEFT edge. The header
         // remains visible on every horizontal pan, but those buttons do
         // not need to be rebuilt when we repaint a distant clip column.
-        if (headerVisible && dirty.intersects(juce::Rectangle<int>(0, 0, juce::jmin(getWidth(), 3 * (kHeaderButtonW + 2) + 2), clipHeaderHeight())))
+        if (headerVisible && dirty.intersects(juce::Rectangle<int>(0, 0, juce::jmin(getWidth(), 4 * (kHeaderButtonW + 2) + 2), clipHeaderHeight())))
         {
             drawMuteButton(g);
             drawSoloButton(g);
             drawVolumeButton(g);
+            if (visibleHeaderButtons() >= 4 && !m_automationActive && !m_model->locked)
+            {
+                const auto r = headerButtonRect(3).toFloat().reduced(1.f,2.f);
+                const bool on = fadeEditing();
+                g.setColour(on ? juce::Colour(0xff58e1f1) : juce::Colours::black.withAlpha(.45f));
+                g.fillRoundedRectangle(r,2.f);
+                g.setColour(on ? juce::Colours::black : juce::Colours::white);
+                g.drawText("F",r.toNearestInt(),juce::Justification::centred,false);
+            }
         }
         // Drag status is now painted in the pinned ruler by ArrangementViewCore.
         // Never cover waveform pixels with the opaque trim/fade information.
@@ -424,8 +434,8 @@ namespace ArrangementEditor
     {
         if (moveGripRect().contains(pos)) return true;
         return moveDotsRect().contains(pos)
-            && !fadeInHandleRect().expanded(8,0).contains(pos)
-            && !fadeOutHandleRect().expanded(8,0).contains(pos);
+            && (!fadeEditing() || (!fadeInHandleRect().expanded(8,0).contains(pos)
+            && !fadeOutHandleRect().expanded(8,0).contains(pos)));
     }
 
     juce::Rectangle<float> ClipRenderCore::trimMarkerRect(bool left) const
@@ -454,6 +464,27 @@ namespace ArrangementEditor
         return headerButtonRect(1);
     }
 
+    void ClipRenderCore::toggleFadeEditing()
+    {
+        if (!m_model || m_model->locked || m_automationActive) return;
+        m_fadeEdit = !m_fadeEdit;
+        repaint();
+        if (m_fadeEdit && !m_selected && onClick) onClick(juce::ModifierKeys{});
+    }
+
+    juce::Rectangle<float> ClipRenderCore::bendHandle(bool incoming) const
+    {
+        if (!fadeEditing()) return {};
+        const auto length = incoming ? m_model->fadeInLength : m_model->fadeOutLength;
+        const float w = juce::jmin(float(getWidth()), float(length * m_zoom.getPixelsPerSecond()));
+        if (w < 12.f) return {};
+        const int shape = int(incoming ? m_model->fadeInCurve : m_model->fadeOutCurve);
+        const float y = getHeight() - (getHeight()-clipHeaderHeight()) *
+            DAW::SoundEngine::ApexClipGainFadeCore::curve(.5f, shape);
+        const float x = incoming ? w*.5f : getWidth() - w*.5f;
+        return juce::Rectangle<float>(10.f,10.f).withCentre({x,y});
+    }
+
     ClipRenderCore::Zone ClipRenderCore::hitTestZone(juce::Point<int> pos, bool direct) const
     {
         if (!m_model) return Zone::None;
@@ -461,6 +492,15 @@ namespace ArrangementEditor
         if (muteButtonRect().contains(pos)) return Zone::MuteBtn;
         if (soloButtonRect().contains(pos)) return Zone::SoloBtn;
         if (volumeButtonRect().contains(pos)) return Zone::VolumeBtn;
+        if (!m_model->locked && !m_automationActive && headerButtonRect(3).contains(pos)) return Zone::FadeBtn;
+        if (fadeEditing() && pos.y >= clipHeaderHeight())
+        {
+            const auto a = bendHandle(true), b = bendHandle(false);
+            const float r = direct ? 12.f : 7.f;
+            const auto da = a.isEmpty() ? 1.e6f : a.getCentre().getDistanceFrom(pos.toFloat());
+            const auto db = b.isEmpty() ? 1.e6f : b.getCentre().getDistanceFrom(pos.toFloat());
+            if (juce::jmin(da,db) <= r) return da <= db ? Zone::BendIn : Zone::BendOut;
+        }
 
         // The fade band (header bottom â†’ green divider line) is reserved
         // exclusively for fade in/out. The left half grows fade-in, the right
@@ -472,7 +512,7 @@ namespace ArrangementEditor
         if (trimMarkerRect(false).contains(pos.toFloat())) return Zone::ResizeRight;
         const auto fadeBand = fadeBandRect();
         const int grip = juce::jmin(m_selected ? 22 : direct ? 18 : 10, getWidth() / 4);
-        if (fadeBand.contains(pos))
+        if (fadeEditing() && fadeBand.contains(pos))
         {
             const int padding = direct ? 8 : 3;
             const auto in = fadeInHandleRect().expanded(padding, 0);
@@ -507,12 +547,14 @@ namespace ArrangementEditor
     {
         using C = DAW::CursorThemeCore;
         if (!m_model || s_viewOnlyMode.load(std::memory_order_relaxed)
-            || z == Zone::MuteBtn || z == Zone::SoloBtn || z == Zone::VolumeBtn)
+            || z == Zone::MuteBtn || z == Zone::SoloBtn || z == Zone::VolumeBtn || z == Zone::FadeBtn)
             return setMouseCursor(C::getDefaultArrow());
         auto* view = findParentComponentOfClass<ArrangementViewCore>();
         const auto tool = view ? view->getToolState().getActiveTool() : EditorTool::Select;
         if (tool != EditorTool::Select) return setMouseCursor(cursorForTool(tool));
         if (!m_selected || m_model->locked) return setMouseCursor(C::getDefaultArrow());
+        if (z == Zone::BendIn || z == Zone::BendOut)
+            return setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
         if (z != Zone::None) return setMouseCursor(C::getResizeWE());
         if (e.y < clipHeaderHeight() && !moveGripRect().contains(e.getPosition()))
             return setMouseCursor(C::getDefaultArrow());
@@ -551,7 +593,7 @@ namespace ArrangementEditor
 
     void ClipRenderCore::cancelPointerEdit(bool keepBlade)
     {
-        const bool editing = m_gainDragActive || getActiveGroupEditKind() != ClipGroupEditCore::Kind::None;
+        const bool editing = m_gainDragActive || bending() || getActiveGroupEditKind() != ClipGroupEditCore::Kind::None;
         const bool visibleGesture = editing || m_toolTapPending || m_headerTouchPending
             || m_touchMenuPending || m_showTrimTooltip || m_activeZone != Zone::None
             || m_bladePreviewX.load(std::memory_order_relaxed) >= 0;
@@ -647,7 +689,7 @@ namespace ArrangementEditor
             const bool bladeHandle = tool == EditorTool::Split && view->getToolState().useTouchBladeSwipe()
                 && m_bladePreviewX.load(std::memory_order_relaxed) >= 0
                 && bladeHandleRect().expanded(8.f).contains(e.position);
-            const bool header = !bladeHandle && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn);
+            const bool header = !bladeHandle && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn || z == Zone::FadeBtn);
             if (!header && tool != EditorTool::Select && tool != EditorTool::Stretch)
             {
                 if (tool == EditorTool::Split || tool == EditorTool::MultiSelect || DAW::ApexPointerPolicy::isDirect(e))
@@ -712,7 +754,7 @@ namespace ArrangementEditor
             }
         }
 
-        if (DAW::ApexPointerPolicy::isDirect(e) && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn))
+        if (DAW::ApexPointerPolicy::isDirect(e) && (z == Zone::VolumeBtn || z == Zone::MuteBtn || z == Zone::SoloBtn || z == Zone::FadeBtn))
         {
             if (auto* view = findParentComponentOfClass<ArrangementViewCore>())
             {
@@ -730,6 +772,12 @@ namespace ArrangementEditor
         }
 
         // Volume / Mute buttons â†’ fire callback and consume
+        if (z == Zone::FadeBtn)
+        {
+            m_activeZone = z;
+            toggleFadeEditing();
+            return;
+        }
         if (z == Zone::VolumeBtn)
         {
             if (onVolumeButtonClicked) onVolumeButtonClicked();
@@ -813,7 +861,18 @@ namespace ArrangementEditor
                 toolIsStretch = (arrView->getToolState().getActiveTool() == EditorTool::Stretch);
             m_dragStretchMode   = toolIsStretch || e.mods.isShiftDown();
 
+            m_bendStartY = e.getScreenY();
+            if (bending()) m_touchMenuPending = false;
             if (onEditBegin) onEditBegin();
+            if (bending() && e.getNumberOfClicks() == 2)
+            {
+                (z == Zone::BendIn ? m_model->fadeInCurve : m_model->fadeOutCurve) = 0.f;
+                m_activeZone = Zone::None;
+                if (onEditLive) onEditLive();
+                if (onEditCommit) onEditCommit();
+                m_cancelledPointerEdit = true;
+                repaint();
+            }
             return;
         }
 
@@ -911,6 +970,21 @@ namespace ArrangementEditor
         // so a component-local getPosition().x would be measured from a shifting
         // origin and oscillate â€” producing visible jitter. Screen coordinates are
         // immune to the component being repositioned mid-drag.
+        if (bending())
+        {
+            using Fade = DAW::SoundEngine::ApexClipGainFadeCore;
+            const bool in = m_activeZone == Zone::BendIn;
+            const float initial = Fade::bend(int(in ? m_dragStartCurveIn : m_dragStartCurveOut));
+            const float dy = float(m_bendStartY - e.getScreenY());
+            const int shape = Fade::fromBend(initial + dy / juce::jmax(24.f,(getHeight()-clipHeaderHeight())*.25f));
+            auto& target = in ? m_model->fadeInCurve : m_model->fadeOutCurve;
+            if (target == float(shape)) return;
+            target = float(shape);
+            m_model->bumpWaveformVisualVersion();
+            if (onEditLive) onEditLive();
+            repaint();
+            return;
+        }
         const double dxPx    = (double)e.getScreenPosition().x - m_dragStartX;
         if (e.source.isTouch() && !m_gainDragActive && m_lastEditDeltaSeconds == 0.0
             && std::abs(dxPx) < 4.0) return;
@@ -1189,7 +1263,8 @@ namespace ArrangementEditor
                 && (e.source.isTouch() || !e.mouseWasDraggedSinceMouseDown())
                 && hitTestZone(e.getPosition(), e.source.isTouch()) == zone)
             {
-                if (zone == Zone::VolumeBtn && onVolumeButtonClicked) onVolumeButtonClicked();
+                if (zone == Zone::FadeBtn) toggleFadeEditing();
+                else if (zone == Zone::VolumeBtn && onVolumeButtonClicked) onVolumeButtonClicked();
                 else if (zone == Zone::MuteBtn && onMuteButtonClicked) onMuteButtonClicked();
                 else if (zone == Zone::SoloBtn && onSoloButtonClicked) onSoloButtonClicked();
             }
@@ -1233,7 +1308,7 @@ namespace ArrangementEditor
         }
 
         if (m_activeZone == Zone::VolumeBtn || m_activeZone == Zone::MuteBtn
-            || m_activeZone == Zone::SoloBtn)
+            || m_activeZone == Zone::SoloBtn || m_activeZone == Zone::FadeBtn)
         {
             // Button gesture already consumed on mouseDown â€” do not forward
             // to the parent (which would deselect / reselect the wrong clip).
@@ -1750,9 +1825,18 @@ namespace ArrangementEditor
 
         const juce::Colour handleCol = juce::Colours::white;
 
+        if (fadeEditing())
         for (auto zone : { Zone::FadeIn, Zone::FadeOut })
         {
             const bool incoming = zone == Zone::FadeIn;
+            const auto bend = bendHandle(incoming);
+            if (!bend.isEmpty())
+            {
+                g.setColour(juce::Colour(0xff081823));
+                g.fillEllipse(bend.expanded(1.5f));
+                g.setColour(juce::Colour(0xff58e1f1));
+                g.fillEllipse(bend);
+            }
             const auto handle = incoming ? fadeInHandleRect() : fadeOutHandleRect();
             if (!g.clipRegionIntersects(handle)) continue;
             const auto r=handle.toFloat();

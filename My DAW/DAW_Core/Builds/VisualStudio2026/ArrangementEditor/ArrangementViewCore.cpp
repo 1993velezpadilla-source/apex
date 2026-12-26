@@ -5764,6 +5764,10 @@ namespace ArrangementEditor
             || (!m_clipAuditionSoloId.isNull() && clip.id != m_clipAuditionSoloId));
         audioClip->setFadeInLength((DAW::SamplePosition) std::llround(clip.fadeInLength * m_engineSampleRate));
         audioClip->setFadeOutLength((DAW::SamplePosition) std::llround(clip.fadeOutLength * m_engineSampleRate));
+        if (audioClip->getFadeInCurve() != int(clip.fadeInCurve))
+            audioClip->setFadeInCurve(int(clip.fadeInCurve));
+        if (audioClip->getFadeOutCurve() != int(clip.fadeOutCurve))
+            audioClip->setFadeOutCurve(int(clip.fadeOutCurve));
 
         const int masterOffset = (m_engineTrackManager != nullptr && m_engineTrackManager->hasMasterTrack()) ? 1 : 0;
         const int engineTrackIndex = clip.trackIndex - masterOffset;

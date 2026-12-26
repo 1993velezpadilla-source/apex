@@ -53,7 +53,7 @@ namespace ArrangementEditor
         void setSelected(bool selected);
         void setSoloActive(bool active) { if (m_soloActive != active) { m_soloActive = active; repaint(); } }
         bool isSelected() const { return m_selected; }
-        void setAutomationActive(bool active) { if (m_automationActive != active) { m_automationActive = active; repaint(); } }
+        void setAutomationActive(bool active) { if (m_automationActive != active) { m_automationActive = active; if (active) m_fadeEdit = false; repaint(); } }
 
         ArrangementClipModel* getClip() { return &m_clipData; }
         const ArrangementClipModel* getClip() const { return &m_clipData; }
@@ -216,7 +216,7 @@ namespace ArrangementEditor
 
         // Hit-zones for interactive handles inside the clip.
         enum class Zone { None, FadeIn, FadeOut,
-                          ResizeLeft, ResizeRight, VolumeBtn, MuteBtn, SoloBtn };
+                          ResizeLeft, ResizeRight, VolumeBtn, MuteBtn, SoloBtn, FadeBtn, BendIn, BendOut };
         Zone m_activeZone   = Zone::None; // currently being dragged
         bool m_delegatesTouchPan = false; // tap-only zones delegate a finger swipe to navigation
         bool m_touchMenuPending = false; // selected clip short-tap only
@@ -265,6 +265,13 @@ namespace ArrangementEditor
         juce::Rectangle<int> muteButtonRect()    const;
         juce::Rectangle<int> soloButtonRect()    const;
 
+        bool m_fadeEdit = false;
+        int m_bendStartY = 0;
+        bool fadeEditing() const noexcept
+        { return m_fadeEdit && m_selected && !m_automationActive && m_model && !m_model->locked && visibleHeaderButtons() >= 4; }
+        bool bending() const noexcept { return m_activeZone==Zone::BendIn || m_activeZone==Zone::BendOut; }
+        void toggleFadeEditing();
+        juce::Rectangle<float> bendHandle(bool incoming) const;
         bool m_selected        = false;
         bool m_soloActive      = false;
         bool m_hovered         = false;
@@ -292,7 +299,7 @@ namespace ArrangementEditor
         DAW::mobile::ClipHeaderLayout headerLayout() const noexcept
         {
             return DAW::mobile::clipHeaderLayout(getWidth(),getHeight(),kPhoneClipHeader,
-                ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(),getHeight()));
+                ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(),getHeight()), true);
         }
         int visibleHeaderButtons() const noexcept { return headerLayout().buttonCount; }
         int clipHeaderHeight() const noexcept { return headerLayout().height; }
