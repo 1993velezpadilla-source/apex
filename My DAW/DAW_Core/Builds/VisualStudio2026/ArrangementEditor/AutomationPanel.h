@@ -121,7 +121,8 @@ struct ArrangementViewCore::LaneStack final : juce::Component, private juce::Tim
         full.onClick=[this] { maximised=!maximised; minimised=false; position(); };
         close.onClick=[this]
         {
-            juce::MessageManager::callAsync([weak=SafePointer<LaneStack>(this)]
+            const juce::Component::SafePointer<LaneStack> weak(this);
+            juce::MessageManager::callAsync([weak]
             { if (weak) weak->owner.setLaneStack({}); });
         };
         less.onClick=[this] { owner.zoomStep(false,false); };
