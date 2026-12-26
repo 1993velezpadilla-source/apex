@@ -20,6 +20,11 @@ static_assert(lowMemoryClass(3072, true)); // OS explicitly classified as low RA
 int main()
 {
     using namespace juce::apexAndroidProfile;
+    static_assert(compareExposedTile(false, false, false, 768, 1920));
+    static_assert(!compareExposedTile(true, false, false, 768, 1920)); // launch
+    static_assert(compareExposedTile(true, true, false, 768, 1920)); // footer
+    static_assert(compareExposedTile(true, false, true, 768, 1920)); // overlay
+    static_assert(compareExposedTile(true, true, true, 768, 1920)); // pan
     for (auto width : {1, 383, 384, 385, 720, 1080, 1920, 2400})
         for (auto height : {1, 191, 192, 193, 384, 481, 1080, 2400})
             for (bool compact : {false, true})
@@ -33,8 +38,10 @@ int main()
                         const int h = std::min(height - y, step);
                         const int area = std::min(width - x, tileEdge) * h;
                         pixels += area;
-                        if (!compact || controlTile(x, y))
+                        if (compareExposedTile(compact, false, false, x, y))
                             compared += area;
+                        assert(compareExposedTile(compact, true, false, x, y));
+                        assert(compareExposedTile(compact, false, true, x, y));
                         y += h;
                     }
                 assert(pixels == width * height);

@@ -360,7 +360,8 @@ public:
     template <typename Raster>
     bool update(JNIEnv* env, Rectangle<int> clip, float scale, bool opaque,
                 RectangleList<int> redraw, Raster&& raster, HorizontalTileScroll scroll = {},
-                const HorizontalMoveDamage& moves = {}, bool compareChrome = false)
+                const HorizontalMoveDamage& moves = {}, bool compareChrome = false,
+                bool drawingDirect = false)
     {
        #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
         updatedTilePixels = reusedTilePixels = retainedScrollPixels = skippedChromePixels = 0;
@@ -492,10 +493,11 @@ public:
                    #endif
                     continue;
                 }
-                // On small devices reserve duplicate pixel storage for the
-                // frequently changing transport and track controls only.
-                if (comparesChrome && !movable && (!compactChrome
-                    || apexAndroidProfile::controlTile(tile.bounds.getX(), tile.bounds.getY())))
+                // Direct timeline pixels were removed from redraw above.
+                // Compare the exposed edges too, including the ruler and footer.
+                if (comparesChrome && !movable && apexAndroidProfile::compareExposedTile(
+                        compactChrome, drawingDirect, !tile.shadow.empty(),
+                        tile.bounds.getX(), tile.bounds.getY()))
                 {
                     // A dirty border/ruler request can overlap chrome that
                     // actually painted the same bytes. Avoid locking and
@@ -1020,7 +1022,7 @@ public:
             raster(frame, regions, origin, divisor);
         };
         if (!nativeTiles.update(env, surface, scale, opaque, std::move(redraw),
-                                rasterTimeline, scroll, moves, fastDirectCanvas))
+                                rasterTimeline, scroll, moves, fastDirectCanvas, !directArea.isEmpty()))
             return false;
 
         damage->hardwareCanvas = framePacingEnabled && hardwareCanvas;

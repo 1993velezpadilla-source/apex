@@ -14,6 +14,14 @@ constexpr int tileHeight(bool compact, int x, int y) noexcept
     return compact && controlTile(x, y) ? tileEdge / 2 : tileEdge;
 }
 
+// A splash or fallback can cover the screen before the first timeline
+// frame. Wait for actual exposed edges before reserving their pixel copies.
+// Once created, keep each copy in sync through overlays and layout changes.
+constexpr bool compareExposedTile(bool compact, bool direct, bool allocated, int x, int y) noexcept
+{
+    return !compact || direct || allocated || controlTile(x, y);
+}
+
 // Use installed RAM, never the free memory left by the current project.
 // An unavailable RAM reading is not itself evidence of a low-end device.
 constexpr bool lowMemoryClass(int totalMiB, bool lowRamDevice) noexcept
