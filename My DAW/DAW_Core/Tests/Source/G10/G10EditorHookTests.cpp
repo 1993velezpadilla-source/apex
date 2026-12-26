@@ -576,13 +576,17 @@ public:
         const auto brightPixels = [surface] (juce::Rectangle<int> area)
         {
             juce::Image overlay (juce::Image::ARGB, surface->getWidth(), surface->getHeight(), true);
-            juce::Graphics g (overlay);
-            static_cast<juce::Component&> (*surface).paint (g);
+            {
+                // End the Direct2D draw pass before mapping the render target.
+                juce::Graphics g (overlay);
+                static_cast<juce::Component&> (*surface).paint (g);
+            }
+            const juce::Image::BitmapData pixels (overlay, juce::Image::BitmapData::readOnly);
             int count = 0;
             for (int y = area.getY(); y < area.getBottom(); ++y)
                 for (int x = area.getX(); x < area.getRight(); ++x)
                 {
-                    const auto pixel = overlay.getPixelAt (x, y);
+                    const auto pixel = pixels.getPixelColour (x, y);
                     if (pixel.getAlpha() > 130 && pixel.getBlue() > 140)
                         ++count;
                 }
