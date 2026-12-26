@@ -1,0 +1,55 @@
+name: Repeat Android ruler navigation on 4 GiB
+on:
+  push:
+    branches: [qa/android-session-4gb-20261226]
+    paths: ['.github/workflows/qa-android-ruler-replay.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  repeat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e494083bb5ded6d13aed326fbbe80725f7b8113d
+          persist-credentials: false
+          sparse-checkout: Android/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52005341258
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: binaries
+      - name: Pin the same APK and select two repeats of the ruler-left pair
+        run: |
+          set -euo pipefail
+          mv "$(find binaries -name '*.apk' -print -quit)" preview.apk
+          echo '6f0d013ed8e7b65990aebc6e59c19aceee35807729744d708ec23780cf6211dc  preview.apk' | sha256sum -c
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('Android/scripts/run_ui_runtime_benchmark.py')
+          s=p.read_text()
+          assert s.count('        for scene, repeat, atlas_first in scenes:')==1
+          selected='        scenes = (("ruler-left", 1, True), ("ruler-left", 2, False))'
+          p.write_text(s.replace('        for scene, repeat, atlas_first in scenes:',selected+'\n        for scene, repeat, atlas_first in scenes:'))
+          PY
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          cores: 2
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          script: python3 Android/scripts/run_ui_runtime_benchmark.py --memory-mib 4096 --apk preview.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ruler-replay
+          path: android-ui-runtime-evidence/
+          retention-days: 2
