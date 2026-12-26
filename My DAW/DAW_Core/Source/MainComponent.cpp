@@ -873,7 +873,8 @@ namespace
               transport_(transport),
               ownerComponent_(ownerComponent)
         {
-            addAndMakeVisible(userPresets);
+            // The preset controls belong to the title bar, outside the owned editor.
+            juce::Component::addAndMakeVisible(userPresets);
             // Clip effects own a separate editor, without the track Mix and
             // automation strip. Reserve the same draggable title area here.
             setUsingNativeTitleBar(false);
