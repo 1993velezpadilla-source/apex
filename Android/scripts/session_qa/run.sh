@@ -28,8 +28,12 @@ public final class SignalCheck {
             throw new IllegalStateException();
         t.play();
         Thread.sleep(18500);
-        System.out.println("control_frames=" + t.getPlaybackHeadPosition());
-        System.out.println("control_underruns=" + t.getUnderrunCount());
+        java.io.PrintStream report = new java.io.PrintStream(
+            new java.io.FileOutputStream(java.io.FileDescriptor.out), true);
+        report.println("control_frames=" + t.getPlaybackHeadPosition());
+        try { report.println("control_underruns=" + t.getUnderrunCount()); }
+        catch (UnsupportedOperationException ignored) { }
+        report.flush();
         t.stop();
         t.release();
     }

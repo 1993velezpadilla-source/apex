@@ -30,7 +30,7 @@ sys.dont_write_bytecode = True
 pkg = 'com.xziel.apex.mobileportrait'
 clock = time.monotonic
 end = None
-report = {'schema': 2, 'runs': []}
+report = {'schema': 3, 'runs': []}
 
 
 class ProbeError(Exception):
@@ -209,7 +209,7 @@ def choose(remote_name,row,pid):
     step = 0
     density = re.findall(r'\d+', shell('wm','density'))
     scale = int(density[-1])/160 if density else 2.75
-    w,h = report['profile']['size']
+    w,h = row['size']
     while clock()<deadline:
         ui = ui_nodes()
         if any('documentsui' in n.get('package','').lower() for n in ui):
@@ -429,59 +429,34 @@ def transport(row,pid):
     row['before_play_x']=before[0]
     row['clock_detected']=before[2] is not None
     shell('dumpsys','gfxinfo',pkg,'reset',optional=True)
+    stage(row,'idle')
+    idle=qa_audio.snapshot(adb,pid)
+    time.sleep(15)
+    row['paused_metrics']=qa_audio.summarize(idle,qa_audio.snapshot(adb,pid))
+    shell('dumpsys','gfxinfo',pkg,'reset',optional=True)
     capture=AudioProbe()
     try:
-        time.sleep(1.3)
+        time.sleep(.6)
         shell('input','keyevent','KEYCODE_SPACE')
         start=clock()
         stage(row,'play_command')
         first=qa_audio.snapshot(adb,pid)
-        samples=row['playback_samples']=[]
-        mem=row['playing_memory']=[]
-        positions=[]
-        prev=before[2]
-        clock_changes=0
-        count_lit=0
-        tried_tap=False
-        while clock()-start<args.seconds or len(samples)<4:
-            # Keep the first 5s of the dense passage free from screen reads.
-            time.sleep(5 if not samples else 3.9)
-            x,lit,mask=markers(frame())
-            delta=changed(mask,prev)
-            clock_changes+=int(delta)
-            count_lit+=int(lit)
-            if x is not None: positions.append(x)
-            if mask is not None: prev=mask
-            samples.append(dict(s=elapsed(start),x=x,play_lit=lit,clock_change=delta))
-            if len(samples)==2 or len(samples)%5==0:
-                mem.append(meminfo())
-                checkpoint()
-            if len(samples)>=3 and not tried_tap and not count_lit and not clock_changes and before[2] and mask:
-                if len(set(positions))<=1 and focus()=='app':
-                    # Android can consume Space when keyboard focus moved.
-                    w,h=report['profile']['size']
-                    tap(row,'play_fallback',w//2,round(h*.927))
-                    tried_tap=True
-                    start=clock()
-                    first=qa_audio.snapshot(adb,pid)
-                    samples.clear()
-                    positions.clear()
-                    mem.clear()
+        # No adb polling, screenshots or memory reads between boundaries.
+        time.sleep(args.seconds)
         last=qa_audio.snapshot(adb,pid)
         row['metrics']=qa_audio.summarize(first,last)
         row['playing_s']=elapsed(start)
-        row['clock_changes']=clock_changes
-        row['play_lit_samples']=count_lit
-        row['visible_advance']=(clock_changes>=2 and count_lit>=2) or sum(b>a+2 for a,b in zip(positions,positions[1:]))>=2
-        stage(row,'stop_command')
-        if tried_tap:
-            w,h=report['profile']['size']
-            tap(row,'stop_button',round(w*4.5/7),round(h*.927))
-        else:
-            shell('input','keyevent','KEYCODE_SPACE')
-        time.sleep(1.8)
     finally:
         row['audio_output']=capture.finish()
+    # Check the play indicator only AFTER closing the PCM and CPU measurement.
+    x=markers(frame())
+    time.sleep(1.0)
+    y=markers(frame())
+    row['visible_advance']=x[1] and y[1] and (changed(x[2],y[2]) or (
+        x[0] is not None and y[0] is not None and abs(y[0]-x[0])>1))
+    stage(row,'stop_command')
+    shell('input','keyevent','KEYCODE_SPACE')
+    time.sleep(1.8)
     a=markers(frame())
     time.sleep(1.4)
     b=markers(frame())
@@ -615,8 +590,17 @@ def main():
             report['version_code']=number(shell('dumpsys','package',pkg),r'versionCode=(\d+)')
             control()
             stage(report,'trials')
-            for index,source in enumerate([args.session,peak]):
-                row=dict(run=index+1,status='running')
+            density=int(re.findall(r'\d+',shell('wm','density'))[-1])
+            w,h=report['profile']['size']
+            for index,source in enumerate([peak,peak]):
+                if index:
+                    shell('wm','size',f'{w//2}x{h//2}')
+                    shell('wm','density',density//2)
+                    time.sleep(3)
+                size=list(map(int,re.findall(r'(\d+)x(\d+)',shell('wm','size'))[-1]))
+                require(size==([w//2,h//2] if index else [w,h]),'resolution_change')
+                row=dict(run=index+1,status='running',position_s=report['session']['positions_s'][1],
+                         size=size,density=int(re.findall(r'\d+',shell('wm','density'))[-1]))
                 report['runs'].append(row)
                 exercise(row,source,'QA'+secrets.token_hex(3))
     except Exception as e:
