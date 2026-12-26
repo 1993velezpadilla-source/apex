@@ -1,0 +1,80 @@
+name: Android 4 GiB synthetic take QA
+
+on:
+  push:
+    branches: [qa/android-recording-4gb-20261226]
+    paths:
+      - ".github/workflows/qa-android-record.yml"
+      - "Android/scripts/take_qa/**"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  session:
+    if: github.repository == '1993velezpadilla-source/apex'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 21
+    env:
+      QA_CORES: '2'
+      BASELINE_RUN_ID: '52005341258'
+      BASELINE_SHA256: '6f0d013ed8e7b65990aebc6e59c19aceee35807729744d708ec23780cf6211dc'
+      CANDIDATE_RUN_ID: ''
+      CANDIDATE_SHA256: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: Android/scripts/take_qa
+      - name: Prepare empty emulator workspace
+        run: |
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          mkdir -m 700 "$RUNNER_TEMP/qa"
+      - name: Retrieve the baseline x86_64 package
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BASELINE_RUN_ID }}
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: ${{ runner.temp }}/qa/apk
+      - name: Retrieve the candidate x86_64 package
+        if: env.CANDIDATE_RUN_ID != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CANDIDATE_RUN_ID }}
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: ${{ runner.temp }}/qa/candidate
+      - name: Check binaries and install the API 33 image
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/qa"
+          mv "$(find apk -name '*.apk' -print -quit)" preview.apk
+          [[ "$BASELINE_RUN_ID" =~ ^[0-9]+$ && "$BASELINE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  preview.apk\n' "$BASELINE_SHA256" | sha256sum -c
+          if [[ -n "$CANDIDATE_RUN_ID" || -n "$CANDIDATE_SHA256" ]]; then
+            [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ && "$CANDIDATE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+            mv "$(find candidate -name '*.apk' -print -quit)" new.apk
+            printf '%s  new.apk\n' "$CANDIDATE_SHA256" | sha256sum -c
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-grpcio python3-protobuf protobuf-compiler libprotobuf-dev > tools.log
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" > sdk.log
+      - name: Record a synthetic signal and verify finalized WAV
+        timeout-minutes: 14
+        run: bash Android/scripts/take_qa/run.sh
+      - name: Remove media and the disposable emulator
+        if: always()
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill >/dev/null 2>&1 || true
+          rm -rf -- "$RUNNER_TEMP/qa"
+      - name: Preserve only aggregate counters
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-recording-counters
+          path: ${{ runner.temp }}/metrics.json
+          retention-days: 1
+          if-no-files-found: warn
