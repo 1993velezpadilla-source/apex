@@ -34,6 +34,10 @@
 #include "../RoutingCore/RoutingGraph.h"
 #include "../DiagnosticsCore/TimelinePaintMetrics.h"
 
+#if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+namespace juce { bool apexAndroidLowMemoryGraphicsEnabled() noexcept; }
+#endif
+
 namespace DAW {
 
 // Single track row
@@ -470,8 +474,20 @@ public:
         const float dt = (float) juce::jlimit(0.0, 0.25, deltaSeconds);
 
         const auto now = juce::Time::getMillisecondCounter();
+        auto pulseTime = now;
+       #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+        if (selected_ && !quickSendModeActive_ && juce::apexAndroidLowMemoryGraphicsEnabled())
+        {
+            // Sample every other 30 Hz phase on the same wall clock. Round
+            // up to the first millisecond of each frame to avoid phase drift.
+            constexpr unsigned hz = 15;
+            const auto ms = now % 1000u;
+            const auto frame = ms * hz / 1000u;
+            pulseTime = now - ms + (frame * 1000u + hz - 1u) / hz;
+        }
+       #endif
         const auto oldPulse = selectionPulse_;
-        if (selected_ && !quickSendModeActive_ && selectionPulse_.advance(now))
+        if (selected_ && !quickSendModeActive_ && selectionPulse_.advance(pulseTime))
         {
             const auto band = getLocalBounds().withHeight(getPrimaryHeight());
             hardware::bezel::rowRim((float)getWidth(), (float)band.getHeight(), true)

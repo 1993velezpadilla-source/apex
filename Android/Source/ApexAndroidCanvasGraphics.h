@@ -114,7 +114,7 @@ DECLARE_JNI_CLASS (DirectRadialGradient, "android/graphics/RadialGradient")
 #undef JNI_CLASS_MEMBERS
 
 #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
-static bool useRulerNumerals = false;
+static bool useRulerNumerals = true;
 struct RulerPaintStats
 {
     static constexpr int firstBar = 33;

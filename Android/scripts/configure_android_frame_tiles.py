@@ -489,7 +489,7 @@ def configure(root: Path) -> None:
     module = gui / "juce_gui_basics.cpp"
     peer = gui / "native/juce_Windowing_android.cpp"
     sources = Path(__file__).resolve().parents[1] / "Source"
-    for name in ("ApexAndroidFrameTiles.h", "ApexAndroidCanvasGraphics.h"):
+    for name in ("ApexAndroidFrameTiles.h", "ApexAndroidCanvasGraphics.h", "ApexAndroidDeviceProfile.h"):
         (gui / "native" / name).write_bytes((sources / name).read_bytes())
     module_text = module.read_text(encoding="utf-8")
     peer_text = peer.read_text(encoding="utf-8")

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ApexAndroidCanvasGraphics.h"
+#include "ApexAndroidDeviceProfile.h"
 #include <android/bitmap.h>
 #include <array>
 #include <chrono>
@@ -21,7 +22,8 @@
 namespace juce::apexAndroidFrame
 {
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK) \
-    METHOD (setDensity, "setDensity", "(I)V")
+    METHOD (setDensity, "setDensity", "(I)V") \
+    METHOD (setHasAlpha, "setHasAlpha", "(Z)V")
 DECLARE_JNI_CLASS (TileBitmap, "android/graphics/Bitmap")
 #undef JNI_CLASS_MEMBERS
 
@@ -59,10 +61,12 @@ static_assert (PixelARGB::indexR == 0 && PixelARGB::indexG == 1
 static bool reduceTimelineMotion = false;
 static bool framePacingEnabled = true;
 static bool horizontalBitmapReuse = false;
-static bool preciseArrangerDamage = false;
+// A normal launch must match ARM64. Explicit benchmark scenes override
+// these defaults in nativeUseFrameTiles before collecting measurements.
+static bool preciseArrangerDamage = true;
 static bool retainTranslatedTimeline = false;
-static bool directTimelineCanvas = false;
-static bool fastDirectCanvas = false;
+static bool directTimelineCanvas = true;
+static bool fastDirectCanvas = true;
 static bool benchmarkLegacyFullTreeRaster = false;
 static bool benchmarkSlowPanReplay = false;
 static bool benchmarkLegacyHorizontalFilter = false;
@@ -488,7 +492,10 @@ public:
                    #endif
                     continue;
                 }
-                if (comparesChrome && !movable)
+                // On small devices reserve duplicate pixel storage for the
+                // frequently changing transport and track controls only.
+                if (comparesChrome && !movable && (!compactChrome
+                    || apexAndroidProfile::controlTile(tile.bounds.getX(), tile.bounds.getY())))
                 {
                     // A dirty border/ruler request can overlap chrome that
                     // actually painted the same bytes. Avoid locking and
@@ -676,10 +683,11 @@ private:
     bool resetFrame(JNIEnv* env, Rectangle<int> clip, float scale, bool opaque,
                     Rectangle<int> scrollArea, bool compareChrome)
     {
-        // The 256px experiment increased raster wall times and worsened
-        // playback Choreographer p95 vs. the 384px baseline. Retain the
-        // original tile size and the upload profiler for follow-up work.
-        constexpr int tileSize = 384;
+        // Retain the original grid outside the controls. Shorter strips
+        // keep a clock or meter update from uploading a whole 384px square.
+        constexpr int tileSize = apexAndroidProfile::tileEdge;
+        compactChrome = compareChrome && opaque && pixelDivisor == 1
+                     && scrollArea.isEmpty() && apexAndroidProfile::lowMemoryDevice(env);
         const int width = smallerDimension(clip.getWidth());
         const int height = smallerDimension(clip.getHeight());
         if ((int64)width * height > 16'000'000)
@@ -715,11 +723,12 @@ private:
         std::vector<Tile> next;
         const auto addTiles = [&] (Rectangle<int> region, bool movable)
         {
-            for (int y = region.getY(); y < region.getBottom(); y += tileSize)
-                for (int x = region.getX(); x < region.getRight(); x += tileSize)
+            for (int x = region.getX(); x < region.getRight(); x += tileSize)
+                for (int y = region.getY(); y < region.getBottom();)
                 {
                     const int w = jmin(tileSize, region.getRight() - x);
-                    const int h = jmin(tileSize, region.getBottom() - y);
+                    const int h = jmin(apexAndroidProfile::tileHeight(compactChrome, x, y),
+                                       region.getBottom() - y);
                     auto bitmap = LocalRef<jobject>(env->CallStaticObjectMethod(
                         AndroidBitmap, AndroidBitmap.createBitmap, w, h, config.get()));
                     if (bitmap == nullptr)
@@ -731,6 +740,12 @@ private:
                         return clearFailure(env);
 
                     env->CallVoidMethod(bitmap.get(), TileBitmap.setDensity, 0);
+                    if (compactChrome)
+                    {
+                        env->CallVoidMethod(bitmap.get(), TileBitmap.setHasAlpha, JNI_FALSE);
+                        if (env->ExceptionCheck())
+                            return clearFailure(env);
+                    }
                     GlobalRef ref(bitmap, env);
                     if (ref.get() == nullptr)
                         return clearFailure(env);
@@ -738,6 +753,7 @@ private:
                     if (movable)
                         tile.shadow.resize(static_cast<std::size_t>(w) * h * sizeof(PixelARGB));
                     next.push_back(std::move(tile));
+                    y += h;
                 }
             return true;
         };
@@ -837,6 +853,7 @@ private:
     float frameScale = 0.0f;
     bool frameOpaque = false;
     bool comparesChrome = false;
+    bool compactChrome = false;
    #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
     uint32_t scrollProbeEpoch = 0;
     int scrollProbeSamples = 0;
@@ -1027,6 +1044,17 @@ public:
         if (!motionArea.isEmpty())
             motionTiles.draw(env, canvas, clip);
         drawnMotionArea = motionArea;
+       #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+        if (initialOrResized)
+            __android_log_print(ANDROID_LOG_INFO, "APEX_FRAME_PROFILE", "compact=%d direct=%d",
+                                (int)apexAndroidProfile::lowMemoryDevice(env), (int)directTimelineCanvas);
+        static long long frames = 0, directFrames = 0, updatedPixels = 0;
+        directFrames += !directArea.isEmpty();
+        updatedPixels += getUpdatedTilePixels();
+        if (++frames % 15 == 0)
+            __android_log_print(ANDROID_LOG_INFO, "APEX_FRAME_COST",
+                                "frames=%lld direct=%lld pixels=%lld", frames, directFrames, updatedPixels);
+       #endif
         return true;
     }
 
@@ -1194,7 +1222,7 @@ struct FrameSample
 };
 static std::array<FrameSample, 2048> recordedFrames {};
 static std::size_t frameCount = 0;
-static bool useTiles = false;
+static bool useTiles = true;
 
 static jlong threadCpuNs()
 {

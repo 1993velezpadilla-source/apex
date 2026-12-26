@@ -22,6 +22,10 @@
 #include "../Automation/AutomationSystemCore.h"
 #include "../AutomationCore/PluginAutomationRecorderCore.h"
 
+#if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+namespace juce { bool apexAndroidLowMemoryGraphicsEnabled() noexcept; }
+#endif
+
 namespace DAW {
 
 // ─── TempoDisplay ──────────────────────────────────────────────────────────
@@ -526,7 +530,7 @@ public:
             g.fillRect(0, phoneHeader_.getHeight() - 1, phoneHeader_.getWidth(), 1);
             paintPosition(g, headerClockBounds_, true);
         };
-        startTimerHz(60);
+        startTimerHz(lowMemoryGraphics_ ? 30 : 60);
     }
 
     void paint(juce::Graphics& g) override
@@ -956,7 +960,8 @@ public:
             updatePhoneHistoryState();
             multiSelect_.setToggleState(phoneActiveTool && phoneActiveTool() == "Multiple Select", juce::dontSendNotification);
             if (phoneActiveTool) phoneTools_.setActiveToolLabel(landscapePhone_ ? "Transport" : phoneActiveTool());
-            if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible() && ++phoneToolsRefreshTick_ >= 12)
+            if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible()
+                && ++phoneToolsRefreshTick_ >= (lowMemoryGraphics_ ? 6u : 12u))
             { phoneToolsRefreshTick_ = 0; phoneToolsOverlay_->refreshLabels(); }
         }
         if (position_.isVisible()) updateSongPosition();
@@ -967,9 +972,21 @@ public:
         const auto readout = readoutPosition();
         if (!(readout == lastReadout_))
         {
-            lastReadout_ = readout;
-            if (premiumPhone_) phoneHeader_.repaint(headerClockBounds_);
+            if (premiumPhone_)
+            {
+                auto dirty = headerClockBounds_;
+                if (lowMemoryGraphics_ && readout.bar == lastReadout_.bar
+                    && readout.beat == lastReadout_.beat)
+                {
+                    // The upper line is unchanged. Leave a margin above the
+                    // lower line for antialiasing and the cyan glow.
+                    const int split = (int)((dirty.getHeight() - 2) * barBeatFraction);
+                    dirty = dirty.withTrimmedTop(juce::jmax(0, split - 1));
+                }
+                phoneHeader_.repaint(dirty);
+            }
             else repaint(posReadoutBounds_);
+            lastReadout_ = readout;
         }
     }
 
@@ -1517,10 +1534,12 @@ private:
                 g.drawRoundedRectangle(tb, a.metric.radiusControl, a.metric.strokeThin);
             }
 
-            const auto readout = readoutPosition();
+            // Paint both lines from the snapshot used for partial invalidation.
+            const auto readout = compact && lowMemoryGraphics_ && lastReadout_.milliseconds >= 0
+                ? lastReadout_ : readoutPosition();
 
             const float readoutH = tb.getHeight();
-            auto barBeatArea = tb.removeFromTop(readoutH * (13.f / 27.f));
+            auto barBeatArea = tb.removeFromTop(readoutH * barBeatFraction);
 
             // Bar/beat LED — magenta creative-energy emphasis (real transport value)
             static const juce::Font barBeatFont(juce::Font::getDefaultMonospacedFontName(), 13.f, juce::Font::bold);
@@ -1573,6 +1592,12 @@ private:
         return {clock.bar, clock.beat, clock.milliseconds};
     }
 
+    static constexpr float barBeatFraction = 13.f / 27.f;
+   #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+    const bool lowMemoryGraphics_ = juce::apexAndroidLowMemoryGraphicsEnabled();
+   #else
+    static constexpr bool lowMemoryGraphics_ = false;
+   #endif
     PositionReadout lastReadout_;
     TransportController& transport_;
     TempoDisplay         tempo_;

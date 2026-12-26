@@ -75,7 +75,7 @@ def main() -> int:
         "APEX_ENABLE_PLUGIN_SANDBOX=0",
         f"APEX_ANDROID_UI_BENCHMARK={int(args.benchmark_x86)}",
         f"APEX_ANDROID_GPU_ARRANGER={int(gpu_arranger)}",
-        f"APEX_ANDROID_DIRECT_TIMELINE={int(not args.benchmark_x86)}",
+        "APEX_ANDROID_DIRECT_TIMELINE=1",
     ])
     root.set("defines", " ".join(defines))
 
