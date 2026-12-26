@@ -521,6 +521,10 @@ def transport(row,pid):
         (bool(a[2] and b[2]) and not changed(a[2],b[2])) or
         (a[0] is not None and b[0] is not None and abs(a[0]-b[0])<=1))
     row['stopped_memory']=meminfo()
+    # Allow only the two numeric device reports. Read outside audio measurement.
+    row['queue_open']=frame_numbers(pid,'APEX_QUEUE',
+        r'open burst=([0-9]+) capacity=([0-9]+) queue=([0-9]+) standard=([01])')
+    row['queue_retry']=frame_numbers(pid,'APEX_QUEUE',r'retry target=([0-9]+) queue=([0-9]+)')
     # Collect numeric grants without reporting any raw Android metrics or IDs.
     raw=shell('dumpsys','media.metrics',optional=True)
     sizes=[]
@@ -633,6 +637,13 @@ def configure():
 def trial_plan(peak,original,compare):
     # Fresh installs in ABBA order balance warm-up. Report the original cursor separately.
     order=('baseline','candidate','candidate','baseline') if compare else ('baseline','baseline')
+    # Separate a cold installation from the four balanced steady-state runs.
+    # Alternate the warm-up and the first measured build across CPU profiles.
+    if compare:
+        if os.environ.get('QA_CORES','2')=='4':
+            order=tuple('candidate' if b=='baseline' else 'baseline' for b in order)
+        warm='baseline' if order[0]=='candidate' else 'candidate'
+        order=(warm,)+order
     return [(build,peak) for build in order]+[('candidate' if compare else 'baseline',original)]
 
 
@@ -680,6 +691,7 @@ def main():
                 require(size==list(map(int,re.findall(r'(\d+)x(\d+)',shell('wm','size'))[-1]))
                         and density==int(re.findall(r'\d+',shell('wm','density'))[-1]),'display_mismatch')
                 row=dict(run=index+1,status='running',build=build,
+                         warmup=(args.candidate is not None and index==0),
                          position_s=report['session']['positions_s'][int(source==peak)],
                          size=size,density=density)
                 report['runs'].append(row)

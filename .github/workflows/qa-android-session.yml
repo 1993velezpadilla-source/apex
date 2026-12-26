@@ -18,12 +18,12 @@ jobs:
     timeout-minutes: 48
     env:
       # 2 is the constrained control. Repeat on 4 while keeping RAM fixed.
-      QA_CORES: '4'
-      BASELINE_RUN_ID: '51999100570'
-      BASELINE_SHA256: '1644d49e3f3053e0fd6512519273b9361cdd4c6dc2a52c6762580d036a8fe885'
+      QA_CORES: '2'
+      BASELINE_RUN_ID: '52001425230'
+      BASELINE_SHA256: '89d5848065fcd52dfbd68a29629176bd4e6a120afd927608e1faf2872cf236d6'
       # Leave both candidate fields empty for baseline alone, or pin a second APK for ABBA.
-      CANDIDATE_RUN_ID: '52001425230'
-      CANDIDATE_SHA256: '89d5848065fcd52dfbd68a29629176bd4e6a120afd927608e1faf2872cf236d6'
+      CANDIDATE_RUN_ID: '52005341258'
+      CANDIDATE_SHA256: '6f0d013ed8e7b65990aebc6e59c19aceee35807729744d708ec23780cf6211dc'
     steps:
       - uses: actions/checkout@v4
         with:
