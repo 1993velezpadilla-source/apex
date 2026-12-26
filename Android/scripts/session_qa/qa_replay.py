@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Exercise two real-document opens on a disposable English Android 13 AVD.
+
+Run qa_replay.py --apk /private/app.apk --session /private/session.apexzip
+                 --out /private/metrics.json [--repo .]
+Only the bounded, aggregate metrics in --out may leave the disposable runner.
+Use Python 3.10+, adb, qa_audio.py and ffmpeg. No adb root required.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path, PurePosixPath
+import re
+import secrets
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+sys.dont_write_bytecode = True
+pkg = 'com.xziel.apex.mobileportrait'
+clock = time.monotonic
+end = None
+report = {'schema': 1, 'runs': []}
+
+
+class ProbeError(Exception):
+    pass
+
+
+def require(ok, code):
+    if not ok:
+        raise ProbeError(code)
+
+
+def error_code(e):
+    return str(e) if isinstance(e, ProbeError) else type(e).__name__
+
+
+def checkpoint():
+    tmp = args.out.with_suffix('.part-' + secrets.token_hex(4))
+    tmp.write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
+    tmp.replace(args.out)
+
+
+def stage(row, what):
+    row['stage'] = what
+    checkpoint()
+    print('QA', row.get('run', 0), what, flush=True)
+
+
+def elapsed(start):
+    return round(clock() - start, 3)
+
+
+def number(text, pattern):
+    m = re.search(pattern, text, flags=re.I | re.M)
+    return int(m[1]) if m else None
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with path.open('rb') as src:
+        for block in iter(lambda: src.read(1 << 20), b''):
+            h.update(block)
+    return h.digest()
+
+
+def documents(source, peak):
+    """Keep original intact. Change just the start cursor for the overlap trial."""
+    with zipfile.ZipFile(source) as z:
+        names = z.namelist()
+        require(len(set(names)) == len(names) <= 4096, 'ambiguous_members')
+        require(sum(f.file_size for f in z.infolist()) < 2**31, 'oversize_input')
+        for name in names:
+            p = PurePosixPath(name.replace('\\', '/'))
+            require(not p.is_absolute() and '..' not in p.parts, 'unsafe_member')
+        require(z.getinfo('project.dawproj').file_size < (32 << 20), 'oversize_xml')
+        xml = z.read('project.dawproj')
+        root = ET.fromstring(xml)
+        require(root.tag == 'DAWProject', 'project_format')
+        rate = int(float(root.get('projectSampleRate')))
+        clips = root.findall('./Clips/AudioClip')
+        tracks = root.findall('./Tracks/Track')
+        sources = {c.get('sourceFile') for c in clips}
+        require(sources and sources.issubset(names), 'audio_missing')
+        active = [c for c in clips if c.get('muted', '0') == '0']
+        spans = [(int(c.get('startPosition')), int(c.get('length'))) for c in active]
+        peak_count, first = max((sum(a <= t < a+b for a,b in spans), -t) for t,d in spans)
+        cursor = max(0, (-first // rate - 1) * rate)
+        orig = int(root.find('Transport').get('position'))
+        edited, count = re.subn(rb'(<Transport\s[^>]*?\bposition=")\d+(")',
+                                lambda m:m[1]+str(cursor).encode()+m[2], xml)
+        require(count == 1, 'position_edit')
+        verify = ET.fromstring(edited)
+        require(verify.find('Transport').get('position') == str(cursor), 'position_missing')
+        verify.find('Transport').set('position', str(orig))
+        require(ET.tostring(verify) == ET.tostring(root), 'unexpected_edit')
+        with zipfile.ZipFile(peak, 'w') as out:
+            for info in z.infolist():
+                if info.filename == 'project.dawproj':
+                    out.writestr('project.dawproj', edited)
+                else:
+                    with z.open(info) as a, out.open(info.filename,'w') as b:
+                        shutil.copyfileobj(a, b, 1 << 20)
+        with zipfile.ZipFile(peak) as v:
+            require(v.namelist() == names and v.testzip() is None, 'variant_integrity')
+            require(all(i.filename == 'project.dawproj' or
+                        (i.CRC, i.file_size) == (v.getinfo(i.filename).CRC, v.getinfo(i.filename).file_size)
+                        for i in z.infolist()), 'changed_assets')
+        return dict(tracks=len(tracks), clips=len(clips), decoded=len(sources), sample_rate=rate,
+                    positions_s=[round(orig/rate, 4),round(cursor/rate,4)], peak_overlap=peak_count,
+                    first_overlap_s=round(-first/rate,4), variant_position_only=True)
+
+
+def adb(*cmd, binary=False, timeout=None, optional=False):
+    timeout = timeout or 35
+    if end is not None:
+        remaining = end-clock()
+        require(remaining>0, 'trial_timeout')
+        timeout = min(remaining, timeout)
+    try:
+        cp = subprocess.run(['adb', *map(str,cmd)], capture_output=True, timeout=timeout)
+        if cp.returncode and not optional:
+            raise ProbeError('adb_command')
+        data = cp.stdout if not cp.returncode else b''
+    except subprocess.TimeoutExpired:
+        if not optional:
+            raise ProbeError('adb_timeout') from None
+        data = b''
+    return data if binary else data.decode(errors='replace').strip()
+
+
+def shell(*cmd, **kw):
+    return adb('shell', *cmd, **kw)
+
+
+def meminfo():
+    m = shell('dumpsys','meminfo',pkg,optional=True)
+    return dict(pss_kib=number(m,r'TOTAL PSS:\s*(\d+)') or number(m,r'^\s*TOTAL\s+(\d+)'),
+                rss_kib=number(m,r'TOTAL RSS:\s*(\d+)'),
+                native_heap_pss_kib=number(m,r'^\s*Native Heap:?\s+(\d+)'),
+                java_heap_pss_kib=number(m,r'^\s*Java Heap:\s+(\d+)'),
+                available_kib=number(shell('cat','/proc/meminfo',optional=True), r'MemAvailable:\s*(\d+)'))
+
+
+def health(pid):
+    events = adb('logcat','-b','events','-d','-s','am_anr:I','am_crash:I',optional=True)
+    crashes = adb('logcat','-b','crash','-d',optional=True)
+    return dict(alive_same_pid=pid in shell('pidof',pkg,optional=True).split(),
+                anr=any(pkg in s and 'am_anr' in s for s in events.splitlines()),
+                crash=pkg in crashes or any(pkg in s and 'am_crash' in s for s in events.splitlines()))
+
+
+def ui_nodes():
+    shell('rm','-f',dump,optional=True)
+    shell('uiautomator','dump',dump,optional=True,timeout=18)
+    try:
+        return list(ET.fromstring(shell('cat',dump,optional=True)).iter('node'))
+    except ET.ParseError:
+        return []
+
+
+def tap(row, reason, x, y):
+    row.setdefault('taps',[]).append(dict(action=reason,x=int(x),y=int(y)))
+    shell('input','tap',int(x),int(y))
+
+
+def tap_label(ui,row,reason,*labels):
+    for label in labels:
+        for item in ui:
+            if item.get('enabled') == 'false': continue
+            if label.lower() not in (item.get(k,'').lower() for k in ('text','content-desc','resource-id')):
+                continue
+            coords = list(map(int,re.findall(r'\d+',item.get('bounds',''))))
+            if len(coords) == 4:
+                a,b,c,d=coords
+                if c>a and d>b:
+                    tap(row,reason,(a+c)//2,(b+d)//2)
+                    return True
+    return False
+
+
+def focus():
+    rows = shell('dumpsys','window','windows',optional=True).splitlines()
+    line = next((v for v in rows if 'mCurrentFocus=' in v), '')
+    if 'documentsui' in line.lower(): return 'documents'
+    if 'not responding' in line.lower() or 'error:' in line.lower(): return 'system_dialog'
+    if pkg+'/' in line: return 'app'
+    if 'systemui' in line: return 'system_ui'
+    if 'launcher' in line: return 'launcher'
+    return 'other'
+
+
+def choose(remote_name,row,pid):
+    deadline = min(end-50,clock()+108)
+    seen = opened = False
+    last = ''
+    step = 0
+    density = re.findall(r'\d+', shell('wm','density'))
+    scale = int(density[-1])/160 if density else 2.75
+    w,h = report['profile']['size']
+    while clock()<deadline:
+        ui = ui_nodes()
+        if any('documentsui' in n.get('package','').lower() for n in ui):
+            screen='documents'
+        elif any(n.get('package')==pkg for n in ui):
+            screen='app'
+        else:
+            screen=focus()
+        row['node_count']=len(ui)
+        if screen!=last:
+            stage(row,screen)
+            last=screen
+        trigger = lambda reason,*labels:tap_label(ui,row,reason,*labels)
+        if trigger('wait','Wait') or trigger('immersive','Got it') or trigger('permission','While using the app','Allow'):
+            stage(row,'system_dialog')
+        elif screen=='documents':
+            if not seen:
+                deadline=min(end-50,clock()+90)
+                seen=True
+            stage(row,'document_list')
+            picked=clock()
+            if trigger('select_document',remote_name,remote_name.removesuffix('.apexzip')):
+                return picked
+            if not trigger('downloads','Downloads'):
+                trigger('roots','Show roots','Show navigation drawer','Open navigation drawer',
+                        'com.google.android.documentsui:id/roots_button','com.android.documentsui:id/roots_button')
+        elif screen=='app' and not seen:
+            if trigger('recovery','Discard Recovery','Open Without Saving'):
+                stage(row,'recovery')
+            elif trigger('browse','Browse Files'):
+                stage(row,'project_picker')
+            elif trigger('open','Open Project'):
+                opened=True
+                stage(row,'startup_panel')
+            else:
+                if opened or step%3==1:
+                    # ProjectBrowser.h action footer.
+                    width=min(w-32*scale,660*scale)
+                    tap(row,'browse_fallback',round(w/2-width/3),round(h/2+min(h/2-6*scale,320*scale)-28*scale))
+                    opened=False
+                elif step%3==0:
+                    tap(row,'open_fallback',w//2,round(h*.54))
+                else:
+                    shell('input','keycombination','KEYCODE_CTRL_LEFT','KEYCODE_O',optional=True)
+                step+=1
+        elif not pid in shell('pidof',pkg,optional=True).split():
+            raise ProbeError('lost_at_picker')
+        elif seen and screen=='app':
+            logs = projectlog(pid)
+            if 'preparing sources=' in logs or 'restore=' in logs:
+                return clock()
+        time.sleep(.8)
+    raise ProbeError('document_not_found' if seen else 'picker_not_opened')
+
+
+def projectlog(pid):
+    return adb('logcat','-d','--pid='+pid,'-s','APEX_PROJECT_OPEN:I',optional=True)
+
+
+def restore(row,picked,pid):
+    next_check=0
+    while clock()<end-45:
+        logs=projectlog(pid)
+        if 'preparing_s' not in row:
+            count=number(logs,r'preparing sources=(\d+)')
+            if count is not None:
+                row.update(preparing_s=elapsed(picked),preparing_sources=count)
+                stage(row,'preparing')
+        m = re.search(r'restore=(\w+) tracks=(\d+) clips=(\d+) decoded=(\d+)',logs)
+        if m:
+            row.update(restore_s=elapsed(picked), restored=m[1]=='ready',
+                       **dict(zip(('tracks','clips','decoded'),map(int,m.groups()[1:]))))
+            require(row['restored'],'restore_failed')
+            require(all(row[k]==report['session'][k] for k in ('tracks','clips','decoded')),'counts_mismatch')
+            stage(row,'restored')
+            return
+        if clock()>next_check:
+            require(pid in shell('pidof',pkg,optional=True).split(),'lost_during_restore')
+            row.setdefault('loading_memory',[]).append(meminfo())
+            checkpoint()
+            next_check=clock()+9
+        time.sleep(.5)
+    raise ProbeError('restore_timeout')
+
+
+def frame():
+    data=adb('exec-out','screencap',binary=True,optional=True,timeout=12)
+    if len(data)<16:
+        return None
+    w,h,fmt=struct.unpack_from('<III',data)
+    off=len(data)-4*w*h
+    if not (w>0 and h>w and off in (12,16) and fmt in (1,2)):
+        return None
+    return w,h,memoryview(data)[off:]
+
+
+def markers(im):
+    # Use both the playhead and the fixed cyan time readout. The playhead can
+    # be outside the viewport after opening or during automatic follow.
+    if im is None: return None,False,None
+    w,h,pixels=im
+    def pink(x,y):
+        at=4*(y*w+x)
+        r,g,b=pixels[at:at+3]
+        return r>155 and g<95 and 58<b<178 and r>g+90
+    rows=range(h//4,h*4//5,max(1,h//65))
+    candidates=[]
+    left=0
+    cols=[0]*(w+1)
+    for x in range(w//5,w+1):
+        if x<w:
+            cols[x]=sum(pink(x,y) for y in rows)
+        if cols[x]>=len(rows)*.46: continue
+        if 1<=x-left<=max(8,w//73):
+            candidates.append((max(cols[left:x]),(x+left-1)//2))
+        left=x+1
+    x=max(candidates)[1] if candidates else None
+    lit=sum(pink(xx,y) for xx in range(int(w*.457),int(w*.543)) for y in range(int(h*.88),int(h*.964)))>w*w*.00016
+    mask=set()
+    # The first 16% of the display contains APEX's two-line clock on Pixel 6.
+    for y in range(int(h*.080),int(h*.159)):
+        for xx in range(w//4):
+            at=4*(y*w+xx)
+            r,g,b=pixels[at:at+3]
+            if r<90 and g>110 and b>168 and b>r+80:
+                mask.add(y*w+xx)
+    return x,lit,(mask if len(mask)>w*w*.0002 else None)
+
+
+def changed(mask,other):
+    return mask is not None and other is not None and len(mask ^ other)>max(20,len(mask)//18)
+
+
+def transport(row,pid):
+    import qa_audio
+    stage(row,'ready_for_play')
+    before=markers(frame())
+    row['before_play_x']=before[0]
+    row['clock_detected']=before[2] is not None
+    shell('dumpsys','gfxinfo',pkg,'reset',optional=True)
+    capture=qa_audio.start_capture(adb)
+    try:
+        time.sleep(1.3)
+        shell('input','keyevent','KEYCODE_SPACE')
+        start=clock()
+        stage(row,'play_command')
+        first=qa_audio.snapshot(adb,pid)
+        samples=row['playback_samples']=[]
+        mem=row['playing_memory']=[]
+        positions=[]
+        prev=before[2]
+        clock_changes=0
+        count_lit=0
+        tried_tap=False
+        while clock()-start<args.seconds or len(samples)<4:
+            time.sleep(.7)
+            x,lit,mask=markers(frame())
+            delta=changed(mask,prev)
+            clock_changes+=int(delta)
+            count_lit+=int(lit)
+            if x is not None: positions.append(x)
+            if mask is not None: prev=mask
+            samples.append(dict(s=elapsed(start),x=x,play_lit=lit,clock_change=delta))
+            if len(samples)==2 or len(samples)%5==0:
+                mem.append(meminfo())
+                checkpoint()
+            if len(samples)>=3 and not tried_tap and not count_lit and not clock_changes and before[2] and mask:
+                if len(set(positions))<=1 and focus()=='app':
+                    # Android can consume Space when keyboard focus moved.
+                    w,h=report['profile']['size']
+                    tap(row,'play_fallback',w//2,round(h*.927))
+                    tried_tap=True
+                    start=clock()
+                    first=qa_audio.snapshot(adb,pid)
+                    samples.clear()
+                    positions.clear()
+                    mem.clear()
+        last=qa_audio.snapshot(adb,pid)
+        row['metrics']=qa_audio.summarize(first,last)
+        row['playing_s']=elapsed(start)
+        row['clock_changes']=clock_changes
+        row['play_lit_samples']=count_lit
+        row['visible_advance']=(clock_changes>=2 and count_lit>=2) or sum(b>a+2 for a,b in zip(positions,positions[1:]))>=2
+        stage(row,'stop_command')
+        if tried_tap:
+            w,h=report['profile']['size']
+            tap(row,'stop_button',round(w*4.5/7),round(h*.927))
+        else:
+            shell('input','keyevent','KEYCODE_SPACE')
+        time.sleep(1.8)
+    finally:
+        row['audio_output']=qa_audio.stop_capture(adb,capture)
+    a=markers(frame())
+    time.sleep(1.4)
+    b=markers(frame())
+    row['after_stop_x']=[a[0],b[0]]
+    row['visible_stop']=row['visible_advance'] and not a[1] and not b[1] and (
+        (bool(a[2] and b[2]) and not changed(a[2],b[2])) or
+        (a[0] is not None and b[0] is not None and abs(a[0]-b[0])<=1))
+    row['stopped_memory']=meminfo()
+    stage(row,'transport_measured')
+
+
+def exercise(row,source,token):
+    global end
+    end=clock()+540
+    name=token+'.apexzip'
+    remote='/sdcard/Download/'+name
+    pid='absent'
+    try:
+        stage(row,'transfer')
+        shell('am','force-stop',pkg)
+        # The second trial starts without a recovery overlay or stale source cache.
+        if row['run']>1:
+            require('Success' in shell('pm','clear',pkg),'reset_trial')
+            for perm in ('RECORD_AUDIO','READ_MEDIA_AUDIO','POST_NOTIFICATIONS'):
+                shell('pm','grant',pkg,'android.permission.'+perm,optional=True)
+        adb('logcat','-b','main','-b','events','-b','crash','-c')
+        adb('push',source,remote,timeout=100)
+        require(shell('stat','-c','%s',remote)==str(source.stat().st_size),'transfer_size')
+        shell('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+remote,optional=True)
+        stage(row,'launch')
+        start=clock()
+        response=shell('am','start','-W','-n',pkg+'/.ApexImmersiveActivity',timeout=90)
+        require('Error:' not in response,'launch_failed')
+        row['launch_s']=elapsed(start)
+        time.sleep(3)
+        pids=shell('pidof',pkg,optional=True).split()
+        require(pids and pids[0].isdigit(),'app_not_running')
+        pid=pids[0]
+        until=clock()+22
+        while clock()<until:
+            text=adb('logcat','-d','--pid='+pid,'-v','raw','APEX_ANDROID_BOOT:I','*:S',optional=True)
+            if 'mounted window=' in text:
+                row['mounted_s']=elapsed(start)
+                time.sleep(1.5)
+                break
+            time.sleep(.8)
+        row['startup_memory']=meminfo()
+        stage(row,'find_picker')
+        picked=choose(name,row,pid)
+        row['selection_s']=elapsed(start)
+        stage(row,'document_selected')
+        restore(row,picked,pid)
+        time.sleep(4)
+        row['ready_memory']=meminfo()
+        row['ready_focus']=focus()
+        transport(row,pid)
+    except Exception as exc:
+        row['error']=error_code(exc)
+    finally:
+        end=None
+        try:
+            row['final_focus']=focus()
+            row['health']=health(pid)
+            shell('am','force-stop',pkg,optional=True)
+            shell('rm','-f',remote,dump,optional=True)
+            row['document_removed']=shell('test ! -e '+remote+' && test ! -e '+dump+' && echo clean',optional=True)=='clean'
+        except Exception as exc:
+            row['cleanup_error']=error_code(exc)
+    healthy=row.get('health')==dict(alive_same_pid=True,anr=False,crash=False)
+    row['status']='failed'
+    if healthy and row.get('restored') and row.get('document_removed') and 'error' not in row:
+        row['status']='transport_unconfirmed'
+        if row.get('visible_stop'):
+            row['status']='passed' if row['audio_output'].get('steady_signal') else 'signal_unconfirmed'
+    checkpoint()
+
+
+def configure():
+    require(any(shell('getprop',s)=='1' for s in ('ro.kernel.qemu','ro.boot.qemu')),'requires_emulator')
+    require(shell('getprop','sys.boot_completed')=='1','incomplete_boot')
+    api=int(shell('getprop','ro.build.version.sdk'))
+    arch=shell('getprop','ro.product.cpu.abi')
+    cores=int(shell('nproc'))
+    ram=number(shell('cat','/proc/meminfo'),r'^MemTotal:\s*(\d+)')
+    require(arch=='x86_64' and api==33 and cores==2 and ram and 1450*1024<=ram<=2048*1024,'emulator_profile')
+    report['profile']=dict(guest_visible_kib=ram,api=api,arch='x86_64',cores=cores)
+    require('package:'+pkg not in shell('pm','list','packages').splitlines(),'existing_installation')
+    with zipfile.ZipFile(args.apk) as z:
+        z.getinfo('lib/x86_64/libjuce_jni.so')
+    shell('input','keyevent','KEYCODE_WAKEUP')
+    shell('wm','dismiss-keyguard')
+    shell('settings','put','secure','immersive_mode_confirmations','confirmed')
+    shell('wm','fixed-to-user-rotation','enabled',optional=True)
+    shell('wm','user-rotation','lock','0')
+    shell('mkdir','-p','/sdcard/Download')
+    size=re.findall(r'(\d+)x(\d+)',shell('wm','size'))
+    report['profile']['size']=list(map(int,size[-1]))
+    require(report['profile']['size'][1]>report['profile']['size'][0],'portrait_required')
+
+
+def main():
+    global args,dump
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--apk',type=Path,required=True)
+    parser.add_argument('--session',type=Path,required=True)
+    parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--serial')
+    parser.add_argument('--repo',type=Path)
+    parser.add_argument('--seconds',type=float,default=15)
+    args=parser.parse_args()
+    if args.out.resolve() in (args.apk.resolve(),args.session.resolve()): return 1
+    if args.serial: os.environ['ANDROID_SERIAL']=args.serial
+    os.umask(0o077)
+    args.out.parent.mkdir(exist_ok=True,parents=True)
+    dump='/data/local/tmp/Test'+secrets.token_hex(4)+'.xml'
+    installed=False
+    original=None
+    try:
+        import qa_audio
+        require(12<=args.seconds<=40,'duration')
+        stage(report,'inspect')
+        original=sha(args.session)
+        with tempfile.TemporaryDirectory() as tmp:
+            peak=Path(tmp)/'second.apexzip'
+            report['session']=documents(args.session,peak)
+            stage(report,'profile')
+            configure()
+            stage(report,'install')
+            require('Success' in adb('install','-g',args.apk,timeout=190),'install_failed')
+            installed=True
+            report['version_code']=number(shell('dumpsys','package',pkg),r'versionCode=(\d+)')
+            stage(report,'trials')
+            for index,source in enumerate([args.session,peak]):
+                row=dict(run=index+1,status='running')
+                report['runs'].append(row)
+                exercise(row,source,'QA'+secrets.token_hex(3))
+    except Exception as e:
+        report['error']=error_code(e)
+    finally:
+        if installed:
+            report['removed_app']='Success' in adb('uninstall',pkg,optional=True,timeout=90)
+        if original and args.session.is_file(): report['original_unchanged']=sha(args.session)==original
+    report['status']='failed'
+    code=1
+    if ('error' not in report and report.get('removed_app') and report.get('original_unchanged')
+            and len(report['runs'])==2 and all(r['status']!='failed' for r in report['runs'])):
+        code=0 if all(r['status']=='passed' for r in report['runs']) else 2
+        report['status']='passed' if not code else 'partial'
+    stage(report,'complete')
+    return code
+
+
+if __name__=='__main__':
+    sys.exit(main())

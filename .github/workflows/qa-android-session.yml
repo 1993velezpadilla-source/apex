@@ -1,0 +1,73 @@
+name: Android two-core session QA
+
+on:
+  push:
+    branches: [qa/android-session-2gb-20261226]
+    paths:
+      - ".github/workflows/qa-android-session.yml"
+      - "Android/scripts/session_qa/**"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  session:
+    if: github.repository == '1993velezpadilla-source/apex'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: Android/scripts/session_qa
+      - name: Prepare one-time receiver
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          /usr/bin/python3 -B Android/scripts/session_qa/receive.py prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receiver-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qa/recipient.pem
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retrieve the existing x86_64 package
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51965576046
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: ${{ runner.temp }}/qa/apk
+      - name: Check binary and install the API 33 image
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/qa"
+          mv "$(find apk -name '*.apk' -print -quit)" preview.apk
+          echo '5a75ab6ee4f87ff6537cece6d37d67ae2d8e785d75e8c1a5b0bb93e76810a10f  preview.apk' | sha256sum -c
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg > tools.log
+          fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" > sdk.log
+      - name: Receive and verify private input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -B Android/scripts/session_qa/receive.py receive
+      - name: Open session and exercise playback
+        timeout-minutes: 32
+        run: bash Android/scripts/session_qa/run.sh
+      - name: Remove media and the disposable emulator
+        if: always()
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill >/dev/null 2>&1 || true
+          rm -rf -- "$RUNNER_TEMP/qa"
+      - name: Preserve only aggregate counters
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-session-counters
+          path: ${{ runner.temp }}/metrics.json
+          retention-days: 1
+          if-no-files-found: warn

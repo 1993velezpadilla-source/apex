@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Fresh, single-use GitHub-hosted runner only.
+set -euo pipefail
+umask 077
+cd "$GITHUB_WORKSPACE/Android/scripts/session_qa"
+private="$RUNNER_TEMP/qa"
+export ANDROID_AVD_HOME="$private/avds"
+export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+mkdir -p "$ANDROID_AVD_HOME" "$private/tmp"
+export TMPDIR="$private/tmp"
+export ANDROID_SERIAL=emulator-5554
+test -r /dev/kvm && test -w /dev/kvm
+echo no | avdmanager create avd --force -n sessionqa -k 'system-images;android-33;google_apis;x86_64' --device pixel_6 >"$private/setup.log" 2>&1
+avd="$ANDROID_AVD_HOME/sessionqa.avd/config.ini"
+sed -i '/^hw.ramSize=/d; /^hw.cpu.ncore=/d' "$avd"
+printf '\nhw.ramSize=2048\nhw.cpu.ncore=2\n' >> "$avd"
+adb start-server
+emulator -avd sessionqa -port 5554 -accel on -no-window -gpu swiftshader_indirect -cores 2 -memory 2048 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
+qpid=$!
+trap 'adb emu kill >/dev/null 2>&1 || true; wait "$qpid" || true' EXIT
+echo "Starting the two-core emulator"
+for i in {1..200}; do
+    if ! kill -0 "$qpid" 2>/dev/null; then
+        echo 'Android emulator exited during boot'
+        grep -Ei '^FATAL|^ERROR' "$private/avd.log" | cut -c1-140 | head -5 || true
+        exit 1
+    fi
+    if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+        echo 'Android completed boot'
+        break
+    fi
+    sleep 3
+done
+test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+for key in window_animation_scale transition_animation_scale animator_duration_scale; do
+    adb shell settings put global "$key" 0
+done
+adb shell am force-stop com.google.android.apps.nexuslauncher || true
+adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
+python3 -B qa_replay.py --apk "$private/preview.apk" --session "$private/input.apexzip" --seconds 24 --out "$RUNNER_TEMP/metrics.json"
