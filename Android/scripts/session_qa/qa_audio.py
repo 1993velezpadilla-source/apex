@@ -31,38 +31,77 @@ def _cpu(text):
     return int(row[19]), int(row[11])+int(row[12]), ticks, cpus, float(u[1]) if u else None, hz
 
 
-def _tracks(text, pid):
-    """Only accept matching active AudioFlinger client tracks and named columns."""
-    current = None
+# AOSP Android 13 services/audioflinger/Tracks.cpp, Track::appendDump.
+# Normal Type is blank. A fast track gets an F<number> prefix. Port Id and
+# Chn mask are single values, and reduction/underrun status may be attached.
+_ROW = re.compile(
+    r"^\s*(?:F\d+\s+)?(?:[A-Z?*]\s+)?(?P<id>\d+)\s+"
+    r"(?P<active>yes|no|true|false|1|0)\s+(?P<client>\d+)\s+(?P<session>\d+)\s+"
+    r"(?P<body>.+)$", re.I)
+_PREFIX = re.compile(
+    r"^(?P<port>\d+)\s+\S+\s+(?:0x)?[0-9a-f]+\s+(?:0x)?[0-9a-f]+\s+"
+    r"(?:0x)?[0-9a-f]+\s+(?P<rate>\d{4,6})\s+", re.I)
+_TAIL = re.compile(
+    r"(?:^|\s)(?:0x)?(?P<server>[0-9a-f]{8})\s+\d{1,8}\s*[re]?\s+"
+    r"\d{1,8}\s+[IfFA?UP]\s+(?P<missing>\d{1,10})\s*[<*?UP]?\s+"
+    r"(?P<flushed>\d{1,7})(?:\s|$)", re.I)
+
+
+def _tracks(text,pid,stats=None):
+    """Parse only active output tracks from the requested client PID."""
+    stats = {} if stats is None else stats
+    stats.update(headers=0, matching=0, active=0, parsed=0, complete=bool(text))
+    layout = None
     tracks = {}
     for line in text.splitlines():
-        if re.search(r'\bClient\b', line) and 'Active' in line and 'Id' in line:
-            current = line
+        fields = " ".join(line.lower().split())
+        if "active client session" in fields:
+            layout = None
+            if fields.startswith(("type id active client session ", "id active client session ")):
+                if "underruns" in fields or "fundcnt" in fields:
+                    stats["headers"] += 1
+                    if ("port id s flags format chn mask srate " in fields
+                            and "server frmcnt frmrdy f underruns flushed" in fields):
+                        layout = "aosp"
+                    elif fields.endswith("session srate underruns fundcnt"):
+                        layout = "compact"
+                    else:
+                        layout = "unknown"
             continue
-        if current is None:
+        if not fields or re.match(r"^(?:input|output|record|mixer|playback) thread\b",fields):
+            layout = None
+        if layout is None:
             continue
-        if not line.strip() or re.search(r'^\s*(?:Input|Output|Record|Mixer|Playback) thread', line, re.I):
-            current = None
+        row = _ROW.match(line)
+        if not row or row["client"] != str(pid):
             continue
-        # Use header end positions for right-aligned numeric fields. Refuse
-        # nonstandard layouts rather than accidentally returning mixer totals.
-        tokens = list(re.finditer(r"\S+", line))
-        def field(key):
-            header = re.search(r'\b'+key+r'\b', current, re.I)
-            if not header:
-                return None
-            items = [x for x in tokens if abs(x.end() - header.end()) <= 1]
-            return items[0][0] if len(items)==1 else None
-        if field('Client') != str(pid) or (field("Active") or "").lower() not in ("yes","true","1"):
+        stats["matching"] += 1
+        if row["active"].lower() not in ("yes","true","1"):
             continue
-        track = field('Id')
-        session = field("Session")
-        if not track or not track.isdigit() or not session or not session.isdigit():
+        stats["active"] += 1
+        server = flushed = fundcnt = port = None
+        if layout == "aosp":
+            head = _PREFIX.match(row["body"])
+            tail = _TAIL.search(row["body"],head.end()) if head else None
+            if not tail:
+                continue
+            rate, port = int(head["rate"]), int(head["port"])
+            server, flushed = int(tail["server"],16), int(tail["flushed"])
+            missing = int(tail["missing"])
+        elif layout == "compact":
+            values = row["body"].split()
+            if len(values)!=3 or not all(v.isdigit() and len(v)<=10 for v in values):
+                continue
+            rate, missing, fundcnt = map(int,values)
+        else:
             continue
-        def count(k):
-            v = field(k)
-            return int(v) if v and v.isdigit() else None
-        tracks[(track,session)] = (count("Underruns"),count("FUndCnt"),count("SRate"))
+        if not 4000 <= rate <= 768000 or missing > 0xffffffff:
+            continue
+        key = (row["id"],row["session"],port)
+        tracks[key] = (missing,fundcnt,rate,server,flushed)
+        stats["parsed"] += 1
+    # If a row is missing or an ID is duplicated, don't claim a partial sum.
+    stats["complete"] = stats["headers"]>0 and stats["active"]==len(tracks)
     return tracks
 
 
@@ -97,10 +136,11 @@ def snapshot(adb,pid):
             return ""
     ticks = read("shell","cat /proc/"+pid+"/stat /proc/stat /proc/uptime 2>/dev/null; echo hz=$(getconf CLK_TCK 2>/dev/null)")
     gfx = read("shell","dumpsys","gfxinfo",pid)
-    tracks = _tracks(read("shell","dumpsys","media.audio_flinger"),pid)
+    track_stats = {}
+    tracks = _tracks(read("shell","dumpsys","media.audio_flinger"),pid,track_stats)
     log = read("logcat","-d","--pid="+pid,"-v","epoch","-s","AAudio:D","AudioTrack:D",
                "AudioStreamTrack:D","OboeAudio:D","APEX_ANDROID_BOOT:I","EGL_emulation:D")
-    return dict(t=time.monotonic(),cpu=_cpu(ticks),pid=pid,tracks=tracks,log=_log(log),
+    return dict(t=time.monotonic(),cpu=_cpu(ticks),pid=pid,tracks=tracks,track_stats=track_stats,log=_log(log),
                 frames=_integer(gfx,r"Total frames rendered:\s*(\d+)"),
                 janky=_integer(gfx,r"Janky frames:\s*(\d+)"),
                 gfx_epoch=_integer(gfx,r"Stats since:\s*(\d+)"))
@@ -117,7 +157,8 @@ def summarize(before,after):
                gfx_frames=None, gfx_janky_frames=None, gfx_fps=None,
                egl_fps_estimate=None, pid_underrun_log_lines=None,
                audioflinger_underrun_delta=None, audioflinger_fundcnt_delta=None,
-               audioflinger_rate_hz=None)
+               audioflinger_rate_hz=None, audioflinger_underrun_frames_delta=None,
+               audioflinger_underrun_ms=None, audioflinger_server_frames_delta=None)
     if not before or not after or before["pid"]!=after["pid"]:
         return out
     elapsed = after["t"]-before["t"]
@@ -151,11 +192,32 @@ def summarize(before,after):
     out['aaudio_successful_starts_in_log'] = last[3] if last[3] else None
     if beats:
         out['pid_underrun_log_lines']=sum(beats[0][0]<=t<=beats[-1][0] for t in last[2])
-    if before["tracks"].keys()==after["tracks"].keys() and len(before["tracks"])==1:
-        x, y = next(iter(before["tracks"].values())),next(iter(after["tracks"].values()))
-        if x[2]==y[2]:
-            out.update(audioflinger_underrun_delta=_delta(x[0],y[0]),
-                       audioflinger_fundcnt_delta=_delta(x[1],y[1]),audioflinger_rate_hz=x[2])
+    for tag,snap in (("start",before),("end",after)):
+        for k in ("headers","matching","active","parsed"):
+            out[f"audioflinger_{k}_{tag}"] = snap.get("track_stats",{}).get(k)
+    at, bt = before["tracks"], after["tracks"]
+    if (at and at.keys()==bt.keys()
+            and all(s.get("track_stats",{}).get("complete",False) for s in (before,after))):
+        pairs = [(at[k],bt[k]) for k in at]
+        # AOSP reports missing frames, not the number of separate incidents.
+        # Reject resets, replacement tracks, flushes and inconsistent rates.
+        if not all(x[2]==y[2] and x[4]==y[4] and
+                   (x[3] is None or (y[3] is not None and y[3]>=x[3]))
+                   for x,y in pairs):
+            return out
+        def combined(index):
+            deltas = [_delta(x[index],y[index]) for x,y in pairs]
+            return None if None in deltas else sum(deltas)
+        rates = {x[2] for x,y in pairs}
+        out["audioflinger_fundcnt_delta"] = combined(1)
+        if len(rates)==1:
+            rate = rates.pop()
+            missing = combined(0)
+            out.update(audioflinger_rate_hz=rate, audioflinger_underrun_delta=missing,
+                       audioflinger_underrun_frames_delta=missing,
+                       audioflinger_server_frames_delta=combined(3))
+            if len(pairs)==1 and missing is not None:
+                out["audioflinger_underrun_ms"] = round(1000*missing/rate,3)
     return out
 
 

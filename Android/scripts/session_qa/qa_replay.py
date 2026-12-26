@@ -20,7 +20,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import wave
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -28,7 +30,7 @@ sys.dont_write_bytecode = True
 pkg = 'com.xziel.apex.mobileportrait'
 clock = time.monotonic
 end = None
-report = {'schema': 1, 'runs': []}
+report = {'schema': 2, 'runs': []}
 
 
 class ProbeError(Exception):
@@ -145,6 +147,7 @@ def shell(*cmd, **kw):
 def meminfo():
     m = shell('dumpsys','meminfo',pkg,optional=True)
     return dict(pss_kib=number(m,r'TOTAL PSS:\s*(\d+)') or number(m,r'^\s*TOTAL\s+(\d+)'),
+                swap_pss_kib=number(m,r'TOTAL SWAP PSS:\s*(\d+)'),
                 rss_kib=number(m,r'TOTAL RSS:\s*(\d+)'),
                 native_heap_pss_kib=number(m,r'^\s*Native Heap:?\s+(\d+)'),
                 java_heap_pss_kib=number(m,r'^\s*Java Heap:\s+(\d+)'),
@@ -189,7 +192,7 @@ def tap_label(ui,row,reason,*labels):
 
 
 def focus():
-    rows = shell('dumpsys','window','windows',optional=True).splitlines()
+    rows = shell('dumpsys','window',optional=True).splitlines()
     line = next((v for v in rows if 'mCurrentFocus=' in v), '')
     if 'documentsui' in line.lower(): return 'documents'
     if 'not responding' in line.lower() or 'error:' in line.lower(): return 'system_dialog'
@@ -340,6 +343,85 @@ def changed(mask,other):
     return mask is not None and other is not None and len(mask ^ other)>max(20,len(mask)//18)
 
 
+class AudioProbe:
+    """Collect the AVD's PCM stream in RAM. No video encoder or GPU readback."""
+    def __init__(self):
+        import grpc
+        import emulator_controller_pb2 as emu
+        roots = [Path(os.environ['XDG_RUNTIME_DIR']),Path('/run/user')/str(os.getuid()),
+                 Path.home()/'.android',Path('/tmp')/('android-'+os.environ['USER'])]
+        token = None
+        for folder in roots:
+            for path in folder.glob('avd/running/pid*.ini'):
+                values = dict(line.split('=',1) for line in path.read_text().splitlines() if '=' in line)
+                values = {k.strip():v.strip() for k,v in values.items()}
+                if values.get('grpc.port')=='8554' and values.get('grpc.token'):
+                    token=values['grpc.token']
+                    break
+            if token: break
+        require(token,'missing_local_receiver')
+        self.data = bytearray()
+        self.fail = None
+        self.channel = grpc.insecure_channel('127.0.0.1:8554')
+        rpc = self.channel.unary_stream('/android.emulation.control.EmulatorController/streamAudio',
+                request_serializer=emu.AudioFormat.SerializeToString,
+                response_deserializer=emu.AudioPacket.FromString)
+        fmt=emu.AudioFormat(samplingRate=48000,channels=emu.AudioFormat.Stereo,format=emu.AudioFormat.AUD_FMT_S16)
+        self.calls=rpc(fmt,metadata=(('authorization','Bearer '+token),),timeout=75)
+        def receive():
+            try:
+                for packet in self.calls:
+                    self.data.extend(packet.audio)
+                    if len(self.data)>70*192000: break
+            except grpc.RpcError as exc:
+                if exc.code()!=grpc.StatusCode.CANCELLED:
+                    self.fail=exc.code().name
+        self.worker=threading.Thread(target=receive,daemon=True)
+        self.worker.start()
+
+    def finish(self):
+        import qa_audio
+        self.calls.cancel()
+        self.worker.join(3)
+        self.channel.close()
+        result = dict(source='avd_pcm',audio_decoded=False,steady_signal=None,error=self.fail,
+                      duration_s=round(len(self.data)/192000,3))
+        if len(self.data)>=6*192000:
+            with tempfile.TemporaryDirectory() as folder:
+                path=Path(folder)/'probe.wav'
+                with wave.open(str(path),'wb') as wav:
+                    wav.setparams((2,2,48000,0,'NONE','NONE'))
+                    wav.writeframes(self.data)
+                result.update(qa_audio._signal(path))
+            # All-zero PCM frames avoid mistaking low-volume passages for digital silence.
+            frames=memoryview(self.data)[2*192000:-2*192000].cast('I')
+            edges=[n for n in (next((i for i,v in enumerate(seq) if v),None)
+                                for seq in (frames,reversed(frames))) if n is not None]
+            if len(edges)==2:
+                silent=0
+                gaps=[]
+                for value in frames[edges[0]:len(frames)-edges[1]]:
+                    if not value:
+                        silent+=1
+                    else:
+                        if silent>=480: gaps.append(silent)
+                        silent=0
+                result.update(zero_spans_10ms=len(gaps),max_zero_ms=round(max(gaps,default=0)/48,2),
+                              total_zero_ms=round(sum(gaps)/48,2))
+        return result
+
+
+def control():
+    stage(report,'audio_control')
+    probe=AudioProbe()
+    time.sleep(1.2)
+    out=shell('CLASSPATH=/data/local/tmp/control.jar app_process /system/bin SignalCheck',optional=True,timeout=28)
+    time.sleep(1.2)
+    report['control']=dict(frames=number(out,r'control_frames=(\d+)'),
+                           underruns=number(out,r'control_underruns=(\d+)'),output=probe.finish())
+    checkpoint()
+
+
 def transport(row,pid):
     import qa_audio
     stage(row,'ready_for_play')
@@ -347,7 +429,7 @@ def transport(row,pid):
     row['before_play_x']=before[0]
     row['clock_detected']=before[2] is not None
     shell('dumpsys','gfxinfo',pkg,'reset',optional=True)
-    capture=qa_audio.start_capture(adb)
+    capture=AudioProbe()
     try:
         time.sleep(1.3)
         shell('input','keyevent','KEYCODE_SPACE')
@@ -362,7 +444,8 @@ def transport(row,pid):
         count_lit=0
         tried_tap=False
         while clock()-start<args.seconds or len(samples)<4:
-            time.sleep(.7)
+            # Keep the first 5s of the dense passage free from screen reads.
+            time.sleep(5 if not samples else 3.9)
             x,lit,mask=markers(frame())
             delta=changed(mask,prev)
             clock_changes+=int(delta)
@@ -398,7 +481,7 @@ def transport(row,pid):
             shell('input','keyevent','KEYCODE_SPACE')
         time.sleep(1.8)
     finally:
-        row['audio_output']=qa_audio.stop_capture(adb,capture)
+        row['audio_output']=capture.finish()
     a=markers(frame())
     time.sleep(1.4)
     b=markers(frame())
@@ -530,6 +613,7 @@ def main():
             require('Success' in adb('install','-g',args.apk,timeout=190),'install_failed')
             installed=True
             report['version_code']=number(shell('dumpsys','package',pkg),r'versionCode=(\d+)')
+            control()
             stage(report,'trials')
             for index,source in enumerate([args.session,peak]):
                 row=dict(run=index+1,status='running')

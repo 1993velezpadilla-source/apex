@@ -46,10 +46,8 @@ jobs:
           cd "$RUNNER_TEMP/qa"
           mv "$(find apk -name '*.apk' -print -quit)" preview.apk
           echo '5a75ab6ee4f87ff6537cece6d37d67ae2d8e785d75e8c1a5b0bb93e76810a10f  preview.apk' | sha256sum -c
-          if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends ffmpeg > tools.log
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-grpcio python3-protobuf protobuf-compiler libprotobuf-dev > tools.log
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" > sdk.log
       - name: Receive and verify private input
         env:

@@ -8,6 +8,37 @@ export ANDROID_AVD_HOME="$private/avds"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 mkdir -p "$ANDROID_AVD_HOME" "$private/tmp"
 export TMPDIR="$private/tmp"
+export XDG_RUNTIME_DIR="$private/runtime"
+mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+export PYTHONPATH="$private"
+protoc -I"$ANDROID_HOME/emulator/lib" -I/usr/include --python_out="$private" emulator_controller.proto
+# A static, looping AudioTrack has no app-side producer to run out of samples.
+cat > "$private/SignalCheck.java" <<'EOF'
+import android.media.*;
+public final class SignalCheck {
+    public static void main(String[] args) throws Exception {
+        int rate = 48000;
+        short[] tone = new short[2 * rate];
+        for (int j = 0; j < rate; j++)
+            tone[2*j] = tone[2*j+1] = (short) (6500 * Math.sin(2 * Math.PI * 440 * j / rate));
+        AudioTrack t = new AudioTrack(AudioManager.STREAM_MUSIC, rate,
+            AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT,
+            2 * tone.length, AudioTrack.MODE_STATIC);
+        if (t.write(tone, 0, tone.length) != tone.length || t.setLoopPoints(0, rate, -1) != 0)
+            throw new IllegalStateException();
+        t.play();
+        Thread.sleep(18500);
+        System.out.println("control_frames=" + t.getPlaybackHeadPosition());
+        System.out.println("control_underruns=" + t.getUnderrunCount());
+        t.stop();
+        t.release();
+    }
+}
+EOF
+api=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -1)
+d8=$(find "$ANDROID_HOME/build-tools" -name d8 | sort -V | tail -1)
+javac --release 8 -cp "$api" "$private/SignalCheck.java"
+"$d8" --min-api 33 --lib "$api" --output "$private/control.jar" "$private/SignalCheck.class"
 export ANDROID_SERIAL=emulator-5554
 test -r /dev/kvm && test -w /dev/kvm
 echo no | avdmanager create avd --force -n sessionqa -k 'system-images;android-33;google_apis;x86_64' --device pixel_6 >"$private/setup.log" 2>&1
@@ -15,7 +46,7 @@ avd="$ANDROID_AVD_HOME/sessionqa.avd/config.ini"
 sed -i '/^hw.ramSize=/d; /^hw.cpu.ncore=/d' "$avd"
 printf '\nhw.ramSize=2048\nhw.cpu.ncore=2\n' >> "$avd"
 adb start-server
-emulator -avd sessionqa -port 5554 -accel on -no-window -gpu swiftshader_indirect -cores 2 -memory 2048 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
+emulator -avd sessionqa -port 5554 -grpc 8554 -grpc-use-token -accel on -no-window -gpu swiftshader_indirect -cores 2 -memory 2048 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
 qpid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true; wait "$qpid" || true' EXIT
 echo "Starting the two-core emulator"
@@ -37,4 +68,6 @@ for key in window_animation_scale transition_animation_scale animator_duration_s
 done
 adb shell am force-stop com.google.android.apps.nexuslauncher || true
 adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
-python3 -B qa_replay.py --apk "$private/preview.apk" --session "$private/input.apexzip" --seconds 24 --out "$RUNNER_TEMP/metrics.json"
+adb push "$private/control.jar" /data/local/tmp/control.jar
+adb shell chmod 444 /data/local/tmp/control.jar
+/usr/bin/python3 -B qa_replay.py --apk "$private/preview.apk" --session "$private/input.apexzip" --seconds 24 --out "$RUNNER_TEMP/metrics.json"
