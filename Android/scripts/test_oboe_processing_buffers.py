@@ -119,6 +119,11 @@ def main():
     if source.index("builder.setBufferCapacityInFrames") > source.index("openResult = builder.openStream (stream)"):
         raise RuntimeError("Input capacity requested after open")
     capacity = source.split("builder.setBufferCapacityInFrames (", 1)[1].split(");", 1)[0]
+    if ("OutputGuard::recoveryCapacity" in callback or "setBufferCapacityInFrames" in callback
+            or "OutputGuard::recoveryCapacity" not in source
+            or "direction == oboe::Direction::Output && newCallback != nullptr && builder.willUseAAudio()" not in source
+            or "builder.setBufferCapacityInFrames (oboe::kUnspecified)" not in source):
+        raise RuntimeError("Output recovery must be reserved at AAudio output open only, with a fallback")
     snapshot = native.read_bytes()
     subprocess.run([sys.executable, str(root / "Android/scripts/enable_oboe_low_buffer_requests.py"), str(sdk)], check=True)
     if native.read_bytes() != snapshot or writer.read_text() != writer_text:

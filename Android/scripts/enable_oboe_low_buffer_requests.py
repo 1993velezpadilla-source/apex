@@ -1310,6 +1310,44 @@ MANAGER_HEADER_EDITS = [(
    #endif"""
 )]
 
+# A normal 960-frame endpoint with only 2116 frames of capacity cannot
+# satisfy the existing three-period recovery request. Reserve space at open
+# on modest devices without a low-latency feature. Keep the usual initial
+# output size, and fall back to Android's original choice if the hint fails.
+OBOE_EDITS.append((STANDARD_OPEN, """            int reserveCapacity = 0;
+            if (direction == oboe::Direction::Output && newCallback != nullptr && builder.willUseAAudio())
+                reserveCapacity = apex_oboe::OutputGuard::recoveryCapacity (
+                    newSampleRate, newBufferSize, SystemStats::getMemorySizeInMegabytes(),
+                    AndroidHighPerformanceAudioHelpers::hasLowLatencyAudioPath());
+            if (reserveCapacity > 0)
+                builder.setBufferCapacityInFrames (reserveCapacity);
+            for (int attempt = 0; attempt < 2; ++attempt)
+            {
+                openResult = builder.openStream (stream);
+                if (openResult == oboe::Result::OK || reserveCapacity == 0 || stream != nullptr || attempt > 0)
+                    break;
+                builder.setBufferCapacityInFrames (oboe::kUnspecified);
+            }"""))
+revise(OBOE_EDITS, '#include "ApexOboeInputContinuity.h"', '#include "ApexOboeInputContinuity.h"',
+       """#include "ApexOboeInputContinuity.h"
+#if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+ #include <android/log.h>
+#endif""")
+revise(OBOE_EDITS, 'startupInput.reset();', '            liveShortReads.store (0, std::memory_order_relaxed);',
+       """           #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+            if (outputAAudio)
+                __android_log_print (ANDROID_LOG_INFO, "APEX_QUEUE", "open burst=%d capacity=%d queue=%d standard=%d",
+                    outputBurst, out->getBufferCapacityInFrames(), sampledQueue.load(),
+                    (int) (out->getPerformanceMode() == oboe::PerformanceMode::None));
+           #endif
+            liveShortReads.store (0, std::memory_order_relaxed);""")
+revise(OBOE_EDITS, 'struct LatencyProbe final', '                                    sessionRef.sampledQueue.store (adjusted.value());',
+       """                                    sessionRef.sampledQueue.store (adjusted.value());
+                               #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+                                __android_log_print (ANDROID_LOG_INFO, "APEX_QUEUE", "retry target=%d queue=%d",
+                                    target, sessionRef.sampledQueue.load());
+                               #endif""")
+
 PREVIOUS_QUEUE_POLICY = '                // A one-burst queue is especially vulnerable to scheduling jitter.\n                // Start at two bursts, or the requested size if larger.\n                const auto safeRequest = jmax (newBufferSize, 2 * stream->getFramesPerBurst());\n                stream->setBufferSizeInFrames (safeRequest);'
 
 def patch(source, edits):

@@ -319,7 +319,9 @@ def record_focus(path: Path) -> None:
     # tolerate the short transition immediately after the native READY marker.
     # Never synthesize focus or silently accept an obstructed screenshot.
     for attempt in range(4):
-        dump = adb("shell", "dumpsys", "window")
+        # The full dump can put a historical LAST ANR from the launcher
+        # before current focus. Query the live display section directly.
+        dump = adb("shell", "dumpsys", "window", "displays")
         path.write_text(dump)
         try:
             validate_focus(dump)

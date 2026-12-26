@@ -171,6 +171,30 @@ int main()
                 == (grant == 960 ? 1920 : grant == 1920 ? 2116 : 0));
         require(!normal.observe(40, grant, 960, 2116, 48000, 128, true));
     }
+    // Recovery should fit on a normal 20 ms endpoint, without changing
+    // steady-state latency or the DSP quantum. A smaller grant still wins.
+    for (int rate : { 44100, 48000, 96000 })
+        for (int block : apex_oboe::processingSizes)
+        {
+            const int period = rate / 50;
+            const auto capacity = Guard::recoveryCapacity(rate, block, 3914, false);
+            require(capacity == 3 * period);
+            require(!Guard::recoveryCapacity(rate, block, 4096, true));
+            require(!Guard::recoveryCapacity(rate, block, 4097, false));
+            require(!Guard::recoveryCapacity(rate, block, 0, false));
+            const auto initial = std::max(block, Guard::standardTarget(block, period, capacity, rate));
+            require(initial == std::max(2 * period, block));
+            Guard recovery;
+            for (int i = 0; i < 12; ++i)
+                require(!recovery.observe(0, initial, period, capacity, rate, block, true));
+            require(!recovery.observe(1, initial, period, capacity, rate, block, true));
+            require(recovery.observe(2, initial, period, capacity, rate, block, true) == capacity);
+            require(!recovery.observe(4, capacity, period, capacity, rate, block, true));
+        }
+    require(!Guard::recoveryCapacity(8000, 512, 4096, false));
+    require(!Guard::recoveryCapacity(0, 128, 4096, false));
+    require(!Guard::recoveryCapacity(48000, -1, 4096, false));
+    require(Guard::recoveryCapacity(48000, 128, 4096, false) == 2880);
     Guard capped;
     for (int i = 0; i < 5; ++i)
         require(!capped.observe(0, 2400, 1200, 5000, 48000, 128, true));

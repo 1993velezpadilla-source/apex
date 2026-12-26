@@ -240,6 +240,16 @@ public:
     // AAudio can grant a normal mixer track instead of the requested fast
     // path. In that case a single notification period leaves no scheduling
     // slack. Only adjust the output queue, never the DSP quantum or the mic.
+    // Room for the existing bounded xrun retry, not a larger initial queue.
+    // Never constrain a high-performance path or reduce a larger request.
+    static constexpr int recoveryCapacity(int rate, int block, int ramMiB, bool fastPath) noexcept
+    {
+        if (fastPath || ramMiB <= 0 || ramMiB > 4096 || rate < 8000 || rate > 192000 || block <= 0)
+            return 0;
+        const int limit = rate * 60 / 1000;
+        return block < limit ? limit : 0;
+    }
+
     static int standardTarget(int current, int burst, int capacity, int rate) noexcept
     {
         if (rate < 8000 || rate > 192000 || burst <= 0 || burst > rate / 40 ||
