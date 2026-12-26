@@ -1,0 +1,40 @@
+name: APEX macOS waveform preview
+on:
+  push:
+    branches: [qa/macos-zoom-20261226]
+    paths: [.github/workflows/apex-wave-macos.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac-desktop:
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify the shared arranger and mixer in the macOS desktop build
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          cmake -S Apple -B desktop-build -G Xcode \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+          cmake --build desktop-build --config Release --target APEX --parallel 3
+      - name: Package unsigned desktop preview with its resources
+        run: |
+          set -euo pipefail
+          app="$(find desktop-build -name APEX.app -type d -print -quit)"
+          test -x "$app/Contents/MacOS/APEX"
+          ditto -c -k --keepParent "$app" "APEX-macOS-Preview-${GITHUB_RUN_NUMBER}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-macOS-Preview-${{ github.run_number }}
+          path: APEX-macOS-Preview-*.zip
+          if-no-files-found: error
+          retention-days: 14
