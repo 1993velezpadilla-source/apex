@@ -2,6 +2,7 @@
 #include "UserPresetUI.h"
 #include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
+#include <map>
 #include "../UICore/CursorThemeCore.h"
 #include "../ThemeCore/Theme.h"
 #include "../ThemeCore/ApexPrimitives.h"
@@ -985,12 +986,99 @@ private:
     bool draggingEye_ = false;
     float eyeOffset_ = 0.f;
 
+    struct RackSelection
+    {
+        juce::StringArray inserts, clips;
+    };
+    std::map<TrackID, RackSelection> bypassMemory_;
+public:
+    bool rackIsBypassed(Track& track) const
+    {
+        auto* chain = track.getPluginChain();
+        if (!chain) return false;
+        bool any = chain->getNumActiveSlots() > 0;
+        if (any && !chain->areAllActiveSlotsBypassed()) return false;
+        if (tuneIntegration && tuneClipLabel)
+            for (const auto& id : tuneIntegration->trackTuneClips())
+                if (tuneClipLabel(track.getID(),id).isNotEmpty())
+                {
+                    any = true;
+                    if (!tuneIntegration->isBypassedForClip(id)) return false;
+                }
+        return any;
+    }
+
+    void toggleRackFor(Track& track)
+    {
+        auto* chain = track.getPluginChain();
+        if (!chain) return;
+        const auto trackId = track.getID();
+        const bool bypass = !rackIsBypassed(track);
+        const auto saved = bypassMemory_.find(trackId);
+        const bool restore = !bypass && saved != bypassMemory_.end();
+        RackSelection changed;
+        struct Insert { juce::String id; bool previous, mix; };
+        std::vector<Insert> inserts;
+        for (int i=0; i<chain->getNumSlots(); ++i)
+            if (auto* slot = chain->getSlot(i); slot && slot->isEffectBypassed()!=bypass)
+            {
+                const auto id = slot->getPluginInstanceId();
+                if (restore && !saved->second.inserts.contains(id)) continue;
+                inserts.push_back({id,slot->isBypassed(),slot->getSlotMixBypass()});
+                changed.inserts.add(id);
+            }
+        if (tuneIntegration && tuneClipLabel)
+            for (const auto& id : tuneIntegration->trackTuneClips())
+                if (tuneClipLabel(trackId,id).isNotEmpty() && tuneIntegration->isBypassedForClip(id)!=bypass
+                    && (!restore || saved->second.clips.contains(id))) changed.clips.add(id);
+        if (inserts.empty() && changed.clips.isEmpty())
+        {
+            bypassMemory_.erase(trackId);
+            return;
+        }
+        juce::Component::SafePointer<MixerPluginSidePanel> panel(this);
+        auto apply = [panel,trackId,bypass,changed,inserts](bool undo)
+        {
+            if (!panel || !panel->trackManager_) return false;
+            auto* target = panel->trackManager_->getTrack(trackId);
+            auto* rack = target ? target->getPluginChain() : nullptr;
+            if (!rack) return false;
+            std::vector<int> indices;
+            for (const auto& item : inserts)
+            {
+                int i = 0;
+                for (;i<rack->getNumSlots();++i)
+                    if (auto* slot=rack->getSlot(i); slot && slot->getPluginInstanceId()==item.id) break;
+                if (i==rack->getNumSlots()) return false;
+                indices.push_back(i);
+            }
+            auto* tune = panel->tuneIntegration;
+            for (const auto& id : changed.clips)
+                if (!tune || !panel->tuneClipLabel || panel->tuneClipLabel(trackId,id).isEmpty()
+                    || !tune->trackTuneClips().contains(id)) return false;
+            for (size_t i=0; i<indices.size(); ++i)
+            {
+                rack->setSlotBypassed(indices[i],undo ? inserts[i].previous : bypass);
+                if (undo) rack->setSlotMixBypass(indices[i],inserts[i].mix);
+            }
+            for (const auto& id : changed.clips) tune->setBypassedForClip(id,undo ? !bypass : bypass);
+            if (bypass != undo) panel->bypassMemory_[trackId]=changed;
+            else panel->bypassMemory_.erase(trackId);
+            if (target == panel->track_)
+            {
+                panel->refreshTuneRows();
+                panel->syncBypassHeader();
+                panel->repaintVisibleSlotWidgets();
+            }
+            return true;
+        };
+        CommandManager::getInstance().executeChecked(std::make_unique<TuneBypassCommand>(
+            bypass ? "Bypass Track Effects" : "Restore Track Effects",std::move(apply)));
+    }
+private:
     bool allEffectsBypassed() const
     {
-        if (!chain_) return false;
-        const bool tune = !tuneRows_.isEmpty();
-        if (tune && !tuneRows_[0]->bypassed) return false;
-        return chain_->areAllActiveSlotsBypassed() || (tune && chain_->getNumActiveSlots()==0);
+        return track_ && rackIsBypassed(*track_);
     }
 
     void syncBypassHeader()
@@ -1084,8 +1172,7 @@ private:
 
     void toggleAllEffects()
     {
-        refreshTuneRows();
-        editRackBypass(!allEffectsBypassed(), true);
+        if (track_) toggleRackFor(*track_);
         refreshTuneRows();
         syncBypassHeader();
         repaint(bypassBtnBounds_);

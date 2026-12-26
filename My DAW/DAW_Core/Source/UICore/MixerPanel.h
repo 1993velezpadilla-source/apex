@@ -510,6 +510,9 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     std::function<bool(const TrackID&, juce::Component&)> onOpenTrackMenu;
 
     std::function<void(int)> onScrollArranger;
+    std::function<bool(Track&)> isRackBypassed;
+    std::function<void(Track&)> onRackToggle;
+    std::function<void()> onMasterLanes;
 
     bool isTouchScrolling() const noexcept
     {
@@ -637,6 +640,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         soloBtn_.active = track_.isSoloed();
         polarityBtn_.active = track_.isPolarityInverted();
         polarityBtn_.repaint();
+        masterLanes_.active = track_.isAutomationVisible();
         armBtn_.active  = track_.isArmed();
         // External mode changes may have occurred via project restore or
         // another control; never repaint an outdated cached mode label.
@@ -836,9 +840,16 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
                 return;
             }
         }
+        const int crown = verticalLayout().crown;
+        rackEye_.setBounds(crown > 0 ? hardware::eyeArea(verticalWidth(),crown)
+                            .expanded(3.f).getSmallestIntegerContainer().getIntersection(getLocalBounds())
+                            : juce::Rectangle<int>());
         if (quickMix_)
         {
-            const auto row = mobile::hardwareRow(getWidth(), getHeight(), track_.isMaster());
+            const auto row = mobile::hardwareRow(getWidth(), getHeight(), false);
+            rackEye_.setBounds(quickBounds(row.eye));
+            if (track_.isMaster())
+                masterLanes_.setBounds(quickBounds(mobile::hardwareRow(getWidth(),getHeight(),false).arm));
             muteBtn_.setBounds(quickBounds(row.mute));
             soloBtn_.setBounds(quickBounds(row.solo));
             panKnob_.setBounds(quickBounds(row.pan));
@@ -1417,6 +1428,7 @@ private:
     }
 
     int blinkWait_ = 0, blinkFrame_ = 0;
+    bool rackClosed_ = false;
     champagne::Pulse selectionPulse_;
 
     champagne::Rim selectionRim() const
@@ -1430,7 +1442,14 @@ private:
     void stepHardwareEye()
     {
         if (!listenersAttached_) return;
-        if (--blinkWait_ > 0) return;
+        const bool closed = isRackBypassed && isRackBypassed(track_);
+        if (closed != rackClosed_)
+        {
+            rackClosed_ = closed;
+            blinkFrame_ = 0;
+            rackEye_.repaint();
+        }
+        if (closed || --blinkWait_ > 0) return;
         if (++blinkFrame_ > 4)
         {
             blinkFrame_ = 0;
@@ -1438,7 +1457,7 @@ private:
         }
         if (quickMix_)
         {
-            const auto row = mobile::hardwareRow(getWidth(), getHeight(), track_.isMaster());
+            const auto row = mobile::hardwareRow(getWidth(), getHeight(), false);
             if (row.fitted) repaint(quickBounds(row.eye).expanded(1));
         }
         else if (const int h = verticalLayout().crown; h > 0)
@@ -1449,12 +1468,12 @@ private:
     {
         if (area.isEmpty() || !g.clipRegionIntersects(area.getSmallestIntegerContainer())) return;
         constexpr float openness[] = { 1.f, .56f, .09f, .46f, .88f };
-        hardware::apexEye(g, area, openness[blinkFrame_]);
+        hardware::apexEye(g, area, rackClosed_ ? 0.f : openness[blinkFrame_]);
     }
 
     void paintQuickMix(juce::Graphics& g)
     {
-        const auto row = mobile::hardwareRow(getWidth(), getHeight(), track_.isMaster());
+        const auto row = mobile::hardwareRow(getWidth(), getHeight(), false);
         g.fillAll(juce::Colour(0xff06070a));
         if (!row.fitted) return;
         paintMetalBase(g, selectionVisual_.isSelected() && !quickSendModeActive_);
@@ -1635,10 +1654,11 @@ private:
         {
             auto& t = Theme::getInstance();
             auto b  = getLocalBounds().reduced(1).toFloat();
+            if (auto* parent = findParentComponentOfClass<MixerStrip>(); parent && this == &parent->rackEye_) return;
 
             if (auto* s = findParentComponentOfClass<MixerStrip>();
                 s && (this == &s->muteBtn_ || this == &s->soloBtn_ || this == &s->armBtn_
-                      || this == &s->verticalMenu_ || this == &s->quickMenu_))
+                      || this == &s->verticalMenu_ || this == &s->quickMenu_ || this == &s->masterLanes_))
             {
                 b = hardware::keyFace(getLocalBounds().toFloat(),s->quickMix_);
                 hardware::key(g, b, label, active, activeCol, this == &s->armBtn_, isMouseOver());
@@ -2128,6 +2148,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     SmallButton  armBtn_  { "R", juce::Colour(0xFF8B0000) };
     SmallButton  preFaderBtn_ { "POST", juce::Colour(0xFF00B3A4) };  // POST/PRE send tap point
     SmallButton  inputBtn_ { "T", juce::Colour(0xFF7C3AED) };  // compact square trim button
+    SmallButton rackEye_ {"", juce::Colours::transparentBlack};
+    SmallButton masterLanes_ {"A",juce::Colour(0xff58e1f1)};
     SmallButton  autoModeBtn_ { "OFF", juce::Colour(0xFF00BFFF) };
     FolderToggleButton folderToggleBtn_;
     PanKnob      panKnob_;
@@ -2935,6 +2957,7 @@ private:
         soloBtn_.active = track_.isSoloed();
         polarityBtn_.active = track_.isPolarityInverted();
         polarityBtn_.repaint();
+        masterLanes_.active = track_.isAutomationVisible();
         armBtn_.active  = track_.isArmed();
 
         // Tooltip text for mixer channel strip buttons
@@ -3023,6 +3046,25 @@ inputBtn_.onClick = [this]
             if (onPreFaderToggleRequested) onPreFaderToggleRequested(track_.getID());
         };
 
+        rackEye_.tooltipText = "Bypass or restore effects on this channel";
+        rackEye_.setTitle("Bypass all effects");
+        rackEye_.onClick = [this]
+        {
+            if (quickSendModeActive_ || !onRackToggle) return;
+            onRackToggle(track_);
+            stepHardwareEye();
+        };
+        addAndMakeVisible(rackEye_);
+        if (track_.isMaster())
+        {
+            masterLanes_.tooltipText = "Show or hide Master automation";
+            masterLanes_.onClick = [this]
+            {
+                track_.setAutomationVisible(!track_.isAutomationVisible());
+                if (onMasterLanes) onMasterLanes();
+            };
+            addAndMakeVisible(masterLanes_);
+        }
         addAndMakeVisible(muteBtn_);
         addAndMakeVisible(soloBtn_);
         addAndMakeVisible(polarityBtn_);
@@ -3293,12 +3335,13 @@ inputBtn_.onClick = [this]
         ceilingTabBtn_.setVisible(false);
         ditherTabBtn_.setVisible(false);
 
-        // Master has no arm socket. Keep all three keys the same shape.
+        // Master uses the arm position for its automation lanes.
         auto row = b.removeFromTop(persistentMuteSoloH).reduced(layout.margin,0);
         muteBtn_.setVisible(true);
         soloBtn_.setVisible(true);
-        muteBtn_.setBounds(row.removeFromLeft(row.getWidth()/3));
-        soloBtn_.setBounds(row.removeFromLeft(row.getWidth()/2));
+        muteBtn_.setBounds(row.removeFromLeft(row.getWidth()/4));
+        soloBtn_.setBounds(row.removeFromLeft(row.getWidth()/3));
+        masterLanes_.setBounds(row.removeFromLeft(row.getWidth()/2));
         verticalMenu_.setBounds(row);
         polarityBtn_.setBounds({});
         polarityBtn_.setVisible(false);

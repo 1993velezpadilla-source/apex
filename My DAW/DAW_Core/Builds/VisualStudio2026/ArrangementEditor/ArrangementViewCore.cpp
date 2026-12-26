@@ -200,6 +200,28 @@ namespace ArrangementEditor
         }
     }
 
+    struct ArrangementViewCore::LaneStack final : juce::Component
+    {
+        static constexpr int heightPerLane = 108;
+        struct Row
+        {
+            juce::Label title;
+            juce::String key;
+            std::unique_ptr<DAW::AutomationLaneContainerComponent> samples;
+            std::unique_ptr<RecordedAutomationLane> beats;
+        };
+        DAW::TrackID track;
+        std::vector<std::unique_ptr<Row>> rows;
+        LaneStack() { setOpaque(true); setInterceptsMouseClicks(true,true); }
+        void paint(juce::Graphics& g) override
+        {
+            g.fillAll(juce::Colour(0xff11161c));
+            g.setColour(juce::Colour(0xff303842));
+            for (int y=0; y<getHeight(); y+=heightPerLane)
+                g.drawHorizontalLine(y,0.f,(float)getWidth());
+        }
+    };
+
    #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
     class ArrangementViewCore::ViewportPaintCache final : public juce::CachedComponentImage
     {
@@ -926,6 +948,7 @@ namespace ArrangementEditor
         m_engineClipManager   = clipManager;
         m_engineAudioFiles    = audioFileManager;
         m_engineTrackManager  = trackManager;
+        refreshTrackHeights();
         m_engineSampleRate    = juce::jmax(1.0, engineSampleRate);
         m_clipRegionPlugins   = clipRegionPlugins;
         m_pluginFormatManager = pluginFormatManager;
@@ -1547,6 +1570,10 @@ namespace ArrangementEditor
 
     bool ArrangementViewCore::pencilOwnsArrangement() const
     {
+        if (laneStack && laneStack->isVisible())
+            for (const auto& row : laneStack->rows)
+                if ((row->beats && row->beats->ownsPencilEdit()) ||
+                    (row->samples && row->samples->ownsPencilEdit())) return true;
         for (const auto& entry : m_automationContainers)
             if (entry.second->isVisible() && entry.second->ownsPencilEdit()) return true;
         for (const auto& entry : m_recordedLanes)
@@ -2386,9 +2413,7 @@ namespace ArrangementEditor
             TimelinePaintMetrics::paintOverChildrenCount.fetch_add(1);
         TimelinePaintMetrics::ScopedTimer paintChildrenTimer(TimelinePaintMetrics::paintChildrenDurationNs);
 
-        // Master is a read-only scope: no clip component, selection, handles,
-        // plugin chain or audio mutation. Draw the observed stereo peak history.
-        drawReadOnlyMasterPreview(g);
+        // The optional master lane only displays automation.
 
         // Playback clipping history comes from channel meters when a single
         // clip owns the playing track. Draw only ticks in the dirty area.
@@ -2670,6 +2695,7 @@ namespace ArrangementEditor
 
     void ArrangementViewCore::updatePinnedViewportControls(bool restack)
     {
+        layoutLaneStack(false);
         const auto viewportWidth = [this]() -> int
         {
             if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
@@ -3648,6 +3674,13 @@ namespace ArrangementEditor
 
         for (auto& entry : m_recordedLanes)
             if (entry.second->isVisible()) entry.second->toFront(false);
+
+        for (auto& entry : laneControls)
+        {
+            entry.second->target.toFront(false);
+            entry.second->arrow.toFront(false);
+        }
+        if (laneStack) laneStack->toFront(false);
 
         // Keep the occlusion mask below the actual controls, but above every
         // scrollable clip/automation component.
@@ -9734,6 +9767,8 @@ void ArrangementViewCore::setAutomationManager(DAW::AutomationManagerCore* autom
     m_selectedSnapshotB = {}; // never replay A/B from an old project/manager
     m_vst3MacroTargets.clear(); // never reuse VST3 targets across sessions
     m_automationManager = automationManager;
+    laneStack.reset();
+    laneControls.clear();
     m_automationContainers.clear();
     m_recordedLanes.clear();
 
@@ -10532,6 +10567,197 @@ bool ArrangementViewCore::applySelectedSnapshotAction(
     return true;
 }
 
+static juce::String laneTitle(const juce::String& key, const DAW::TrackID& id)
+{
+    if (key=="track.volume") return "Volume";
+    if (key=="track.pan") return "Pan";
+    if (key=="track.mute") return "Mute";
+    if (key=="track.solo") return "Solo";
+    if (key=="track.tape_stop") return "Tape Stop";
+    return key.replace("plugin."+id+".","").replace("track."+id+".","").replaceCharacter('_',' ');
+}
+
+void ArrangementViewCore::configureLaneControls(const DAW::TrackID& id, const juce::String& key)
+{
+    auto& ptr=laneControls[id];
+    if (!ptr)
+    {
+        ptr=std::make_unique<LaneControls>();
+        addAndMakeVisible(ptr->arrow);
+        addAndMakeVisible(ptr->target);
+        ptr->arrow.setTooltip("Expand or collapse this track's automation lanes");
+        ptr->target.setTooltip("Choose automation parameter");
+        ptr->arrow.onClick=[this,id]
+        {
+            setLaneStack(laneStack && laneStack->track==id ? DAW::TrackID{} : id);
+        };
+        ptr->target.onClick=[this,id] { if (onLaneTarget) onLaneTarget(id); };
+    }
+    ptr->parameter=key;
+    ptr->target.setButtonText(laneTitle(key,id));
+    if (laneStack && laneStack->track==id) setLaneStack(id);
+}
+
+void ArrangementViewCore::removeLaneControls(const DAW::TrackID& id)
+{
+    laneControls.erase(id);
+    if (laneStack && laneStack->track==id) setLaneStack({});
+}
+
+void ArrangementViewCore::invalidateLaneStack()
+{
+    if (laneStack)
+        for (const auto& row : laneStack->rows)
+            if (row->samples) row->samples->invalidateAllCurvePaths();
+}
+
+int ArrangementViewCore::expandedAutomationBottom() const
+{
+    if (!laneStack) return 0;
+    const auto bounds=getTrackLaneBounds(laneStack->track);
+    return bounds.isEmpty() ? 0 : bounds.getBottom()+LaneStack::heightPerLane*(int)laneStack->rows.size();
+}
+
+void ArrangementViewCore::setLaneStack(const DAW::TrackID& id)
+{
+    laneStack.reset();
+    const auto controls=laneControls.find(id);
+    auto* track=m_engineTrackManager ? m_engineTrackManager->getTrack(id) : nullptr;
+    if (!track || !m_automationHelper || !m_automationManager || controls==laneControls.end())
+    {
+        presentTrackHeights();
+        return;
+    }
+    auto stack=std::make_unique<LaneStack>();
+    stack->track=id;
+    stack->addMouseListener(&m_automationNavigation,false);
+    juce::StringArray keys;
+    for (const auto& sampleLane : m_automationManager->getLanes())
+        if (sampleLane.trackId==id && sampleLane.isEnabled() && !sampleLane.points.empty()
+            && !sampleLane.getParameterId().startsWith("clip."))
+            keys.addIfNotAlreadyThere(sampleLane.getParameterId());
+
+    // A mixer recording may only live in the PPQ store. Read the registry
+    // snapshot before looking up lanes so neither lock nests inside the other.
+    auto& registry=apex::automation::AutomationParameterKeyRegistry::getInstance();
+    for (const auto& prefix : { "track."+id+".", "plugin."+id+"." })
+        for (const auto& pair : registry.findAllKeysWithPrefix(prefix))
+        {
+            if (!hasApexAutomationLane(pair.second)) continue;
+            auto key=pair.first;
+            for (auto name : {"volume","pan","mute","solo"})
+                if (key=="track."+id+"."+name) key=juce::String("track.")+name;
+            keys.addIfNotAlreadyThere(key);
+        }
+    auto order=track->getAutomationParameterOrder();
+    for (const auto& key : keys) order.addIfNotAlreadyThere(key);
+    const auto active=controls->second->parameter;
+    const auto primaryId=apexIdForVisibleTarget(id,active);
+    const bool brush=track->isAutomationBrushEnabled();
+    for (const auto& key : order)
+    {
+        if (key==active || !keys.contains(key)) continue;
+        const auto ppq=apexIdForVisibleTarget(id,key);
+        if (ppq!=apex::automation::kInvalidParameterID && ppq==primaryId) continue;
+        auto row=std::make_unique<LaneStack::Row>();
+        row->key=key;
+        const auto* sampleLane=m_automationManager->findLane(id,key);
+        if (sampleLane && sampleLane->isEnabled() && !sampleLane->points.empty())
+        {
+            auto& editor=row->samples;
+            editor=std::make_unique<DAW::AutomationLaneContainerComponent>(*m_automationHelper,id);
+            editor->addMouseListener(&m_automationNavigation,true);
+            editor->setPencilSnap(pencilGrid(id));
+            editor->addLane(key).setTrackBrush(brush);
+            editor->setLaneVisible(key,true);
+            stack->addAndMakeVisible(*editor);
+        }
+        else
+        {
+            const auto epoch=m_groupedAutomationManagerEpoch;
+            juce::Component::SafePointer<ArrangementViewCore> owner(this);
+            auto valid=[owner,id,key,ppq,epoch]
+            {
+                if (!owner || epoch!=owner->m_groupedAutomationManagerEpoch
+                    || !owner->m_engineTrackManager || !owner->m_engineTrackManager->getTrack(id)
+                    || !owner->m_automationManager || apexIdForVisibleTarget(id,key)!=ppq) return false;
+                auto* mgr=owner->m_automationManager;
+                auto* lane=mgr->findLane(id,key);
+                return (!lane || (lane->isEnabled() && lane->points.empty()))
+                    && !mgr->hasClipRegionsForParameter(id,key);
+            };
+            if (!valid() || !hasApexAutomationLane(ppq)) continue;
+            row->beats=std::make_unique<RecordedAutomationLane>(key,ppq,pencilGrid(id),valid,brush);
+            row->beats->addMouseListener(&m_automationNavigation,false);
+            stack->addAndMakeVisible(*row->beats);
+        }
+        row->title.setText(laneTitle(key,id),juce::dontSendNotification);
+        row->title.setColour(juce::Label::textColourId,getAutomationLaneColour(key,track->getColor()));
+        row->title.setInterceptsMouseClicks(false,false);
+        stack->addAndMakeVisible(row->title);
+        stack->rows.push_back(std::move(row));
+    }
+    const bool empty=stack->rows.empty();
+    if (!empty)
+    {
+        laneStack=std::move(stack);
+        addAndMakeVisible(*laneStack);
+    }
+    presentTrackHeights();
+    if (empty && onLaneTarget) onLaneTarget(id);
+}
+
+void ArrangementViewCore::layoutLaneStack(bool configure)
+{
+    for (auto& entry : laneControls)
+    {
+        auto& ctl=*entry.second;
+        const auto b=getTrackLaneBounds(entry.first);
+        const bool show=!b.isEmpty() && !m_viewOnlyMode;
+        ctl.arrow.setVisible(show);
+        ctl.target.setVisible(show);
+        if (!show) continue;
+        const bool expanded=laneStack && laneStack->track==entry.first;
+        ctl.arrow.setButtonText(juce::String::charToString(expanded ? 0x25b2 : 0x25bc));
+        const int h=juce::jmin(24,b.getHeight());
+        const int x=m_viewportScrollX+2;
+        ctl.arrow.setBounds(x,b.getY(),30,h);
+        ctl.target.setBounds(x+31,b.getY(),90,h);
+    }
+    if (!laneStack) return;
+    auto& stack=*laneStack;
+    const auto b=getTrackLaneBounds(stack.track);
+    auto* track=m_engineTrackManager ? m_engineTrackManager->getTrack(stack.track) : nullptr;
+    stack.setVisible(track && !b.isEmpty() && track->isAutomationVisible() && !m_viewOnlyMode);
+    if (!stack.isVisible()) return;
+    stack.setBounds(b.getX(),b.getBottom(),b.getWidth(),(int)stack.rows.size()*LaneStack::heightPerLane);
+    int y=0;
+    const auto tool=m_toolState.getActiveTool();
+    for (const auto& row : stack.rows)
+    {
+        row->title.setBounds(m_viewportScrollX+4,y,juce::jmin(b.getWidth(),320),20);
+        const juce::Rectangle<int> editorBounds(0,y+20,b.getWidth(),LaneStack::heightPerLane-21);
+        y+=LaneStack::heightPerLane;
+        if (!configure) continue;
+        if (auto* editor=row->samples.get())
+        {
+            editor->setBounds(editorBounds);
+            editor->setPointTools(tool==EditorTool::Draw,tool==EditorTool::Eraser);
+            editor->setSamplesPerPixel(juce::jmax(1.0,m_engineSampleRate/juce::jmax(1.0,m_zoom.getPixelsPerSecond())));
+            editor->setZoomLevel(m_zoom.getPixelsPerSecond());
+            editor->setSampleRate(m_engineSampleRate);
+            editor->setTempoBpm(m_tempoBpm);
+        }
+        else if (auto* lane=row->beats.get())
+        {
+            lane->setBounds(editorBounds);
+            lane->configure(m_engineSampleRate,m_tempoBpm,m_zoom.getPixelsPerSecond(),
+                getAutomationLaneColour(row->key,track->getColor()),tool==EditorTool::Eraser);
+            lane->setEditable(!track->isAutomationMuted());
+        }
+    }
+}
+
 void ArrangementViewCore::showAutomationLane(
     const DAW::TrackID& trackId, const juce::String& parameterId)
 {
@@ -10549,6 +10775,7 @@ void ArrangementViewCore::showAutomationLane(
             useComponentLane = false;
     }
 
+    configureLaneControls(trackId,parameterId);
     m_recordedLanes.erase(trackId);
     if (hasApexData && !useComponentLane)
     {
@@ -10557,7 +10784,6 @@ void ArrangementViewCore::showAutomationLane(
 
         // Recorded mixer, send and plug-in targets may exist exclusively
         // in the PPQ store. Opening them must not create a sample lane.
-        if (brush || juce::SystemStats::getOperatingSystemType() == juce::SystemStats::iOS)
         {
             const auto epoch = m_groupedAutomationManagerEpoch;
             juce::Component::SafePointer<ArrangementViewCore> owner(this);
@@ -10607,6 +10833,8 @@ void ArrangementViewCore::showAutomationLane(
 void ArrangementViewCore::hideAutomationLane(
     const DAW::TrackID& trackId, const juce::String& parameterId)
 {
+    if (auto ctrl=laneControls.find(trackId); ctrl!=laneControls.end() && ctrl->second->parameter==parameterId)
+        removeLaneControls(trackId);
     if (auto lane = m_recordedLanes.find(trackId);
         lane != m_recordedLanes.end() && lane->second->parameter == parameterId)
     {
@@ -10627,6 +10855,7 @@ void ArrangementViewCore::hideAutomationLane(
 
 void ArrangementViewCore::clearAutomationLanes(const DAW::TrackID& trackId)
 {
+    removeLaneControls(trackId);
     if (m_recordedLanes.erase(trackId))
     {
         updateClipAutomationDim();
@@ -10712,6 +10941,7 @@ void ArrangementViewCore::updateAutomationLayout(bool restack)
         lane->repaint();
     }
 
+    layoutLaneStack(true);
     // Re-front the pinned toolbar/ruler AFTER every container toFront so the
     // Quick New Track button always wins hit-testing in the pinned strip.
     if (restack)
@@ -10753,7 +10983,7 @@ int ArrangementViewCore::getInlinePlaylistExtraForLane(int laneIndex) const noex
 void ArrangementViewCore::buildLaneOffsets(int base, std::vector<int>& offsets) const
 {
     offsets.clear();
-    if (!m_engineTrackManager || (m_trackHeights.empty() && m_collapsedFolderIds.empty()))
+    if (!m_engineTrackManager || (!m_engineTrackManager->hasMasterTrack() && m_trackHeights.empty() && m_collapsedFolderIds.empty()))
         return;
     const int count = m_engineTrackManager->getNumTracks();
     offsets.reserve((size_t)count + 2);
@@ -10765,8 +10995,12 @@ void ArrangementViewCore::buildLaneOffsets(int base, std::vector<int>& offsets) 
                                                        TimelineZoomController::maxTrackHeight });
         offsets.push_back(offsets.back() + height);
     };
-    if (m_engineTrackManager->hasMasterTrack())
-        append(m_engineTrackManager->getMasterTrack());
+    if (auto* master = m_engineTrackManager->getMasterTrack())
+    {
+        // Keep slot zero for all model indices, even with no visible master.
+        if (master->isAutomationVisible() || m_inlineMasterVisible) append(master);
+        else offsets.push_back(0);
+    }
     for (int i = 0; i < count; ++i)
         append(m_engineTrackManager->getTrack(i));
 }

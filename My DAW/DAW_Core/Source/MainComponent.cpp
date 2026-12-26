@@ -3758,11 +3758,28 @@ MainComponent::MainComponent()
     addMouseListener(&mixerWidthGesture_, true);
     mixerScrollGesture_.attach(mixerViewport_, *timelineViewport_, *trackList_);
     addMouseListener(&mixerScrollGesture_, true);
+    if (auto* core = arrangement_->getCore())
+        core->onLaneTarget = [this](const DAW::TrackID& id)
+        {
+            if (trackList_)
+                for (auto* row : trackList_->getTrackRows())
+                    if (row && row->getTrackID()==id) { row->openLaneTargetMenu(); break; }
+        };
     auto bindTrackMenus = [this]
     {
         for (auto* strip : mixerPanel_->getStrips())
+        {
+            strip->onRackToggle = [this](DAW::Track& track)
+            { if (pluginSidePanel_) pluginSidePanel_->toggleRackFor(track); };
+            strip->isRackBypassed = [this](DAW::Track& track)
+            { return pluginSidePanel_ && pluginSidePanel_->rackIsBypassed(track); };
+            strip->onMasterLanes = [this]
+            {
+                if (arrangement_) arrangement_->requestAutomationSync();
+            };
             strip->onOpenTrackMenu = [this](const DAW::TrackID& id, juce::Component& anchor)
             { return trackList_->openMixerTrackMenu(id, anchor); };
+        }
         for (auto* row : trackList_->getTrackRows())
         {
             const auto id = row->getTrackID();
@@ -8532,6 +8549,8 @@ void MainComponent::setInlineMixOpen(bool open)
     mixerWidthGesture_.cancel();
     mixerScrollGesture_.cancel();
     inlineMixOpen_ = open;
+    if (arrangement_ && arrangement_->getCore())
+        arrangement_->getCore()->setInlineMasterVisible(open);
     bindArrangerMixStrips();
 }
 
@@ -11738,6 +11757,8 @@ void MainComponent::sizeTimelineContent(bool updateHeight)
         const int trackCount = juce::jmax(1, arrangement_->getNumLanes());
         for (int i = 0; i < trackCount; ++i)
             contentHeight += arrangement_->getLaneHeight(i);
+        if (auto* core = arrangement_->getCore())
+            contentHeight = juce::jmax(contentHeight, core->expandedAutomationBottom());
         height = juce::jmax(juce::jmax(1, timelineViewport_->getHeight()) + 1, contentHeight);
     }
     arrangement_->setSize(width, height);

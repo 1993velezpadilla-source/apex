@@ -9,6 +9,9 @@ class LinkAudioPanel final : public juce::Component, private juce::Timer {
 public:
     LinkAudioPanel() {
         addAndMakeVisible(input);
+        input.setPopupMenuEnabled(true);
+        addAndMakeVisible(pasteButton);
+        pasteButton.onClick = [this] { pasteLink(); };
         addAndMakeVisible(formatChoice);
         formatChoice.setName("Output format");
         for (const auto& item:LinkAudio::formats) formatChoice.addItem(item.label,int(item.format)+1);
@@ -35,7 +38,10 @@ public:
     void resized() override {
         auto r=getLocalBounds().reduced(12);
         close.setBounds(r.removeFromTop(28).removeFromRight(42));
-        r.removeFromTop(10);input.setBounds(r.removeFromTop(38));
+        r.removeFromTop(10);
+        auto link = r.removeFromTop(38);
+        pasteButton.setBounds(link.removeFromRight(juce::jmin(72,link.getWidth()/3)));
+        input.setBounds(link.withTrimmedRight(4));
         r.removeFromTop(4);
         formatChoice.setBounds(r.removeFromTop(38));
         auto buttons=r.removeFromBottom(42);
@@ -63,7 +69,7 @@ private:
         ~Workspace(){folder.deleteRecursively();}
     };
     void refresh(bool busy) {
-        input.setEnabled(!busy);formatChoice.setEnabled(!busy);
+        pasteButton.setEnabled(!busy);input.setEnabled(!busy);formatChoice.setEnabled(!busy);
         generate.setEnabled(!busy && input.getText().trim().isNotEmpty());
         download.setEnabled(!busy && source!=nullptr); add.setEnabled(!busy && !saved.isEmpty());
         progress.setVisible(busy || source!=nullptr);
@@ -133,7 +139,47 @@ private:
         });
     }
     UI::ApexChoiceBox formatChoice;
-    juce::TextEditor input;juce::Label status;
+    void pasteLink()
+    {
+        if (!input.isEnabled()) return;
+        auto text = juce::SystemClipboard::getTextFromClipboard().trim();
+        if (text.isEmpty()) { status.setText("No link available to paste",juce::dontSendNotification); return; }
+        input.setText(text,true);
+        input.setCaretPosition(text.length());
+    }
+    juce::TextButton pasteButton{"Paste"};
+    struct LinkField final : juce::TextEditor, private juce::Timer
+    {
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            juce::TextEditor::mouseDown(e);
+            if (e.source.isTouch() && !e.mods.isPopupMenu()) startTimer(510);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (e.getDistanceFromDragStart()>7) stopTimer();
+            juce::TextEditor::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            stopTimer();
+            juce::TextEditor::mouseUp(e);
+        }
+        void timerCallback() override
+        {
+            stopTimer();
+            if (!isShowing() || !isEnabled()) return;
+            juce::PopupMenu options;
+            options.addItem(1,"Paste");
+            juce::Component::SafePointer<LinkField> safe(this);
+            options.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe](int choice)
+            {
+                if (safe && choice==1)
+                    if (auto* panel=safe->findParentComponentOfClass<LinkAudioPanel>()) panel->pasteLink();
+            });
+        }
+    };
+    LinkField input;juce::Label status;
     juce::TextButton generate{"Generate"},download{"Download"},add{"Add to project"},close{"X"};
     void timerCallback() override {
         if (!active) return;

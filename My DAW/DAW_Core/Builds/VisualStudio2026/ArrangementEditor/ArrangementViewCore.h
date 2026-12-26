@@ -203,6 +203,7 @@ namespace ArrangementEditor
 
                 m_lastObservedVersion  = currentVersion;
                 m_hasObservedVersion   = true;
+                m_owner.invalidateLaneStack();
 
                 const bool metricsActive = TimelinePaintMetrics::active.load(std::memory_order_relaxed);
                 if (!metricsActive)
@@ -283,6 +284,8 @@ namespace ArrangementEditor
                            TimelineZoomController::Scale reference, TimelineZoomController::Point origin);
         bool zoomWheel(const juce::MouseEvent&, const juce::MouseWheelDetails&);
         std::function<void(bool)> onZoomLayout;
+        std::function<void(const DAW::TrackID&)> onLaneTarget;
+        int expandedAutomationBottom() const;
         std::function<void()> onZoomPresented;
        #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
         std::function<void()> onDisplayFrame;
@@ -674,6 +677,19 @@ namespace ArrangementEditor
         } m_automationNavigation{*this};
         std::map<DAW::TrackID, std::unique_ptr<DAW::AutomationLaneContainerComponent>> m_automationContainers;
         std::map<DAW::TrackID, std::unique_ptr<RecordedAutomationLane>> m_recordedLanes;
+        struct LaneControls
+        {
+            juce::TextButton arrow, target;
+            juce::String parameter;
+        };
+        struct LaneStack;
+        std::map<DAW::TrackID, std::unique_ptr<LaneControls>> laneControls;
+        std::unique_ptr<LaneStack> laneStack;
+        void configureLaneControls(const DAW::TrackID&, const juce::String&);
+        void setLaneStack(const DAW::TrackID&);
+        void layoutLaneStack(bool configure);
+        void invalidateLaneStack();
+        void removeLaneControls(const DAW::TrackID&);
         bool pencilOwnsArrangement() const;
         std::function<int64_t(int64_t)> pencilGrid(const DAW::TrackID& trackId);
         std::unique_ptr<AutomationUpdateTimer> m_automationUpdateTimer;                                                   
@@ -775,6 +791,13 @@ namespace ArrangementEditor
         std::vector<int> m_laneOffsets;
         void buildLaneOffsets(int base, std::vector<int>& offsets) const;
         void presentTrackHeights();
+        bool m_inlineMasterVisible = false;
+        void setInlineMasterVisible(bool visible)
+        {
+            if (visible == m_inlineMasterVisible) return;
+            m_inlineMasterVisible = visible;
+            presentTrackHeights();
+        }
         DAW::TrackID m_inlinePlaylistTrackId;
         int m_inlinePlaylistExtraPixels = 0;
         int getInlineExpandedLaneIndex() const noexcept;

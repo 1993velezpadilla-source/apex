@@ -1645,13 +1645,7 @@ void trackPropertyChanged(Track* track) override
             core_->displayLoopRange(looping ? loop.first / sr : -1.0,
                                     looping ? loop.second / sr : -1.0);
             core_->setPlayheadPosition(playheadSeconds);
-            // Stereo peaks are published atomically by the real master audio
-            // thread. Sample on the UI thread only: never allocate/lock or
-            // render waveform objects inside the audio callback.
-            if (auto* master = trackManager_.getMasterTrack())
-                core_->recordMasterOutputPreview(playheadSeconds,
-                    master->getPeakLevelLeft(), master->getPeakLevelRight(),
-                    transport_.isPlaying());
+            // Master metering lives in the mixer. Automation lanes need no peak history.
         }
     }
 
@@ -2067,6 +2061,8 @@ void trackPropertyChanged(Track* track) override
                 : juce::String(AutomationLaneCore::trackVolumeParameterId);
 
             auto& last = visibleAutomationTargets_[trackId];
+            if (track->isMaster() && (track->isAutomationVisible() != last.target.isNotEmpty()))
+                core_->presentTrackHeights();
             if (track->isAutomationVisible())
             {
                 // The same target can switch between the passive PPQ overlay

@@ -385,6 +385,7 @@ public:
 
     bool isMasterRow() const { return track_.isMaster(); }
     void setChannelNumber(int channel) { channelNumber_ = channel; }
+    void openLaneTargetMenu() { showAutomationTargetMenu(); }
     void openMixerTrackMenu(juce::Component& anchor)
     {
         contextScreenPoint_ = anchor.getScreenBounds().getCentre();
@@ -720,7 +721,11 @@ public:
         if (!isRenamingTrack())
         {
             hardware::headerTitle(g, nameHitBounds_, track_.getName(), channelNumber_, track_.getColor(), master);
-            if (master)
+            if (master && track_.isAutomationVisible())
+            {
+                drawAutomationTargetButton(g, automationTargetBounds_, automationTargetHover_);
+            }
+            else if (master)
             {
                 if (g.clipRegionIntersects(masterEyeBounds_.getSmallestIntegerContainer()))
                     hardware::apexEye(g, masterEyeBounds_, masterLid_);
@@ -850,6 +855,7 @@ public:
         const float nameLeft = juce::jmax(pad.x, chevronBounds_.isEmpty() ? left + 9.f : chevronBounds_.getRight() + 3.f);
         const float eyeW = juce::jmin(66.f, juce::jmax(0, getWidth() - leadingSafeInset_) * .34f, half * 1.65f);
         masterEyeBounds_ = {getWidth() - eyeW - pad.x, pad.y, eyeW, (half - pad.y) * .94f};
+        if (master && track_.isAutomationVisible()) automationTargetBounds_ = masterEyeBounds_;
         const float right = master ? masterEyeBounds_.getX() : compactPhoneRow_ ? phoneMenuBounds_.getX()
             : automationTargetBounds_.isEmpty() ? playlistBounds_.getX() : automationTargetBounds_.getX();
         nameHitBounds_ = {nameLeft, 0.f, juce::jmax(0.f, right - nameLeft - (compactPhoneRow_ ? 0.f : 3.f)), half};
@@ -1171,7 +1177,7 @@ public:
             return;
         }
 
-        if (!track_.isMaster() && automationTargetBounds_.contains(e.position))
+        if ((!track_.isMaster() || track_.isAutomationVisible()) && automationTargetBounds_.contains(e.position))
         {
             notifySelectionForInteraction(e.mods);
             showAutomationTargetMenu();
@@ -1324,7 +1330,7 @@ public:
         armHover_     = !track_.isMaster() && armBounds_.contains(e.position);
         preFaderHover_ = !track_.isMaster() && preFaderBounds_.contains(e.position);
         automationHover_ = !track_.isMaster() && automationBounds_.contains(e.position);
-        automationTargetHover_ = !track_.isMaster() && automationTargetBounds_.contains(e.position);
+        automationTargetHover_ = (!track_.isMaster() || track_.isAutomationVisible()) && automationTargetBounds_.contains(e.position);
         trimHover_    = !track_.isMaster() && trimBounds_.contains(e.position);
         inputHover_   = !track_.isMaster() && inputBounds_.contains(e.position);
         chevronHover_ = isFolderBus_ && !track_.isMaster() && chevronBounds_.contains(e.position);
@@ -1520,7 +1526,7 @@ public:
                 || phoneMenuBounds_.contains(e.position)
                 || playlistBounds_.contains(e.position)
                 || (!track_.isMaster() && automationBounds_.contains(e.position))
-                || (!track_.isMaster() && automationTargetBounds_.contains(e.position))
+                || ((!track_.isMaster() || track_.isAutomationVisible()) && automationTargetBounds_.contains(e.position))
                 || (isFolderBus_ && !track_.isMaster() && chevronBounds_.contains(e.position));
             if (!overControl && onQuickSendToggleRequested)
                 onQuickSendToggleRequested(this);

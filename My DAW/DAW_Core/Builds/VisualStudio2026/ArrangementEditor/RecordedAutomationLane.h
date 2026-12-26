@@ -122,7 +122,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (!pen_.accepts(e) || before_ || !sameTarget_()
+        if (e.mods.isPopupMenu() || before_ || !sameTarget_()
             || (e.source.isTouch() && juce::Desktop::getInstance().getNumDraggingMouseSources() > 1)
             || !std::isfinite(rate_) || !std::isfinite(pixels_) || !std::isfinite(bpm_)
             || rate_ <= 0. || pixels_ <= 0. || bpm_ <= 0.) return;
