@@ -39,7 +39,8 @@ export QA_CORES="${QA_CORES:-2}"
 [[ "$QA_CORES" == 2 || "$QA_CORES" == 4 ]]
 printf '\nhw.audioInput=yes\nhw.ramSize=4096\nhw.cpu.ncore=%s\n' "$QA_CORES" >> "$avd"
 adb start-server
-emulator -allow-host-audio -avd apex_take_ci -port 5554 -grpc 8554 -grpc-use-token -accel on -no-window -gpu swiftshader_indirect -cores "$QA_CORES" -memory 4096 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
+export QEMU_AUDIO_DRV=pa SDL_AUDIODRIVER=pulseaudio
+xvfb-run -a -s "-screen 0 1600x1800x24" emulator -verbose -allow-host-audio -avd apex_take_ci -port 5554 -grpc 8554 -grpc-use-token -accel on -gpu swiftshader_indirect -cores "$QA_CORES" -memory 4096 -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none > "$private/avd.log" 2>&1 &
 qpid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true; wait "$qpid" || true; kill "$audio_pid" 2>/dev/null || true; pulseaudio -k || true' EXIT
 echo "Starting the 4 GiB $QA_CORES-core emulator"
@@ -63,4 +64,5 @@ adb shell am force-stop com.google.android.apps.nexuslauncher || true
 adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
 kill -0 "$audio_pid"
 adb emu avd hostmicon || true
+grep -iE "pa:|audio (backend|driver)|audio(in|out)put|pulse(audio)? |^alsa:" "$private/avd.log" | cut -c1-140 | head -24 || true
 /usr/bin/python3 -B record.py

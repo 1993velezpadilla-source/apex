@@ -106,6 +106,9 @@ def exercise(path,row):
         # Count only virtual loopback connections. No device or process names.
         rows=subprocess.check_output(['pactl','list','short','source-outputs'],text=True)
         row['source_connections']=len(rows.splitlines())
+        row['sinks']=len(subprocess.check_output(['pactl','list','short','sink-inputs'],text=True).splitlines())
+        row['microphone_running']='RUNNING' in next((line for line in subprocess.check_output(
+            ['pactl','list','short','sources'],text=True).splitlines() if 'testtone.monitor' in line),'')
         time.sleep(16)
         for _ in range(24):
             log=adb('logcat','-d','-v','raw','APEX_UI_BENCH:I','*:S')
@@ -171,6 +174,8 @@ def main():
                 'format','duration','take_count','header','open_or_incomplete','stride','take_not_closed',
                 'truncated_chunk','absent_pcm','did_not_arm','nonfinite') else type(exc).__name__
         out.write_text(json.dumps(report,indent=2))
+        if len(report['rows'])==2 and all(i.get('status')=='tone_unconfirmed' for i in report['rows']):
+            break
     check(all(r.get('uninstalled') and r.get('status')=='complete' for r in report['rows']),'verification')
 
 

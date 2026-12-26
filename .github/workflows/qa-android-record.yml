@@ -60,7 +60,7 @@ jobs:
             printf '%s  new.apk\n' "$CANDIDATE_SHA256" | sha256sum -c
           fi
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg pulseaudio pulseaudio-utils > tools.log
+          sudo apt-get install -y --no-install-recommends ffmpeg pulseaudio pulseaudio-utils xvfb xauth libasound2-plugins libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-randr0 > tools.log
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" > sdk.log
       - name: Record a synthetic signal and verify finalized WAV
         timeout-minutes: 14
