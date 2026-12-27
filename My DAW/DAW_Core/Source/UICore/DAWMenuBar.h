@@ -10,6 +10,7 @@
 #include "../KeyBindingCore/KeyBindingManager.h"
 #include "ApexContextMenuStyle.h"
 #include "ApexSelectionSheet.h"
+#include "GraphicsQuality.h"
 
 namespace DAW {
 
@@ -64,6 +65,7 @@ public:
                              {"Track Rename", nullptr, ActionID::TrackRenameSelected} } },
             { "Clip",     { {"Vocal Tune", nullptr} } },
             { "Settings", { {"Audio Device...", nullptr},
+                             {"Graphics Quality...", nullptr},
                              {"Control Room / Monitor...", nullptr},
                              {"---"},
                              {"Interface: Standard", nullptr},
@@ -472,12 +474,16 @@ private:
             if (page == "Settings" && item.label == "Project Settings")
                 action = [safe] { if (safe) safe->showPhoneMenu("Project Settings"); };
             if (!action || (!project && (page == "Settings"
-                    ? item.label != "Audio Device..." && item.label != "Link Converter" && item.label != "Project Settings"
+                    ? item.label != "Audio Device..." && item.label != "Graphics Quality..."
+                        && item.label != "Link Converter" && item.label != "Project Settings"
                     : item.label != "Reset Project...")))
                 continue;
 
             commands.push_back(std::move(action));
-            entries.push_back({static_cast<int>(commands.size()), item.label.replace("...", ""), {}, false});
+            const auto label = item.label == "Graphics Quality..."
+                ? juce::String("Graphics Quality (") + graphics::name(graphics::quality()) + ")"
+                : item.label.replace("...", "");
+            entries.push_back({static_cast<int>(commands.size()), label, {}, false});
             if (project && item.actionId == ActionID::ProjectOpen && recentProjects)
             {
                 commands.push_back([safe]
@@ -723,6 +729,8 @@ private:
 
             // Standard item with optional shortcut hint
             juce::PopupMenu::Item pi(item.label);
+            if (item.label == "Graphics Quality...")
+                pi.text = juce::String("Graphics Quality (") + graphics::name(graphics::quality()) + ")...";
 
             // Resolve the effective action: prefer explicit action, otherwise dispatch via ActionManager
             auto effectiveAction = item.action;

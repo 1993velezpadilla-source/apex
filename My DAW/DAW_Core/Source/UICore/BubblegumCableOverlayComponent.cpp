@@ -3,6 +3,7 @@
 #include "ApexPointerPolicy.h"
 #include "MixerPanel.h"
 #include "MixerRoutingArt.h"
+#include "GraphicsQuality.h"
 #include "MixerOverlayStackingCore.h"
 #include "../Bubblegum/BubblegumFolderProjectionCore.h"
 
@@ -141,6 +142,8 @@ void BubblegumCableOverlayComponent::bind(BubblegumV2System* bgV2, MixerPanel* m
     bgV2_        = bgV2;
     mixerPanel_  = mixer;
     viewport_    = viewport;
+    lastCablePresentationMs_ = 0.0;
+    emptySourcePainted_ = false;
     visualTime_ = 0.0;
     presentationDt_ = 1.0f / 60.0f;
     snapshotCacheValid_ = false;
@@ -225,8 +228,9 @@ void BubblegumCableOverlayComponent::handlePresentationVisibilityChange()
         if (bgV2_) bgV2_->setSidechainCablesVisible(false);
         cachedSnapshots_.clear();
         lastMobileDamageBounds_ = {};
-        lastMobilePresentationMs_ = 0.0;
        #endif
+        lastCablePresentationMs_ = 0.0;
+        emptySourcePainted_ = false;
         finishPress();
         hoveredDial_.reset();
         lastTap_.reset();
@@ -261,15 +265,30 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
    #endif
     const double timerStart = juce::Time::getMillisecondCounterHiRes();
 
+    // Cap animation work only. Direct touch and topology notifications still
+    // repaint immediately. High retains the existing mobile / desktop cadence.
+    const auto quality = graphics::quality();
    #if JUCE_ANDROID || JUCE_IOS
-    // The desktop overlay is registered for continuous presentation; on a
-    // phone its heavyweight route/setup work must not starve touch handling.
-    // Independent audio callbacks and the rest of APEX keep their own cadence.
-    if (lastMobilePresentationMs_ > 0.0
-        && timerStart - lastMobilePresentationMs_ < 33.0)
-        return;
-    lastMobilePresentationMs_ = timerStart;
+    const int intervalMs = 1000 / graphics::visualHz(30);
+   #else
+    const int intervalMs = quality == graphics::Quality::High ? 0 : 1000 / graphics::visualHz(60);
    #endif
+    const double elapsedMs = timerStart - lastCablePresentationMs_;
+    if (lastCablePresentationMs_ > 0.0 && elapsedMs < intervalMs)
+        return;
+    if (quality != graphics::Quality::High && lastCablePresentationMs_ > 0.0)
+        deltaSeconds = elapsedMs * 0.001;
+    lastCablePresentationMs_ = timerStart;
+
+    // Keep the desktop layout callback alive even when no cables are shown.
+    // A hide transition must still run the normal cleanup and last repaint.
+    if (quality != graphics::Quality::High && !wasRendering_ && !pressed_ && !lastTap_
+        && !shouldRender())
+    {
+        if (bgV2_) bgV2_->setSidechainCablesVisible(false);
+        if (onTick) onTick();
+        return;
+    }
 
     if (viewport_ && bgV2_)
     {
@@ -323,6 +342,13 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
         onTick();
 
     const bool nowRendering = shouldRender();
+    // The pulse sits above the static cable. Erase its last frame once when
+    // switching to Low, without invalidating the route or its hit targets.
+    const bool enablePulse = quality != graphics::Quality::Low;
+    if (pulseEnabled_ && !enablePulse && nowRendering && !pulseDamage_.isEmpty())
+        repaint(pulseDamage_);
+    pulseEnabled_ = enablePulse;
+
     if (lastTap_ && (timerStart - lastTapMs_ > 950.0 || !routeValid(*lastTap_)))
     {
         lastTap_.reset();
@@ -347,6 +373,15 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
     //   B1. snapshot is stale (topology/layout changed) → must re-bake composite
     //   B2. moving highlights use small independent damage regions
     //   B3. one final repaint when transitioning from rendering→hidden to clear the frame
+    // Once an empty selection has been cleared, poll just the source IDs.
+    // Keep the snapshot invalid so a new selection wakes the overlay.
+    if (quality != graphics::Quality::High && nowRendering && emptySourcePainted_
+        && bgV2_->sourceSync.getSourceTrackId().isEmpty()
+        && mixerPanel_->getSelectedTrackId().isEmpty())
+    {
+        wasRendering_ = true;
+        return;
+    }
     const bool snapshotStale         = nowRendering && !snapshotCacheValid_;
     const bool clearFrame            = (!nowRendering && wasRendering_);
     const bool forceRefresh          = nowRendering && forceTopologyRefreshFrames_ > 0;
@@ -385,7 +420,7 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
         repaint();
        #endif
     }
-    else if (visibleAndSized && nowRendering && !pulseDamage_.isEmpty()
+    else if (visibleAndSized && nowRendering && pulseEnabled_ && !pulseDamage_.isEmpty()
              && !draggingWetDry_ && !bgV2_->sidechainCable.reducedMotion)
     {
         // Only the moving light is transient; don't rebuild the desktop
@@ -423,7 +458,8 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
     if (sourceId.isEmpty() && mixerPanel_)
         sourceId = mixerPanel_->getSelectedTrackId();
 
-    if (sourceId.isEmpty())
+    emptySourcePainted_ = sourceId.isEmpty();
+    if (emptySourcePainted_)
     {
         cableAnchors_.clear();
         folderBadges_.clear();
@@ -1094,7 +1130,8 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
     g.setOpacity(1.0f);
    #endif
 
-    if (!draggingWetDry_ && !bgV2_->sidechainCable.reducedMotion)
+    if (pulseEnabled_ && graphics::quality() != graphics::Quality::Low
+        && !draggingWetDry_ && !bgV2_->sidechainCable.reducedMotion)
         for (size_t i=0; i<cachedSnapshots_.size(); ++i)
         {
             const auto& s = cachedSnapshots_[i];

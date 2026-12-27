@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "AndroidPluginFullscreen.h"
 #include "../CommandCore/PluginEditHistory.h"
 #include "../VocalTuneCore/ApexTuneTransferAudio.h"
@@ -789,7 +790,7 @@ public:
                     if (owner_.regionEditor_)
                         editorViewport_.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
                     else
-                        startTimerHz(60);
+                        startTimerHz(::DAW::graphics::visualHz(60));
             }
 
             void addCompactActions(std::vector<UI::ApexSelectionSheet::Choice>& choices) const
@@ -977,11 +978,15 @@ public:
 
             void timerCallback() override
             {
+                if (!isShowing()) return;
+                const auto hz = ::DAW::graphics::visualHz(60);
+                if (getTimerInterval() != 1000 / hz) startTimerHz(hz);
                 const float mix = owner_.onGetSlotMix ? owner_.onGetSlotMix() : 1.0f;
                 mixControl_.setValue(mix);
                 bypassButton_.setToggleState(owner_.onGetSlotBypass ? owner_.onGetSlotBypass() : false, juce::dontSendNotification);
                 updateModeButtons(owner_.onGetAutomationMode ? owner_.onGetAutomationMode() : AutomationWriteMode::Read);
-                lastTouchedLabel_.setText(owner_.onGetLastTouchedLabel ? owner_.onGetLastTouchedLabel() : "Last touched: --", juce::dontSendNotification);
+                if (lastTouchedLabel_.isVisible())
+                    lastTouchedLabel_.setText(owner_.onGetLastTouchedLabel ? owner_.onGetLastTouchedLabel() : "Last touched: --", juce::dontSendNotification);
             }
 
             void resized() override

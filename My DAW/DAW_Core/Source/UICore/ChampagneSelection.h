@@ -1,4 +1,5 @@
 #pragma once
+#include "GraphicsQuality.h"
 #include <juce_graphics/juce_graphics.h>
 #include <array>
 
@@ -13,7 +14,16 @@ struct Pulse
     bool advance(juce::uint32 nowMs) noexcept
     {
         constexpr unsigned movingFrames = 84;
-        const auto tick = ((nowMs % 3000u) * 30u) / 1000u;
+        const auto quality = graphics::quality();
+        if (quality == graphics::Quality::Low)
+        {
+            const bool changed = strength > 0.f;
+            phase = strength = 0.f;
+            return changed;
+        }
+        // Medium samples every other phase of the same three-second lap.
+        auto tick = ((nowMs % 3000u) * 30u) / 1000u;
+        if (quality == graphics::Quality::Medium) tick -= tick % 2u;
         const float next = tick < movingFrames ? (float)tick / movingFrames : 0.f;
         if (next == phase) return false;
         phase = next;
@@ -147,6 +157,8 @@ struct Rim
 
     void paint(juce::Graphics& g, Pulse pulse, juce::Colour track) const
     {
+        // The track-coloured contour is already present in the static face.
+        if (pulse.strength <= 0.f || graphics::quality() == graphics::Quality::Low) return;
         const TrackTones tones(track);
         visit(pulse, [&](size_t, const Span& s)
         {

@@ -22,6 +22,7 @@
 #include "../PluginHostCore/PluginChainCore.h"
 #include "../RoutingCore/RoutingGraph.h"
 #include "ApexRadialSelection.h"
+#include "GraphicsQuality.h"
 #include "TrackPlaylistPanel.h"
 #include "TrackPlaylistInlineLayoutCore.h"
 #include "../../Builds/VisualStudio2026/ArrangementEditor/ArrangementViewCore.h"
@@ -1634,6 +1635,8 @@ void trackPropertyChanged(Track* track) override
         }
     }
 
+    DAW::graphics::PlaybackDisplayClock playbackDisplayClock_;
+
     void updateTimelinePresentation()
     {
         updateLiveRecordingOverlays();
@@ -1650,7 +1653,17 @@ void trackPropertyChanged(Track* track) override
             const bool looping = transport_.isLooping();
             core_->displayLoopRange(looping ? loop.first / sr : -1.0,
                                     looping ? loop.second / sr : -1.0);
-            core_->setPlayheadPosition(playheadSeconds);
+            // Never gate the transport, seek gestures, record overlays or loop updates.
+            const auto quality = DAW::graphics::quality();
+            if (quality == DAW::graphics::Quality::High || !transport_.isPlaying() || transport_.isRecording())
+            {
+                playbackDisplayClock_.reset();
+                core_->setPlayheadPosition(playheadSeconds);
+            }
+            else if (playbackDisplayClock_.due(juce::Time::getMillisecondCounterHiRes(), quality))
+            {
+                core_->setPlayheadPosition(playheadSeconds);
+            }
             // Master metering lives in the mixer. Automation lanes need no peak history.
         }
     }

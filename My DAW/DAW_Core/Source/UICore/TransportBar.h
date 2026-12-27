@@ -1,4 +1,5 @@
 #pragma once
+#include "GraphicsQuality.h"
 #include "ApexSelectionSheet.h"
 #include "TouchTransportSlider.h"
 #include "../StateCore/ProjectKeyName.h"
@@ -530,7 +531,7 @@ public:
             g.fillRect(0, phoneHeader_.getHeight() - 1, phoneHeader_.getWidth(), 1);
             paintPosition(g, headerClockBounds_, true);
         };
-        startTimerHz(lowMemoryGraphics_ ? 30 : 60);
+        updateVisualRate();
     }
 
     void paint(juce::Graphics& g) override
@@ -953,15 +954,26 @@ public:
         redoBtn_.setEnabled(cm.canRedo());
     }
 
+    void updateVisualRate()
+    {
+        const int hz = graphics::visualHz(lowMemoryGraphics_ ? 30 : 60);
+        if (visualHz_ == hz) return;
+        visualHz_ = hz;
+        phoneToolsRefreshTick_ = 0;
+        lastReadout_ = {};
+        startTimerHz(hz);
+    }
+
     void timerCallback() override
     {
+        updateVisualRate();
         if (premiumPhone_)
         {
             updatePhoneHistoryState();
             multiSelect_.setToggleState(phoneActiveTool && phoneActiveTool() == "Multiple Select", juce::dontSendNotification);
             if (phoneActiveTool) phoneTools_.setActiveToolLabel(landscapePhone_ ? "Transport" : phoneActiveTool());
             if (phoneToolsOverlay_ && phoneToolsOverlay_->isVisible()
-                && ++phoneToolsRefreshTick_ >= (lowMemoryGraphics_ ? 6u : 12u))
+                && ++phoneToolsRefreshTick_ >= (unsigned)(visualHz_ / 5))
             { phoneToolsRefreshTick_ = 0; phoneToolsOverlay_->refreshLabels(); }
         }
         if (position_.isVisible()) updateSongPosition();
@@ -975,7 +987,7 @@ public:
             if (premiumPhone_)
             {
                 auto dirty = headerClockBounds_;
-                if (lowMemoryGraphics_ && readout.bar == lastReadout_.bar
+                if (visualHz_ <= 30 && readout.bar == lastReadout_.bar
                     && readout.beat == lastReadout_.beat)
                 {
                     // The upper line is unchanged. Leave a margin above the
@@ -1535,7 +1547,7 @@ private:
             }
 
             // Paint both lines from the snapshot used for partial invalidation.
-            const auto readout = compact && lowMemoryGraphics_ && lastReadout_.milliseconds >= 0
+            const auto readout = compact && visualHz_ <= 30 && lastReadout_.milliseconds >= 0
                 ? lastReadout_ : readoutPosition();
 
             const float readoutH = tb.getHeight();
@@ -1620,6 +1632,7 @@ private:
     phoneui::ToolButton phoneTools_;
     std::unique_ptr<PhoneToolsOverlay> phoneToolsOverlay_;
     bool phoneToolsPinned_ = false, phoneZoomButtonsVisible_ = false;
+    int visualHz_ = 0;
     unsigned phoneToolsRefreshTick_ = 0;
     juce::Rectangle<int> phoneToolsParentBounds_;
     DeckButton undoBtn_{"Undo", juce::Colours::white, TransportIcon::Undo};

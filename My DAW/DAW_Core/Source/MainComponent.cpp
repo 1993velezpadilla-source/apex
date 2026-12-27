@@ -2,6 +2,7 @@
 #include "UICore/MixerOverlayStackingCore.h"
 #include "Bubblegum/BubblegumSendLevelCommand.h"
 #include "UICore/ApexSelectionSheet.h"
+#include "UICore/GraphicsQualitySettings.h"
 #include "UICore/ProjectBrowser.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "PluginHostCore/PluginInstanceCore.h"
@@ -1192,6 +1193,7 @@ void MainComponent::syncBubblegumSourceSelection(const DAW::TrackID& trackId)
 MainComponent::MainComponent()
 {
     appendMainStartupTrace("ctor.begin");
+    DAW::graphics::restoreQuality();
     DAW::StartupProgressCore::reach(8);
     // Global spacebar -> transport authority. Installed here (message thread)
     // so space toggles play/stop no matter which window has focus — including
@@ -1575,6 +1577,28 @@ MainComponent::MainComponent()
     menuBar_->setMenuAction("Settings", "Audio Device...", [this]
     {
         showAudioDevicePanel();
+    });
+    menuBar_->setMenuAction("Settings", "Graphics Quality...", [this]
+    {
+        using DAW::graphics::Quality;
+        const auto current = DAW::graphics::quality();
+        juce::Component::SafePointer<MainComponent> safe(this);
+        DAW::UI::ApexSelectionSheet::show(*this, "Graphics Quality",
+            {{1, "Low", "Simple visuals, minimal animation", false, true, current == Quality::Low},
+             {2, "Medium", "Reduced animation", false, true, current == Quality::Medium},
+             {3, "High", "Full detail (default)", false, true, current == Quality::High}},
+            [safe](int id)
+            {
+                if (!safe || id < 1 || id > 3) return;
+                const auto next = DAW::graphics::fromId(id);
+                const bool saved = DAW::graphics::applyQuality(next);
+                if (safe->trackList_) safe->trackList_->graphicsQualityChanged();
+                if (safe->mixerPanel_) safe->mixerPanel_->graphicsQualityChanged();
+                safe->repaint();
+                if (!saved)
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                        "Graphics Quality", "Applied for this session only. Could not save the preference.");
+            }, static_cast<int>(current), false, true);
     });
     menuBar_->setMenuAction("Settings", "Control Room / Monitor...", [this]
     {

@@ -1,4 +1,5 @@
 #pragma once
+#include "GraphicsQuality.h"
 #include "../ApexHoldRipple.h"
 #include "ApexMessageDialog.h"
 #include <JuceHeader.h>
@@ -286,6 +287,7 @@ public:
      *  3 = mixed ("MIX"). The POST/PRE button label and fill follow it. */
     void setPreFaderState(int summary)
     {
+        if (preFaderSummary_ == summary) return;
         preFaderSummary_ = summary;
         repaint();
     }
@@ -452,9 +454,20 @@ public:
         repaint();
     }
 
+    void graphicsQualityChanged()
+    {
+        selectionPulse_ = {};
+        masterLid_ = 1.f;
+        autoPulsePhase_ = 0.f;
+        lastAutoPulseMs_ = juce::Time::getMillisecondCounter();
+        headerFace_.release();
+        repaint(0, 0, getWidth(), getPrimaryHeight());
+    }
+
     bool needsPresentationTick() const
     {
         if (inlineMixer_ != nullptr) return true;
+        if (graphics::quality() == graphics::Quality::Low) return false;
         return (selected_ && !quickSendModeActive_)
             || (foldedNumber_ < 0 && (track_.isMaster()
                 || (!automationBounds_.isEmpty() && hasTrackAutomation())));
@@ -471,6 +484,8 @@ public:
     {
         if (!isShowing()) return false;
         if (inlineMixer_ != nullptr) return tickInlineMeter();
+        const auto quality = graphics::quality();
+        if (quality == graphics::Quality::Low) return false;
         const float dt = (float) juce::jlimit(0.0, 0.25, deltaSeconds);
 
         const auto now = juce::Time::getMillisecondCounter();
@@ -495,16 +510,21 @@ public:
         }
         if (foldedNumber_ >= 0) return false;
 
-        if (!automationBounds_.isEmpty() && hasTrackAutomation())
+        const auto elapsed = now - lastAutoPulseMs_;
+        if (!automationBounds_.isEmpty() && !track_.isAutomationVisible() && !track_.isAutomationMuted()
+            && (quality == graphics::Quality::High || elapsed >= 66u) && hasTrackAutomation())
         {
-            autoPulsePhase_ += dt * 2.88f;
+            lastAutoPulseMs_ = now;
+            // Don't replay missed animation time when a row returns to view.
+            autoPulsePhase_ += (quality == graphics::Quality::High ? dt
+                                 : .001f * (float)juce::jmin(elapsed, 100u)) * 2.88f;
             if (autoPulsePhase_ > juce::MathConstants<float>::twoPi)
                 autoPulsePhase_ -= juce::MathConstants<float>::twoPi;
             repaint(automationBounds_.expanded(7.0f).toNearestInt()
                         .getIntersection(getLocalBounds()));
         }
 
-        if (track_.isMaster() && hardware::masterLid(now) != masterLid_)
+        if (track_.isMaster() && !track_.isAutomationVisible() && hardware::masterLid(now) != masterLid_)
         {
             masterLid_ = hardware::masterLid(now);
             repaint(masterEyeBounds_.expanded(2.f).getSmallestIntegerContainer()
@@ -567,7 +587,8 @@ public:
                 const auto tint = master ? masterAccentColour() : track_.getColor();
                 const bool selected = selected_ && !quickSendModeActive_;
                 headerFace_.paint(g, lane.getWidth(), primaryHeight, tint, selected,
-                                  headerImageBufferRequested_ && (selected || master),
+                                  headerImageBufferRequested_ && (selected || master)
+                                      && graphics::quality() != graphics::Quality::Low,
                                   selectionPulse_);
                 if (foldedNumber_ >= 0)
                 {
@@ -2313,6 +2334,7 @@ public:
     juce::Rectangle<float> automationBounds_;
     juce::Rectangle<float> automationTargetBounds_;
     float autoPulsePhase_ = 0.f;
+    juce::uint32 lastAutoPulseMs_ = 0;
     juce::Rectangle<float> colorStripBounds_;
     juce::Rectangle<float> playlistBounds_;
 
@@ -3181,6 +3203,13 @@ public:
             y += row->getDesiredHeight();
         }
 
+        updatePresentationDemand();
+    }
+
+    void graphicsQualityChanged()
+    {
+        for (auto* row : trackRows_)
+            if (row) row->graphicsQualityChanged();
         updatePresentationDemand();
     }
 

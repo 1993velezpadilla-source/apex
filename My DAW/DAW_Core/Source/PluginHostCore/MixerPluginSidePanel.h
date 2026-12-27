@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "UserPresetUI.h"
 #include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
@@ -784,6 +785,7 @@ private:
     juce::Point<int> dragPointer_;
     juce::String dragDescription_;
     int lastObservedSlotCount_ = -1;
+    int visualPhase_ = 60;
     bool bypassPressed_ = false, lastAllBypassed_ = false;
     bool draggingHeaderMix_ = false, headerMixMoving_ = false;
     bool draggingHeader_ = false;
@@ -1411,12 +1413,21 @@ private:
             return;
         }
 
+        if (!isShowing()) return;
+
+        // Keep kinetic scrolling and drag feedback on the original clock.
+        swipe_.advance(eyeRail().limit);
+        advanceDragAutoScroll();
+        visualPhase_ += ::DAW::graphics::visualHz(60);
+        if (visualPhase_ < 60 && !swipe_.contact.active() && !dragAutoScrollActive_
+            && !draggingHeaderMix_ && chain_->getNumSlots() == lastObservedSlotCount_)
+            return;
+        visualPhase_ = 0;
+
         const auto now = juce::Time::getMillisecondCounter();
         if (now - lastTuneRefresh_ >= 350) { lastTuneRefresh_ = now; refreshTuneRows(); }
         syncBypassHeader();
         syncHeaderMixFromChain();
-        swipe_.advance(eyeRail().limit);
-        advanceDragAutoScroll();
 
         // No animated background or idle repaints beneath an occupied rack.
         // Idle shimmer needs fewer frames than the opening or drag feedback.
@@ -1478,6 +1489,7 @@ private:
         // or plugin edits while the panel stays open.
         if (sealVisible && ! sealWasVisible_)
         {
+            visualPhase_ = 60;
             lastSealTick_ = juce::Time::getMillisecondCounter();
             livingSeal_.startOpening();
         }

@@ -2,6 +2,7 @@
 // ClipRenderCore.cpp
 // ===========================================================================
 #include "ClipRenderCore.h"
+#include "../../../Source/UICore/GraphicsQuality.h"
 #include "../../../Source/UICore/BeatMakingFeaturePolicy.h"
 #include "TouchNavigationMath.h"
 #include "../../../Source/UICore/ApexPointerPolicy.h"
@@ -1375,6 +1376,17 @@ namespace ArrangementEditor
             m_model->trackColour, m_selected, m_model->muted, m_hovered, overrideColour);
 
         const auto dirty = g.getClipBounds().getIntersection(getLocalBounds());
+        if (DAW::graphics::quality() == DAW::graphics::Quality::Low)
+        {
+            // Cheap rectangular chrome. Leave the waveform, edits and hit areas intact.
+            g.setColour(bodyCol);
+            g.fillRect(dirty);
+            g.setColour(headerCol);
+            g.fillRect(dirty.getIntersection(getLocalBounds().withHeight(clipHeaderHeight())));
+            g.setColour(fromU32(Col::border));
+            g.drawRect(getLocalBounds());
+            return;
+        }
         const bool insideStraightEdges = dirty.getX() >= 5 && dirty.getRight() <= getWidth() - 5;
 
         // Large zoomed clips usually cross the whole viewport. Inside the
@@ -1822,12 +1834,16 @@ namespace ArrangementEditor
     {
         auto b = getLocalBounds().toFloat();
         g.setColour(fromU32(Col::accent));
-        g.drawRoundedRectangle(b.reduced(.8f), 3.f, 1.6f);
+        if (DAW::graphics::quality() == DAW::graphics::Quality::Low)
+            g.drawRect(getLocalBounds(), 2);
+        else
+            g.drawRoundedRectangle(b.reduced(.8f), 3.f, 1.6f);
     }
 
     void ClipRenderCore::drawHoverGlow(juce::Graphics& g)
     {
-        if (!ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
+        if (DAW::graphics::quality() != DAW::graphics::Quality::High
+            || !ArrangementClipLodPolicy::drawSecondaryDetails(getWidth(), getHeight()))
             return;
 
         auto b = getLocalBounds().toFloat();

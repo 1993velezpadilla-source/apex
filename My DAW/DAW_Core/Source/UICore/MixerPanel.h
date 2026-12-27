@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "GraphicsQuality.h"
 #include <JuceHeader.h>
 #include "../SelectionCore/TrackSelectionGesture.h"
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
@@ -355,13 +356,11 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
      *  The button label flips between "—", "POST", "PRE" and "MIX". */
     void setPreFaderState(int summary)
     {
-        switch (summary)
-        {
-            case 0:  preFaderBtn_.label  = "-";  preFaderBtn_.active = false; break;
-            case 1:  preFaderBtn_.label  = "POST"; preFaderBtn_.active = false; break;
-            case 2:  preFaderBtn_.label  = "PRE";  preFaderBtn_.active = true;  break;
-            default: preFaderBtn_.label  = "MIX";  preFaderBtn_.active = true;  break;
-        }
+        const auto* label = summary == 0 ? "-" : summary == 1 ? "POST" : summary == 2 ? "PRE" : "MIX";
+        const bool active = summary != 0 && summary != 1;
+        if (preFaderBtn_.label == label && preFaderBtn_.active == active) return;
+        preFaderBtn_.label = label;
+        preFaderBtn_.active = active;
         preFaderBtn_.repaint();
     }
 
@@ -547,9 +546,18 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         clipIndicator_.wakeMeters = std::move(callback);
     }
 
+    void graphicsQualityChanged()
+    {
+        selectionPulse_ = {};
+        blinkFrame_ = 0;
+        blinkWait_ = 32 + (int)((unsigned)track_.getID().hashCode() % 97u);
+        repaint();
+    }
+
     bool needsSelectionPulse() const noexcept
     {
-        return selectionVisual_.isSelected() && !quickSendModeActive_;
+        return selectionVisual_.isSelected() && !quickSendModeActive_
+            && graphics::quality() != graphics::Quality::Low;
     }
 
     void tickSelectionPulse(juce::uint32 now, juce::Rectangle<int> visible)
@@ -1450,8 +1458,11 @@ private:
             blinkFrame_ = 0;
             rackEye_.repaint();
         }
-        if (closed || --blinkWait_ > 0) return;
-        if (++blinkFrame_ > 4)
+        // Keep rack bypass state live even when decorative blinking is off.
+        const auto quality = graphics::quality();
+        if (closed || quality == graphics::Quality::Low || --blinkWait_ > 0) return;
+        blinkFrame_ += quality == graphics::Quality::Medium ? 2 : 1;
+        if (blinkFrame_ > 4)
         {
             blinkFrame_ = 0;
             blinkWait_ = 84 + (int)((unsigned)track_.getID().hashCode() % 71u);
@@ -3595,6 +3606,13 @@ public:
     static constexpr int kStripW   = VerticalMixerLayout::channelWidth;
     static constexpr int kStripGap = 2;
     static constexpr int kDefaultVisibleNormalTracks = 6;
+
+    void graphicsQualityChanged()
+    {
+        for (auto* strip : stripPtrs_)
+            if (strip) strip->graphicsQualityChanged();
+        updatePresentationDemand();
+    }
 
     bool isInterestedInDragSource(const juce::DragAndDropTarget::SourceDetails& details) override
     {

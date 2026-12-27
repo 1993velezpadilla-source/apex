@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 // APEX Prism EQ native editor, shared by desktop and touch hosts.
 #include "../CommandCore/PluginEditScope.h"
 #include "PrismPresets.h"
@@ -1680,7 +1681,7 @@ public:
         return measuredSpectrumDomainX();
     }
     // Never seeds artificial analyser data. Only latches a worker FFT frame.
-    void refreshMeasuredSpectrumForTesting() { timerCallback(); }
+    void refreshMeasuredSpectrumForTesting() { refreshMeasuredSpectrum (true); }
     void setSpectrumFreezeForTesting (bool frozen) { setAnalyzerFrozen (frozen); }
     bool spectrumFrozenForTesting() const noexcept { return analyzerFrozen_; }
     void setPeakHoldForTesting (bool enabled) { setPeakHoldEnabled (enabled); }
@@ -3692,7 +3693,24 @@ private:
     }
     void timerCallback() override
     {
+        if (! isShowing())
+        {
+            visualPhase_ = 60;
+            if (peakHoldEnabled_ && ! analyzerFrozen_) refreshMeasuredSpectrum (false);
+            return;
+        }
+        visualPhase_ += ::DAW::graphics::visualHz (60);
+        const bool draw = visualPhase_ >= 60 || dragBand_ >= 0 || isMouseButtonDown (true);
+        if (draw) visualPhase_ = 0;
+        if (dragBand_ < 0) ++controlTick_;
+        refreshMeasuredSpectrum (draw);
+    }
+
+    void refreshMeasuredSpectrum (bool draw)
+    {
+        // Preserve meter smoothing and peak collection on the original clock.
         updateMeasuredDynamics();
+        if (! draw && ! peakHoldEnabled_) return;
         // Visual freeze must not block the FFT worker or the DSP meter.
         if (! analyzerFrozen_)
         {
@@ -3727,6 +3745,7 @@ private:
             collectMeasuredPeaks();
           }
         }
+        if (! draw) return;
         spectrumGeometryDirty_ |= spectrumMoving_ && ! analyzerFrozen_;
         bool changed = false;
         for (int b = 0; b < kMaxBands; ++b)
@@ -3740,7 +3759,11 @@ private:
                 changed = true;
         }
         if (changed) curveDirty_ = true;
-        if (dragBand_ < 0 && (++controlTick_ % 3 == 0 || changed)) sync();
+        if (dragBand_ < 0 && (controlTick_ >= 3 || changed))
+        {
+            controlTick_ %= 3;
+            sync();
+        }
         // Refresh measured response without polling audio-owned state
         // from the GUI paint path. The visuals are never synthetic.
         if (selected_ >= 0)
@@ -3817,6 +3840,7 @@ private:
     std::array<std::vector<float>, 2> spectrumDisplay_;
     double lastSpectrumPaintMs_ = 0;
     unsigned controlTick_ = 0;
+    int visualPhase_ = 60;
     bool spectrumMoving_ = false, resetSpectrumMotion_ = true;
     float spectrumBinHz_ = 11.71875f;
     int spectrumIndex_ = -1;

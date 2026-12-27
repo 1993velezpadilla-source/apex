@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "../CommandCore/PluginEditScope.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Precision C. Original JUCE hierarchy informed by published dynamics
@@ -1299,6 +1300,9 @@ private:
     void timerCallback() override
     {
         if(!isShowing()) return;
+        visualPhase_ += ::DAW::graphics::visualHz(30);
+        if (visualPhase_ < 30 && !isMouseButtonDown(true)) return;
+        visualPhase_ = 0;
         const auto next=snapshot();
         const bool changed=next!=paintState_ || lastSampleRate_!=processor_.getSampleRate();
         if(changed) { paintState_=next;lastSampleRate_=processor_.getSampleRate();curvesDirty_=true; }
@@ -1356,6 +1360,7 @@ private:
     bool curvesDirty_=true;
     double lastSampleRate_=0;
     Snapshot paintState_{};
+    int visualPhase_ = 30;
     int qGesture_=-1;
     DAW::NativeParameterSlider eqQ_;
     DAW::UI::ApexChoiceBox domain_;

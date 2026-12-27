@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../My DAW/DAW_Core/Source/UICore/GraphicsQuality.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <memory>
@@ -505,18 +506,29 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     Skin theme;
     int framesWithoutNote=0;
     float lastPaintedVoice=0.f;
+    int visualPhase=0;
+    bool pendingPitchPaint=false, pendingNeedlePaint=false;
     void timerCallback() override {
-        const bool showing=isShowing();
-        refreshVisuals(showing);
-        if(!showing){if(analysis)stopLearn();return;}
+        if(!isShowing()){
+            if(visual.enabled.load(std::memory_order_relaxed))refreshVisuals(false);
+            if(analysis)stopLearn();
+            visualPhase=0;
+            return;
+        }
+        // Meter release, pitch expiry and Learn all depend on the 45 Hz clock.
+        // Coalesce only painting, retaining changes until a frame is due.
+        visualPhase+=::DAW::graphics::visualHz(45);
+        const bool draw=visualPhase>=45;
+        if(draw)visualPhase-=45;
+        refreshVisuals(true,draw);
         if(analysis)pollLearn();
     }
-    void refreshVisuals(bool visible) {
+    void refreshVisuals(bool visible,bool draw=true) {
         visual.enabled.store(visible,std::memory_order_relaxed);
         const float peak=visual.peak.exchange(0.f,std::memory_order_relaxed);
         const float target=visible?std::sqrt(std::clamp(peak,0.f,1.f)):0.f;
         const float next=theme.voice+(target-theme.voice)*(target>theme.voice?.68f:.20f);
-        const float settled=next<.005f?0.f:next;
+        const float settled=!visible||next<.005f?0.f:next;
         const int fresh=visual.notes.exchange(-1,std::memory_order_relaxed);
         int nextPair=theme.notePair;
         if(!visible){nextPair=0;framesWithoutNote=0;}
@@ -524,8 +536,8 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         else if(++framesWithoutNote>=5){nextPair=0;framesWithoutNote=5;}
         const bool notesChanged=nextPair!=theme.notePair;
         theme.notePair=nextPair;
-        if(noteMaskParameter){const int mask=int(std::lround(noteMaskParameter->convertFrom0to1(noteMaskParameter->getValue())));if(mask!=pitchKeys.custom){pitchKeys.custom=mask;pitchKeys.repaint();}}
-        if(pitchKeys.pair!=nextPair){pitchKeys.pair=nextPair;pitchKeys.repaint();}
+        if(noteMaskParameter){const int mask=int(std::lround(noteMaskParameter->convertFrom0to1(noteMaskParameter->getValue())));if(mask!=pitchKeys.custom){pitchKeys.custom=mask;pendingPitchPaint=true;}}
+        if(pitchKeys.pair!=nextPair){pitchKeys.pair=nextPair;pendingPitchPaint=true;}
         const float oldDeviation=theme.deviation;
         theme.deviation=nextPair>0?oldDeviation+(visual.cents.load(std::memory_order_relaxed)-oldDeviation)*.38f:0.f;
         // Advance the envelope on every tick. Quantize only the repaint
@@ -533,12 +545,16 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         theme.voice=settled;
         const bool levelChanged=std::abs(settled-lastPaintedVoice)>=.004f
                              ||(settled==0.f&&lastPaintedVoice!=0.f);
+        pendingNeedlePaint|=notesChanged||std::abs(theme.deviation-oldDeviation)>.05f;
+        if(visible&&!draw)return;
         if(visible){
+            if(pendingPitchPaint)pitchKeys.repaint();
             if(levelChanged){
                 lastPaintedVoice=settled;
                 for(int i : {0, 1, 2, 4}) knobs[size_t(i)].repaint();
-            }else if(notesChanged||std::abs(theme.deviation-oldDeviation)>.05f)knobs[0].repaint();
+            }else if(pendingNeedlePaint)knobs[0].repaint();
         }else lastPaintedVoice=0.f;
+        pendingPitchPaint=pendingNeedlePaint=false;
     }
     class PitchKeys final : public juce::Component {
     public:

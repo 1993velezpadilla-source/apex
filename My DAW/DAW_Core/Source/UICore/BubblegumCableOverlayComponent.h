@@ -221,6 +221,9 @@ private:
     juce::Rectangle<float> routingLane_, routingFrame_;
     bool groupedLeft_ = false, groupedRight_ = false;
     std::vector<int> destinationSides_;
+    double lastCablePresentationMs_ = 0.0;
+    bool pulseEnabled_ = true;
+    bool emptySourcePainted_ = false;
     double pulseEpochMs_ = 0.0;
     float pulseSeconds_ = 0.f;
     juce::Rectangle<int> pulseDamage_;
@@ -237,7 +240,6 @@ private:
     mutable int lastMixerScreenY_    = std::numeric_limits<int>::min();
 
    #if JUCE_ANDROID || JUCE_IOS
-    double lastMobilePresentationMs_ = 0.0;
     juce::Rectangle<int> lastMobileDamageBounds_;
     // Keep transparent-overlay invalidations confined to cable pixels, not
     // the entire Pixel Fold screen. The previous region must be repainted
