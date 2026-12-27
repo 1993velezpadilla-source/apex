@@ -54,7 +54,7 @@ public:
 #if defined(__ANDROID__) || (defined(JUCE_ANDROID) && JUCE_ANDROID)
         androidMemoryMiB=juce::SystemStats::getMemorySizeInMegabytes();
 #endif
-        if(ready)playback=VocalPlaybackCache::create(androidMemoryMiB);
+        if(ready)playback=VocalPlaybackCache::create(androidMemoryMiB,block);
         setLatencySamples(ready?engine->nominalDelaySamples():0);
     }
     void reset() override{
@@ -188,7 +188,19 @@ private:
         // Each used dry sample is written before it is read. Avoid clearing
         // a whole 256-frame scratch buffer for each small audio callback.
         std::array<float,256> delayed;
-        for(int offset=0;offset<buffer.getNumSamples();){
+        int offset=0;
+#if defined(APEX_LITE) && APEX_LITE
+        // Range capture already saw the input. The cache proves that both
+        // the new block and the entire retained bypass ring are silent.
+        // Advance the dry write head, then publish normal meter telemetry.
+        static_assert(std::tuple_size<decltype(bypassHistory)>::value<=VocalPlaybackCache::dryHistoryLimit);
+        if(playback && !bypass && bypassBlend==0 &&
+           playback->trySilentBlock(*engine,x,buffer.getNumSamples(),usePlayback)){
+            offset=buffer.getNumSamples();
+            bypassWrite=(bypassWrite+offset)%int(bypassHistory.size());
+        }
+#endif
+        for(;offset<buffer.getNumSamples();){
             int count=std::min(256,buffer.getNumSamples()-offset);
             if (bypass && bypassBlend < target) count=std::min(count,target-bypassBlend);
             // Between bypass fades the delayed tap is never audible. Keep

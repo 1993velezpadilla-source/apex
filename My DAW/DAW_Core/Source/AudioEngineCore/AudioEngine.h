@@ -4500,6 +4500,28 @@ private:
             || clipRegionPluginBuffer_.getNumSamples() < numSamples)
             return;
 
+       #if defined(APEX_LITE) && APEX_LITE
+        // Skip composing empty regions only for ordinary playback. A region
+        // insert may still emit a tail, and track FX always run downstream.
+        if (plainPlayback)
+        {
+            if (auto* ac = dynamic_cast<AudioClip*>(clip))
+            {
+                const auto plan = SoundEngine::ApexSourceReadContractCore::makeReadPlan(
+                    playPos, numSamples, ac->getStartPosition(), ac->getProcessedTimelineLength());
+                if (!plan.intersects)
+                {
+                    const auto id = ac->getID();
+                    if (clipRegionPlugins_ == nullptr || !clipRegionPlugins_->hasPluginsForClip(id))
+                    {
+                        resetClipTapeStopState(id);
+                        return;
+                    }
+                }
+            }
+        }
+       #endif
+
         clipRegionPluginBuffer_.clear(0, numSamples);
         auto* previousTarget = currentClipRenderTarget_;
         currentClipRenderTarget_ = &clipRegionPluginBuffer_;

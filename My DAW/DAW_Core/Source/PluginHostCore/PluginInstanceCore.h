@@ -2330,6 +2330,13 @@ public:
         auto& keyRegistry = apex::automation::AutomationParameterKeyRegistry::getInstance();
         auto& laneStore = apex::automation::AutomationLaneStore::getInstance();
         const auto ppqLaneMap = laneStore.getEffectiveLaneSnapshotRT();
+       #if defined(APEX_LITE) && APEX_LITE
+        // Only skip the slice probe. Gesture and binding updates are still
+        // performed by applyAutomationAtSample at the block boundary.
+        if ((automationSnap == nullptr || automationSnap->lanes.empty())
+            && (ppqLaneMap == nullptr || ppqLaneMap->empty()))
+            return false;
+       #endif
         const auto keyGeneration = keyRegistry.getChangeGeneration();
         const double ppqScale = sampleRate > 0.0 && bpm > 0.0
             ? bpm / (60.0 * sampleRate) : 0.0;

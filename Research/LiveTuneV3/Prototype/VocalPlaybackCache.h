@@ -49,21 +49,42 @@ class VocalPlaybackCache {
         State before,after;
     };
     // Storage is allocated and touched in prepareToPlay only.
-    // Keep the same DSP history and block index on every device. Only the
+    // Keep the same DSP history on every device. Only the
     // optional repeat window changes. Longer loops go through the exact DSP.
     const unsigned frames;
     const std::unique_ptr<float[]> pcm;
     float* const dry;
     float* const wet;
+#if defined(APEX_LITE) && APEX_LITE
+    // The host splits buffers into at most 256-frame pieces. At 256 frames,
+    // 576 entries cover the full 147456-frame ring on a 4 GiB device.
+    // Shorter-than-planned slices may evict an entry earlier, in which case
+    // all work falls back to the exact engine. PCM and history are unchanged.
+    const unsigned strideHint, slotCount;
+    std::unique_ptr<Entry[]> index;
+    static constexpr unsigned preparedStride(int block) noexcept {
+        // Allow space for a regular trailing piece as well as full slices.
+        if(block<64) return 0;
+        if(block<=256 || block%256==0)return std::min(block,256);
+        return 128;
+    }
+#else
     std::array<Entry,slots> index{};
+#endif
     std::uint64_t cursor=0, verifiedNext=0;
     int consecutive=0, zeros=0;
     std::uint64_t lastEnd=0, repeatUntil=0;
     std::uint64_t hits=0;
     inline static std::atomic<unsigned> users{0};
-    explicit VocalPlaybackCache(unsigned size) noexcept
+    explicit VocalPlaybackCache(unsigned size, int block) noexcept
         : frames(size), pcm(new(std::nothrow) float[2*size]{}),
-          dry(pcm.get()), wet(dry ? dry+size : nullptr) {}
+          dry(pcm.get()), wet(dry ? dry+size : nullptr)
+#if defined(APEX_LITE) && APEX_LITE
+          , strideHint(preparedStride(block)),
+          slotCount(strideHint ? std::min(slots,(size+strideHint-1)/strideHint) : slots),
+          index(new(std::nothrow) Entry[slotCount]{})
+#endif
+          { (void)block; }
     void endReplay() noexcept {consecutive=0;verifiedNext=lastEnd=repeatUntil=0;}
     static bool equivalent(const Controls& a,const Controls& b) noexcept {
         return a.a4==b.a4 && a.retuneMs==b.retuneMs && a.humanize==b.humanize &&
@@ -86,18 +107,84 @@ class VocalPlaybackCache {
         const int a=std::min(n,int(frames-pos));
         std::copy_n(src,a,dst+pos);std::copy_n(src+a,n-a,dst);
     }
+    // Precondition: n positive-zero samples, validated Live750us engine.
+    bool advanceRest(Engine& e,int n) noexcept {
+        auto& c=e.controller;
+        auto& s=e.shifter;
+        // prepare() clears both histories. Before the first ring wrap,
+        // zeros == filled proves every sample since prepare was +0.
+        // Any real input or interrupted history forces normal processing
+        // until the original full-history rest condition is met.
+        const bool fresh=s.filled<historySize && zeros==s.filled &&
+            c.count==std::min(c.length,s.filled) && (c.analyzed || c.count<c.length) &&
+            c.logRatio==0 && !s.returning;
+        const bool drained=zeros==historySize && c.analyzed && s.unvoiced>=int(s.sr*.012);
+        if((fresh || drained) && c.held==0 && c.note==-1 && c.desired==0 &&
+           c.fundamental==0 && s.delay==s.nominal && !s.fadeLength){
+#if defined(APEX_VOCAL_REST_TEST)
+            ++rests;
+#endif
+            if(c.logRatio!=0)
+                for(int i=0;i<n;++i)c.logRatio+=c.coeff*(c.desired-c.logRatio);
+            c.write=(c.write+n)%c.length;
+            if(c.analyzed)c.since=(c.since+n)%c.hop;
+            else if(c.count+n>=c.length){
+                // The first empty window reports unvoiced exactly on
+                // sample length. Only subsequent samples advance since.
+                c.analyzed=true;
+                c.since=(c.count+n-c.length)%c.hop;
+            }
+            if(fresh){
+                c.count=std::min(c.length,c.count+n);
+                s.filled=std::min(historySize,s.filled+n);
+                zeros=s.filled;
+            }
+            s.write=(s.write+n)%historySize;
+            s.unvoiced=std::min(int(s.sr),s.unvoiced+n);
+            consecutive=0;verifiedNext=0;
+            return true;
+        }
+        return false;
+    }
 public:
+#if defined(APEX_LITE) && APEX_LITE
+    static constexpr int dryHistoryLimit=historySize;
+    // Coalesce empty native callbacks, including the engine clock. No gate:
+    // a negative zero, tiny transient or unconsumed delay tail falls back to
+    // the normal 256-frame path. On success all retained dry samples since
+    // reset (or at least historySize of them) were already positive zero.
+    bool trySilentBlock(Engine& e,const float* input,int n,bool onTimeline) noexcept {
+        static constexpr std::array<float,2048> silence{};
+        if(!input || n<=0 || n>int(silence.size()) || !e.ready || !e.shifter.live ||
+           e.controller.acquisition!=AcquisitionProfile::ExperimentalRecent10ms ||
+           (zeros<historySize && zeros!=e.shifter.filled) ||
+           std::memcmp(input,silence.data(),sizeof(float)*n) || !advanceRest(e,n))return false;
+        const int tail=n%256;
+        if(!onTimeline || (tail!=0 && tail<32 && tail!=16))endReplay();
+        return true;
+    }
+#endif
+    static constexpr std::size_t maximumIndexBytes() noexcept {
+#if defined(APEX_LITE) && APEX_LITE
+        return sizeof(Entry)*slots;
+#else
+        return 0; // regular index is already counted by sizeof
+#endif
+    }
     ~VocalPlaybackCache(){users.fetch_sub(1,std::memory_order_relaxed);}
     VocalPlaybackCache(const VocalPlaybackCache&)=delete;
     VocalPlaybackCache& operator=(const VocalPlaybackCache&)=delete;
     static constexpr unsigned replayFrames(int androidMemoryMiB) noexcept {
         return androidMemoryMiB>0 && androidMemoryMiB<=4096 ? mobileFrames : fullFrames;
     }
-    static std::unique_ptr<VocalPlaybackCache> create(int androidMemoryMiB=0) noexcept {
+    static std::unique_ptr<VocalPlaybackCache> create(int androidMemoryMiB=0, int block=0) noexcept {
         // Bound the combined insert footprint even on projects with hundreds of clips.
         if(users.fetch_add(1,std::memory_order_relaxed)<32){
-            if(auto* p=new(std::nothrow) VocalPlaybackCache(replayFrames(androidMemoryMiB))){
+            if(auto* p=new(std::nothrow) VocalPlaybackCache(replayFrames(androidMemoryMiB),block)){
                 std::unique_ptr<VocalPlaybackCache> cache(p);
+#if defined(APEX_LITE) && APEX_LITE
+                if(!p->index)return {};
+#endif
                 if(!p->pcm)return {}; // destructor releases the reserved insert
                 return cache;
             }
@@ -115,6 +202,13 @@ public:
     }
 #if defined(APEX_VOCAL_REST_TEST)
     unsigned rests=0;
+    std::size_t allocatedBytes() const noexcept {
+        auto bytes=sizeof(*this)+sizeof(float)*2*frames;
+#if defined(APEX_LITE) && APEX_LITE
+        bytes+=sizeof(Entry)*slotCount;
+#endif
+        return bytes;
+    }
     static bool sameState(const Engine& a,const Engine& b) noexcept {
         const auto& c=a.controller;
         const auto& d=b.controller;
@@ -159,41 +253,7 @@ public:
         // ratio smoothing even for long Retune settings. No gate threshold.
         static constexpr std::array<float,256> empty{};
         if(std::memcmp(x,empty.data(),sizeof(float)*n)==0){
-            auto& c=e.controller;
-            auto& s=e.shifter;
-            // prepare() clears both histories. Before the first ring wrap,
-            // zeros == filled proves every sample since prepare was +0.
-            // Any real input or interrupted history forces normal processing
-            // until the original full-history rest condition is met.
-            const bool fresh=s.filled<historySize && zeros==s.filled &&
-                c.count==std::min(c.length,s.filled) && (c.analyzed || c.count<c.length) &&
-                c.logRatio==0 && !s.returning;
-            const bool drained=zeros==historySize && c.analyzed && s.unvoiced>=int(s.sr*.012);
-            if((fresh || drained) && c.held==0 && c.note==-1 && c.desired==0 &&
-               c.fundamental==0 && s.delay==s.nominal && !s.fadeLength){
-#if defined(APEX_VOCAL_REST_TEST)
-                ++rests;
-#endif
-                if(c.logRatio!=0)
-                    for(int i=0;i<n;++i)c.logRatio+=c.coeff*(c.desired-c.logRatio);
-                c.write=(c.write+n)%c.length;
-                if(c.analyzed)c.since=(c.since+n)%c.hop;
-                else if(c.count+n>=c.length){
-                    // The first empty window reports unvoiced exactly on
-                    // sample length. Only subsequent samples advance since.
-                    c.analyzed=true;
-                    c.since=(c.count+n-c.length)%c.hop;
-                }
-                if(fresh){
-                    c.count=std::min(c.length,c.count+n);
-                    s.filled=std::min(historySize,s.filled+n);
-                    zeros=s.filled;
-                }
-                s.write=(s.write+n)%historySize;
-                s.unvoiced=std::min(int(s.sr),s.unvoiced+n);
-                consecutive=0;verifiedNext=0;
-                return;
-            }
+            if(advanceRest(e,n))return;
             zeros=std::min(historySize,zeros+n);
         }else zeros=0;
         if(!keep){
@@ -201,7 +261,12 @@ public:
             e.process(x,x,n);return;
         }
         const unsigned stride=n==16?16:(n<64?32:64);
+#if defined(APEX_LITE) && APEX_LITE
+        const auto step=strideHint?std::min(unsigned(n),strideHint):stride;
+        auto& entry=index[(std::uint64_t(position)/step)%slotCount];
+#else
         auto& entry=index[(std::uint64_t(position)/stride)%slots];
+#endif
         const auto& controls=e.controller.controls;
         const State before=State::read(e);
         const auto pos=unsigned(cursor%frames);
@@ -232,5 +297,5 @@ public:
         consecutive=std::min(historySize,consecutive+n);cursor+=unsigned(n);
     }
 };
-static_assert(sizeof(VocalPlaybackCache)+2*sizeof(float)*VocalPlaybackCache::replayFrames(0)<4*1024*1024,"per-insert cache budget");
+static_assert(sizeof(VocalPlaybackCache)+VocalPlaybackCache::maximumIndexBytes()+2*sizeof(float)*VocalPlaybackCache::replayFrames(0)<4*1024*1024,"per-insert cache budget");
 }

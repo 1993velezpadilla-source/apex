@@ -339,21 +339,31 @@ void G10SpectrumAnalyzerComponent::resized()
 
 void G10SpectrumAnalyzerComponent::rebuildStaticCache()
 {
+    chamberClip_.clear();
+    chamberCache_ = {};
+    // At Android display density an image in logical units would be
+    // resampled over the entire plot on every spectrum update. Allocate
+    // Lite's bitmap only for a true 1:1 copy. Scaled plots draw their
+    // straight guides and axis text directly at the output resolution.
+    if constexpr (! G10Colors::lite)
+        cacheChamber();
+}
+
+void G10SpectrumAnalyzerComponent::cacheChamber()
+{
+    if (getWidth() < 1 || getHeight() < 1) return;
+    chamberCache_ = juce::Image (G10Colors::lite ? juce::Image::RGB : juce::Image::ARGB,
+                                 getWidth(), getHeight(), ! G10Colors::lite);
+    juce::Graphics g (chamberCache_);
+    paintChamber (g);
+}
+
+void G10SpectrumAnalyzerComponent::paintChamber (juce::Graphics& g)
+{
     const float w = (float) getWidth();
     const float h = (float) getHeight();
-    chamberClip_.clear();
-
-    if (w <= 0.0f || h <= 0.0f)
-    {
-        chamberCache_ = {};
-        return;
-    }
-
     const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
     constexpr float cornerRadius = 8.0f;
-    chamberCache_ = juce::Image (G10Colors::lite ? juce::Image::RGB : juce::Image::ARGB,
-                                 (int) w, (int) h, ! G10Colors::lite);
-    juce::Graphics g (chamberCache_);
     if constexpr (G10Colors::lite)
     {
         // A fully opaque backing avoids painting the parent through a rounded mask.
@@ -578,7 +588,16 @@ void G10SpectrumAnalyzerComponent::paint (juce::Graphics& g)
     if (timingProbe_ != nullptr && timingProbe_->cacheHasUpdated())
         timingProbe_->recordPaintEntered();
 
-    if (chamberCache_.isValid())
+    const bool scaledLite = G10Colors::lite && g.getInternalContext().getPhysicalPixelScaleFactor() != 1.0f;
+    if (G10Colors::lite && ! scaledLite && ! chamberCache_.isValid())
+        cacheChamber();
+
+    if (scaledLite)
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        paintChamber (g);
+    }
+    else if (chamberCache_.isValid())
         g.drawImageAt (chamberCache_, 0, 0);
     else
         g.fillAll (G10Colors::analyzerVoid());

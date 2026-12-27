@@ -4,6 +4,9 @@
 #include "ClipRenderCore.h"
 #if JUCE_ANDROID
  #include "WaveformColumnCache.h"
+ #if defined(APEX_LITE) && APEX_LITE
+  #include "LiteWaveformPeakCache.h"
+ #endif
 #endif
 #include "../../../Source/UICore/GraphicsQuality.h"
 #include "../../../Source/UICore/BeatMakingFeaturePolicy.h"
@@ -1618,12 +1621,25 @@ namespace ArrangementEditor
        #else
         auto& waveformColumns = localColumns;
        #endif
-        TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformPeaksWalked,
-                                  static_cast<uint64_t>(visiblePeakCount));
         if (batchColumns)
             waveformColumns.ensureStorageAllocated(int(endPx - startPx));
         float prevTop = 0.f, prevBot = 0.f;
         bool  havePrev = false;
+
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        LiteWaveformPeakCache::Window raw;
+        // Acquire only when the full interval will be read. A pan can
+        // bypass its entire overlap and must not publish a partial array.
+        if (cached.columns && !cached.previous && (detail || peaksPerPixel >= 4.0))
+        {
+            static LiteWaveformPeakCache peakCache;
+            raw = peakCache.acquire(peaksSnapshot, { startPx, endPx, columns,
+                firstSample, lastSample, samplesPerColumn, reversed, static_cast<bool>(detail) });
+        }
+        if (!raw.hit)
+       #endif
+            TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformPeaksWalked,
+                                      static_cast<uint64_t>(visiblePeakCount));
 
         // Include the preceding column when drawing a partial stripe so
         // the connected waveform has the same edge as a full paint.
@@ -1653,6 +1669,15 @@ namespace ArrangementEditor
 
             float rawMin, rawMax;
 
+           #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+            const auto rawIndex = static_cast<size_t>(px - startPx + 1);
+            if (raw.hit)
+            {
+                rawMin = raw.peaks[rawIndex].low;
+                rawMax = raw.peaks[rawIndex].high;
+            }
+            else
+           #endif
             if (detail)
             {
                 detail.read(firstSample + std::max(0.0, visualPx) * samplesPerColumn,
@@ -1693,6 +1718,10 @@ namespace ArrangementEditor
             }
 
             // â”€â”€ APPLY VISUAL TRANSFORMS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+           #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+            if (raw.peaks && !raw.hit)
+                raw.peaks[rawIndex] = { rawMin, rawMax };
+           #endif
             const float fadeGain = hasFade ? getFadeGainAtPixel((double(px) + 0.5) * columnWidth) : 1.0f;
             const float totalGain = clipGainLinear * fadeGain;
 
@@ -1838,6 +1867,11 @@ namespace ArrangementEditor
         const int badgeY = (int)(b.getBottom() - 13.f);
         const int badgeH = 11;
 
+       #if defined(APEX_LITE) && APEX_LITE
+        if (!m_frozen && !m_hqRendered && !m_cpuDraft
+            && !(static_cast<int>(m_model->timePitch.mode) == 6 && (m_renderingStretch || m_usingFallback)))
+            return;
+       #endif
         g.setFont(juce::Font("Segoe UI", 7.5f, juce::Font::bold));
 
         auto drawBottomBadge = [&](const char* label, juce::Colour col)

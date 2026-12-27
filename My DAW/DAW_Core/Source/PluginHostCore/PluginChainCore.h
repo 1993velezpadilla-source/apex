@@ -3331,16 +3331,28 @@ private:
         }
 
         ensureBypassScratch(copyChannels, numSamples);
+       #if defined(APEX_LITE) && APEX_LITE && !(defined(APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC) && APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC)
+        // A local stereo insert can write its wet result straight into this
+        // slice. Keep a distinct dry snapshot even at 100% wet so a bypass
+        // change during DSP can still crossfade in the same block.
+        const bool inPlace = !combinedLayout && !offlinePrepared_ && copyChannels == 2
+            && buffer.getNumChannels() == copyChannels && numSamples <= buffer.getNumSamples()
+            && !slot.isSandboxed();
+       #else
+        constexpr bool inPlace = false;
+       #endif
         for (int ch = 0; ch < copyChannels; ++ch)
         {
             drySnapshotBuffer_.copyFrom(ch, 0, buffer, ch, 0, numSamples);
-            wetBuffer_.copyFrom(ch, 0, buffer, ch, 0, numSamples);
+            if (!inPlace)
+                wetBuffer_.copyFrom(ch, 0, buffer, ch, 0, numSamples);
         }
 
         // Non-owning views: the plugin sees exactly the slot's topology.
         juce::AudioBuffer<float> dryView(drySnapshotBuffer_.getArrayOfWritePointers(),
                                          copyChannels, numSamples);
-        juce::AudioBuffer<float> wetView(wetBuffer_.getArrayOfWritePointers(),
+        juce::AudioBuffer<float> wetView(inPlace ? buffer.getArrayOfWritePointers()
+                                                 : wetBuffer_.getArrayOfWritePointers(),
                                          copyChannels, numSamples);
 
 #if defined(APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC) && APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC
@@ -3372,6 +3384,8 @@ private:
         }
 #endif
         bypassCore->processSlotBypass(dryView, wetView, numSamples);
+        if (inPlace)
+            return;
         for (int ch = 0; ch < copyChannels; ++ch)
             buffer.copyFrom(ch, 0, wetView, ch, 0, numSamples);
     }

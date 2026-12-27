@@ -821,6 +821,14 @@ public:
         drawSpectrum (g);
         if (curveDirty_)
             rebuildResponse();
+       #if defined(APEX_LITE) && APEX_LITE
+        // JUCE's software stroke expands an outline at physical scale on
+        // every paint. Keep that exact vector outline across FFT frames.
+        // bandFills_ is otherwise unused in Lite, so no extra bitmap or
+        // per-band cache is needed.
+        const auto density = g.getInternalContext().getPhysicalPixelScaleFactor();
+        const bool rebuildStrokes = density != strokeDensity_;
+       #endif
         for (int band = 0; band < kMaxBands; ++band)
         {
             const auto& settings = cachedBands_[static_cast<std::size_t> (band)];
@@ -834,8 +842,14 @@ public:
                 g.fillPath (bandFills_[static_cast<std::size_t> (band)]);
             }
             g.setColour (colour.withAlpha (focused ? 0.85f : 0.34f));
-            g.strokePath (bandCurves_[static_cast<std::size_t> (band)],
-                          juce::PathStrokeType (focused ? 1.8f : 1.2f));
+            const juce::PathStrokeType pen (focused ? 1.8f : 1.2f);
+           #if defined(APEX_LITE) && APEX_LITE
+            if (rebuildStrokes || strokeFocus_[band] != focused)
+                pen.createStrokedPath (bandFills_[band], bandCurves_[band], {}, density);
+            g.fillPath (bandFills_[band]);
+           #else
+            g.strokePath (bandCurves_[band], pen);
+           #endif
         }
         if (graphDragging_ && dragBand_ >= 0)
         {
@@ -855,8 +869,17 @@ public:
                 juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         g.setColour (responseCurveColour());
-        g.strokePath (response_, juce::PathStrokeType (2.0f,
-            juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        const juce::PathStrokeType responsePen (2.0f,
+            juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+       #if defined(APEX_LITE) && APEX_LITE
+        if (rebuildStrokes)
+            responsePen.createStrokedPath (responseOutline_, response_, {}, density);
+        strokeDensity_ = density;
+        strokeFocus_ = selectedMask_;
+        g.fillPath (responseOutline_);
+       #else
+        g.strokePath (response_, responsePen);
+       #endif
         // Official workflow: a subtle EQ response preview appears on hover,
         // dashed if another band is selected (then a single tap deselects).
         if (hover_.has_value() && dragBand_ < 0 && hitBand (*hover_) < 0)
@@ -1351,7 +1374,13 @@ public:
         }
        #endif
         curveDirty_ = true;
+        // The Android inspector is docked outside graph_. Its changed
+        // frequency/gain sliders invalidate themselves above.
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        repaint (graph_);
+       #else
         repaint();
+       #endif
     }
 
     void mouseUp (const juce::MouseEvent& e) override
@@ -3070,6 +3099,9 @@ private:
     void rebuildResponse()
     {
         previewBand_ = -1;
+       #if defined(APEX_LITE) && APEX_LITE
+        strokeDensity_ = -1.0f;
+       #endif
         response_.clear();
         for (auto& p : bandCurves_) p.clear();
         const int count = juce::jlimit (200, 510, getWidth() / 3);
@@ -3889,24 +3921,36 @@ private:
                 resetSpectrumMotion_ = true;
             }
             if (! spectrumReady_) resetSpectrumMotion_ = true;
-            spectrumGeometryDirty_ = true;
             spectrumIndex_ = capture.index();
-            spectrumBinHz_ = std::max (0.1f, capture.binHz());
-            spectrumShown_[0] = capture.preActive() && capture.preDb() != nullptr;
-            spectrumShown_[1] = capture.postActive() && capture.postDb() != nullptr;
-            if (spectrumShown_[0])
-                std::copy_n (capture.preDb(),
-                    Analysis::SpectrumAnalyzerCore::kSpectrumBins,
-                    spectrum_[0].begin());
-            if (spectrumShown_[1])
-                std::copy_n (capture.postDb(),
-                    Analysis::SpectrumAnalyzerCore::kSpectrumBins,
-                    spectrum_[1].begin());
-            spectrumReady_ = spectrumShown_[0] || spectrumShown_[1];
+            const float binHz = std::max (0.1f, capture.binHz());
+            spectrumGeometryDirty_ |= ! lite || ! spectrumReady_ || spectrumBinHz_ != binHz;
+            spectrumBinHz_ = binHz;
+            const float* frames[] = { capture.preActive() ? capture.preDb() : nullptr,
+                                      capture.postActive() ? capture.postDb() : nullptr };
             for (int mode = 0; mode < 2; ++mode)
-                if (spectrumShown_[mode])
-                    std::transform (spectrum_[mode].begin(), spectrum_[mode].end(),
-                        spectrumPower_[mode].begin(), [] (float db) { return std::pow (10.0f, db * 0.1f); });
+            {
+                const auto* data = frames[mode];
+                const bool wasShown = spectrumShown_[mode];
+                spectrumShown_[mode] = data != nullptr;
+                spectrumGeometryDirty_ |= wasShown != spectrumShown_[mode];
+                if (! data) continue;
+                if (peakHoldEnabled_ && ! heldPeakReady_[mode]) spectrumGeometryDirty_ = true;
+                auto& bins = spectrum_[mode];
+                // New snapshot indices can carry identical FFT data during
+                // silent gaps. Retain exact amplitudes and power values,
+                // while movement, discontinuity and peak handling stay live.
+                if (lite && wasShown && std::equal (bins.begin(), bins.end(), data))
+                    continue;
+                spectrumGeometryDirty_ = true;
+                std::copy_n (data, bins.size(), bins.begin());
+                std::transform (bins.begin(), bins.end(), spectrumPower_[mode].begin(),
+                    [] (float db) { return std::pow (10.0f, db * 0.1f); });
+            }
+            spectrumReady_ = spectrumShown_[0] || spectrumShown_[1];
+            // An unchanged, settled display consumed a frame too. Carry its
+            // timestamp forward so a later attack keeps the same smoothing.
+            if (lite && draw && ! spectrumGeometryDirty_ && ! spectrumMoving_)
+                lastSpectrumPaintMs_ = juce::Time::getMillisecondCounterHiRes();
             collectMeasuredPeaks();
           }
         }
@@ -4008,6 +4052,11 @@ private:
     std::array<float, kMaxBands> displayedRing_ {};
     int responseSampleCount_ = 0;
     juce::Path response_, rangePreview_;
+   #if defined(APEX_LITE) && APEX_LITE
+    juce::Path responseOutline_;
+    float strokeDensity_ = -1.0f;
+    std::array<bool, kMaxBands> strokeFocus_ {};
+   #endif
     int previewBand_ = -1;
     float previewRange_ = 0;
     std::array<juce::Path, kMaxBands> bandCurves_ {}, bandFills_ {};

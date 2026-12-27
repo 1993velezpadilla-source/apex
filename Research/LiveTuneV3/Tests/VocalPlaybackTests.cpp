@@ -13,7 +13,7 @@ static_assert(VocalPlaybackCache::replayFrames(4096)==147456);
 static_assert(VocalPlaybackCache::replayFrames(4000)==147456);
 static_assert(VocalPlaybackCache::replayFrames(2048)==147456);
 static void test(int rate,int count){
-    auto cache=VocalPlaybackCache::create(memoryMiB);
+    auto cache=VocalPlaybackCache::create(memoryMiB,count);
     assert(cache);
     auto live=std::make_unique<VocalCorrectionPrototype>();
     auto ref=std::make_unique<VocalCorrectionPrototype>();
@@ -79,7 +79,7 @@ static void continuous(int loop){
     }
 }
 static void adaptive(int sr){
-    auto cache=VocalPlaybackCache::create(memoryMiB);
+    auto cache=VocalPlaybackCache::create(memoryMiB,256);
     auto ref=std::make_unique<VocalCorrectionPrototype>();
     auto live=std::make_unique<VocalCorrectionPrototype>();
     assert(cache);
@@ -185,7 +185,7 @@ static void checkProfile(){
         for(int n:{16,32,64,96,128,192,256})test(sr,n);
     }
     std::puts("Rest: 30 rate/block combinations, voice onset, tails, bypass, reset and resumed playback identical.");
-    std::printf("Replay: 21 rate/block combinations, adaptive 16/32/96, changes, bypass and fallback identical. %zu bytes per cache\n",sizeof(VocalPlaybackCache)+2*sizeof(float)*VocalPlaybackCache::replayFrames(memoryMiB));
+    std::printf("Replay: 21 rate/block combinations, adaptive 16/32/96, changes, bypass and fallback identical. %zu bytes per cache\n",VocalPlaybackCache::create(memoryMiB,256)->allocatedBytes());
 }
 int main(){
     for(int ram:{0,4096}){

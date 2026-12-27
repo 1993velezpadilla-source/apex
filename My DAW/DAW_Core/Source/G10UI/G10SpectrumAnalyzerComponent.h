@@ -209,6 +209,8 @@ private:
     void updateBinRanges() noexcept;
     void computeBars();
     void rebuildStaticCache();
+    void cacheChamber();
+    void paintChamber (juce::Graphics&);
     void rebuildTraceCache();
     float frequencyToX (float frequencyHz) const noexcept;
 
@@ -240,9 +242,9 @@ private:
     float peakDb_ = -300.0f;       // strongest bin, dBFS (last window)
     float peakHz_ = 0.0f;          // strongest bin, Hz (last window)
 
-    // GUI-only render caches. The chamber/guides are rasterized on resize;
-    // spectrum geometry updates only when smoothed levels move. paint() merely
-    // composites these bounded caches and never recomputes FFT-derived data.
+    // GUI-only render caches. Lite draws scaled guides at device density.
+    // The spectrum geometry updates only when smoothed levels move.
+    // paint() never computes FFT-derived data.
     juce::Image chamberCache_;
     juce::Path chamberClip_;
     juce::Path spectrumPath_;
