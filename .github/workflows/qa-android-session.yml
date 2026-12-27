@@ -2,7 +2,7 @@ name: Android 4 GiB session QA
 
 on:
   push:
-    branches: [qa/android-session-4gb-20261226]
+    branches: [qa/full11-a15-4gb-20261227]
     paths:
       - ".github/workflows/qa-android-session.yml"
       - "Android/scripts/session_qa/**"
@@ -18,12 +18,12 @@ jobs:
     timeout-minutes: 48
     env:
       # 2 is the constrained control. Repeat on 4 while keeping RAM fixed.
-      QA_CORES: '4'
-      BASELINE_RUN_ID: '52005341258'
-      BASELINE_SHA256: '6f0d013ed8e7b65990aebc6e59c19aceee35807729744d708ec23780cf6211dc'
+      QA_CORES: '2'
+      BASELINE_RUN_ID: '52063678236'
+      BASELINE_SHA256: '7586e982e7ea35c7b12842f9a10ca84bb93000b92fbde1bf3349d883191d2246'
       # Leave both candidate fields empty for baseline alone, or pin a second APK for ABBA.
-      CANDIDATE_RUN_ID: '52010597836'
-      CANDIDATE_SHA256: '8ba4b3db5fbfeb887161d9ece78d0ef0150a743403e59009af31cf97c8d048d3'
+      CANDIDATE_RUN_ID: '52071424198'
+      CANDIDATE_SHA256: '4bd491fe21cc4470b72bac6896041de264380eb5f1023555f5be74b533da65ca'
     steps:
       - uses: actions/checkout@v4
         with:

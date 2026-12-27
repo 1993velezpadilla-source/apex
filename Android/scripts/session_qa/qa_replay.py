@@ -4,7 +4,7 @@
 Run qa_replay.py --apk /private/app.apk [--candidate /private/new.apk] --session /private/session.apexzip
                  --out /private/metrics.json [--repo .]
 Only the bounded, aggregate metrics in --out may leave the disposable runner.
-Use Python 3.10+, adb, qa_audio.py and ffmpeg. No adb root required.
+Use Python 3.10+, adb, qa_audio.py and ffmpeg. Seed APEX audio preferences only on a fresh, disposable userdebug emulator.
 """
 from __future__ import annotations
 import argparse
@@ -30,7 +30,7 @@ sys.dont_write_bytecode = True
 pkg = 'com.xziel.apex.mobileportrait'
 clock = time.monotonic
 end = None
-report = {'schema': 7, 'runs': []}
+report = {'schema': 8, 'runs': []}
 
 
 class ProbeError(Exception):
@@ -96,7 +96,9 @@ def documents(source, peak):
         active = [c for c in clips if c.get('muted', '0') == '0']
         spans = [(int(c.get('startPosition')), int(c.get('length'))) for c in active]
         peak_count, first = max((sum(a <= t < a+b for a,b in spans), -t) for t,d in spans)
-        cursor = max(0, (-first // rate - 1) * rate)
+        # Start at the reported position. The busiest region follows 9 seconds later.
+        cursor = round(72.110 * rate)
+        require(cursor < -first < cursor + 14 * rate, 'unexpected_window')
         orig = int(root.find('Transport').get('position'))
         edited, count = re.subn(rb'(<Transport\s[^>]*?\bposition=")\d+(")',
                                 lambda m:m[1]+str(cursor).encode()+m[2], xml)
@@ -472,6 +474,37 @@ def continuity(metrics,output):
     return result
 
 
+def seed_timing(row):
+    """Bootstrap the app's own timing file before importing any media."""
+    # Both QA builds implement the playback launch. Only the new build knows
+    # apex_test_rate. Correct the old build's 44100 seed on the test AVD.
+    require(shell('getprop','ro.kernel.qemu')=='1' or shell('getprop','ro.boot.qemu')=='1','avd_only')
+    adb('logcat','-c')
+    shell('am','start','-W','-n',pkg+'/.ApexImmersiveActivity',
+          '--es','apex_scene','playback','--es','apex_test_graphics','Auto',
+          '--es','apex_test_rate','48000','--es','apex_renderer','optimized-canvas',timeout=60)
+    until=clock()+25
+    while clock()<until:
+        if '02 creating' in adb('logcat','-d','-v','raw','-s','APEX_ANDROID_BOOT:I',optional=True):
+            row['seed_boot']=True
+            break
+        time.sleep(.4)
+    shell('am','force-stop',pkg)
+    # Use only the just-installed, disposable QA package. In-place writes
+    # preserve ownership, SELinux labels and permissions on the app's file.
+    path='/data/user/0/'+pkg+'/DAW_Core/android-audio-v1.xml'
+    row['requested_rate']=48000 if row['build']=='candidate' else 44100
+    if report['profile']['debug_avd']:
+        xml=shell('cat',path,optional=True)
+        if 'block="2048"' in xml and 'rate="44100"' in xml:
+            shell("printf '%s' '<ApexAndroidAudio block=\"2048\" rate=\"48000\"/>' > "+path)
+        saved=shell('cat',path,optional=True)
+        if 'block="2048"' in saved and 'rate="48000"' in saved:
+            row.update(verified_preferences=True,requested_rate=48000)
+        else:
+            row['verified_preferences']=False
+
+
 def transport(row,pid):
     import qa_audio
     stage(row,'ready_for_play')
@@ -481,7 +514,7 @@ def transport(row,pid):
     shell('dumpsys','gfxinfo',pkg,'reset',optional=True)
     stage(row,'idle')
     idle=qa_audio.snapshot(adb,pid)
-    time.sleep(15)
+    time.sleep(10)
     row['paused_metrics']=qa_audio.summarize(idle,qa_audio.snapshot(adb,pid))
     shell('dumpsys','gfxinfo',pkg,'reset',optional=True)
     capture=AudioProbe()
@@ -494,7 +527,21 @@ def transport(row,pid):
         cost_start=frame_cost(pid)
         # No adb polling, screenshots or memory reads between boundaries.
         time.sleep(args.seconds)
+        middle=qa_audio.snapshot(adb,pid)
+        row['stationary']=qa_audio.summarize(first,middle)
+        # Vertical swipes on the track strip, away
+        # from control buttons. No edits, screenshots or dumps in the loop.
+        stage(row,'scroll')
+        until=clock()+14
+        n=0
+        while clock()<until:
+            a,b=(1560,895) if n%2==0 else (895,1560)
+            shell('input','swipe',82,a,82,b,600)
+            n+=1
+            time.sleep(.20)
+        row['swipes_sent']=n
         last=qa_audio.snapshot(adb,pid)
+        row['scroll']=qa_audio.summarize(middle,last)
         row['metrics']=qa_audio.summarize(first,last)
         row['playing_s']=elapsed(start)
         cost=frame_cost_delta(cost_start,frame_cost(pid))
@@ -616,6 +663,10 @@ def configure():
     require(requested in (2,4) and arch=='x86_64' and api==33 and cores==requested and ram and 3584*1024<=ram<=4096*1024,'emulator_profile')
     report['profile']=dict(configured_mib=4096,guest_visible_kib=ram,api=api,arch='x86_64',cores=cores)
     require('package:'+pkg not in shell('pm','list','packages').splitlines(),'existing_installation')
+    if os.environ.get('ANDROID_SERIAL')=='emulator-5554' and shell('getprop','ro.debuggable')=='1':
+        adb('root',optional=True)
+        adb('wait-for-device',timeout=35)
+    report['profile']['debug_avd']=shell('id','-u')=='0'
     report['apk_sha256']={}
     for build,apk in (('baseline',args.apk),('candidate',args.candidate)):
         if apk is None: continue
@@ -695,6 +746,8 @@ def main():
                          position_s=report['session']['positions_s'][int(source==peak)],
                          size=size,density=density)
                 report['runs'].append(row)
+                stage(row,'configure_qa_audio')
+                seed_timing(row)
                 exercise(row,source,'QA'+secrets.token_hex(3))
     except Exception as e:
         report['error']=error_code(e)

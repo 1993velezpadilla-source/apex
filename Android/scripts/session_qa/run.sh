@@ -80,4 +80,4 @@ compare=()
 if [[ -n "${CANDIDATE_RUN_ID:-}" ]]; then
     compare=(--candidate "$private/new.apk")
 fi
-/usr/bin/python3 -B qa_replay.py --apk "$private/preview.apk" "${compare[@]}" --session "$private/input.apexzip" --seconds 24 --out "$RUNNER_TEMP/metrics.json"
+/usr/bin/python3 -B qa_replay.py --apk "$private/preview.apk" "${compare[@]}" --session "$private/input.apexzip" --seconds 14 --out "$RUNNER_TEMP/metrics.json"
