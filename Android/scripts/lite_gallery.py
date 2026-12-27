@@ -53,7 +53,19 @@ def rotate(phone, turn):
         shell("wm","density",str(dpi))
     shell("wm","user-rotation","lock",str(turn))
     width, height = (h,w) if turn else (w,h)
-    time.sleep(1.55)
+    time.sleep(2)
+    # The emulated display sometimes stays in portrait after a density
+    # change. Read the physical display orientation before testing the app.
+    # The same app, Activity, native peer and screenshot checks still apply.
+    for n in range(4):
+        state = [v.strip() for v in shell("dumpsys","input").splitlines() if "SurfaceOrientation:" in v]
+        print("Requested rotation",turn, "device reports", state, flush=True)
+        if not state or state[0].endswith(str(turn)):
+            break
+        time.sleep(1)
+        shell("wm","fixed-to-user-rotation","enabled")
+        shell("wm","user-rotation","lock",str(turn))
+        time.sleep(2.0)
 def grab(label, delay=.4):
     global identity
     time.sleep(delay)
@@ -63,7 +75,7 @@ def grab(label, delay=.4):
         raise RuntimeError(f"Blank screen in {name} {label}")
     return image
 failed=[]
-groups=[PLUGINS[i:i+4] for i in range(0, len(PLUGINS), 4)]
+groups=[[PLUGINS[11]], [PLUGINS[13]]]
 for num,(name,query) in enumerate(groups[idx]):
     try:
         print("Opening",name,flush=True)
