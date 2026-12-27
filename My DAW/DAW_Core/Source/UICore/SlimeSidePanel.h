@@ -203,18 +203,28 @@ inline void SlimeSidePanel::closePanel()
 {
     if (isOpen())
     {
+       #if defined(APEX_LITE) && APEX_LITE
+        setAnimationState(0.f);
+       #else
         state_ = VisualState::Closing;
         startTimer(kTimerIntervalMs);
+       #endif
     }
 }
 
 inline void SlimeSidePanel::openPanel()
 {
     if (isOpen()) return;
+   #if defined(APEX_LITE) && APEX_LITE
+    // Place the real rack and its hit targets immediately. On slow Canvas
+    // devices the intermediate droplet can hide controls for many ticks.
+    setAnimationState(1.f);
+   #else
     prepareOpenBounds();
     state_ = VisualState::Opening;
     syncBoundsAndContent();
     startTimer(kTimerIntervalMs);
+   #endif
 }
 
 inline void SlimeSidePanel::setAttachmentMode(AttachmentMode m)

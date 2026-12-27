@@ -147,7 +147,12 @@ def main():
     arranger = workspace()
     tap(1648, 1242)
     panel = frame("fx-rack", 1.8)
-    tap(*find_add_button(arranger, panel))
+    try:
+        add = find_add_button(arranger, panel)
+    except RuntimeError:
+        panel = frame("fx-settled", 2.5)
+        add = find_add_button(arranger, panel)
+    tap(*add)
     frame("fx-picker")
     # Reproduce the former short-window failure in Bubblegum Delay.
     tap(820, 334)
