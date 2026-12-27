@@ -69,13 +69,18 @@ def rotate(phone, turn):
 def grab(label, delay=.4):
     global identity
     time.sleep(delay)
-    identity, peer = win.observe(name+"-"+label,width,height,identity)
+    try:
+        identity, peer = win.observe(name+"-"+label,width,height,identity)
+    except subprocess.TimeoutExpired as ex:
+        if "dumpsys" not in ex.cmd:
+            raise
+        identity, peer = win.observe(name+"-"+label,width,height,identity)
     image = np.asarray(Image.open(out / f"adaptive-{name}-{label}.png").convert("RGB"),dtype=np.int16)
     if (image.max(2)>140).sum()<700:
         raise RuntimeError(f"Blank screen in {name} {label}")
     return image
 failed=[]
-groups=[[PLUGINS[11]], [PLUGINS[13]]]
+groups=[PLUGINS[i:i+3] for i in range(0, len(PLUGINS), 3)]
 for num,(name,query) in enumerate(groups[idx]):
     try:
         print("Opening",name,flush=True)
