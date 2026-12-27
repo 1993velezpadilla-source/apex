@@ -1,0 +1,42 @@
+name: APEX Lite ARM64 signal and continuity checks
+on:
+  push:
+    branches: [qa/lite-arm-voices-20261227]
+    paths: ['.github/workflows/apex-lite-arm-voices.yml']
+permissions:
+  contents: read
+jobs:
+  dsp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [android, linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the matching Android NDK
+        if: matrix.target == 'android'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264"
+      - name: Prepare ARM emulation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y qemu-user g++-aarch64-linux-gnu
+      - name: Run ARM64 DSP regression tests under emulation
+        run: |
+          cxx=aarch64-linux-gnu-g++
+          if [[ "${{ matrix.target }}" == android ]]; then
+            cxx="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"
+          fi
+          "$cxx" --version
+          rc=0
+          for t in PlaybackReadAheadTests SmallBlockLiveTests GroupedVocals LiveTuneAndroidRestTests; do
+            echo "Running $t"
+            "$cxx" -std=c++17 -O3 -UNDEBUG -DAPEX_LITE=1 -static Android/Tests/"$t".cpp -o "$t"
+            file "$t"
+            qemu-aarch64 -cpu max "./$t" || rc=1
+          done
+          exit "$rc"
