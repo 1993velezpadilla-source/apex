@@ -458,11 +458,16 @@ public:
             smoothedAutoCorrection_ = smooth(smoothedAutoCorrection_, correction);
             const double threshold = std::clamp(smoothedThreshold_ + smoothedAutoCorrection_, -72.0, 18.0);
             double gr[2] {};
+            double firstLinkedDb = 0.0, firstTargetDb = 0.0;
             for (int c = 0; c < (stereo ? 2 : 1); ++c)
             {
                 auto& state = channels_[static_cast<std::size_t>(c)];
                 const auto linkedDb = detectorDb[c] + (louder - detectorDb[c]) * link;
-                const double targetDb = desiredReduction(linkedDb, threshold);
+                // Reuse the transfer curve only for identical detector
+                // values. Keep independent attack, hold and release states.
+                const double targetDb = c == 1 && linkedDb == firstLinkedDb
+                    ? firstTargetDb : desiredReduction(linkedDb, threshold);
+                if (c == 0) { firstLinkedDb = linkedDb; firstTargetDb = targetDb; }
                 if (std::abs(targetDb) > std::abs(state.reductionDb))
                 {
                     state.reductionDb = attackCoeff * state.reductionDb
@@ -486,7 +491,8 @@ public:
                 if (std::abs(state.reductionDb) < 1.0e-9) state.reductionDb = 0.0;
                 gr[c] = std::clamp(state.reductionDb, -parameters_.rangeDb,
                                    parameters_.rangeDb);
-                state.lastGain = dbGain(-gr[c]);
+                state.lastGain = c == 1 && gr[1] == gr[0]
+                    ? channels_[0].lastGain : dbGain(-gr[c]);
             }
             if (!stereo) gr[1] = gr[0];
             // Reuse the identical gain conversion already stored for feedback.
@@ -581,7 +587,10 @@ private:
     {
         return std::isfinite(value) ? std::clamp(static_cast<double>(value), -32.0, 32.0) : 0.0;
     }
-    static double dbGain (double db) noexcept { return std::exp(db * 0.11512925464970229); }
+    static double dbGain (double db) noexcept
+    {
+        return db == 0.0 ? 1.0 : std::exp(db * 0.11512925464970229);
+    }
     static double amplitudeDb (double amplitude) noexcept
     {
         return 20.0 * std::log10(std::max(1.0e-9, amplitude));

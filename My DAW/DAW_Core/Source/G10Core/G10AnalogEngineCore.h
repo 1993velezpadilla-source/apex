@@ -541,18 +541,25 @@ public:
         if (bypassMix_ >= 0.999f && bypassTarget_)
             return;
 
-        // 1. Save the dry input for the bypass crossfade.
-        for (int ch = 0; ch < chans; ++ch)
-            dryScratch_.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+        // Skip the dry copy and final mix only at the exact fully wet
+        // endpoint with unity output. Preserve every residual of either ramp.
+        const bool unityWetOutput = ! bypassTarget_ && bypassMix_ == 0.0f
+                                  && outputTargetDb_ == 0.0f && outputSmoothDb_ == 0.0f;
+        if (! unityWetOutput)
+            for (int ch = 0; ch < chans; ++ch)
+                dryScratch_.copyFrom (ch, 0, buffer, ch, 0, numSamples);
 
         // 2. Input trim (base rate, smoothed once per sample, shared).
-        for (int s = 0; s < numSamples; ++s)
+        if (inputTargetDb_ != 0.0f || inputSmoothDb_ != 0.0f)
         {
-            inputSmoothDb_ += (inputTargetDb_ - inputSmoothDb_) * trimSmoothCoeff_;
-            if (std::abs (inputSmoothDb_) < 1.0e-5f) inputSmoothDb_ = 0.0f;
-            const float g = dbToGain (inputSmoothDb_);
-            for (int ch = 0; ch < chans; ++ch)
-                buffer.getWritePointer (ch)[s] *= g;
+            for (int s = 0; s < numSamples; ++s)
+            {
+                inputSmoothDb_ += (inputTargetDb_ - inputSmoothDb_) * trimSmoothCoeff_;
+                if (std::abs (inputSmoothDb_) < 1.0e-5f) inputSmoothDb_ = 0.0f;
+                const float g = dbToGain (inputSmoothDb_);
+                for (int ch = 0; ch < chans; ++ch)
+                    buffer.getWritePointer (ch)[s] *= g;
+            }
         }
 
         // 3. Upsample.
@@ -574,6 +581,7 @@ public:
         down_.processDown (osBuffer_, chans, numSamples, buffer);
 
         // 8. Output trim + bypass crossfade (per-sample, shared).
+        if (unityWetOutput) return;
         for (int s = 0; s < numSamples; ++s)
         {
             if (bypassMix_ < 0.999f && bypassTarget_)

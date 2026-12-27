@@ -1336,7 +1336,7 @@ void Processor::readBandPlacementParameters (
     }
 }
 
-BandSettings Processor::readBandParameters (int band) const noexcept
+BandSettings Processor::readBandParameters (int band) noexcept
 {
     BandSettings settings;
     settings.enabled = parameters_[static_cast<std::size_t> (parameterIndex (
@@ -1349,13 +1349,13 @@ BandSettings Processor::readBandParameters (int band) const noexcept
     settings.placement = static_cast<ChannelPlacement> (std::clamp (
         parameters_[static_cast<std::size_t> (placementParameterIndex (band))]
             ->getChoiceIndex(), 0, kChannelPlacementCount - 1));
-    settings.frequencyHz = parameters_[static_cast<std::size_t> (parameterIndex (
-        band, BandParameterOffset::Frequency))]->getUnitsValue();
+    settings.frequencyHz = logParameters_[band].frequency.read (*parameters_[
+        static_cast<std::size_t> (parameterIndex (band, BandParameterOffset::Frequency))]);
     settings.gainDb = parameters_[static_cast<std::size_t> (parameterIndex (
         band, BandParameterOffset::Gain))]->getUnitsValue()
                     * readOutputGainScale();
-    settings.q = parameters_[static_cast<std::size_t> (parameterIndex (
-        band, BandParameterOffset::Q))]->getUnitsValue();
+    settings.q = logParameters_[band].q.read (*parameters_[
+        static_cast<std::size_t> (parameterIndex (band, BandParameterOffset::Q))]);
     settings.slopeDbPerOctave = parameters_[static_cast<std::size_t> (parameterIndex (
         band, BandParameterOffset::Slope))]->getUnitsValue();
     return sanitise (settings, getSampleRate());
@@ -1561,6 +1561,11 @@ void Processor::snapToPublishedParameters (bool resetState) noexcept
 
 bool Processor::adoptPublishedParameters (bool bypassTarget) noexcept
 {
+    // The active crossfade already defers new filters until completion.
+    // A held audition is the only consumer of intermediate band values.
+    if (transitionActive_ && ! (auditionReady_ && auditionHold_))
+        return false;
+
     std::array<BandSettings, kMaxBands> latest {};
     bool changed = false;
     for (int band = 0; band < kMaxBands; ++band)
@@ -1853,12 +1858,12 @@ void Processor::adoptDynamicParameters() noexcept
         next.rangeDb = static_cast<double> (parameters_[
             static_cast<std::size_t> (dynamicParameterIndex (
                 band, DynamicBandOffset::Range))]->getUnitsValue());
-        next.attackSeconds = static_cast<double> (parameters_[
+        next.attackSeconds = logParameters_[band].attack.read (*parameters_[
             static_cast<std::size_t> (dynamicParameterIndex (
-                band, DynamicBandOffset::Attack))]->getUnitsValue());
-        next.releaseSeconds = static_cast<double> (parameters_[
+                band, DynamicBandOffset::Attack))]);
+        next.releaseSeconds = logParameters_[band].release.read (*parameters_[
             static_cast<std::size_t> (dynamicParameterIndex (
-                band, DynamicBandOffset::Release))]->getUnitsValue());
+                band, DynamicBandOffset::Release))]);
         next.sidechainFilter = parameters_[static_cast<std::size_t> (
             dynamicFilterParameterIndex (band))]->getBool();
         const bool autoThreshold = parameters_[static_cast<std::size_t> (

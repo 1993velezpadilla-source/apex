@@ -378,7 +378,7 @@ public:
 #else
                 const double reductionGain=useHighRateGainTable_
                     ? lookupReductionGain(c.reduction)
-                    : std::exp(kDbGainExponent*c.reduction);
+                    : (c.reduction == 0.0 ? 1.0 : std::exp(kDbGainExponent*c.reduction));
 #endif
 #endif
                 double processed = delayed[ch] * reductionGain;

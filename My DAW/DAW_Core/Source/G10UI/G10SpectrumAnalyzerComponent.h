@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <array>
 #include "G10AnalyzerFifo.h"
 #include "../UICore/ApexPresentationClock.h"
 #include "../EQCore/ApexInteractiveEQSurface.h"
@@ -130,6 +131,7 @@ public:
         if (sampleRate > 0.0 && sampleRate != sampleRate_)
         {
             sampleRate_ = sampleRate;
+            updateBinRanges();
             resetAnalysis();
         }
     }
@@ -204,6 +206,7 @@ public:
     float getPeakBinHz() const noexcept { return peakHz_; }
 
 private:
+    void updateBinRanges() noexcept;
     void computeBars();
     void rebuildStaticCache();
     void rebuildTraceCache();
@@ -229,6 +232,9 @@ private:
     std::vector<float> barLevels_; // kNumBars smoothed 0..1 (display)
     std::vector<float> barTargetDb_;// kNumBars instantaneous dBFS
     std::vector<float> barLevelDb_; // kNumBars smoothed dBFS
+    struct BinRange { int first, last; };
+    std::array<BinRange, kNumBars> binRanges_ {};
+    std::array<float, kNumBars> traceX_ {};
     int accumCount_ = 0;
     float coherentGain_ = 0.5f;    // Hann CG, computed from the runtime window
     float peakDb_ = -300.0f;       // strongest bin, dBFS (last window)

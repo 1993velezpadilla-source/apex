@@ -8,6 +8,7 @@
 #include "ParametricEQLinearPhase.h"
 #include "ParametricEQCompactFIRRenderer.h"
 #include "ParametricEQResponseCore.h"
+#include "PrismLogUnits.h"
 #include "ParametricEQSpectralBlend.h"
 #include "../AnalysisCore/ApexSpectrumAnalyzerCore.h"
 #include "../DynamicsCore/ApexDynamicsCore.h"
@@ -341,7 +342,7 @@ private:
                                const BandSettings& rhs) noexcept;
     static bool placementChanged (const BandSettings& lhs,
                                   const BandSettings& rhs) noexcept;
-    BandSettings readBandParameters (int band) const noexcept;
+    BandSettings readBandParameters (int band) noexcept;
     DesignMode readDesignModeParameter() const noexcept;
     CharacterMode readCharacterModeParameter() const noexcept;
     bool readBypassParameter() const noexcept;
@@ -386,6 +387,9 @@ private:
     void invalidateAudition (bool incrementEpoch) noexcept;
 
     std::array<ParametricEQParameter*, kNumParameters> parameters_ {};
+    // Prepared or read only on the serialized DSP path, never by the editor.
+    struct LogParameters { PrismLogUnits frequency, q, attack, release; };
+    std::array<LogParameters, kMaxBands> logParameters_ {};
 
     Engine currentEngine_;
     Engine targetEngine_;

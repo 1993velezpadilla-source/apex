@@ -273,6 +273,8 @@ private:
                 }
             }
         }
+        // Once key detection finishes the tempo collector may keep going.
+        // Redraw on the result transition, not on every tempo polling tick.
         if (p.key.load()<0) {
             if (activeProfile!=p.getCurrentProgram()) restartEstimate();
             const auto& f=Processor::profiles[activeProfile];
@@ -287,11 +289,11 @@ private:
         }
         if (p.key.load()>=0) {
             if (p.bpm.load()>0) stopTimer();
-            if (p.analyzer.getTapMode()!=Analysis::SpectrumTapMode::Closed)
-                p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
+            const bool justLocked=p.analyzer.getTapMode()!=Analysis::SpectrumTapMode::Closed;
+            if (justLocked) p.analyzer.setTapMode(Analysis::SpectrumTapMode::Closed);
             if (!apply.isEnabled() && !projectKey.isEnabled()) status="Detected key and scale";
-             tracks.setEnabled(bool(p.setupTracks)); apply.setEnabled(bool(p.send)); projectKey.setEnabled(bool(p.applyKey));
-            repaint();
+            tracks.setEnabled(bool(p.setupTracks)); apply.setEnabled(bool(p.send)); projectKey.setEnabled(bool(p.applyKey));
+            if (justLocked) repaint();
         } else repaint(panel);
     }
     Processor& p;

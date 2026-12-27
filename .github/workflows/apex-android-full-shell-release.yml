@@ -79,7 +79,7 @@ jobs:
           done
       - name: Verify vocal replay, range learning, presets and take counters
         run: |
-          for source in Research/LiveTuneV3/Tests/{VoiceToolsTests,VocalPlaybackTests}.cpp Android/Tests/TakeDiagnosticsTests.cpp; do
+          for source in Research/LiveTuneV3/Tests/{VoiceToolsTests,VocalPlaybackTests}.cpp Android/Tests/TakeDiagnosticsTests.cpp Android/Tests/LiveTuneAndroidRestTests.cpp "My DAW/DAW_Core/Tests/PrismCacheProbe.cpp"; do
             g++ -std=c++17 -O2 -Wall -Wextra -Werror "$source" -o "$RUNNER_TEMP/apex-vocal-test"
             "$RUNNER_TEMP/apex-vocal-test"
           done

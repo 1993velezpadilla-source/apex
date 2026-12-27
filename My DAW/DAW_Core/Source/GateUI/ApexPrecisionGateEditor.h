@@ -244,8 +244,13 @@ private:
     private:Editor& editor_;
     };
     void updatePresetCaption(){
-        auto caption=processor_.getProgramName(processor_.getCurrentProgram());
-        if(processor_.isCurrentProgramModified())caption+=" *";
+        const int program=processor_.getCurrentProgram();
+        const bool modified=!processor_.matchesProgram(program);
+        if(program==captionProgram_ && modified==captionModified_)return;
+        captionProgram_=program;
+        captionModified_=modified;
+        auto caption=processor_.getProgramName(program);
+        if(modified)caption+=" *";
         caption+="  "+juce::String::charToString(0x2304);
         if(preset_.getButtonText()!=caption)preset_.setButtonText(caption);
     }
@@ -259,6 +264,8 @@ private:
     std::array<DAW::NativeParameterSlider,9> knobs_;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,9> attachments_;
     juce::TextButton preset_,previous_,next_;
+    int captionProgram_=-1;
+    bool captionModified_=false;
     int headerHeight_=52;
 };
 inline juce::AudioProcessorEditor* Processor::createEditor(){return new Editor(*this);}

@@ -66,6 +66,8 @@ private:
     float dragStartDb_ = 0.0f;
     float trackTop() const noexcept;
     float trackBottom() const noexcept;
+    float lastHandleY_ = -1.0f;
+    bool lastDragging_ = false;
     bool dragging_ = false;
     bool gestureActive_ = false;
     int lastDragY_ = 0;

@@ -145,13 +145,8 @@ public:
                 bool allow16=false) noexcept {
         // Some hosts request 16-frame slices of a larger callback. Keep the
         // same proven silence/loop checks and memory budget for those slices.
-#if defined(__ANDROID__) || (defined(JUCE_ANDROID) && JUCE_ANDROID)
-        constexpr bool android=true;
-#else
-        constexpr bool android=false;
-#endif
         const bool shortTail=n<32 && !(allow16 && n==16);
-        if(position<0 || n<=0 || (shortTail && !android) || n>256 || !e.ready || !e.shifter.live ||
+        if(position<0 || n<=0 || n>256 || !e.ready || !e.shifter.live ||
            e.controller.acquisition!=AcquisitionProfile::ExperimentalRecent10ms){
             interrupt();e.process(x,x,n);return;
         }
@@ -170,7 +165,7 @@ public:
             // zeros == filled proves every sample since prepare was +0.
             // Any real input or interrupted history forces normal processing
             // until the original full-history rest condition is met.
-            const bool fresh=android && s.filled<historySize && zeros==s.filled &&
+            const bool fresh=s.filled<historySize && zeros==s.filled &&
                 c.count==std::min(c.length,s.filled) && (c.analyzed || c.count<c.length) &&
                 c.logRatio==0 && !s.returning;
             const bool drained=zeros==historySize && c.analyzed && s.unvoiced>=int(s.sr*.012);

@@ -72,6 +72,7 @@ public:
                 inputDiffusers_[c][k].line.prepare(
                     std::max(4,static_cast<int>(std::round(
                         sampleRate_*(offsets[k]+c*1.1f)*0.001f))));
+        coefficientsReady_=false;
         setSettings(settings_);
         reset();
     }
@@ -101,7 +102,15 @@ public:
         s.width=clamp(s.width,0.0f,2.0f);
         s.mix=clamp(s.mix,0.0f,1.0f);
         s.ducking=clamp(s.ducking,0.0f,1.0f);
+        // The audio host supplies a full snapshot every callback. Mixing,
+        // ducking, width and modulation do not change the filter poles or FDN.
+        const bool reuse=coefficientsReady_ && settings_.mode==s.mode && settings_.era==s.era
+            && settings_.size==s.size && settings_.decaySeconds==s.decaySeconds
+            && settings_.dampingHz==s.dampingHz && settings_.lowCutHz==s.lowCutHz
+            && settings_.highCutHz==s.highCutHz;
         settings_=s;
+        if(reuse) return;
+        coefficientsReady_=true;
 
         // Modes are independently voiced: higher diffusion for plates,
         // longer separated reflections for halls, compact timing for rooms.
@@ -113,6 +122,7 @@ public:
         {
             const float delay=static_cast<float>(sampleRate_)*baseMs[i]*0.001f*scale;
             delayTargets_[i]=delay;
+            phaseSteps_[i]=(0.16f+0.047f*static_cast<float>(i))/static_cast<float>(sampleRate_);
             feedback_[i]=std::pow(0.001f,delay/
                 (static_cast<float>(sampleRate_)*s.decaySeconds));
         }
@@ -160,11 +170,10 @@ public:
         for(int i=0;i<8;++i)
         {
             smoothedDelay_[i]+=smoothAlpha_*(delayTargets_[i]-smoothedDelay_[i]);
-            const float rate=0.16f+0.047f*static_cast<float>(i);
-            phase_[i]+=rate/static_cast<float>(sampleRate_);
+            phase_[i]+=phaseSteps_[i];
             if(phase_[i]>=1.0f) phase_[i]-=1.0f;
             // Smooth sub-Hz modulation of fractionally interpolated FDN taps.
-            const float wobble=std::sin(6.283185307179586f*phase_[i])
+            const float wobble=settings_.modulation==0.f ? 0.f : std::sin(6.283185307179586f*phase_[i])
                 *settings_.modulation*static_cast<float>(sampleRate_)
                 *0.00022f*(settings_.era==2?0.75f:1.0f);
             float sampled=fdn_[i].tap(smoothedDelay_[i]+wobble);
@@ -241,6 +250,8 @@ private:
         return 1.0f-std::exp(-6.283185307179586f*hz/
                             static_cast<float>(sampleRate_));
     }
+    bool coefficientsReady_=false;
+    std::array<float,8> phaseSteps_{};
     Settings settings_{};
     double sampleRate_=48000.0;
     std::array<Delay,2> pre_{};

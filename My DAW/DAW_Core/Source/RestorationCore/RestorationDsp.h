@@ -91,15 +91,18 @@ private:
             for(int k=0;k<bins;++k) power[k]+=std::norm(spec[c][k])/channels;
         }
         // Broadband flatness steers adaptation away from pitched foreground.
-        double sum=0,logSum=0;
-        for(int k=2;k<bins;++k) {sum+=power[k];logSum+=std::log(power[k]+1.e-12f);}
-        const float flatness=float(std::exp(logSum/(bins-2))/(sum/(bins-2)+1.e-12));
+        // Room Lift tracks decaying peaks, so only Still Voice needs spectral flatness.
+        float speed=0;
+        if(mode==Mode::Noise) {
+            double sum=0,logSum=0;
+            for(int k=2;k<bins;++k) {sum+=power[k];logSum+=std::log(power[k]+1.e-12f);}
+            const float flatness=float(std::exp(logSum/(bins-2))/(sum/(bins-2)+1.e-12));
+            speed=flatness>.23f?learn:slowLearn*.10f;
+        }
         for(int k=0;k<bins;++k) {
             const float p=power[k];
             float gain=1;
             if(mode==Mode::Noise) {
-                const bool noiseLike=flatness>.23f;
-                const float speed=noiseLike?learn:slowLearn*.10f;
                 if(p<noise[k]) noise[k]+=(p-noise[k])*learn;
                 else noise[k]+=(p-noise[k])*speed;
                 // Protect isolated harmonics even during a noisy onset.

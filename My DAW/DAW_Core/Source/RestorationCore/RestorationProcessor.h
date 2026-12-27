@@ -90,11 +90,16 @@ public:
             state.replaceState(juce::ValueTree::fromXml(*xml));
     }
 private:
-    float trimGain() const noexcept {
+    float lastTrimDb=0.f, lastTrimGain=1.f;
+    float trimGain() noexcept {
         // A normalized JUCE slider round trip can return -4e-7 dB at
         // nominal zero. Keep the original signal exact at unity.
         const float db=trimRaw->load();
-        return std::abs(db)<1.e-6f ? 1.f : juce::Decibels::decibelsToGain(db);
+        if(db!=lastTrimDb) {
+            lastTrimGain=std::abs(db)<1.e-6f ? 1.f : juce::Decibels::decibelsToGain(db);
+            lastTrimDb=db;
+        }
+        return lastTrimGain;
     }
     // Single audio writer. The meter reader only exchanges the maximum for zero.
     static void publishPeak(std::atomic<float>& meter,float value) {

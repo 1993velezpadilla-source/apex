@@ -93,11 +93,24 @@ void G10BandFaderComponent::refreshFromParameter()
     if (! gainLabel_.isBeingEdited())
         gainLabel_.setText ((db > 0.0f ? "+" : "") + juce::String (db, 1), juce::dontSendNotification);
 
-    repaint();
+    // JUCE invalidates old/new eye bounds and changed label text itself.
+    // Between the start and end of a drag, only the gain strip between
+    // handle positions can also have changed. Include sub-pixel movement.
+    if (lastHandleY_ < 0.0f || lastDragging_ != dragging_)
+        repaint();
+    else if (lastHandleY_ != y)
+    {
+        const int top = (int) std::floor (juce::jmin (y, lastHandleY_)) - 2;
+        const int bottom = (int) std::ceil (juce::jmax (y, lastHandleY_)) + 2;
+        repaint (getWidth() / 2 - 2, top, 4, bottom - top);
+    }
+    lastHandleY_ = y;
+    lastDragging_ = dragging_;
 }
 
 void G10BandFaderComponent::resized()
 {
+    lastHandleY_ = -1.0f;
     gainLabel_.setBounds (1, getHeight() - 25, getWidth() - 2, 24);
     refreshFromParameter();
 }
@@ -158,6 +171,7 @@ void G10BandFaderComponent::paint (juce::Graphics& g)
     }
 
     // ---- Frequency + musical name + gain ------------------------------------
+    if (g.clipRegionIntersects ({ 0, 4, w, 29 }))
     {
         const G10BandInfo& info = kBandInfos[bandIndex_];
         const juce::Colour core = G10Colors::bandCore (bandIndex_);

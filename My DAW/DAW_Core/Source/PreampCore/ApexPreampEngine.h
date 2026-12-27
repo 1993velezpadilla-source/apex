@@ -28,13 +28,17 @@ public:
             channel.up.setCoefficients(float(sampleRate_*.5)*1.0208333f,sampleRate_*4,10);
             channel.down.setCoefficients(float(sampleRate_*.5)*1.0208333f,sampleRate_*4,10);
         }
-        setSettings(settings);reset();prepared_=true;
+        targetsValid_=false;setSettings(settings);reset();prepared_=true;
     }
     void setSettings(Settings s) noexcept {
         auto limit=[](float v,float lo,float hi,float fallback){return std::isfinite(v)?juce::jlimit(lo,hi,v):fallback;};
         s.input=limit(s.input,-24,24,0);s.drive=limit(s.drive,0,24,6);
         s.tone=limit(s.tone,-6,6,0);s.hp=limit(s.hp,0,300,0);
         s.output=limit(s.output,-24,12,0);s.mix=limit(s.mix,0,100,100);
+        if(targetsValid_ && last_.input==s.input && last_.drive==s.drive && last_.tone==s.tone
+           && last_.hp==s.hp && last_.output==s.output && last_.mix==s.mix && last_.character==s.character
+           && last_.link==s.link && last_.phase==s.phase && last_.bypass==s.bypass)return;
+        last_=s;targetsValid_=true;
         target_={gain(s.input),gain(s.drive),gain(-s.tone*.5f),gain(s.tone*.5f),
             1-std::exp(-juce::MathConstants<float>::twoPi*juce::jmax(10.0f,s.hp)*.64359425f/float(sampleRate_)),
             s.hp>=1?1.0f:0.0f,gain(s.output),s.mix*.01f,
@@ -48,8 +52,9 @@ public:
     void process(float* left,float* right,int samples) noexcept {
         if(!prepared_ || left==nullptr || samples<=0)return;
         inputPeak_=outputPeak_=0;
+        const bool smoothing=current_!=target_;
         for(int i=0;i<samples;++i){
-            for(size_t k=0;k<current_.size();++k){
+            if(smoothing)for(size_t k=0;k<current_.size();++k){
                 current_[k]+=(target_[k]-current_[k])*smoothing_;
                 if(std::abs(target_[k]-current_[k])<1.0e-7f)current_[k]=target_[k];
             }
@@ -102,6 +107,8 @@ private:
     struct Channel {APEX::G10::G10ButterworthAA up,down;float hp1=0,hp2=0,tone=0,dc=0;};
     std::array<Channel,2> channels_;
     std::array<float,Count> current_{},target_{};
+    Settings last_{};
+    bool targetsValid_=false;
     double sampleRate_=48000;
     float smoothing_=0,toneCoefficient_=0,dcCoefficient_=0,bias_=0,normalise_=1,inputPeak_=0,outputPeak_=0;
     bool prepared_=false;

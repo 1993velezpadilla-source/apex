@@ -968,8 +968,13 @@ public:
                 auto full = getLocalBounds().toFloat();
                 auto header = full.removeFromTop((float)kHostHeaderH);
 
-                floatingglass::header(g, header);
-                paintHeaderGrip(g, grip_.toFloat(), owner_.getName());
+                // Analyzer-only damage never needs the title, glass, or grip artwork.
+                if (g.clipRegionIntersects(header.getSmallestIntegerContainer().expanded(2)))
+                {
+                    floatingglass::header(g, header);
+                    if (g.clipRegionIntersects(grip_))
+                        paintHeaderGrip(g, grip_.toFloat(), owner_.getName());
+                }
 
                 // ── Content area fill ──
                 g.setColour(juce::Colour(0xFF1A1A1C));
