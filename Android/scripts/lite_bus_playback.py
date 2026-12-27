@@ -1,0 +1,148 @@
+"""Compare Lite previews using generated test tones on a disposable Android emulator."""
+import io
+import math
+import os
+from pathlib import Path
+import struct
+import subprocess
+import time
+import wave
+import xml.etree.ElementTree as ET
+import zipfile
+
+from test_project_cold_open import adb, choose, projectlog, screenshot, wait
+
+APP = 'com.xziel.apex.lite'
+OUT = Path("results")
+RATE = 48000
+TEST = "LiteBench.apexzip"
+node = ET.SubElement
+
+
+def package():
+    # Test-only audio and FX defaults. Do not embed any user projects.
+    data = io.BytesIO()
+    with wave.open(data, "wb") as w:
+        w.setparams((2, 2, RATE, 0, 'NONE', 'not compressed'))
+        one = b''.join(struct.pack('<hh', *([int(850*math.sin(i*2*math.pi*196/RATE))]*2)) for i in range(RATE))
+        w.writeframes(one*44)
+    audio = data.getvalue()
+    checksum = 14695981039346656037
+    for b in audio:
+        checksum = ((checksum ^ b) * 1099511628211) & 0xffffffffffffffff
+    src = "Media/0/calibration.wav"
+    manifest = ET.Element("APEXPackage", version="1")
+    node(manifest, "Asset", path=src, size=str(len(audio)), checksum=f"{checksum:x}")
+    doc = ET.Element("DAWProject", version="10", name="LiteBench", projectSampleRate="48000")
+    tracks, clips = node(doc, "Tracks"), node(doc, "Clips")
+    graph = node(doc, "RoutingGraph")
+    nodes, connections = node(graph, "Nodes"), node(graph, "Connections")
+    chains = node(doc, "PluginChains")
+
+    def route(t, title, kind, tr, to=None):
+        node(nodes, 'RoutingNode', id=t, name=title, type=kind, trackId=tr, channelCount="2", active="1")
+        if to:
+            node(connections, 'Connection', id='RC_'+t[3:], source=t, dest=to, type='0', gain='1.0', active='1', bypassed='0')
+
+    route("master", "Master", "3", "master")
+    voice = [('Live Tune V3', 'LiveTuneV3', 1096043571)]
+    bus = [('G10','G10',4665648),('Preamp','Preamp',1096306768),('Bloom Chorus','BloomChorus',1096303171),('Opto 2A','Opto2A',1330655809)]
+    for t in range(1,20):
+        ident = 'TRK_'+str(t)
+        title = 'Bus' if t == 19 else 'Source '+str(t)
+        node(tracks,"Track", id=ident, name=title, role='2' if t==19 else '0', index=str(t-1), volume='0.6', pan='0', hasPlugins='1')
+        route('RN_'+str(t), title, '1' if t==19 else '0', ident, 'master' if t in (1,19) else 'RN_19')
+        chain = node(node(chains,"TrackPlugins",trackId=ident),"PluginChain",chainOutputMixNormalized="1.0")
+        for i,(name,plugin,uid) in enumerate(bus if t == 19 else voice):
+            count = '2' if t==19 else '1'
+            slot = node(chain, 'Slot', index=str(i), bypassed=str(int(t<=2)), slotMixNormalized='1.0',slotMixBypass='0',executionMode='in_process')
+            node(slot,'Description',identitySchemaVersion='2',name='APEX '+name,descriptiveName='APEX '+name,
+                 pluginFormatName='APEX Native',manufacturerName='APEX',fileOrIdentifier='APEX::'+plugin,
+                 uniqueId=str(uid),deprecatedUid=str(uid),isInstrument='0',numInputChannels=count,numOutputChannels=count)
+            node(slot, 'Layout',mainInputChannels=count,mainOutputChannels=count)
+    node(node(tracks,"MasterTrack"),"Track",id="master",name="Master")
+    for i in range(21):
+        start = max(0,i-3)*2
+        node(clips,"AudioClip",id='CLP_'+str(i+1),trackID='TRK_'+str(1 if i==0 else 2+(i-1)%12),
+             name="Test "+str(i+1),sourceFile=src,type="0",startPosition=str(start*RATE),length=str((44 if i==0 else 7)*RATE),muted=str(int(i>=19)))
+    with zipfile.ZipFile(TEST, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.xml", ET.tostring(manifest))
+        archive.writestr("project.dawproj",ET.tostring(doc))
+        archive.writestr(src,audio)
+
+
+def shell(*args):
+    return adb("shell",*args)
+
+
+def record(path, name, *args):
+    data=shell(*args)
+    (path/name).write_text(data)
+    return data
+
+
+def run(turn, folder):
+    path=OUT/f"{turn}-{folder}"
+    path.mkdir()
+    apk,=Path(folder).rglob("*.apk")
+    aapt=Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0/aapt"
+    info=subprocess.check_output([aapt,"dump","badging",apk],text=True)
+    assert "package: name='"+APP+"'" in info and "native-code: 'x86_64'" in info
+    if turn>1:
+        assert 'Success' in adb('uninstall',APP)
+    assert 'Success' in adb('install','--no-incremental','-g',str(apk))
+    shell("wm","user-rotation","lock","0")
+    adb("logcat","-c")
+    shell("am","start","-W","-n",APP+"/.ApexImmersiveActivity")
+    time.sleep(6)
+    screenshot(path/"launch.png")
+    try:
+        choose(TEST,path)
+        wait(lambda:"restore=ready tracks=19 clips=21" in projectlog(),75,"project load")
+    finally:
+        print(projectlog(),flush=True)
+        (path/"restore.log").write_text(projectlog())
+        screenshot(path/"opened.png")
+    time.sleep(4)
+    screenshot(path/"ready.png")
+    shell("input","tap","355","1365")
+    time.sleep(2)
+    screenshot(path/"before.png")
+    shell("dumpsys","gfxinfo",APP,"reset")
+    t=time.monotonic()
+    for i in range(4):
+        y1,y2=('1080','410') if i<2 else ('410','1080')
+        shell('input','swipe','562',y1,'562',y2,'680')
+        time.sleep(1.6)
+    elapsed=time.monotonic()-t
+    info=record(path,"gfx.txt","dumpsys","gfxinfo",APP,"framestats")
+    mem=record(path,"ram.txt","dumpsys","meminfo",APP)
+    record(path,"audio.txt","dumpsys","media.audio_flinger")
+    screenshot(path/"after.png")
+    print(turn,folder,round(elapsed,2),[s.strip() for s in info.splitlines() if 'percentile' in s or 'Janky frames' in s or 'Total frames rendered' in s][:7],
+          [s.strip() for s in mem.splitlines() if 'TOTAL PSS' in s],flush=True)
+    shell("wm","user-rotation","lock","1")
+    time.sleep(3)
+    screenshot(path/"landscape.png")
+    events=adb("logcat","-b","events","-d","-s","am_anr:I","am_crash:I")
+    assert APP not in events and shell("pidof",APP),events
+    shell("am","force-stop",APP)
+
+
+if __name__=="__main__":
+    assert os.getenv("GITHUB_ACTIONS")=="true" and shell('getprop','ro.kernel.qemu')=='1'
+    assert "package:"+APP not in shell("pm","list","packages").splitlines()
+    OUT.mkdir()
+    package()
+    shell("settings","put","secure","immersive_mode_confirmations","confirmed")
+    shell("wm","fixed-to-user-rotation","enabled")
+    shell("wm","size","720x1500")
+    shell("wm","density","320")
+    shell("input","keyevent","KEYCODE_WAKEUP")
+    shell("wm","dismiss-keyguard")
+    record(OUT,"memory.txt","cat","/proc/meminfo")
+    record(OUT,"cpu.txt","cat","/sys/devices/system/cpu/online")
+    adb("push",TEST,"/sdcard/Download/"+TEST)
+    shell("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/"+TEST)
+    for turn,folder in enumerate(("old","new","new","old"),1):
+        run(turn,folder)
