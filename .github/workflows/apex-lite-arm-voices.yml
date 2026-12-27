@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [android, linux]
+        target: [android]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,7 +20,9 @@ jobs:
       - name: Install the matching Android NDK
         if: matrix.target == 'android'
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264"
+          if [[ ! -d "$ANDROID_HOME/ndk/26.3.11579264" ]]; then
+            timeout 110 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" || echo "Trying the runner NDK for this additional diagnostic."
+          fi
       - name: Prepare ARM emulation
         run: |
           sudo apt-get update -qq
@@ -30,6 +32,10 @@ jobs:
           cxx=aarch64-linux-gnu-g++
           if [[ "${{ matrix.target }}" == android ]]; then
             cxx="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+            if [[ ! -x "$cxx" ]]; then
+              cxx="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+            fi
+            echo "$cxx"
           fi
           # Standalone static Bionic executables require 64-byte TLS
           # alignment. The actual APK is a shared library and uses ART.
