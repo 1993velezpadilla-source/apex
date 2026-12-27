@@ -1,8 +1,8 @@
-name: Android 4 GiB session QA
+name: Android 4 GiB session FX QA
 
 on:
   push:
-    branches: [qa/full11-a15-4gb-20261227]
+    branches: [qa/full11-fx-4gb-20261227]
     paths:
       - ".github/workflows/qa-android-session.yml"
       - "Android/scripts/session_qa/**"
@@ -19,11 +19,8 @@ jobs:
     env:
       # 2 is the constrained control. Repeat on 4 while keeping RAM fixed.
       QA_CORES: '2'
-      BASELINE_RUN_ID: '52063678236'
-      BASELINE_SHA256: '7586e982e7ea35c7b12842f9a10ca84bb93000b92fbde1bf3349d883191d2246'
-      # Leave both candidate fields empty for baseline alone, or pin a second APK for ABBA.
-      CANDIDATE_RUN_ID: '52071424198'
-      CANDIDATE_SHA256: '4bd491fe21cc4470b72bac6896041de264380eb5f1023555f5be74b533da65ca'
+      BASELINE_RUN_ID: '52071424198'
+      BASELINE_SHA256: '4bd491fe21cc4470b72bac6896041de264380eb5f1023555f5be74b533da65ca'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,21 +38,13 @@ jobs:
           path: ${{ runner.temp }}/qa/recipient.pem
           retention-days: 1
           if-no-files-found: error
-      - name: Retrieve the baseline x86_64 package
+      - name: Retrieve the test x86_64 package
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.BASELINE_RUN_ID }}
           name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
           path: ${{ runner.temp }}/qa/apk
-      - name: Retrieve the candidate x86_64 package
-        if: env.CANDIDATE_RUN_ID != ''
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ env.CANDIDATE_RUN_ID }}
-          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
-          path: ${{ runner.temp }}/qa/candidate
       - name: Check binaries and install the API 33 image
         run: |
           set -euo pipefail
@@ -63,11 +52,6 @@ jobs:
           mv "$(find apk -name '*.apk' -print -quit)" preview.apk
           [[ "$BASELINE_RUN_ID" =~ ^[0-9]+$ && "$BASELINE_SHA256" =~ ^[0-9a-f]{64}$ ]]
           printf '%s  preview.apk\n' "$BASELINE_SHA256" | sha256sum -c
-          if [[ -n "$CANDIDATE_RUN_ID" || -n "$CANDIDATE_SHA256" ]]; then
-            [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ && "$CANDIDATE_SHA256" =~ ^[0-9a-f]{64}$ ]]
-            mv "$(find candidate -name '*.apk' -print -quit)" new.apk
-            printf '%s  new.apk\n' "$CANDIDATE_SHA256" | sha256sum -c
-          fi
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg python3-grpcio python3-protobuf protobuf-compiler libprotobuf-dev > tools.log
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" > sdk.log

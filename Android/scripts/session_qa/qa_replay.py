@@ -4,7 +4,7 @@
 Run qa_replay.py --apk /private/app.apk [--candidate /private/new.apk] --session /private/session.apexzip
                  --out /private/metrics.json [--repo .]
 Only the bounded, aggregate metrics in --out may leave the disposable runner.
-Use Python 3.10+, adb, qa_audio.py and ffmpeg. Seed APEX audio preferences only on a fresh, disposable userdebug emulator.
+Use Python 3.10+, adb, qa_audio.py and ffmpeg. Use a fresh, disposable emulator with the instrumented QA APK.
 """
 from __future__ import annotations
 import argparse
@@ -476,8 +476,6 @@ def continuity(metrics,output):
 
 def seed_timing(row):
     """Bootstrap the app's own timing file before importing any media."""
-    # Both QA builds implement the playback launch. Only the new build knows
-    # apex_test_rate. Correct the old build's 44100 seed on the test AVD.
     require(shell('getprop','ro.kernel.qemu')=='1' or shell('getprop','ro.boot.qemu')=='1','avd_only')
     adb('logcat','-c')
     shell('am','start','-W','-n',pkg+'/.ApexImmersiveActivity',
@@ -490,19 +488,8 @@ def seed_timing(row):
             break
         time.sleep(.4)
     shell('am','force-stop',pkg)
-    # Use only the just-installed, disposable QA package. In-place writes
-    # preserve ownership, SELinux labels and permissions on the app's file.
-    path='/data/user/0/'+pkg+'/DAW_Core/android-audio-v1.xml'
-    row['requested_rate']=48000 if row['build']=='candidate' else 44100
-    if report['profile']['debug_avd']:
-        xml=shell('cat',path,optional=True)
-        if 'block="2048"' in xml and 'rate="44100"' in xml:
-            shell("printf '%s' '<ApexAndroidAudio block=\"2048\" rate=\"48000\"/>' > "+path)
-        saved=shell('cat',path,optional=True)
-        if 'block="2048"' in saved and 'rate="48000"' in saved:
-            row.update(verified_preferences=True,requested_rate=48000)
-        else:
-            row['verified_preferences']=False
+    row['requested_rate']=48000
+    require(row.get('seed_boot'),'seed_unconfirmed')
 
 
 def transport(row,pid):
@@ -663,12 +650,9 @@ def configure():
     require(requested in (2,4) and arch=='x86_64' and api==33 and cores==requested and ram and 3584*1024<=ram<=4096*1024,'emulator_profile')
     report['profile']=dict(configured_mib=4096,guest_visible_kib=ram,api=api,arch='x86_64',cores=cores)
     require('package:'+pkg not in shell('pm','list','packages').splitlines(),'existing_installation')
-    if os.environ.get('ANDROID_SERIAL')=='emulator-5554' and shell('getprop','ro.debuggable')=='1':
-        adb('root',optional=True)
-        adb('wait-for-device',timeout=35)
-    report['profile']['debug_avd']=shell('id','-u')=='0'
+
     report['apk_sha256']={}
-    for build,apk in (('baseline',args.apk),('candidate',args.candidate)):
+    for build,apk in (('candidate',args.apk),):
         if apk is None: continue
         with zipfile.ZipFile(apk) as z:
             z.getinfo('lib/x86_64/libjuce_jni.so')
@@ -685,17 +669,41 @@ def configure():
     require(report['profile']['size'][1]>report['profile']['size'][0],'portrait_required')
 
 
-def trial_plan(peak,original,compare):
-    # Fresh installs in ABBA order balance warm-up. Report the original cursor separately.
-    order=('baseline','candidate','candidate','baseline') if compare else ('baseline','baseline')
-    # Separate a cold installation from the four balanced steady-state runs.
-    # Alternate the warm-up and the first measured build across CPU profiles.
-    if compare:
-        if os.environ.get('QA_CORES','2')=='4':
-            order=tuple('candidate' if b=='baseline' else 'baseline' for b in order)
-        warm='baseline' if order[0]=='candidate' else 'candidate'
-        order=(warm,)+order
-    return [(build,peak) for build in order]+[('candidate' if compare else 'baseline',original)]
+def fx_variants(reference):
+    """Only modify the saved bypass bit of each chosen insert on a disposable copy."""
+    paths={'original':reference}
+    with zipfile.ZipFile(reference) as source:
+        raw=source.read('project.dawproj')
+        for case,live,bus in [('live_off',True,False),('bus_off',False,True),('both_off',True,True)]:
+            root=ET.fromstring(raw)
+            changes=[]
+            for track in root.iter('TrackPlugins'):
+                for slot in track.iter('Slot'):
+                    is_live=slot.find('Description').get('fileOrIdentifier')=='APEX::LiveTuneV3'
+                    if slot.get('bypassed')=='0' and ((is_live and live) or (not is_live and bus and track.get('trackId')=='TRK_20')):
+                        changes.append(slot.get('pluginInstanceId'))
+                        slot.set('bypassed','1')
+            require(len(changes)==16*live+4*bus,'insert_count')
+            require(len(set(changes))==len(changes),'duplicate_insert')
+            changed=raw
+            for instance in changes:
+                pattern=rb'<Slot\b[^>]*?pluginInstanceId="'+re.escape(instance.encode())+rb'"[^>]*>'
+                changed,count=re.subn(pattern,lambda m:m[0].replace(b'bypassed="0"',b'bypassed="1"'),changed)
+                require(count==1,'insert_id')
+            require(ET.tostring(ET.fromstring(changed))==ET.tostring(root),'unexpected_edits')
+            paths[case]=reference.with_name(case+'.apexzip')
+            with zipfile.ZipFile(paths[case],'w') as out:
+                for item in source.infolist():
+                    if item.filename=='project.dawproj':
+                        out.writestr(item.filename,changed)
+                    else:
+                        with source.open(item) as a, out.open(item.filename,'w') as b:
+                            shutil.copyfileobj(a,b,1<<20)
+            with zipfile.ZipFile(paths[case]) as v:
+                require(v.testzip() is None and v.namelist()==source.namelist(), 'variant_integrity')
+                require(all(i.filename=='project.dawproj' or (i.CRC,i.file_size)==(v.getinfo(i.filename).CRC,v.getinfo(i.filename).file_size)
+                            for i in source.infolist()),'changed_media')
+    return paths
 
 
 def main():
@@ -731,19 +739,22 @@ def main():
             size=report['profile']['size']
             density=int(re.findall(r'\d+',shell('wm','density'))[-1])
             require(size==[1080,2400] and density==420,'unexpected_native_size')
-            trials=trial_plan(peak,args.session,args.candidate is not None)
-            for index,(build,source) in enumerate(trials):
+            variants=fx_variants(peak)
+            trials=('original','live_off','both_off','bus_off','original')
+            for index,variant in enumerate(trials):
+                build='candidate'
+                source=variants[variant]
                 if installed:
                     require('Success' in adb('uninstall',pkg,timeout=90),'uninstall_failed')
                     installed=False
-                apk=args.apk if build=='baseline' else args.candidate
+                apk=args.apk
                 require('Success' in adb('install','-g',apk,timeout=190),'install_failed')
                 installed=True
                 require(size==list(map(int,re.findall(r'(\d+)x(\d+)',shell('wm','size'))[-1]))
                         and density==int(re.findall(r'\d+',shell('wm','density'))[-1]),'display_mismatch')
                 row=dict(run=index+1,status='running',build=build,
-                         warmup=(args.candidate is not None and index==0),
-                         position_s=report['session']['positions_s'][int(source==peak)],
+                         warmup=(index==0),variant=variant,
+                         position_s=report['session']['positions_s'][1],
                          size=size,density=density)
                 report['runs'].append(row)
                 stage(row,'configure_qa_audio')
