@@ -1,6 +1,7 @@
 #include "../../Source/AutoKeyCore/ApexAutoKeyProcessor.h"
 #include "../../Source/DelayCore/ApexBubblegumDelayProcessor.h"
 #include "../../Source/ReverieCore/ApexReverieProcessor.h"
+#include "../../Source/UICore/GraphicsQuality.h"
 #include <stdexcept>
 #include <iostream>
 
@@ -101,9 +102,16 @@ void testAutoKeyAndSpace(const juce::File& folder) {
     };
     if(!changed(initialEcho,sampleGraph(*echoes,echoBounds)) || !changed(initialTail,sampleGraph(*tail,tailBounds)))
         throw std::runtime_error("Automated Mix did not change an effect response plot");
+    // Detached host snapshots must continue to track automation in Low.
+    const auto previousQuality=DAW::graphics::quality();
+    DAW::graphics::setQuality(DAW::graphics::Quality::Low);
+    const auto dryEcho=sampleGraph(*echoes,echoBounds), dryTail=sampleGraph(*tail,tailBounds);
     delay.getParameterAt(Delay::Mix).setValueNotifyingHost(.5f);
     reverb.floatAt(10).setValueNotifyingHost(.5f);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(1500);
+    if(!changed(dryEcho,sampleGraph(*echoes,echoBounds)) || !changed(dryTail,sampleGraph(*tail,tailBounds)))
+        throw std::runtime_error("Low quality stalled an automated Mix response preview");
+    DAW::graphics::setQuality(previousQuality);
     saveFrame(*echoes,folder,"BubblegumDelay");saveFrame(*tail,folder,"Reverie");
     for(const auto size:{juce::Point<int>{360,680},{740,340}}) {
         for(auto* effect:{echoes.get(),tail.get()}) {

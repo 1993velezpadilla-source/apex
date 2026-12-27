@@ -326,7 +326,8 @@ private:
     }
     void timerCallback() override
     {
-        if (!isShowing()) return;
+        // Detached editors can still render host previews and follow automation.
+        if (getParentComponent() != nullptr && !isShowing()) return;
         syncFromParameters();
         const double bpm=processor_.getHostTempoForDisplay();
         std::array<float,ParameterCount> values{};

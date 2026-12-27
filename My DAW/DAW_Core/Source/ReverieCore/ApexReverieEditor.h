@@ -183,7 +183,8 @@ public:
 private:
     void timerCallback() override
     {
-        if (!isShowing()) return;
+        // Detached editors can still render host previews and follow automation.
+        if (getParentComponent() != nullptr && !isShowing()) return;
         bool changed=false;
         for(int i=0;i<10;++i)
             if(!dragging_[i])

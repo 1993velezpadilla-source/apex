@@ -494,7 +494,8 @@ private:
 
     void timerCallback() override
     {
-        if(!isShowing()) return;
+        // Detached editors can still render host previews and follow automation.
+        if (getParentComponent() != nullptr && !isShowing()) return;
         if(activeValueControl_==nullptr && valueReadout_.isVisible()
            && valueReadoutHideAtMs_>0.0
            && juce::Time::getMillisecondCounterHiRes()>=valueReadoutHideAtMs_)

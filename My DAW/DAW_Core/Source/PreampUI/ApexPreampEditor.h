@@ -153,7 +153,7 @@ private:
     private:Editor& editor_;
     };
     void sync(){const int style=processor_.settings().character;for(int i=0;i<3;++i)characters_[(size_t)i].setToggleState(i==style,juce::dontSendNotification);auto name=processor_.getProgramName(processor_.getCurrentProgram());if(processor_.modified())name+=" *";name+="  "+juce::String::charToString(0x2304);if(preset_.getButtonText()!=name)preset_.setButtonText(name);visual_.refreshCurve();}
-    void timerCallback() override {if(isShowing())sync();}
+    void timerCallback() override {if(getParentComponent()==nullptr || isShowing())sync();}
     inline static constexpr const char* labels_[6]={"INPUT","DRIVE","TONE","LOW CUT","OUTPUT","COLOUR MIX"};
     Processor& processor_;SpaceUI::InstrumentEffectLook skin_{SpaceUI::preampFinish};Content content_{*this};Visual visual_;
     std::array<DAW::NativeParameterSlider,6> knobs_;std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,6> attachments_;

@@ -821,7 +821,8 @@ private:
     }
     void timerCallback() override
     {
-        if (!isShowing()) return;
+        // Detached editors can still render host previews and follow automation.
+        if (getParentComponent() != nullptr && !isShowing()) return;
         auto reflect=[this](juce::Slider& slider,int i){
             if (slider.isMouseButtonDown()) return;
             for (auto* child : slider.getChildren())
