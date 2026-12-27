@@ -3709,10 +3709,10 @@ private:
         // Parallel processing supplies a separate buffer per worker.
        #if JUCE_ANDROID
         // The immutable outgoing span below is also used by the send pass.
-        // Avoid two unused copies for every track in every tiny live slice.
+        // Only a PreFX sidechain consumes these copies, independent of
+        // callback length. Leave offline and stem exports unchanged.
         const auto outgoing = snap->outgoingEdges(nodeMeta->id);
-        bool needsPreFx = numSamples > SoundEngine::PlaybackReadAhead::window
-            || inOfflineVocalRender_ || offlineStemRenderMask_;
+        bool needsPreFx = inOfflineVocalRender_ || offlineStemRenderMask_;
         if (!needsPreFx)
             for (const auto& edge : outgoing)
                 if (edge.type == ConnectionType::Sidechain && edge.tapPoint == TapPoint::PreFX
@@ -4039,38 +4039,43 @@ private:
 #else
             const bool researchCompensated=false;
 #endif
-            if (edge.destNodeId == "master" && !researchCompensated &&
-                (int)masterPdcScratchL_.size() >= numSamples &&
-                (int)masterPdcScratchR_.size() >= numSamples)
+            if (edge.destNodeId == "master" && !researchCompensated)
             {
-                std::memcpy(masterPdcScratchL_.data(), tbL, sizeof(float) * (size_t)numSamples);
-                std::memcpy(masterPdcScratchR_.data(), tbR, sizeof(float) * (size_t)numSamples);
-
-                // C6: monitoring-PDC mode for all live-monitored
-                // tracks — Bypass skips compensation (performer latency),
-                // Reduced caps it, Full keeps previous behaviour.
-                int pdcDelayOverride = -1;
-                if (liveInputWasAdded)
+                if ((int)masterPdcScratchL_.size() < numSamples ||
+                    (int)masterPdcScratchR_.size() < numSamples)
                 {
-                    using MonMode = DAW::LiveMonitoringBypassCore::Mode;
-                    const auto monMode = (MonMode) monitoringPdcMode_.load(std::memory_order_acquire);
-                    if (monMode == MonMode::Bypass)
-                        pdcDelayOverride = 0;
-                    else if (monMode == MonMode::Reduced)
-                        pdcDelayOverride = juce::jmin(masterPdc_.getEdgeDelay(edge.id), monitoringPdcReducedCap_);
+                    // Never replay stale delay history after an oversized block.
+                    masterPdc_.invalidateStreamingHistoryForTimelineSwitch();
                 }
+               #if JUCE_ANDROID
+                // processEdge is a no-op for a zero-delay programme edge.
+                // Live overrides still need its ring history and crossfades.
+                else if (liveInputWasAdded || masterPdc_.getEdgeDelay(edge.id) > 0)
+               #else
+                else
+               #endif
+                {
+                    std::memcpy(masterPdcScratchL_.data(), tbL, sizeof(float) * (size_t)numSamples);
+                    std::memcpy(masterPdcScratchR_.data(), tbR, sizeof(float) * (size_t)numSamples);
 
-                masterPdc_.processEdge(edge.id, masterPdcScratchL_.data(), masterPdcScratchR_.data(), numSamples, pdcDelayOverride);
-                routeSrcL = masterPdcScratchL_.data();
-                routeSrcR = masterPdcScratchR_.data();
-            }
-            else if(edge.destNodeId == "master" && !researchCompensated)
-            {
-                // An unexpected oversized callback cannot allocate on RT.
-                // Pass the original audio (no compensation this block) and
-                // invalidate dormant legacy taps so no stale delay samples
-                // replay when a normal-sized callback resumes.
-                masterPdc_.invalidateStreamingHistoryForTimelineSwitch();
+                    // C6: monitoring-PDC mode for all live-monitored
+                    // tracks — Bypass skips compensation (performer latency),
+                    // Reduced caps it, Full keeps previous behaviour.
+                    int pdcDelayOverride = -1;
+                    if (liveInputWasAdded)
+                    {
+                        using MonMode = DAW::LiveMonitoringBypassCore::Mode;
+                        const auto monMode = (MonMode) monitoringPdcMode_.load(std::memory_order_acquire);
+                        if (monMode == MonMode::Bypass)
+                            pdcDelayOverride = 0;
+                        else if (monMode == MonMode::Reduced)
+                            pdcDelayOverride = juce::jmin(masterPdc_.getEdgeDelay(edge.id), monitoringPdcReducedCap_);
+                    }
+
+                    masterPdc_.processEdge(edge.id, masterPdcScratchL_.data(), masterPdcScratchR_.data(), numSamples, pdcDelayOverride);
+                    routeSrcL = masterPdcScratchL_.data();
+                    routeSrcR = masterPdcScratchR_.data();
+                }
             }
             auto* dstL = destBuf.getWritePointer(0);
             auto* dstR = destBuf.getWritePointer(juce::jmin(1, destBuf.getNumChannels() - 1));

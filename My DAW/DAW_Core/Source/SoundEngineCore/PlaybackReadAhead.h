@@ -16,11 +16,13 @@ class PlaybackReadAhead final
 public:
     static constexpr int window = 96;
     static constexpr unsigned capacity = 64;
-    // A 192-frame delivery can be rendered in-place in isolated clip scratch.
-    // No larger cache, extra waiting, or advance into the next callback.
+    // Android can deliver e.g. 240, 256 or 960 frames even with 2048
+    // selected. Anything >= window renders directly into checked clip
+    // scratch. Only shorter slices ever touch the 96-frame cache.
+    static constexpr int maxDirectFrames = 2048;
     static constexpr bool acceptsBlock(int n) noexcept
     {
-        return (n > 0 && n <= window) || n == 192;
+        return n > 0 && n <= maxDirectFrames;
     }
     struct Cursor { unsigned slot = capacity; };
 
