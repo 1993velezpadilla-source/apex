@@ -349,7 +349,7 @@ def run_case(output: Path, renderer: str, scene: str, repeat: int,
              retain_translated_timeline: bool = False,
              legacy_full_tree_raster: bool = False,
              pan_replay: str = "normal", cold_scroll_replay: bool = False,
-             prepare_edges: bool = True, ruler_atlas: bool = False) -> dict:
+             prepare_edges: bool = True, ruler_atlas: bool = False, quality: str = "") -> dict:
     variant = "retained-scroll" if retain_translated_timeline else (
         "precise-damage" if precise_arranger_damage else (
             "horizontal-reuse" if reuse_horizontal_bitmaps else renderer))
@@ -368,7 +368,7 @@ def run_case(output: Path, renderer: str, scene: str, repeat: int,
     adb("shell", "pm", "grant", PACKAGE, "android.permission.RECORD_AUDIO")
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ApexImmersiveActivity",
-        "--es", "apex_renderer", renderer, "--es", "apex_scene", scene,
+        "--es", "apex_test_graphics", quality, "--es", "apex_renderer", renderer, "--es", "apex_scene", scene,
         "--ez", "apex_master_preview_suppressed",
         "true" if suppress_master_preview else "false",
         "--ez", "apex_horizontal_bitmap_reuse",
@@ -415,6 +415,8 @@ def run_case(output: Path, renderer: str, scene: str, repeat: int,
         time.sleep(0.5)
     full_log = dump_logcat("-v", "threadtime")
     (output / f"{name}-logcat.txt").write_text(full_log)
+    if quality and "QUALITY " + quality not in full_log:
+        raise RuntimeError(f"Graphics preference not confirmed for {quality}")
     if retain_translated_timeline and scene == "empty" and repeat == 1:
         for line in [x for x in full_log.splitlines() if "TIMELINE_COVERAGE_BLOCK " in x][:8]:
             print(f"[TIMELINE-COVERAGE] {name} {line.split('TIMELINE_COVERAGE_BLOCK ', 1)[1]}", flush=True)
@@ -550,6 +552,23 @@ def main() -> int:
             adb("shell", "pm", "disable-user", "--user", "0", launcher)
     adb("install", "-r", "-g", str(args.apk.resolve()))
     time.sleep(15)  # cold-boot system setup is outside the measurement
+    if args.memory_mib == 4096 and __import__("os").getenv("APEX_GRAPHICS_TEST") == "1":
+        failures = []
+        for n, quality in enumerate(("High", "Medium", "Low", "Low", "Medium", "High"), 1):
+            dest = args.output / f"{n}-{quality}"
+            dest.mkdir(exist_ok=True)
+            try:
+                result = run_case(dest, "optimized-canvas", "playback", n, precise_arranger_damage=True,
+                                  cold_scroll_replay=False, prepare_edges=False, ruler_atlas=True, quality=quality)
+                summary = profile_summary(result["phases"])
+                (dest / "summary.json").write_text(json.dumps(summary, indent=2))
+                print(n, quality, summary, flush=True)
+            except Exception as error:
+                print(n, quality, str(error), flush=True)
+                failures.append(str(error))
+                (dest / "failure.txt").write_text(str(error))
+                (dest / "diagnostic.txt").write_text(dump_logcat("-v", "threadtime"))
+        return int(bool(failures))
     results = []
     failures = []
     try:
