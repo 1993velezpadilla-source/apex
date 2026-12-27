@@ -18,7 +18,7 @@ jobs:
         with:
           name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
           path: tested-apk
-          run-id: 52153757196
+          run-id: 52157310289
           github-token: ${{ github.token }}
       - name: Prepare disposable emulator
         run: |
@@ -36,7 +36,7 @@ jobs:
           emulator-boot-timeout: 600
           cores: 2
           ram-size: 4096M
-          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu off -noaudio -no-snapshot -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
           script: python3 Android/scripts/check_lite.py --apk "$(find tested-apk -name '*.apk' -print -quit)"
       - if: always()
         uses: actions/upload-artifact@v4
