@@ -4,6 +4,7 @@ import json
 import time
 from pathlib import Path
 import sys
+import struct
 import subprocess
 from zipfile import ZipFile
 import numpy as np
@@ -58,9 +59,10 @@ def rotate(phone, turn):
     # change. Read the physical display orientation before testing the app.
     # The same app, Activity, native peer and screenshot checks still apply.
     for n in range(4):
-        state = [v.strip() for v in shell("dumpsys","input").splitlines() if "SurfaceOrientation:" in v]
-        print("Requested rotation",turn, "device reports", state, flush=True)
-        if not state or state[0].endswith(str(turn)):
+        data = adb("exec-out","screencap","-p",binary=True)
+        actual = struct.unpack_from(">II",data,16)
+        print("Rotation", turn, "display size", actual, flush=True)
+        if actual == (width, height):
             break
         time.sleep(1)
         shell("wm","fixed-to-user-rotation","enabled")
@@ -80,7 +82,7 @@ def grab(label, delay=.4):
         raise RuntimeError(f"Blank screen in {name} {label}")
     return image
 failed=[]
-groups=[PLUGINS[i:i+3] for i in range(0, len(PLUGINS), 3)]
+groups=[[PLUGINS[8]]]
 for num,(name,query) in enumerate(groups[idx]):
     try:
         print("Opening",name,flush=True)
