@@ -15,6 +15,7 @@ inline Box disc(float x, float y, float r) noexcept { return { x-r, y-r, 2*r, 2*
 
 inline void glow(G& g, float x, float y, float r, Ink tint)
 {
+    if constexpr (hardware::liteHardware) return;
     g.setGradientFill(juce::ColourGradient(tint, x, y, tint.withAlpha(0.f), x+r, y, true));
     g.fillEllipse(disc(x,y,r));
 }
@@ -23,6 +24,14 @@ inline void lens(G& g, Box bounds, bool compact)
 {
     const auto b = bounds.reduced(3.f);
     if (b.getWidth() < 8.f || b.getHeight() < 8.f) return;
+    if constexpr (hardware::liteHardware)
+    {
+        g.setColour(Ink(0xff424755));
+        g.drawRect(b, 1.f);
+        g.setColour(Ink(0xff15171e));
+        g.fillRect(b.reduced(1.f));
+        return;
+    }
     const float x=b.getX(), y=b.getY(), w=b.getWidth(), h=b.getHeight();
     const float lip=compact ? juce::jmin(26.f,h*.07f) : 8.f;
     const float c=juce::jmin(36.f,w*.14f,h*.16f);
@@ -71,12 +80,15 @@ inline void lens(G& g, Box bounds, bool compact)
 
 inline void emblem(G& g, Box b)
 {
-    const auto x=b.getCentreX(), y=b.getCentreY();
-    glow(g,x,y,b.getWidth()*.53f,Ink(0x82eb00d2));
-    juce::Path orbit;
-    orbit.addEllipse(b.withSizeKeepingCentre(b.getWidth(), b.getHeight()*.53f));
-    g.setGradientFill(juce::ColourGradient(Ink(0xc4ff308f),b.getX(),y,Ink(0xb26972ff),b.getRight(),y,false));
-    g.strokePath(orbit,juce::PathStrokeType(.85f),juce::AffineTransform::rotation(-.37f,x,y));
+    if constexpr (!hardware::liteHardware)
+    {
+        const auto x=b.getCentreX(), y=b.getCentreY();
+        glow(g,x,y,b.getWidth()*.53f,Ink(0x82eb00d2));
+        juce::Path orbit;
+        orbit.addEllipse(b.withSizeKeepingCentre(b.getWidth(), b.getHeight()*.53f));
+        g.setGradientFill(juce::ColourGradient(Ink(0xc4ff308f),b.getX(),y,Ink(0xb26972ff),b.getRight(),y,false));
+        g.strokePath(orbit,juce::PathStrokeType(.85f),juce::AffineTransform::rotation(-.37f,x,y));
+    }
     hardware::apexEye(g,b.withSizeKeepingCentre(b.getWidth()*.77f,b.getHeight()*.57f),1.f);
 }
 
@@ -97,6 +109,14 @@ inline void labels(G& g, Box area)
 
 inline void scrollbar(G& g, Box track, Box thumb)
 {
+    if constexpr (hardware::liteHardware)
+    {
+        g.setColour(Ink(0xff424755));
+        g.fillRect(track);
+        g.setColour(Ink(0xffff4788));
+        g.fillRect(thumb);
+        return;
+    }
     g.setColour(Ink(0x883b3058)); g.fillRoundedRectangle(track,2.5f);
     g.setGradientFill(juce::ColourGradient(Ink(0xffb15aff),thumb.getTopLeft(),
                                             Ink(0xff00e4ff),thumb.getBottomLeft(),false));
@@ -118,17 +138,27 @@ struct ScrollSkin final : juce::LookAndFeel_V4
 inline void sidechain(G& g,float x,float y,bool on)
 {
     const Box key(x-13.5f,y-12.5f,27.f,25.f);
-    if (on) glow(g,x,y,23.f,Ink(0xac00dbff));
-    g.setGradientFill(juce::ColourGradient(Ink(on?0xff0a425f:0xff382540),key.getTopLeft(),
-                                           Ink(0xff0d1021),key.getBottomLeft(),false));
-    g.fillRoundedRectangle(key,5.f);
-    if (on)
+    if constexpr (hardware::liteHardware)
     {
-        g.setColour(Ink(0x4800dcff)); g.drawRoundedRectangle(key,5.f,4.2f);
+        g.setColour(Ink(on ? 0xff00cbff : 0xff424755));
+        g.fillRect(key);
+        g.setColour(Ink(on ? 0xff0a425f : 0xff252833));
+        g.fillRect(key.reduced(1.f));
     }
-    g.setGradientFill(juce::ColourGradient(Ink(on?0xff87ffff:0xffb099ba),key.getTopLeft(),
-                                           Ink(on?0xff00cbff:0xff675375),key.getBottomRight(),false));
-    g.drawRoundedRectangle(key,5.f,on?1.55f:.8f);
+    else
+    {
+        if (on) glow(g,x,y,23.f,Ink(0xac00dbff));
+        g.setGradientFill(juce::ColourGradient(Ink(on?0xff0a425f:0xff382540),key.getTopLeft(),
+                                               Ink(0xff0d1021),key.getBottomLeft(),false));
+        g.fillRoundedRectangle(key,5.f);
+        if (on)
+        {
+            g.setColour(Ink(0x4800dcff)); g.drawRoundedRectangle(key,5.f,4.2f);
+        }
+        g.setGradientFill(juce::ColourGradient(Ink(on?0xff87ffff:0xffb099ba),key.getTopLeft(),
+                                               Ink(on?0xff00cbff:0xff675375),key.getBottomRight(),false));
+        g.drawRoundedRectangle(key,5.f,on?1.55f:.8f);
+    }
     g.setColour(Ink(on?0xffffffff:0xffcdc9da));
     g.setFont(juce::Font(juce::FontOptions(12.f)));
     g.drawText("SC",key,juce::Justification::centred);
@@ -139,17 +169,27 @@ inline void bubble(G& g,float x,float y,float r,float gain,bool active)
     if (r<1.f) return;
     const auto b=disc(x,y,r);
     const Ink hue(active?0xff00e8ff:0xffb9bfce);
-    juce::ColourGradient sphere(Ink(0xff090a17),x,y,Ink(active?0xff562267:0xff595968),x+r,y,true);
-    sphere.addColour(.67,Ink(active?0xff120d24:0xff181923));
-    sphere.addColour(.90,Ink(active?0xff2b1641:0xff30313c));
-    g.setGradientFill(sphere); g.fillEllipse(b);
-    g.setGradientFill(juce::ColourGradient(Ink(active?0xffff99ff:0xff9a9da7),b.getTopLeft(),
-                                           Ink(active?0xff9d66ff:0xff434753),b.getBottomRight(),false));
-    g.drawEllipse(b,.87f);
-    glow(g,x-r*.46f,y-r*.62f,r*.43f,Ink(active?0xe1ff86f5:0x56c8c9d0));
-    glow(g,x+r*.34f,y+r*.75f,r*.34f,Ink(active?0xc6ff46ba:0x30babccc));
-    g.setColour(Ink(active?0xfbffffff:0x74ffffff));
-    g.fillEllipse(x-r*.59f,y-r*.73f,r*.25f,r*.115f);
+    if constexpr (hardware::liteHardware)
+    {
+        g.setColour(Ink(0xff424755));
+        g.fillEllipse(b);
+        g.setColour(Ink(0xff252833));
+        g.fillEllipse(b.reduced(1.f));
+    }
+    else
+    {
+        juce::ColourGradient sphere(Ink(0xff090a17),x,y,Ink(active?0xff562267:0xff595968),x+r,y,true);
+        sphere.addColour(.67,Ink(active?0xff120d24:0xff181923));
+        sphere.addColour(.90,Ink(active?0xff2b1641:0xff30313c));
+        g.setGradientFill(sphere); g.fillEllipse(b);
+        g.setGradientFill(juce::ColourGradient(Ink(active?0xffff99ff:0xff9a9da7),b.getTopLeft(),
+                                               Ink(active?0xff9d66ff:0xff434753),b.getBottomRight(),false));
+        g.drawEllipse(b,.87f);
+        glow(g,x-r*.46f,y-r*.62f,r*.43f,Ink(active?0xe1ff86f5:0x56c8c9d0));
+        glow(g,x+r*.34f,y+r*.75f,r*.34f,Ink(active?0xc6ff46ba:0x30babccc));
+        g.setColour(Ink(active?0xfbffffff:0x74ffffff));
+        g.fillEllipse(x-r*.59f,y-r*.73f,r*.25f,r*.115f);
+    }
     // Centre every layer on the glass rim. Filled sectors keep the end
     // radial even when the gain is only a fraction above silence.
     const float angle = angleForGain(gain);
@@ -163,9 +203,9 @@ inline void bubble(G& g,float x,float y,float r,float gain,bool active)
             g.setColour(colour);
             g.fillPath(arc);
         };
-        if (active) band(halfWidth*2.15f,hue.withAlpha(.18f));
+        if (!hardware::liteHardware && active) band(halfWidth*2.15f,hue.withAlpha(.18f));
         band(halfWidth,hue);
-        band(halfWidth*.32f,Ink(active?0xffccffff:0xffd3d6df));
+        if constexpr (!hardware::liteHardware) band(halfWidth*.32f,Ink(active?0xffccffff:0xffd3d6df));
     }
     // Taper the index to the exact endpoint so its width cannot mask the arc.
     const Point centre(x,y);
@@ -187,6 +227,12 @@ inline void pulse(G& g,float x,float y,float radius,float t,bool creating)
 {
     if(t>=1.f || t<0.f) return;
     const float amount=creating?1.f-t:t,fade=std::sin(t*juce::MathConstants<float>::pi);
+    if constexpr (hardware::liteHardware)
+    {
+        g.setColour(Ink(creating ? 0xff4feaff : 0xffff4788).withAlpha(fade));
+        g.drawEllipse(disc(x, y, radius * (.82f + .3f * amount)), 1.f);
+        return;
+    }
     const int count=creating?7:11;
     if (!creating)
     {
@@ -218,20 +264,31 @@ inline void row(G& g,Box b,const juce::String& name, int number,Ink colour,const
     const float radius=juce::jmin(18.8f,b.getHeight()*.36f,layout.hitHalf*.86f);
     const float ringRadius=radius*.61f;
     const auto tint=colour.withAlpha(1.f).withMultipliedBrightness(1.38f);
-    g.setGradientFill(juce::ColourGradient(tint.withAlpha(s.selectedMaster?.3f:.15f),x,cy,
-                       tint.withAlpha(0.f),x+juce::jmin(72.f,b.getWidth()),cy,false));
-    g.fillRoundedRectangle(b.reduced(1.f,.65f),8.f);
-    if (s.hover||s.selectedMaster)
+    if constexpr (hardware::liteHardware)
     {
-        g.setColour(Ink(s.selectedMaster?0x2fff72c0:0x0cffffff));
-        g.fillRoundedRectangle(b.reduced(1.f,.65f),8.f);
+        auto face = b.reduced(1.f);
+        g.setColour(tint);
+        g.fillRect(face.removeFromLeft(3.f));
+        g.setColour(Ink(s.selectedMaster ? 0xff412037 : s.hover ? 0xff2f3340 : 0xff1b1e27));
+        g.fillRect(face);
     }
-    g.setColour(Ink(0x359d91bc)); g.fillRect(x+8.f,b.getBottom()-.55f,b.getWidth()-10.f,.55f);
-    juce::Path edge;
-    edge.startNewSubPath(x+8.f,b.getY()+3.f);edge.lineTo(x+1.8f,cy-9.f);
-    edge.lineTo(x+1.8f,cy+9.f);edge.lineTo(x+8.f,b.getBottom()-3.f);
-    g.setColour(tint.withAlpha(.19f));g.strokePath(edge,juce::PathStrokeType(4.5f));
-    g.setColour(tint);g.strokePath(edge,juce::PathStrokeType(1.44f));
+    else
+    {
+        g.setGradientFill(juce::ColourGradient(tint.withAlpha(s.selectedMaster?.3f:.15f),x,cy,
+                           tint.withAlpha(0.f),x+juce::jmin(72.f,b.getWidth()),cy,false));
+        g.fillRoundedRectangle(b.reduced(1.f,.65f),8.f);
+        if (s.hover||s.selectedMaster)
+        {
+            g.setColour(Ink(s.selectedMaster?0x2fff72c0:0x0cffffff));
+            g.fillRoundedRectangle(b.reduced(1.f,.65f),8.f);
+        }
+        g.setColour(Ink(0x359d91bc)); g.fillRect(x+8.f,b.getBottom()-.55f,b.getWidth()-10.f,.55f);
+        juce::Path edge;
+        edge.startNewSubPath(x+8.f,b.getY()+3.f);edge.lineTo(x+1.8f,cy-9.f);
+        edge.lineTo(x+1.8f,cy+9.f);edge.lineTo(x+8.f,b.getBottom()-3.f);
+        g.setColour(tint.withAlpha(.19f));g.strokePath(edge,juce::PathStrokeType(4.5f));
+        g.setColour(tint);g.strokePath(edge,juce::PathStrokeType(1.44f));
+    }
     float left=x+10.f;
     const float limit=sx-20.f;
     if (number>0 && layout.sc>101.f)
@@ -260,7 +317,8 @@ inline void row(G& g,Box b,const juce::String& name, int number,Ink colour,const
         else
         {
             const auto circle=disc(dx,cy,ringRadius);
-            g.setGradientFill(juce::ColourGradient(Ink(0xff422448),circle.getTopLeft(),Ink(0xff18102c),circle.getBottomRight(),false));
+            if constexpr (hardware::liteHardware) g.setColour(Ink(0xff252833));
+            else g.setGradientFill(juce::ColourGradient(Ink(0xff422448),circle.getTopLeft(),Ink(0xff18102c),circle.getBottomRight(),false));
             g.fillEllipse(circle);g.setColour(Ink(0x9cbf86db)); g.drawEllipse(circle,.8f);
             g.setColour(Ink(0xfffaf7ff));const float d=ringRadius*.37f;
             g.drawLine(dx-d,cy-d,dx+d,cy+d,1.36f);g.drawLine(dx+d,cy-d,dx-d,cy+d,1.36f);

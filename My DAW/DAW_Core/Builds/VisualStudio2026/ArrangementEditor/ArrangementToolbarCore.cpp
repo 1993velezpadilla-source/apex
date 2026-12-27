@@ -117,9 +117,14 @@ namespace ArrangementEditor
         auto b = getLocalBounds();
 
         // Background
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(juce::Colour(0xff15171e));
+        g.fillRect(b);
+#else
         g.setColour(fromU32(Col::bg));
         g.fillRect(b);
 
+#endif
         // Bottom border
         g.setColour(fromU32(Col::border));
         g.drawHorizontalLine(b.getBottom() - 1, 0.f, (float)b.getWidth());

@@ -6,6 +6,7 @@
 // =============================================================================
 
 #include "ApexTuneToolBarComponent.h"
+#include "../PluginHostCore/ApexLitePluginPaint.h"
 #include "ApexTuneColors.h"
 #include "../UICore/ApexSelectionSheet.h"
 #include "../VocalTuneCore/ApexScaleSnapCore.h"
@@ -309,11 +310,16 @@ void ApexTuneToolBarComponent::paint (juce::Graphics& g)
     for (auto* s : {&correctionSlider_, &driftSlider_, &modulationSlider_, &formantSlider_, &gainSlider_})
     {
         auto face = s->getBounds().toFloat();
+#if defined(APEX_LITE) && APEX_LITE
+        if(!g.clipRegionIntersects(s->getBounds().expanded(1))) continue;
+        ::APEX::LitePluginPaint::plate(g,face,::APEX::LitePluginPaint::control);
+#else
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff222336),face.getTopLeft(),
                             juce::Colour(0xff171725),face.getBottomLeft(),false));
         g.fillRoundedRectangle(face, 7.f);
         g.setColour(juce::Colour(0xff383950));
         g.drawRoundedRectangle(face.reduced(.5f),7.f,1.f);
+#endif
         auto pill=parameterSkin_.getSliderLayout(*s).textBoxBounds.toFloat()
             .translated(face.getX(),face.getY()).reduced(0.f,1.f);
         const auto accent=s->findColour(juce::Slider::trackColourId);

@@ -1,5 +1,6 @@
 #pragma once
 #include "../../../My DAW/DAW_Core/Source/UICore/GraphicsQuality.h"
+#include "../../../My DAW/DAW_Core/Source/PluginHostCore/ApexLitePluginPaint.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <memory>
@@ -64,14 +65,20 @@ public:
         }else{
             const bool live=getToggleState();
             const auto pink=juce::Colour(0xffff1678);
+#if !defined(APEX_LITE) || !APEX_LITE
             const auto blue=juce::Colour(0xff00c8ff);
             const auto purple=juce::Colour(0xff813cff);
+#endif
             const auto graphite=juce::Colour(0xff788292);
             juce::Path ring;
             ring.addCentredArc(c.x,c.y,8.f,8.f,0.f,.60f,juce::MathConstants<float>::twoPi-.60f,true);
             juce::Path stem;stem.startNewSubPath(c.x,c.y-10.f);stem.lineTo(c.x,c.y-1.f);
             const auto stroke=juce::PathStrokeType(1.65f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded);
             if(live){
+#if defined(APEX_LITE) && APEX_LITE
+                g.setColour(pink);
+                g.strokePath(ring,stroke);
+#else
                 // Same APEX accent family as the Retune/Humanize/Flex dials.
                 // No animation or glow when monitoring is stopped.
                 juce::ColourGradient aura(pink.withAlpha(.17f),c.x-13.f,c.y,
@@ -82,6 +89,7 @@ public:
                 juce::ColourGradient energy(pink,c.x-9.f,c.y,blue,c.x+9.f,c.y,false);
                 energy.addColour(.5,purple.interpolatedWith(pink,.45f));
                 g.setGradientFill(energy);g.strokePath(ring,stroke);
+#endif
                 g.setColour(pink.interpolatedWith(juce::Colours::white,.38f));
                 g.strokePath(stem,stroke);
             }else{
@@ -221,6 +229,10 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
                 const float glow=voice*(hero?1.f:.48f);
                 const float outer=radius+1.f;
                 juce::Path edge;edge.addCentredArc(c.x,c.y,outer,outer,0.f,-1.75f,1.75f,true);
+#if defined(APEX_LITE) && APEX_LITE
+                g.setColour(a.withAlpha(glow));
+                g.strokePath(edge,juce::PathStrokeType(1.7f));
+#else
                 juce::ColourGradient spectrum(a.withAlpha(glow),r.getX(),c.y,
                     (hero?cyan():a).withAlpha(glow),r.getRight(),c.y,false);
                 if(hero)spectrum.addColour(.5,ink().withAlpha(glow*.65f));
@@ -228,7 +240,12 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
                 g.strokePath(edge,juce::PathStrokeType(6.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
                 g.setColour(base().withAlpha(.60f));g.strokePath(edge,juce::PathStrokeType(4.5f));
                 g.setGradientFill(spectrum);g.strokePath(edge,juce::PathStrokeType(1.7f));
+#endif
             }
+#if defined(APEX_LITE) && APEX_LITE
+            const auto face=r.reduced(d*.108f);
+            ::APEX::LitePluginPaint::dial(g,c.x,c.y,radius*.86f,start,end,pos,a);
+#else
             // Layered graphite construction, a directional metallic bevel
             // and satin face, drawn entirely with native JUCE geometry.
             g.setColour(juce::Colour(0xff020306));g.fillEllipse(r.translated(0,2));
@@ -280,16 +297,20 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             // Restrained machined lip, with accent only at the lower edge.
             juce::Path lip;lip.addCentredArc(c.x,c.y,face.getWidth()*.5f-1,face.getHeight()*.5f-1,0.f,2.55f,3.73f,true);
             g.setColour(a.withAlpha(.28f+voice*.55f));g.strokePath(lip,juce::PathStrokeType(1.f+voice*1.5f));
+#endif
             if(hero&&voice>.005f){
                 juce::Path energy;
                 const float ir=face.getWidth()*.5f-3.f;
                 if(ir>1.f){
                     energy.addCentredArc(c.x,c.y,ir,ir,0.f,3.14159f-voice*.95f,3.14159f+voice*.95f,true);
+#if !defined(APEX_LITE) || !APEX_LITE
                     g.setColour(magenta().withAlpha(voice*.26f));g.strokePath(energy,juce::PathStrokeType(7.f));
                     g.setColour(magenta().withAlpha(voice*.53f));g.strokePath(energy,juce::PathStrokeType(3.5f));
+#endif
                     g.setColour(magenta().brighter(.30f).withAlpha(voice));g.strokePath(energy,juce::PathStrokeType(1.6f));
                 }
             }
+#if !defined(APEX_LITE) || !APEX_LITE
             const float arcR=radius*.86f,stroke=std::max(2.5f,d*.043f);
             juce::Path track;track.addCentredArc(c.x,c.y,arcR,arcR,0,start,end,true);
             g.setColour(base());g.strokePath(track,juce::PathStrokeType(stroke+3.f));
@@ -318,6 +339,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
             g.setColour(a.withAlpha(.35f));g.drawLine(px,py,qx,qy,marker+3.f);
             g.setColour(a);g.drawLine(px,py,qx,qy,marker);
             g.setColour(a.interpolatedWith(ink(),.72f));g.drawLine(px,py,qx,qy,std::max(1.f,marker*.45f));
+#endif
             if(hero){
                 // The center now has an upper pitch readout and a compact lower
                 // Retune caption. Display the selected target, not a claim of
@@ -577,10 +599,14 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
                 const bool active=input>=0&&input%12==n, corrected=target>=0&&target%12==n;
                 auto b=keyBounds(n); const float radius=std::min(b.getWidth(),b.getHeight())*.43f;
                 auto tint=juce::Colour(0xff16b9ad);
+#if defined(APEX_LITE) && APEX_LITE
+                g.setColour(active?tint:allowed?juce::Colour(0xff126c68) : ::APEX::LitePluginPaint::control);
+#else
                 if(active){g.setColour(tint.withAlpha(.22f));g.fillRoundedRectangle(b.expanded(2.f),radius+2.f);}
                 auto top=active?tint.brighter(.55f):allowed?juce::Colour(0xff126c68):juce::Colour(0xff242b37);
                 auto bottom=active?tint:allowed?juce::Colour(0xff103b40):juce::Colour(0xff111722);
                 g.setGradientFill(juce::ColourGradient(top,b.getCentreX(),b.getY(),bottom,b.getCentreX(),b.getBottom(),false));
+#endif
                 g.fillRoundedRectangle(b,radius);
                 g.setColour(corrected?cyan():active?ink():allowed?tint.withAlpha(.65f):border().brighter(.3f));
                 g.drawRoundedRectangle(b.reduced(.5f),radius,corrected?1.8f:1.f);
@@ -772,8 +798,12 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
         mark.startNewSubPath(67.f,1.f);mark.lineTo(54.f,15.f);
         mark.applyTransform(juce::AffineTransform::scale(b.getWidth()/67.f,b.getHeight()/15.f)
                             .translated(b.getX(),b.getY()));
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(::APEX::LitePluginPaint::ink);
+#else
         juce::ColourGradient metal(ink(),b.getX(),b.getY(),muted(),b.getX(),b.getBottom(),false);
         g.setGradientFill(metal);
+#endif
         g.strokePath(mark,juce::PathStrokeType(std::max(1.1f,b.getHeight()*.115f),juce::PathStrokeType::mitered,juce::PathStrokeType::square));
     }
 public:
@@ -943,11 +973,16 @@ public:
         g.fillAll(base());
         auto b=panelBounds().toFloat();
         if(b.isEmpty())return;
+#if defined(APEX_LITE) && APEX_LITE
+        ::APEX::LitePluginPaint::plate(g,b);
+        if(!g.clipRegionIntersects(b.withHeight(float(headerHeight)).getSmallestIntegerContainer())) return;
+#else
         juce::ColourGradient chassis(juce::Colour(0xff101521),b.getCentreX(),b.getY(),
                                     panel(),b.getCentreX(),b.getBottom(),false);
         chassis.addColour(.30,panel());
         g.setGradientFill(chassis);g.fillRoundedRectangle(b,9.f);
         g.setColour(border().brighter(.12f));g.drawRoundedRectangle(b,9.f,1.f);
+#endif
         // One-line instrument header. All corner strokes and the old eye are gone.
         const auto productFont=font(16.f,true).withExtraKerningFactor(.065f);
         const int productW=int(std::ceil(productFont.getStringWidthFloat("Live Tune")))+3;
@@ -956,8 +991,12 @@ public:
         const float y=b.getY()+9.f;
         wordmark(g,{x,y+4.f,62.f,14.f});
         g.setColour(border().brighter(.23f));g.drawVerticalLine(int(x+69.f),y+2.f,y+20.f);
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(ink());g.setFont(productFont);
+#else
         juce::ColourGradient titleMetal(ink(),x+78.f,y,muted(),x+78.f,y+23.f,false);
         g.setGradientFill(titleMetal);g.setFont(productFont);
+#endif
         g.drawText("Live Tune",int(x+78.f),int(y),productW,23,juce::Justification::centredLeft);
         auto rev=juce::Rectangle<float>(x+78.f+productW+5.f,y+4.f,21.f,14.f);
         g.setColour(magenta().withAlpha(.085f));g.fillRoundedRectangle(rev,3.f);

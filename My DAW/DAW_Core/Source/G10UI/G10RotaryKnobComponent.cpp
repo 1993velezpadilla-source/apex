@@ -77,9 +77,16 @@ void G10RotaryKnobComponent::paint (juce::Graphics& g)
 
     // ---- Body ---------------------------------------------------------------
     {
-        juce::ColourGradient body = juce::ColourGradient::vertical (
-            G10Colors::ctlInactive().brighter (0.25f), G10Colors::ctlInactive().darker (0.35f), bounds);
-        g.setGradientFill (body);
+        if constexpr (G10Colors::lite)
+        {
+            g.setColour (G10Colors::ctlInactive());
+        }
+        else
+        {
+            juce::ColourGradient body = juce::ColourGradient::vertical (
+                G10Colors::ctlInactive().brighter (0.25f), G10Colors::ctlInactive().darker (0.35f), bounds);
+            g.setGradientFill (body);
+        }
         g.fillEllipse (juce::Rectangle<float> (cx - bodyRadius, cy - bodyRadius,
                                                bodyRadius * 2.0f, bodyRadius * 2.0f));
     }

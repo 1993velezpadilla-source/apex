@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../PluginHostCore/ApexLitePluginPaint.h"
 #include "KeyEstimate.h"
 
 namespace APEX::AutoKey::Panel {
@@ -17,6 +18,9 @@ inline void label(juce::Graphics& g, const juce::String& value, Rect r, float si
 
 inline void brushedMetal(juce::Graphics& g, Rect bounds)
 {
+#if defined(APEX_LITE) && APEX_LITE
+    LitePluginPaint::plate(g,bounds);
+#else
     juce::ColourGradient finish(Colour(0xff444348),bounds.getTopLeft(),
                                 Colour(0xff25232a),bounds.getBottomRight(),false);
     finish.addColour(.24,Colour(0xff39373c));
@@ -27,8 +31,10 @@ inline void brushedMetal(juce::Graphics& g, Rect bounds)
         g.setColour(juce::Colours::white.withAlpha(y%4==0?.021f:.011f));
         g.drawHorizontalLine(y,bounds.getX(),bounds.getRight());
     }
+#endif
 }
 
+#if !defined(APEX_LITE) || !APEX_LITE
 inline void screw(juce::Graphics& g, juce::Point<float> centre)
 {
     Rect r(7,7); r=r.withCentre(centre);
@@ -39,6 +45,7 @@ inline void screw(juce::Graphics& g, juce::Point<float> centre)
     g.setColour(Colour(0xff27252a));
     g.drawLine(centre.x-1.7f,centre.y+1.7f,centre.x+1.7f,centre.y-1.7f,1.3f);
 }
+#endif
 
 class Button final : public juce::TextButton {
 public:
@@ -46,6 +53,11 @@ public:
     void paintButton(juce::Graphics& g,bool over,bool down) override {
         const bool active=isEnabled();
         auto r=getLocalBounds().toFloat().reduced(1.2f);
+#if defined(APEX_LITE) && APEX_LITE
+        auto fill = send && active ? Colour(0xffed9abc) : LitePluginPaint::control;
+        LitePluginPaint::plate(g,r,down?fill.darker(.15f):over?fill.brighter(.12f):fill,
+                               hasKeyboardFocus(true)?LitePluginPaint::ink:LitePluginPaint::edge);
+#else
         const auto top=send && active ? Colour(0xffed9abc) : Colour(0xff45434a);
         const auto bottom=send && active ? Colour(0xffd67b9f) : Colour(0xff333138);
         g.setColour(Colour(0xff17151a)); g.fillRoundedRectangle(r.translated(0,1),6);
@@ -54,6 +66,7 @@ public:
         g.fillRoundedRectangle(r,6);
         g.setColour(hasKeyboardFocus(true)?juce::Colours::white:top.brighter(.24f));
         g.drawRoundedRectangle(r.reduced(.5f),6,hasKeyboardFocus(true)?2.f:1.f);
+#endif
         const auto ink=active?(send?Colour(0xff2b1723):Colour(0xfff3eef0)):Colour(0xffaaa4aa);
         const float size=juce::jlimit(12.f,16.f,r.getWidth()*.093f);
         auto font=juce::Font(juce::FontOptions(size,juce::Font::bold));
@@ -138,6 +151,10 @@ inline void keybed(juce::Graphics& g,Rect bounds,int key)
     const auto paintKey=[&](int pitch,Rect b,bool black) {
         const bool tonic=pitch==root;
         const bool inScale=key>=0 && (scale & (1<<((pitch-root+12)%12)))!=0;
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(tonic?Colour(0xfff4a9c5):black?LitePluginPaint::canvas:Colour(0xffe1dbd2));
+        g.fillRect(b);
+#else
         const auto top=black?Colour(0xff37333c):Colour(0xffb6b2b0);
         const auto low=black?Colour(0xff18161c):Colour(0xfff4ede4);
         juce::ColourGradient ivory(top,b.getTopLeft(),low,b.getBottomLeft(),false);
@@ -147,6 +164,7 @@ inline void keybed(juce::Graphics& g,Rect bounds,int key)
                                       Colour(0xfff4a9c5),b.getBottomLeft(),false);
         }
         g.setGradientFill(ivory);g.fillRoundedRectangle(b,2.4f);
+#endif
         const float h=b.getHeight();
         const float inset=std::min(4.f,b.getWidth()*.13f);
         if(inScale) {

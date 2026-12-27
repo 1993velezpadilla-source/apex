@@ -57,6 +57,9 @@ public:
     static void draw(juce::Graphics& g,juce::Rectangle<float> a,const Frame& f,
                      juce::Colour leftInk,juce::Colour rightInk) {
         if(a.getWidth()<8 || a.getHeight()<5) return;
+#if defined(APEX_LITE) && APEX_LITE
+        if(!g.clipRegionIntersects(a.expanded(1.f).getSmallestIntegerContainer())) return;
+#endif
         const float middle=a.getCentreY();
         g.setColour(rightInk.withAlpha(.15f));
         g.drawHorizontalLine(int(middle),a.getX(),a.getRight());
@@ -73,8 +76,10 @@ public:
                 if(i==0) path.startNewSubPath(x,y); else path.lineTo(x,y);
             }
             g.setColour(colour); g.strokePath(path,juce::PathStrokeType(1.4f));
+#if !defined(APEX_LITE) || !APEX_LITE
             path.lineTo(a.getRight(),middle);path.lineTo(a.getX(),middle);path.closeSubPath();
             g.setColour(colour.withAlpha(.22f));g.fillPath(path);
+#endif
         }
     }
 private:

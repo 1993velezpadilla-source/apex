@@ -133,6 +133,7 @@ jobs:
   original-apex-release-preview:
     needs: native-audio-import
     env:
+      APEX_ANDROID_LITE: ${{ startsWith(github.ref_name, 'feature/android-port-lite-') && '1' || '0' }}
       APEX_STABLE_PREVIEW: ${{ (github.ref_name == 'feature/android-port-project-documents' || github.ref_name == 'feature/android-port-live-optimizations' || github.ref_name == 'feature/android-port-usb-mic-sync' || github.ref_name == 'feature/android-port-live32' || github.ref_name == 'feature/android-port-capture-reserve' || github.ref_name == 'feature/android-port-arranger-project-961') && '1' || '0' }}
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/mobile-portrait-premium-gui-20261130') }}
     runs-on: ubuntu-24.04
@@ -266,7 +267,10 @@ jobs:
           # Allow portrait + landscape under Android auto-rotate preferences;
           # packaging is NOT a device rotation test.
           grep -q 'android:screenOrientation="user"' "$MANIFEST"
-          if [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-tunelive-20261123" ]]; then
+          if [[ "$APEX_ANDROID_LITE" == 1 ]]; then
+            grep -q 'com.xziel.apex.lite.ApexImmersiveActivity' "$MANIFEST"
+            test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/lite/ApexImmersiveActivity.java"
+          elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-tunelive-20261123" ]]; then
             grep -q "com.xziel.apex.tunelivepreview.ApexImmersiveActivity" "$MANIFEST"
             test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/tunelivepreview/ApexImmersiveActivity.java"
           elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-frame-cache" ]]; then
@@ -361,7 +365,9 @@ jobs:
             unsigned="android-release-real-apk/apex-release-unsigned-tmp-${found}.apk"
             aligned="android-release-real-apk/apex-release-aligned-tmp-${found}.apk"
             output="android-release-real-apk/APEX-Android-Original-Release-Optimized-ARM64-Preview-${found}.apk"
-            if [[ "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" == "feature/mobile-portrait-premium-gui-20261130" ]]; then
+            if [[ "$APEX_ANDROID_LITE" == 1 ]]; then
+              output="android-release-real-apk/APEX-Lite-Android-${GITHUB_RUN_NUMBER}-ARM64.apk"
+            elif [[ "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" == "feature/mobile-portrait-premium-gui-20261130" ]]; then
               source_sha="$(git rev-parse --short=8 HEAD)"
               output="android-release-real-apk/APEX-Mobile-Premium-GUI-${source_sha}-ARM64-${found}.apk"
             elif [[ "$GITHUB_REF_NAME" == "feature/mobile-portrait-tunelive-20261123" ]]; then
@@ -396,6 +402,11 @@ jobs:
               --ks-key-alias androiddebugkey --ks-pass pass:android \
               --key-pass pass:android --out "$output" "$aligned"
             "$tools/apksigner" verify --verbose "$output"
+            if [[ "$APEX_ANDROID_LITE" == 1 ]]; then
+              metadata="$("$tools/aapt" dump badging "$output")"
+              grep -Fq "package: name='com.xziel.apex.lite' versionCode='$GITHUB_RUN_NUMBER'" <<< "$metadata"
+              grep -Fq "application-label:'APEX Lite'" <<< "$metadata"
+            fi
             entries="$(unzip -Z1 "$output")"
             grep -qx 'lib/arm64-v8a/libjuce_jni.so' <<< "$entries"
             grep -qx 'lib/arm64-v8a/libApexImportOpus.so' <<< "$entries"
@@ -447,7 +458,7 @@ jobs:
         if: env.APEX_STABLE_PREVIEW != '1'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ (github.head_ref == 'feature/mobile-portrait-premium-gui-20261130' || github.ref_name == 'feature/mobile-portrait-premium-gui-20261130') && 'APEX-Mobile-Premium-GUI-ARM64' || (github.ref_name == 'feature/mobile-portrait-tunelive-20261123' && 'APEX-Mobile-TuneLive-ARM64' || (github.ref_name == 'feature/mobile-portrait-frame-cache' && 'APEX-Frame-Cache-ARM64' || (github.ref_name == 'feature/mobile-portrait-zoom-rewrite' && 'APEX-Zoom-Rewrite-ARM64' || 'APEX-Android-Original-Release-Optimized-ARM64-PREVIEW'))) }}
+          name: ${{ env.APEX_ANDROID_LITE == '1' && 'APEX-Lite-ARM64' || (github.head_ref == 'feature/mobile-portrait-premium-gui-20261130' || github.ref_name == 'feature/mobile-portrait-premium-gui-20261130') && 'APEX-Mobile-Premium-GUI-ARM64' || (github.ref_name == 'feature/mobile-portrait-tunelive-20261123' && 'APEX-Mobile-TuneLive-ARM64' || (github.ref_name == 'feature/mobile-portrait-frame-cache' && 'APEX-Frame-Cache-ARM64' || (github.ref_name == 'feature/mobile-portrait-zoom-rewrite' && 'APEX-Zoom-Rewrite-ARM64' || 'APEX-Android-Original-Release-Optimized-ARM64-PREVIEW'))) }}
           path: android-release-real-apk/*.apk
           if-no-files-found: error
           retention-days: 14

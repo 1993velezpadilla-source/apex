@@ -486,7 +486,7 @@ public:
     {
         if (inlineMixer_ != nullptr) return true;
         if (graphics::quality() == graphics::Quality::Low) return false;
-        return (selected_ && !quickSendModeActive_)
+        return (!hardware::liteHardware && selected_ && !quickSendModeActive_)
             || (foldedNumber_ < 0 && (track_.isMaster()
                 || (!automationBounds_.isEmpty() && hasTrackAutomation())));
     }
@@ -520,7 +520,7 @@ public:
         }
        #endif
         const auto oldPulse = selectionPulse_;
-        if (selected_ && !quickSendModeActive_ && selectionPulse_.advance(pulseTime))
+        if (!hardware::liteHardware && selected_ && !quickSendModeActive_ && selectionPulse_.advance(pulseTime))
         {
             const auto band = getLocalBounds().withHeight(getPrimaryHeight());
             hardware::bezel::rowRim((float)getWidth(), (float)band.getHeight(), true)
@@ -604,6 +604,10 @@ public:
             {
                 const auto tint = master ? masterAccentColour() : track_.getColor();
                 const bool selected = selected_ && !quickSendModeActive_;
+               #if defined(APEX_LITE) && APEX_LITE
+                // A single solid strip is cheap even during a vertical pinch.
+                hardware::headerChassis(g, lane.getWidth(), primaryHeight, tint, selected);
+               #else
                #if JUCE_ANDROID
                 // During a vertical pinch each intermediate row height would
                 // rebuild all the metal gradients. Keep its silhouette,
@@ -625,6 +629,7 @@ public:
                                           && graphics::quality() != graphics::Quality::Low,
                                       selectionPulse_);
                 }
+               #endif
                 if (foldedNumber_ >= 0)
                 {
                     g.setColour(selected ? champagne::highlight() : a.color.textPrimary);
@@ -2472,7 +2477,14 @@ public:
         g.reduceClipRegion(bounds.getSmallestIntegerContainer());
         const auto b = bounds.withSizeKeepingCentre(bounds.getWidth() - 1.f,
                                                       juce::jmin(28.f, bounds.getHeight() * .83f));
-        if (hardware::flatAndroidFinish())
+        if constexpr (hardware::liteHardware)
+        {
+            g.setColour(hovered ? accent : juce::Colour(0xff424755));
+            g.fillRect(b);
+            g.setColour(juce::Colour(0xff252833));
+            g.fillRect(b.reduced(1.f));
+        }
+        else if (hardware::flatAndroidFinish())
         {
             g.setColour(hovered ? accent : juce::Colour(0xff77767e));
             g.fillRect(b);

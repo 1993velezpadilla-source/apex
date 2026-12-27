@@ -11253,8 +11253,12 @@ void MainComponent::paintWindowEdges(juce::Graphics& g, int w, int h) const
         {
             const int top = getY() + transportBar_->getY();
             const int bottom = getY() + transportBar_->getBottom();
+#if defined(APEX_LITE) && APEX_LITE
+            g.setColour(c.deepestB);
+#else
             g.setGradientFill(juce::ColourGradient(c.deepestB, 0.0f, (float)top,
                                                    c.deepestA, 0.0f, (float)bottom, false));
+#endif
             g.fillRect(side.x, top, side.width, bottom - top);
             if (transportBar_->getBottom() <= mobileSafeBounds().getBottom())
                 band(transportBar_->getBottom() - 2, 2, c.borderSoftB);
@@ -11340,12 +11344,16 @@ void MainComponent::paint(juce::Graphics& g)
     {
         const int x = trackListWindow_->getRight();
         const float top = (float)(kMenuH + kTransportH);
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(apex.color.borderSoftB);
+#else
         g.setColour(apex.color.deepestB.withAlpha(0.9f));
         g.fillRect((float)x - 2.0f, top, 4.0f, (float)getHeight() - top);
 
         juce::ColourGradient sep(apex.color.magenta.withAlpha(0.60f), (float)x, top,
                                  apex.color.violet.withAlpha(0.45f),  (float)x, (float)getHeight(), false);
         g.setGradientFill(sep);
+#endif
         g.drawLine((float)x, top, (float)x, (float)getHeight(), 1.5f);
     }
 }

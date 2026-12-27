@@ -2065,6 +2065,11 @@ public:
        #if JUCE_ANDROID || JUCE_IOS || JUCE_MAC
         std::unique_ptr<DAW::BootEyeView> intro;
         std::unique_ptr<MainComponent> preparedDaw;
+#if defined(APEX_LITE) && APEX_LITE
+        // Allow the first frame to paint, then construct the DAW once on the message thread.
+        int untilPanel() const { return 125; }
+        void prepareBootHandoff() {}
+#else
         int untilPanel() const { return intro->remainingMs(DAW::BootMedia::durationMs); }
 
         void prepareBootHandoff()
@@ -2090,6 +2095,7 @@ public:
             });
         }
 
+#endif
         void mountDawAfterBoot()
         {
             jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
@@ -2105,6 +2111,9 @@ public:
             // off-screen 1280x800 canvas and clipped on the Pixel Fold.
             auto* daw = preparedDaw ? preparedDaw.release() : new MainComponent();
             setContentOwned (daw, false);
+           #if defined(APEX_LITE) && APEX_LITE
+            intro.reset();
+           #endif
             daw->revealStartupPanel();
             resized(); // JUCE derives owned content bounds from the actual peer
            #if JUCE_IOS && TARGET_OS_SIMULATOR

@@ -26,10 +26,17 @@ inline juce::Point<float> headerInsets(float w, float h) noexcept
     return {juce::jmin(side, w*.20f), juce::jmin(rail, h*.12f)};
 }
 
+#if defined(APEX_LITE) && APEX_LITE
+inline constexpr bool liteHardware = true;
+#else
+inline constexpr bool liteHardware = false;
+#endif
+
 // Android Low keeps the control geometry and live indicators but skips
 // the machined finishes, including when Auto resolves to Low.
 inline bool flatAndroidFinish() noexcept
 {
+    if constexpr (liteHardware) return true;
    #if JUCE_ANDROID
     return graphics::quality() == graphics::Quality::Low;
    #else
@@ -42,6 +49,21 @@ namespace bezel
 using Point = juce::Point<float>;
 using Ink = juce::Colour;
 using Ramp = juce::ColourGradient;
+
+// Lite uses the same strip bounds and cable anchor in both orientations.
+// Draw only the interior and a narrow border so the channel colour survives
+// selection without making the whole track a translucent overlay.
+inline void liteStrip(juce::Graphics& g, float w, float h, Ink track, bool selected, bool row)
+{
+    auto bounds = juce::Rectangle<int>(juce::roundToInt(w), juce::roundToInt(h));
+    g.setColour(Ink(selected ? 0xffff4788 : 0xff424755));
+    g.drawRect(bounds, 1);
+    bounds.reduce(1, 1);
+    g.setColour(track);
+    g.fillRect(row ? bounds.removeFromLeft(3) : bounds.removeFromTop(3));
+    g.setColour(Ink(selected ? 0xff252833 : 0xff15171e));
+    g.fillRect(bounds);
+}
 
 inline juce::Path facet(std::initializer_list<Point> corners, bool closed = true)
 {
@@ -141,6 +163,11 @@ inline Ramp charcoal(Point start, Point end)
 
 inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, bool header = false)
 {
+    if constexpr (liteHardware)
+    {
+        liteStrip(g, w, h, track, selected, true);
+        return;
+    }
     const auto rim = rowRim(w,h,header);
     const float u = header ? headerBevelUnit(w,h) : juce::jmin(w * .265f, h, 180.f);
     const float a = rim.corners[0].y, cut = rim.corners[0].x, corner = rim.corners[2].y;
@@ -236,6 +263,14 @@ inline void cableJoint(juce::Graphics& g, Point tip, float w, float lift,
 
 inline void column(juce::Graphics& g, float w, float h, float head, float foot, Ink track, bool selected)
 {
+    if constexpr (liteHardware)
+    {
+        liteStrip(g, w, h, track, selected, false);
+        const auto joint = MixerCableGeometry::tip(w, h);
+        g.setColour(track);
+        g.fillRect(joint.x - 1.f, joint.y, 2.f, h - joint.y);
+        return;
+    }
     const auto frame = columnFrame(w,h,head,foot);
     const auto tip = MixerCableGeometry::tip(w,h);
     const float shoulder = frame.shoulder, crown = frame.crown, lift = frame.lift, ankle = frame.ankle;

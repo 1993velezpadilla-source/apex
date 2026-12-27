@@ -59,9 +59,11 @@ public:
             const float py=plot.getCentreY()-juce::jlimit(-1.0f,1.0f,y)*plot.getHeight()*.5f;
             if(i==0)curve.startNewSubPath(px,py);else curve.lineTo(px,py);
         }
+#if !defined(APEX_LITE) || !APEX_LITE
         if(DAW::graphics::quality()!=DAW::graphics::Quality::Low) {
             g.setColour(skin.paper.withAlpha(.12f));g.strokePath(curve,juce::PathStrokeType(7));
         }
+#endif
         g.setColour(skin.trace);g.strokePath(curve,juce::PathStrokeType(2));
         text(g,"Input / output transfer",{12,getHeight()-22,getWidth()-24,16},9,skin.paper.withAlpha(.8f),juce::Justification::centred);
     }
@@ -117,7 +119,7 @@ public:
     Visual& getVisual() noexcept {return visual_;}
     juce::Component& getContent() noexcept {return content_;}
     juce::ToggleButton& getToggle(int i){return toggles_[(size_t)juce::jlimit(0,2,i)];}
-    void paint(juce::Graphics& g) override {g.fillAll(skin_.paper);}
+    void paint(juce::Graphics& g) override {g.fillAll(skin_.chassis());}
     void resized() override {
         content_.setBounds(getLocalBounds());const int w=getWidth(),h=getHeight();
         const bool narrow=w<600,shortView=!narrow&&h<480;

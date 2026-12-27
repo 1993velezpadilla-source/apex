@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - "feature/android-port-lite-*"
       - "feature/android-port-workflow-20261226"
       - "feature/android-port-4gb-20261226"
       - "feature/android-port-4gb-queue-20261226"
@@ -246,7 +247,9 @@ jobs:
         shell: bash
         run: |
           python3 -m unittest discover -s Android/scripts/tests -v
-          APEX_ANDROID_PORTRAIT_PREVIEW=1 python3 Android/scripts/generate_full_exporter.py --benchmark-x86 \
+          flags=(--benchmark-x86)
+          if [[ "$GITHUB_REF_NAME" == feature/android-port-lite-* ]]; then flags=(--lite --emulator); fi
+          APEX_ANDROID_PORTRAIT_PREVIEW=1 python3 Android/scripts/generate_full_exporter.py "${flags[@]}" \
             2>&1 | tee "$RUNNER_TEMP/apex-android-full-source-audit.txt"
           PROJUCER=$(find /tmp/apex-juce-host -type f -name Projucer -perm /111 | head -n 1)
           test -n "$PROJUCER"
@@ -280,13 +283,19 @@ jobs:
           # Patch ONLY the GENERATED Java activity/manifest (JUCE 8.0.12).
           # Android 15/16 WindowInsetsController hides the real status/nav
           # bars and re-applies after focus changes from plugin dialogs.
-          python3 Android/scripts/enable_immersive_fullscreen.py --benchmark
+          edition=mobileportrait
+          if [[ "$GITHUB_REF_NAME" == feature/android-port-lite-* ]]; then
+            edition=lite
+            python3 Android/scripts/enable_immersive_fullscreen.py
+          else
+            python3 Android/scripts/enable_immersive_fullscreen.py --benchmark
+          fi
           MANIFEST="My DAW/DAW_Core/Builds/AndroidFull/app/src/main/AndroidManifest.xml"
           # Allow portrait + landscape under Android auto-rotate preferences;
           # packaging is NOT a device rotation test.
           grep -q 'android:screenOrientation="user"' "$MANIFEST"
-          grep -q "com.xziel.apex.mobileportrait.ApexImmersiveActivity" "$MANIFEST"
-          test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/mobileportrait/ApexImmersiveActivity.java"
+          grep -q "com.xziel.apex.${edition}.ApexImmersiveActivity" "$MANIFEST"
+          test -s "My DAW/DAW_Core/Builds/AndroidFull/app/src/main/java/com/xziel/apex/${edition}/ApexImmersiveActivity.java"
 
       - name: Build and package the pinned Opus import decoder
         shell: bash
@@ -424,8 +433,27 @@ jobs:
           # The action launches each script line in a separate shell.
           script: python3 Android/scripts/run_ui_runtime_benchmark.py --memory-mib ${{ (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226') && '4096' || '2048' }} --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
 
+      - name: Prepare Lite screenshot checks
+        if: startsWith(github.ref_name, 'feature/android-port-lite-')
+        run: python3 -m pip install -q pillow numpy
+
+      - name: Rotate the Lite app on phone and tablet screens
+        if: startsWith(github.ref_name, 'feature/android-port-lite-')
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          cores: 2
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          script: python3 Android/scripts/check_lite.py --apk "$(find android-ui-runtime-apk -name '*.apk' -print -quit)"
+
       - name: Exercise the production APEX UI on Android
-        if: github.ref_name != 'feature/android-port-workflow-20261226' && github.ref_name != 'feature/android-port-4gb-20261226' && github.ref_name != 'feature/android-port-4gb-queue-20261226' && github.ref_name != 'feature/android-port-4gb-pulse-20261226' && github.ref_name != 'feature/android-port-4gb-wave-20261226'
+        if: startsWith(github.ref_name, 'feature/android-port-lite-') == false && github.ref_name != 'feature/android-port-workflow-20261226' && github.ref_name != 'feature/android-port-4gb-20261226' && github.ref_name != 'feature/android-port-4gb-queue-20261226' && github.ref_name != 'feature/android-port-4gb-pulse-20261226' && github.ref_name != 'feature/android-port-4gb-wave-20261226'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

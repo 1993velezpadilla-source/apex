@@ -9512,6 +9512,11 @@ namespace ArrangementEditor
             const auto glass  = clip.colour.interpolatedWith(juce::Colours::white, m_drag.duplicate ? 0.34f : 0.20f);
 
             // ── Drop shadow ──────────────────────────────────────────────
+#if defined(APEX_LITE) && APEX_LITE
+            constexpr bool decorateGhost = false;
+            g.setColour(glass.withAlpha(m_drag.duplicate ? .79f : .56f));
+            g.fillRect(ghostRect);
+#else
             const bool decorateGhost = DAW::graphics::quality() != DAW::graphics::Quality::Low;
             if (decorateGhost)
             {
@@ -9537,12 +9542,17 @@ namespace ArrangementEditor
                 g.fillRoundedRectangle(ghostRect.reduced(2.f).withHeight(sheenH), 5.f);
             }
 
+#endif
             // ── Header strip ──────────────────────────────────────────────
             const float headerH = juce::jmin(16.f, ghostRect.getHeight() * 0.45f);
             if (headerH > 2.f)
             {
                 const juce::Rectangle<float> header(ghostRect.getX(), ghostRect.getY(),
                                                     ghostRect.getWidth(), headerH);
+#if defined(APEX_LITE) && APEX_LITE
+                g.setColour(accent.withAlpha(m_drag.duplicate ? .96f : .74f));
+                g.fillRect(header);
+#else
                 juce::ColourGradient hg(accent.withAlpha(m_drag.duplicate ? 0.98f : 0.74f),
                                         0.f, header.getY(),
                                         clip.colour.withAlpha(m_drag.duplicate ? 0.74f : 0.44f),
@@ -9552,6 +9562,7 @@ namespace ArrangementEditor
                 if (headerH > 7.f)
                     g.fillRect(header.withTrimmedTop(7.f));
 
+#endif
                 // ── Clip name ─────────────────────────────────────────────
                 g.setColour(juce::Colours::white.withAlpha(0.94f));
                 g.setFont(juce::Font("Segoe UI", 9.5f, juce::Font::bold));

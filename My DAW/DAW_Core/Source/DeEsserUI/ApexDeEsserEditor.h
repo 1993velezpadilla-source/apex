@@ -67,12 +67,14 @@ public:
             const float py = y(history[(write + i) % history.size()]);
             if (i == 0) line.startNewSubPath(x, py); else line.lineTo(x, py);
         }
+#if !defined(APEX_LITE) || !APEX_LITE
         auto fill = line;
         fill.lineTo(right, plot.getY()); fill.lineTo(plot.getX(), plot.getY()); fill.closeSubPath();
         g.setGradientFill(juce::ColourGradient(skin.trace.withAlpha(.26f), plot.getTopLeft(),
                                              skin.paper.withAlpha(.03f), plot.getBottomLeft(), false));
         g.fillPath(fill);
         g.setColour(skin.trace.withAlpha(.10f)); g.strokePath(line, juce::PathStrokeType(6));
+#endif
         g.setColour(skin.trace); g.strokePath(line, juce::PathStrokeType(1.8f));
         text(g, "8 seconds", {inset, getHeight() - 24, 100, 16}, 9, skin.paper.withAlpha(.8f));
         text(g, "NOW", {getWidth() - inset - 58, getHeight() - 24, 58, 16}, 9, skin.paper.withAlpha(.8f), juce::Justification::centredRight);

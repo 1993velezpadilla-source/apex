@@ -1,5 +1,6 @@
 #pragma once
 #include "../UICore/VisualRepaint.h"
+#include "../PluginHostCore/ApexLitePluginPaint.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Opto 2A â€” tactile rack editor, drawn entirely in JUCE (no embedded
 // Teletronix/UA artwork). Inspired by classic LA-2A hardware control layout.
@@ -26,6 +27,9 @@ public:
         const auto cx = static_cast<float>(x + width / 2);
         const auto cy = static_cast<float>(y + height / 2);
         const float radius = std::min(width,height) * 0.40f;
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::dial(g,cx,cy,radius,startAngle,endAngle,sliderPos,LitePluginPaint::rose);
+#else
         const float angle = startAngle + sliderPos * (endAngle-startAngle);
         // Dial shadow, knurled black bakelite rim, and satin hub.
         g.setColour(juce::Colour(0x66000000));
@@ -50,6 +54,7 @@ public:
         const float mark=radius*0.70f;
         g.drawLine(cx+std::sin(angle)*mark*0.35f,cy-std::cos(angle)*mark*0.35f,
                    cx+std::sin(angle)*mark,cy-std::cos(angle)*mark,3.0f);
+#endif
     }
 
     void drawToggleButton(juce::Graphics& g,juce::ToggleButton& button,
@@ -57,10 +62,19 @@ public:
     {
         juce::ignoreUnused(highlighted,pressed);
         const auto r=button.getLocalBounds().toFloat().reduced(2.0f);
-        const auto center=r.getCentre();
         // Preserve a generous invisible tap target on mobile while the
         // mechanical toggle drawn in its centre stays hardware-sized.
         const float metal=std::min(20.0f,std::min(r.getWidth(),r.getHeight())*0.30f);
+#if defined(APEX_LITE) && APEX_LITE
+        const bool on = button.getToggleState();
+        auto track = r.withSizeKeepingCentre(metal*1.45f,metal*2.f);
+        LitePluginPaint::plate(g,track,LitePluginPaint::control,
+                               pressed||highlighted?LitePluginPaint::ink:LitePluginPaint::edge);
+        const auto offset = on ? -metal*.43f : metal*.43f;
+        g.setColour(on?LitePluginPaint::rose:LitePluginPaint::ink);
+        g.fillRect(track.withSizeKeepingCentre(metal,metal*.65f).translated(0,offset));
+#else
+        const auto center=r.getCentre();
         g.setColour(juce::Colour(0xff393a40));
         g.fillEllipse(center.x-metal,center.y-metal,2.0f*metal,2.0f*metal);
         g.setColour(juce::Colour(0xffced0d2));
@@ -73,6 +87,7 @@ public:
         g.setColour(juce::Colour(0xffe1e2e3));
         g.fillEllipse(center.x-metal*0.23f,center.y+offset-metal*0.24f,
                       metal*0.46f,metal*0.46f);
+#endif
     }
 };
 
@@ -240,24 +255,41 @@ private:
         g.drawLine(cx-3.1f,cy-2.2f,cx+3.1f,cy+2.2f,1.5f);
     }
 
+    static juce::Colour panelInk(juce::uint32 colour)
+    {
+#if defined(APEX_LITE) && APEX_LITE
+        return colour == 0xffa12069 ? LitePluginPaint::rose : LitePluginPaint::ink;
+#else
+        return juce::Colour(colour);
+#endif
+    }
+
     static void dialTicks(juce::Graphics& g,float cx,float cy,float radius)
     {
+#if defined(APEX_LITE) && APEX_LITE
+        const float extent=radius+30;
+        if(!g.clipRegionIntersects(juce::Rectangle<float>(cx-extent,cy-extent,extent*2,extent*2).getSmallestIntegerContainer()))
+            return;
+#endif
         for(int i=0;i<=10;++i)
         {
             const float a=(225.0f+i*27.0f)*juce::MathConstants<float>::pi/180.0f;
             // JUCE rotary controls move from ~225 degrees to ~495 degrees.
             const float x0=cx+std::sin(a)*radius, y0=cy-std::cos(a)*radius;
             const float x1=cx+std::sin(a)*(radius+6),y1=cy-std::cos(a)*(radius+6);
-            g.setColour(juce::Colour(0xff343b42));
+            g.setColour(panelInk(0xff343b42));
             g.drawLine(x0,y0,x1,y1,i%2==0?1.5f:1.0f);
             if(i%2==0)
                 label(g,juce::String(i*10),cx+std::sin(a)*(radius+18)-10,
-                      cy-std::cos(a)*(radius+18)-7,20,14,10,juce::Colour(0xff273039));
+                      cy-std::cos(a)*(radius+18)-7,20,14,10,panelInk(0xff273039));
         }
     }
 
     void drawChassis(juce::Graphics& g)
     {
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::plate(g,{5,9,1030,270});
+#else
         // Rack ears and lip: geometry follows user-supplied Teletronix photo,
         // but marks, typography and materials are APEX originals.
         g.setColour(juce::Colour(0xffaeb3b7));
@@ -286,28 +318,29 @@ private:
             screw(g,x,30);
             screw(g,x,254);
         }
+#endif
 
         // Custom APEX wordmark â€” do not copy Teletronix / UAD trademarks.
-        label(g,"APEX",120,48,156,33,28,juce::Colour(0xffa12069),true,
+        label(g,"APEX",120,48,156,33,28,panelInk(0xffa12069),true,
               juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xffa12069));
+        g.setColour(panelInk(0xffa12069));
         g.fillRect(122,83,96,2);
-        label(g,"OPTO 2A",120,89,106,19,12,juce::Colour(0xff3c4650),true,
+        label(g,"OPTO 2A",120,89,106,19,12,panelInk(0xff3c4650),true,
               juce::Justification::centredLeft);
         label(g,"OPTICAL LEVELER",120,109,125,14,
-              9,juce::Colour(0xff626c72),false,juce::Justification::centredLeft);
+              9,panelInk(0xff626c72),false,juce::Justification::centredLeft);
 
         dialTicks(g,302,161,64);
         dialTicks(g,744,161,64);
-        label(g,"GAIN",249,227,105,24,13,juce::Colour(0xff333b41),true);
-        label(g,"PEAK REDUCTION",667,227,164,24,13,juce::Colour(0xff333b41),true);
+        label(g,"GAIN",249,227,105,24,13,panelInk(0xff333b41),true);
+        label(g,"PEAK REDUCTION",667,227,164,24,13,panelInk(0xff333b41),true);
 
-        label(g,"LIMIT",103,154,69,16,11,juce::Colour(0xff394148),true);
-        label(g,"COMPRESS",98,215,81,16,10,juce::Colour(0xff394148));
-        label(g,"GAIN REDUCTION",853,28,142,21,10,juce::Colour(0xff3c454b),true);
-        label(g,"GR    +4    +10",853,148,143,19,12,juce::Colour(0xff364047));
-        label(g,"POWER",869,219,81,19,11,juce::Colour(0xff343a40),true);
-        label(g,"ON",887,161,43,15,10,juce::Colour(0xff40474e),true);
+        label(g,"LIMIT",103,154,69,16,11,panelInk(0xff394148),true);
+        label(g,"COMPRESS",98,215,81,16,10,panelInk(0xff394148));
+        label(g,"GAIN REDUCTION",853,28,142,21,10,panelInk(0xff3c454b),true);
+        label(g,"GR    +4    +10",853,148,143,19,12,panelInk(0xff364047));
+        label(g,"POWER",869,219,81,19,11,panelInk(0xff343a40),true);
+        label(g,"ON",887,161,43,15,10,panelInk(0xff40474e),true);
 
         APEX::Branding::EvoEyeStamp::paint(g,{53.0f,96.0f,58.0f,30.0f});
 
@@ -319,6 +352,9 @@ private:
 
     void drawPortraitChassis(juce::Graphics& g)
     {
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::plate(g,{5,5,310,543});
+#else
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff0f1ed),5,5,
                                                juce::Colour(0xffb9c0c3),315,548,false));
         g.fillRoundedRectangle(5,5,310,543,8);
@@ -326,10 +362,11 @@ private:
         g.drawRoundedRectangle(5,5,310,543,8,1);
         for(float x : {17.0f,303.0f})
             for(float y : {17.0f,536.0f}) screw(g,x,y);
-        label(g,"APEX",40,14,105,30,26,juce::Colour(0xffa12069),true);
-        label(g,"OPTO 2A",146,12,135,19,15,juce::Colour(0xff343b41),true);
-        label(g,"OPTICAL LEVELER",146,30,135,15,9,juce::Colour(0xff626c72));
-        const auto ink=juce::Colour(0xff343b41);
+#endif
+        label(g,"APEX",40,14,105,30,26,panelInk(0xffa12069),true);
+        label(g,"OPTO 2A",146,12,135,19,15,panelInk(0xff343b41),true);
+        label(g,"OPTICAL LEVELER",146,30,135,15,9,panelInk(0xff626c72));
+        const auto ink=panelInk(0xff343b41);
         label(g,"COMP / LIMIT",8,214,103,16,11,ink,true);
         label(g,"GR / +4 / +10",110,214,100,16,11,ink,true);
         label(g,"POWER",224,214,77,16,11,ink,true);

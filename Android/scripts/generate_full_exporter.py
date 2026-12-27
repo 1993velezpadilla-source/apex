@@ -18,7 +18,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--benchmark-x86", action="store_true")
+    parser.add_argument("--lite", action="store_true",
+                        default=os.environ.get("APEX_ANDROID_LITE") == "1")
+    parser.add_argument("--emulator", action="store_true",
+                        help="Build the uninstrumented Lite app for an x86_64 emulator")
     args = parser.parse_args()
+    if args.emulator and not args.lite:
+        parser.error("--emulator requires --lite")
+    if args.lite and args.benchmark_x86:
+        parser.error("The benchmark harness uses its own application ID")
     repo = args.repo_root.resolve()
     original = repo / "My DAW" / "DAW_Core" / "DAW_Core.jucer"
     output = original.with_name("DAW_Core_AndroidFull.jucer")
@@ -43,7 +51,9 @@ def main() -> int:
                     and not args.benchmark_x86)
     # Compare OpenGL in the emulator while the device preview uses the measured Canvas path.
     gpu_arranger = args.benchmark_x86
-    if tune_preview:
+    if args.lite:
+        name, app_id = "APEX Lite", "com.xziel.apex.lite"
+    elif tune_preview:
         name, app_id = "APEX Mobile Tune Preview", "com.xziel.apex.tunelivepreview"
     elif frame_cache_preview:
         name, app_id = "APEX Mobile 9.10.0", "com.xziel.apex.framecache"
@@ -77,6 +87,8 @@ def main() -> int:
         f"APEX_ANDROID_GPU_ARRANGER={int(gpu_arranger)}",
         "APEX_ANDROID_DIRECT_TIMELINE=1",
     ])
+    if args.lite:
+        defines.append("APEX_LITE=1")
     root.set("defines", " ".join(defines))
 
     modules = root.find("MODULES")
@@ -97,12 +109,14 @@ def main() -> int:
         {
             "targetFolder": "Builds/AndroidFull",
             "androidMinimumSDK": "26",
-            "androidAdditionalResourceFolders": "Assets/Brand/android",
+            "androidAdditionalResourceFolders": "Assets/Brand/android-lite" if args.lite else "Assets/Brand/android",
             "microphonePermissionNeeded": "1",
             "androidEnableContentSharing": "1",
             "externalLibraries": "jnigraphics;mediandk",
         },
     )
+    if args.lite:
+        android.set("androidVersionCode", str(int(os.getenv("GITHUB_RUN_NUMBER", "1"))))
     if stable_preview:
         run_number = int(os.environ["GITHUB_RUN_NUMBER"])
         attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
@@ -123,7 +137,7 @@ def main() -> int:
         "../../Source/ThirdParty/signalsmith-linear",
     ))
     configs = ET.SubElement(android, "CONFIGURATIONS")
-    architecture = "x86_64" if args.benchmark_x86 else "arm64-v8a"
+    architecture = "x86_64" if args.benchmark_x86 or args.emulator else "arm64-v8a"
     ET.SubElement(configs, "CONFIGURATION", {
         "name": "Debug", "isDebug": "1", "androidArchitectures": architecture,
         "optimisation": "1", "linkTimeOptimisation": "0",

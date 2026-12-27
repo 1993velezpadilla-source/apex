@@ -454,6 +454,12 @@ void G10Editor::refreshAllFromParameters()
 
 void G10Editor::paint (juce::Graphics& g)
 {
+    if constexpr (G10Colors::lite)
+    {
+        g.fillAll (G10Colors::shellOuter());
+        return;
+    }
+
     // Paint the complete native editor, including a short host's scroll area.
     const juce::Rectangle<int> bounds = getLocalBounds();
     juce::ColourGradient shell = juce::ColourGradient::vertical (

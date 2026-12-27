@@ -193,10 +193,16 @@ public:
         const auto bpm=p.bpm.load();
         label(g, bpm>0 ? juce::String(bpm,0)+" BPM" : juce::String("-- BPM"),
               head.removeFromRight(85),16,Colour(0xffffcfdd),juce::Font::bold,0,juce::Justification::centredRight);
+#if !defined(APEX_LITE) || !APEX_LITE
         screw(g,{header.getX()+3.f,float(header.getCentreY())});
         screw(g,{header.getRight()-3.f,float(header.getCentreY())});
+#endif
 
         auto glass=panel.toFloat().reduced(1);
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::plate(g,glass,LitePluginPaint::canvas);
+        glass.reduce(2,2);
+#else
         g.setColour(Colour(0xff555059));g.fillRoundedRectangle(glass.translated(0,1.4f),8);
         g.setColour(Colour(0xff131116));g.fillRoundedRectangle(glass,8);
         glass.reduce(2,2);
@@ -204,6 +210,7 @@ public:
                                     Colour(0xff151218),glass.getBottomRight(),false);
         screen.addColour(.6,Colour(0xff221b24));
         g.setGradientFill(screen);g.fillRoundedRectangle(glass,7);
+#endif
         auto a=glass.reduced(juce::jlimit(9.f,23.f,glass.getWidth()*.04f),
                              juce::jlimit(7.f,17.f,glass.getHeight()*.085f));
         const int key=p.key.load();

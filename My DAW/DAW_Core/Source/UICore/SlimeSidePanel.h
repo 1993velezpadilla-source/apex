@@ -1,4 +1,7 @@
 #pragma once
+#if defined(APEX_LITE) && APEX_LITE
+#include "ApexLitePaint.h"
+#endif
 
 #include <JuceHeader.h>
 #include "FxHologram.h"
@@ -348,6 +351,14 @@ inline void SlimeSidePanel::paint(juce::Graphics& g)
     const auto b = currentPath_.getBounds();
     if (b.isEmpty()) return;
     const float x = b.getX(), y = b.getY(), w = b.getWidth(), h = b.getHeight();
+#if defined(APEX_LITE) && APEX_LITE
+    g.setColour(lite::panel);
+    g.fillPath(currentPath_);
+    g.setColour(lite::rose);
+    g.strokePath(currentPath_, juce::PathStrokeType(1.25f));
+    if (animationT_ < .14f)
+        fxglass::eye(g, b.withSizeKeepingCentre(w*.78f, w*.306f));
+#else
     const auto rose = juce::Colour(0xffff24ab), ice = juce::Colour(0xff0aeaff);
     const auto violet = juce::Colour(0xff944aff);
     const bool tiny = animationT_ < .14f;
@@ -410,6 +421,7 @@ inline void SlimeSidePanel::paint(juce::Graphics& g)
         light(violet,.5f,.55f,.51f,.36f);
         fxglass::eye(g, {c.x-w*.39f, c.y-h*.116f, w*.78f, w*.306f});
     }
+#endif
 }
 
 inline void SlimeSidePanel::resized()

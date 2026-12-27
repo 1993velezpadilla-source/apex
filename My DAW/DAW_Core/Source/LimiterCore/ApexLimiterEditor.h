@@ -1,5 +1,6 @@
 #pragma once
 #include "../UICore/VisualRepaint.h"
+#include "../PluginHostCore/ApexLitePluginPaint.h"
 #include "../CommandCore/PluginEditScope.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Bubblegum Limiter. Original JUCE implementation, visually inspired by
@@ -136,6 +137,9 @@ public:
         if ((bool)slider.getProperties().getWithDefault("readoutOnly",false) || juce::jmin(w,h)<12) return;
         const float radius = juce::jmin(w,h)*0.5f-5.0f;
         const float cx = x+w*0.5f, cy = y+h*0.5f;
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::dial(g,cx,cy,radius,start,end,position,juce::Colour(0xffe381f5));
+#else
         const float angle = start+position*(end-start);
         const auto face = juce::Rectangle<float>(radius*2,radius*2).withCentre({cx,cy});
         g.setColour(juce::Colours::black.withAlpha(0.48f));
@@ -155,6 +159,7 @@ public:
         const juce::Point<float> direction{std::sin(angle),-std::cos(angle)};
         const juce::Point<float> centre{cx,cy};
         g.drawLine({centre+direction*(radius*0.75f),centre+direction*(radius-1)},2);
+#endif
     }
 };
 
@@ -373,6 +378,10 @@ public:
     void paint(juce::Graphics& g) override
     {
         const auto r = getLocalBounds().toFloat().reduced(0.5f);
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::plate(g,getLocalBounds().toFloat());
+        if(g.clipRegionIntersects(header_)) paintTitle(g);
+#else
         g.fillAll(juce::Colour(0xff141417));
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff222125),0,0,
                                                juce::Colour(0xff121216),0,r.getBottom(),false));
@@ -380,6 +389,7 @@ public:
         g.setColour(juce::Colour(0xff56525b));
         g.drawRoundedRectangle(r,9,1);
         paintTitle(g);
+#endif
         g.setColour(juce::Colour(0xff45414b));
         g.drawHorizontalLine(header_.getBottom(),8,r.getRight()-8);
         g.drawHorizontalLine(footer_.getY()-3,8,r.getRight()-8);
@@ -514,7 +524,11 @@ private:
         mark.lineTo(x+11,y+11);
         mark.lineTo(x+6,y+20);
         mark.closeSubPath();
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(juce::Colour(0xffe381f5));
+#else
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xffef99fc),x,y,juce::Colour(0xff8540ae),x+16,y+20,false));
+#endif
         g.fillPath(mark);
         const float right = (float)(portrait_ ? bypass_.getX() : previousPreset_.getX());
         auto title = header_.toFloat().withLeft(x+29).withRight(right-4);

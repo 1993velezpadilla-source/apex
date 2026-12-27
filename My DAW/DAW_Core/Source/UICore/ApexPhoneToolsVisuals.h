@@ -169,6 +169,12 @@ public:
         }
         if (below_)
             shape.applyTransform(juce::AffineTransform::verticalFlip(float(getHeight())));
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(a.color.panelA);
+        g.fillPath(shape);
+        g.setColour(a.color.magenta);
+        g.strokePath(shape,juce::PathStrokeType(1.15f));
+#else
         // Lightweight vector-only glow: no blur images, allocation
         // caches, or animation invalidation on the arranger.
         for (int stroke = 7; stroke >= 3; stroke -= 2)
@@ -184,6 +190,7 @@ public:
             a.color.cyan,r.getRight(),r.getY(),false);
         rim.addColour(.55,violet);
         g.setGradientFill(rim); g.strokePath(shape,juce::PathStrokeType(1.15f));
+#endif
         auto content = r.translated(0.f, below_ ? 8.f : 0.f).reduced(9.f,5.f);
         auto badge = content.removeFromLeft(38.f).withSizeKeepingCentre(32.f,32.f);
         g.setColour(a.color.magenta.withAlpha(0.12f)); g.fillRoundedRectangle(badge,8.f);

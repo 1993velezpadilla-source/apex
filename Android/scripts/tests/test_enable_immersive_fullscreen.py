@@ -95,6 +95,10 @@ class ImmersiveManifestTests(unittest.TestCase):
                 patched = next(a for a in activities
                                if a.get(f"{{{ANDROID_NS}}}name")
                                == bundle + ".ApexImmersiveActivity")
+                if bundle == "com.xziel.apex.lite":
+                    for node in (root.find("application"), patched):
+                        self.assertEqual(node.get(f"{{{ANDROID_NS}}}label"), "APEX Lite")
+                        self.assertEqual(node.get(f"{{{ANDROID_NS}}}icon"), "@mipmap/apex_lite_launcher")
                 if extra_activity_first:
                     self.assertEqual(activities[0].get(f"{{{ANDROID_NS}}}name"),
                                      "com.example.UnrelatedActivity")
@@ -174,6 +178,10 @@ class ImmersiveManifestTests(unittest.TestCase):
                 self.assertFalse(java.exists(),
                                  "Rejected manifests must not create an Activity")
             return run
+
+    def test_lite_rotates_without_recreating_the_activity(self):
+        run = self.run_patch("com.xziel.apex.lite", initial_changes="keyboard|uiMode", rerun=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_adaptive_launcher_merges_juce_8_config_changes(self):
         juce = "keyboard|keyboardHidden|orientation|screenSize|navigation|smallestScreenSize|screenLayout|uiMode"

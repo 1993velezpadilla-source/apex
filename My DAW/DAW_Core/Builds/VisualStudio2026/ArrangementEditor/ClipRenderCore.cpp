@@ -1379,11 +1379,21 @@ namespace ArrangementEditor
             m_model->trackColour, m_selected, m_model->muted, m_hovered, overrideColour);
 
         const auto dirty = g.getClipBounds().getIntersection(getLocalBounds());
-        if (DAW::graphics::quality() == DAW::graphics::Quality::Low)
+       #if defined(APEX_LITE) && APEX_LITE
+        constexpr bool flatClip = true;
+       #else
+        const bool flatClip = DAW::graphics::quality() == DAW::graphics::Quality::Low;
+       #endif
+        if (flatClip)
         {
             // Cheap rectangular chrome. Leave the waveform, edits and hit areas intact.
             g.setColour(bodyCol);
+           #if defined(APEX_LITE) && APEX_LITE
+            // The solid header covers these pixels. Avoid writing them twice.
+            g.fillRect(dirty.getIntersection(getLocalBounds().withTrimmedTop(clipHeaderHeight())));
+           #else
             g.fillRect(dirty);
+           #endif
             g.setColour(headerCol);
             g.fillRect(dirty.getIntersection(getLocalBounds().withHeight(clipHeaderHeight())));
             g.setColour(fromU32(Col::border));

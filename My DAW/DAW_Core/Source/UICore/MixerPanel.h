@@ -561,7 +561,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     bool needsSelectionPulse() const noexcept
     {
-        return selectionVisual_.isSelected() && !quickSendModeActive_
+        return !hardware::liteHardware && selectionVisual_.isSelected() && !quickSendModeActive_
             && graphics::quality() != graphics::Quality::Low;
     }
 
@@ -767,7 +767,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             auto goldCol  = juce::Colour(0xFFFFC94D);
             auto rowBounds = getLocalBounds().toFloat();
 
-            if (graphics::quality() != graphics::Quality::Low)
+            if (!hardware::liteHardware && graphics::quality() != graphics::Quality::Low)
             {
                 // Outer glow halo
                 g.setColour(goldCol.withAlpha(0.10f));
@@ -795,7 +795,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             auto cyanCol = juce::Colour(0xFF00FFFF);
             auto stripBounds = getLocalBounds().toFloat();
 
-            if (graphics::quality() != graphics::Quality::Low)
+            if (!hardware::liteHardware && graphics::quality() != graphics::Quality::Low)
             {
                 // Outer glow halo
                 g.setColour(cyanCol.withAlpha(0.15f));
@@ -1475,7 +1475,8 @@ private:
     void paintQuickMix(juce::Graphics& g)
     {
         const auto row = mobile::hardwareRow(getWidth(), getHeight(), false);
-        g.fillAll(juce::Colour(0xff06070a));
+        if (!hardware::liteHardware || !row.fitted)
+            g.fillAll(juce::Colour(0xff06070a));
         if (!row.fitted) return;
         paintMetalBase(g, selectionVisual_.isSelected() && !quickSendModeActive_);
         hardware::title(g, hardware::rect(row.name), track_.getName(), channelNumber_,
@@ -2612,6 +2613,17 @@ private:
                           ? getFolderFamilyColour()
                           : folderParentColour_;
 
+        if constexpr (hardware::liteHardware)
+        {
+            // The opaque strip already carries the child's own top colour.
+            g.setColour(family);
+            g.fillRect(bounds.getX() + 1.f, bounds.getY() + 4.f, bounds.getWidth() - 2.f, 2.f);
+            for (int d = 0; d < juce::jmin(depth_, 3); ++d)
+                g.fillRect(bounds.getX() + 2.5f + float(d)*4.f, bounds.getY() + 8.f,
+                           1.f, juce::jmax(0.f, bounds.getHeight() - 14.f));
+            return;
+        }
+
         // ── 0. Child keeps its own colour identity — slim top bar ─────────
         g.setColour(track_.getColor());
         g.fillRect(bounds.getX(), bounds.getY(), bounds.getWidth(), 3.0f);
@@ -2670,6 +2682,13 @@ private:
         if (familyColour.isTransparent())
             return;
 
+        if constexpr (hardware::liteHardware)
+        {
+            g.setColour(familyColour);
+            g.fillRect(bounds.withWidth(3.f));
+            return;
+        }
+
         // Slim, elegant 3px spine — one soft halo layer, no billboard glow
         const float spineWidth = 3.0f;
 
@@ -2703,33 +2722,44 @@ private:
         if (familyColour.isTransparent())
             return;
 
-        // Refined muted-glass cap — family colour stays present but composed
-        auto capBase = familyColour.withMultipliedSaturation(0.85f)
-                                    .withMultipliedBrightness(selected ? 0.52f : 0.40f);
-        if (cachedCapBarBounds_ != cap || cachedCapBarColour_ != familyColour || cachedCapBarSelected_ != selected) { cachedCapBarGradient_ = juce::ColourGradient(capBase.brighter(0.20f), cap.getCentreX(), cap.getY(), capBase.darker(0.25f), cap.getCentreX(), cap.getBottom(), false); cachedCapBarGradient_.addColour(0.24, capBase.brighter(0.10f)); cachedCapBarBounds_ = cap; cachedCapBarColour_ = familyColour; cachedCapBarSelected_ = selected; } g.setGradientFill(cachedCapBarGradient_); g.fillRoundedRectangle(cap, 10.0f);
-
-        auto capBody = cap.withTrimmedLeft(3.0f);
-        if (capBody.isEmpty() || capBody.getWidth() <= 0.0f)
-            return;
-
-        // Hairline border — definition without shouting
-        g.setColour(familyColour.brighter(0.30f).withAlpha(0.45f));
-        g.drawRoundedRectangle(capBody, 8.0f, 1.0f);
-
-        // Top highlight for depth
-        if (capBody.getWidth() > 18.0f)
+        const auto capBody = cap.withTrimmedLeft(3.0f);
+        if constexpr (hardware::liteHardware)
         {
-            g.setColour(juce::Colours::white.withAlpha(0.14f));
-            g.drawLine(capBody.getX() + 9.0f, capBody.getY() + 1.2f,
-                       capBody.getRight() - 9.0f, capBody.getY() + 1.2f, 1.0f);
+            if (!g.clipRegionIntersects(cap.getSmallestIntegerContainer())) return;
+            g.setColour(juce::Colour(0xff252833).interpolatedWith(familyColour, selected ? .35f : .18f));
+            g.fillRect(cap);
+            g.setColour(familyColour);
+            g.drawRect(cap, 1.f);
         }
-
-        // Bottom accent line
-        if (capBody.getWidth() > 18.0f)
+        else
         {
-            g.setColour(familyColour.brighter(0.25f).withAlpha(0.35f));
-            g.drawLine(capBody.getX() + 9.0f, capBody.getBottom() - 0.7f,
-                       capBody.getRight() - 9.0f, capBody.getBottom() - 0.7f, 1.0f);
+            // Refined muted-glass cap — family colour stays present but composed
+            auto capBase = familyColour.withMultipliedSaturation(0.85f)
+                                        .withMultipliedBrightness(selected ? 0.52f : 0.40f);
+            if (cachedCapBarBounds_ != cap || cachedCapBarColour_ != familyColour || cachedCapBarSelected_ != selected) { cachedCapBarGradient_ = juce::ColourGradient(capBase.brighter(0.20f), cap.getCentreX(), cap.getY(), capBase.darker(0.25f), cap.getCentreX(), cap.getBottom(), false); cachedCapBarGradient_.addColour(0.24, capBase.brighter(0.10f)); cachedCapBarBounds_ = cap; cachedCapBarColour_ = familyColour; cachedCapBarSelected_ = selected; } g.setGradientFill(cachedCapBarGradient_); g.fillRoundedRectangle(cap, 10.0f);
+
+            if (capBody.isEmpty() || capBody.getWidth() <= 0.0f)
+                return;
+
+            // Hairline border — definition without shouting
+            g.setColour(familyColour.brighter(0.30f).withAlpha(0.45f));
+            g.drawRoundedRectangle(capBody, 8.0f, 1.0f);
+
+            // Top highlight for depth
+            if (capBody.getWidth() > 18.0f)
+            {
+                g.setColour(juce::Colours::white.withAlpha(0.14f));
+                g.drawLine(capBody.getX() + 9.0f, capBody.getY() + 1.2f,
+                           capBody.getRight() - 9.0f, capBody.getY() + 1.2f, 1.0f);
+            }
+
+            // Bottom accent line
+            if (capBody.getWidth() > 18.0f)
+            {
+                g.setColour(familyColour.brighter(0.25f).withAlpha(0.35f));
+                g.drawLine(capBody.getX() + 9.0f, capBody.getBottom() - 0.7f,
+                           capBody.getRight() - 9.0f, capBody.getBottom() - 0.7f, 1.0f);
+            }
         }
 
         const float arrowRight = (float) folderToggleBtn_.getRight() + 4.0f;
@@ -2748,7 +2778,7 @@ private:
         g.setColour(familyColour.brighter(0.45f).withAlpha(0.95f));
         g.fillPath(folderGlyph);
 
-        if (graphics::quality() != graphics::Quality::Low)
+        if (!hardware::liteHardware && graphics::quality() != graphics::Quality::Low)
         {
             // Track name with text shadow for contrast
             g.setColour(juce::Colours::black.withAlpha(0.60f));
@@ -2760,7 +2790,7 @@ private:
         g.setFont(juce::Font(11.0f, juce::Font::bold));
         g.drawText(track_.getName(), nameBounds.toNearestInt(), juce::Justification::centredLeft, true);
 
-        if (folderShimmerProgress_ >= 0.0f && folderShimmerProgress_ <= 1.0f)
+        if (!hardware::liteHardware && folderShimmerProgress_ >= 0.0f && folderShimmerProgress_ <= 1.0f)
         {
             juce::Graphics::ScopedSaveState save(g);
             juce::Path clip;
@@ -2823,7 +2853,10 @@ private:
             if (cachedPremiumBaseKey_ != key || !cachedPremiumBase_.isValid())
             {
                 cachedPremiumBaseKey_ = key;
-                cachedPremiumBase_ = juce::Image(juce::Image::ARGB,px,py,true,juce::SoftwareImageType{});
+                // Lite's opaque rectangular face needs no alpha channel. Keep the
+                // scale and eye cached even on partial meter/fader repaints.
+                constexpr auto format = hardware::liteHardware ? juce::Image::RGB : juce::Image::ARGB;
+                cachedPremiumBase_ = juce::Image(format,px,py,true,juce::SoftwareImageType{});
                 juce::Graphics ig(cachedPremiumBase_);
                 ig.addTransform(juce::AffineTransform::scale(density));
                 drawStatic(ig);
@@ -4531,6 +4564,16 @@ void bindRouting(RoutingGraph* graph, void*)
 
             const float inset = juce::jmin(6.0f, 2.0f + (float) folderDepth * 2.0f);
             auto laneBody = lane.reduced(0.0f, 0.0f).withTrimmedLeft(inset * 0.5f);
+
+            if constexpr (hardware::liteHardware)
+            {
+                g.setColour(familyColour);
+                g.drawRect(laneBody, 1.f);
+                const float railY = lane.getY() + 19.f;
+                g.fillRect(parentBounds.getRight() - 6.f, railY - .8f,
+                           laneBody.getRight() - parentBounds.getRight() + 2.f, 1.6f);
+                continue;
+            }
 
             // ── 1. Quiet tinted platform — reads as "these live together" ──
             juce::ColourGradient platform(

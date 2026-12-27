@@ -289,8 +289,13 @@ def main() -> int:
     package = manifest_package or project_package
     if package not in ("com.xziel.apex.fulltest", "com.xziel.apex.mobileportrait",
                        "com.xziel.apex.zoomrewrite", "com.xziel.apex.framecache",
-                       "com.xziel.apex.tunelivepreview"):
+                       "com.xziel.apex.tunelivepreview", "com.xziel.apex.lite"):
         raise RuntimeError("Unexpected APEX Android package: " + package)
+    if package == "com.xziel.apex.lite":
+        for node in (app, activity):
+            node.set(f"{{{ANDROID_NS}}}label", "APEX Lite")
+            node.set(f"{{{ANDROID_NS}}}icon", "@mipmap/apex_lite_launcher")
+        app.set(f"{{{ANDROID_NS}}}roundIcon", "@mipmap/apex_lite_launcher")
     # Preview application IDs can differ from their Java namespace. Bind JUCE's
     # share provider to the installed package so the legacy app can coexist.
     for provider in root.findall("./application/provider"):

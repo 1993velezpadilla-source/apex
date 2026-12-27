@@ -7,6 +7,7 @@
 // =============================================================================
 
 #include "ApexTuneEditorComponent.h"
+#include "../PluginHostCore/ApexLitePluginPaint.h"
 #include "../AutomationCore/AutomationPencilGesture.h"
 #include "ApexTuneColors.h"
 // Windows RPC headers can define "small" as char before the arranger theme is included.
@@ -815,8 +816,12 @@ void ApexTuneEditorComponent::paint (juce::Graphics& g)
 {
     g.fillAll(Col::VocalTune::background());
     auto header = getLocalBounds().removeFromTop(46);
+#if defined(APEX_LITE) && APEX_LITE
+    g.setColour(::APEX::LitePluginPaint::panel);
+#else
     g.setGradientFill(juce::ColourGradient(juce::Colour(0xff24182e), header.getTopLeft().toFloat(),
                                            Col::VocalTune::toolbarBg(), header.getTopRight().toFloat(), false));
+#endif
     g.fillRect(header);
     auto brand = header.reduced(7, 2).withTrimmedLeft(overviewInset_).withRight(
         (hostTransportOnly_ ? tools_.getX() : start_.getX()) - 3);

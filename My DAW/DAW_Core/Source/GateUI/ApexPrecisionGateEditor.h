@@ -75,18 +75,29 @@ public:
             text(g,juce::String(db),{8,juce::roundToInt(y)-7,26,14},9,skin.paper.withAlpha(.8f));
         }
         g.saveState();g.reduceClipRegion(plot.toNearestInt());
+#if defined(APEX_LITE) && APEX_LITE
+        juce::Path line;
+#else
         juce::Path line,fill;
+#endif
         const float step=plot.getWidth()/(kHistorySize-1);
         for(int i=0;i<kHistorySize;++i){
             const float x=plot.getX()+(i-elapsed_/kHistoryStep)*step;
             const float y=yForDb(levels_[(size_t)((next_+i)%kHistorySize)]);
+#if defined(APEX_LITE) && APEX_LITE
+            if(i==0)line.startNewSubPath(x,y);else line.lineTo(x,y);
+#else
             if(i==0){line.startNewSubPath(x,y);fill.startNewSubPath(x,plot.getBottom());fill.lineTo(x,y);}
             else {line.lineTo(x,y);fill.lineTo(x,y);}
+#endif
         }
         line.lineTo(plot.getRight(),yForDb(detector_));
+#if !defined(APEX_LITE) || !APEX_LITE
         fill.lineTo(plot.getRight(),yForDb(detector_));fill.lineTo(plot.getRight(),plot.getBottom());fill.closeSubPath();
         g.setGradientFill(juce::ColourGradient(skin.trace.withAlpha(.22f),plot.getTopLeft(),skin.trace.withAlpha(.015f),plot.getBottomLeft(),false));
-        g.fillPath(fill);g.setColour(skin.trace);g.strokePath(line,juce::PathStrokeType(1.7f));
+        g.fillPath(fill);
+#endif
+        g.setColour(skin.trace);g.strokePath(line,juce::PathStrokeType(1.7f));
         const float y=thresholdY();
         g.setColour(thresholdInk);g.drawLine(plot.getX(),y,plot.getRight(),y,1.4f);
         g.restoreState();
@@ -178,7 +189,7 @@ public:
     History& getHistory() noexcept {return history_;}
     juce::Component& getContent() noexcept {return content_;}
     const juce::String getPresetCaption() const {return preset_.getButtonText();}
-    void paint(juce::Graphics& g) override {g.fillAll(skin_.paper);}
+    void paint(juce::Graphics& g) override {g.fillAll(skin_.chassis());}
     void resized() override {
         const int w=getWidth(),h=getHeight();
         content_.setBounds(getLocalBounds());

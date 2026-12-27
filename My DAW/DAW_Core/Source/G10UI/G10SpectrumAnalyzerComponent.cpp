@@ -18,7 +18,7 @@ namespace
 G10SpectrumAnalyzerComponent::G10SpectrumAnalyzerComponent()
     : fft_ (kWindowSize) // persistent 2048-point FFT, configured once
 {
-    setOpaque (false);
+    setOpaque (G10Colors::lite);
     // CRITICAL: the interactive Mini EQ surface is a CHILD of this analyzer.
     // (false, false) here would block mouse delivery to the whole subtree -
     // the surface would paint but never receive clicks (real-host dead-surface
@@ -40,7 +40,8 @@ G10SpectrumAnalyzerComponent::G10SpectrumAnalyzerComponent()
     barLevelDb_.assign (kNumBars, -kDisplayRangeDb);
     chamberClip_.preallocateSpace (32);
     spectrumPath_.preallocateSpace (kNumBars * 8);
-    spectrumFillPath_.preallocateSpace (kNumBars * 8 + 16);
+    if constexpr (! G10Colors::lite)
+        spectrumFillPath_.preallocateSpace (kNumBars * 8 + 16);
 
     // Hann window (precomputed once; never on the audio thread). The
     // coherent gain is computed EXACTLY from the same coefficients used at
@@ -350,33 +351,41 @@ void G10SpectrumAnalyzerComponent::rebuildStaticCache()
 
     const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
     constexpr float cornerRadius = 8.0f;
-    chamberClip_.addRoundedRectangle (bounds, cornerRadius);
-
-    chamberCache_ = juce::Image (juce::Image::ARGB, (int) w, (int) h, true);
+    chamberCache_ = juce::Image (G10Colors::lite ? juce::Image::RGB : juce::Image::ARGB,
+                                 (int) w, (int) h, ! G10Colors::lite);
     juce::Graphics g (chamberCache_);
-    g.reduceClipRegion (chamberClip_);
+    if constexpr (G10Colors::lite)
+    {
+        // A fully opaque backing avoids painting the parent through a rounded mask.
+        g.fillAll (G10Colors::analyzerVoid());
+    }
+    else
+    {
+        chamberClip_.addRoundedRectangle (bounds, cornerRadius);
+        g.reduceClipRegion (chamberClip_);
 
-    // ---- Chamber foundation ------------------------------------------------
-    juce::ColourGradient base = juce::ColourGradient::vertical (
-        juce::Colour (0xFF0A0710), G10Colors::analyzerVoid(), bounds);
-    g.setGradientFill (base);
-    g.fillRect (bounds);
+        // ---- Chamber foundation ------------------------------------------------
+        juce::ColourGradient base = juce::ColourGradient::vertical (
+            juce::Colour (0xFF0A0710), G10Colors::analyzerVoid(), bounds);
+        g.setGradientFill (base);
+        g.fillRect (bounds);
 
-    juce::ColourGradient violetWell (
-        G10Colors::analyzerViolet().withAlpha (0.34f),
-        w * 0.72f, h * 0.18f,
-        G10Colors::analyzerViolet().withAlpha (0.0f),
-        w * 1.18f, h * 0.18f, true);
-    g.setGradientFill (violetWell);
-    g.fillRect (bounds);
+        juce::ColourGradient violetWell (
+            G10Colors::analyzerViolet().withAlpha (0.34f),
+            w * 0.72f, h * 0.18f,
+            G10Colors::analyzerViolet().withAlpha (0.0f),
+            w * 1.18f, h * 0.18f, true);
+        g.setGradientFill (violetWell);
+        g.fillRect (bounds);
 
-    juce::ColourGradient maroonWell (
-        G10Colors::analyzerMist().withAlpha (0.28f),
-        w * 0.34f, h * 0.92f,
-        G10Colors::analyzerMist().withAlpha (0.0f),
-        w * 0.78f, h * 0.92f, true);
-    g.setGradientFill (maroonWell);
-    g.fillRect (bounds);
+        juce::ColourGradient maroonWell (
+            G10Colors::analyzerMist().withAlpha (0.28f),
+            w * 0.34f, h * 0.92f,
+            G10Colors::analyzerMist().withAlpha (0.0f),
+            w * 0.78f, h * 0.92f, true);
+        g.setGradientFill (maroonWell);
+        g.fillRect (bounds);
+    }
 
     // ---- Plot geometry (ONE authority shared with the interactive surface) --
     // ApexEqPlotGeometry reserves axis-label space and defines the exact plot
@@ -501,6 +510,13 @@ void G10SpectrumAnalyzerComponent::rebuildStaticCache()
                               juce::roundToInt (y + 3.5f));
     }
 
+    if constexpr (G10Colors::lite)
+    {
+        g.setColour (G10Colors::analyzerRim());
+        g.drawRect (getLocalBounds(), 1);
+        return;
+    }
+
     // ---- Shell rim + top-edge highlight ------------------------------------
     g.setColour (G10Colors::analyzerRim().withAlpha (0.64f));
     g.drawRoundedRectangle (bounds, cornerRadius, 1.0f);
@@ -530,7 +546,6 @@ void G10SpectrumAnalyzerComponent::rebuildTraceCache()
     const float plotTop    = plot.getY();
     const float plotHeight = juce::jmax (1.0f, baseline - plotTop);
 
-    float firstX = 0.0f;
     for (int bar = 0; bar < kNumBars; ++bar)
     {
         const float x = traceX_[(size_t) bar];
@@ -538,23 +553,24 @@ void G10SpectrumAnalyzerComponent::rebuildTraceCache()
                       - juce::jlimit (0.0f, 1.0f, barLevels_[(size_t) bar]) * plotHeight;
 
         if (bar == 0)
-        {
-            firstX = x;
             spectrumPath_.startNewSubPath (x, y);
-            spectrumFillPath_.startNewSubPath (x, baseline);
-            spectrumFillPath_.lineTo (x, y);
-        }
         else
-        {
             spectrumPath_.lineTo (x, y);
+
+        if constexpr (! G10Colors::lite)
+        {
+            if (bar == 0)
+                spectrumFillPath_.startNewSubPath (x, baseline);
             spectrumFillPath_.lineTo (x, y);
         }
     }
 
-    const float lastX = traceX_.back();
-    spectrumFillPath_.lineTo (lastX, baseline);
-    spectrumFillPath_.lineTo (firstX, baseline);
-    spectrumFillPath_.closeSubPath();
+    if constexpr (! G10Colors::lite)
+    {
+        spectrumFillPath_.lineTo (traceX_.back(), baseline);
+        spectrumFillPath_.lineTo (traceX_.front(), baseline);
+        spectrumFillPath_.closeSubPath();
+    }
 }
 
 void G10SpectrumAnalyzerComponent::paint (juce::Graphics& g)
@@ -562,43 +578,52 @@ void G10SpectrumAnalyzerComponent::paint (juce::Graphics& g)
     if (timingProbe_ != nullptr && timingProbe_->cacheHasUpdated())
         timingProbe_->recordPaintEntered();
 
-    const auto bounds = getLocalBounds();
     if (chamberCache_.isValid())
         g.drawImageAt (chamberCache_, 0, 0);
     else
         g.fillAll (G10Colors::analyzerVoid());
 
-    g.saveState();
-    if (! chamberClip_.isEmpty())
-        g.reduceClipRegion (chamberClip_);
-
-    // ---- Refined spectrum: depth shadow → translucent fill → bright trace --
-    // On Low draw the same curve and fill with a single outline pass.
-    const bool low = DAW::graphics::quality() == DAW::graphics::Quality::Low;
-    if (! low)
+    if constexpr (G10Colors::lite)
     {
-        g.setColour (G10Colors::analyzerDeep().withAlpha (0.38f));
+        // Same samples, scale and presentation clock, one contour pass.
+        g.setColour (G10Colors::analyzerTrace());
         g.strokePath (spectrumPath_, juce::PathStrokeType (
-            3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
-
-    // Translucent fill under the trace (depth, not decoration)
-    g.setGradientFill (spectrumFillGradient_);
-    g.fillPath (spectrumFillPath_);
-
-    // Thin, sharp readable contour
-    g.setColour (G10Colors::analyzerTrace().withAlpha (0.94f));
-    g.strokePath (spectrumPath_, juce::PathStrokeType (
-        1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-    // Subtle luminous highlight at the very top edge of the trace
-    if (! low)
+    else
     {
-        g.setColour (juce::Colour (0xFFCC5A6A).withAlpha (0.12f));
+        g.saveState();
+        if (! chamberClip_.isEmpty())
+            g.reduceClipRegion (chamberClip_);
+
+        // ---- Refined spectrum: depth shadow → translucent fill → bright trace --
+        // On Low draw the same curve and fill with a single outline pass.
+        const bool low = DAW::graphics::quality() == DAW::graphics::Quality::Low;
+        if (! low)
+        {
+            g.setColour (G10Colors::analyzerDeep().withAlpha (0.38f));
+            g.strokePath (spectrumPath_, juce::PathStrokeType (
+                3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        // Translucent fill under the trace (depth, not decoration)
+        g.setGradientFill (spectrumFillGradient_);
+        g.fillPath (spectrumFillPath_);
+
+        // Thin, sharp readable contour
+        g.setColour (G10Colors::analyzerTrace().withAlpha (0.94f));
         g.strokePath (spectrumPath_, juce::PathStrokeType (
-            1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // Subtle luminous highlight at the very top edge of the trace
+        if (! low)
+        {
+            g.setColour (juce::Colour (0xFFCC5A6A).withAlpha (0.12f));
+            g.strokePath (spectrumPath_, juce::PathStrokeType (
+                1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        g.restoreState();
     }
-    g.restoreState();
 
     if (timingProbe_ != nullptr && timingProbe_->cacheHasUpdated())
     {

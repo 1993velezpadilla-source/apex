@@ -1,4 +1,7 @@
 ﻿#include "Theme.h"
+#if defined(APEX_LITE) && APEX_LITE
+#include "../UICore/ApexLitePaint.h"
+#endif
 
 namespace DAW {
 
@@ -138,6 +141,19 @@ void Theme::initializeDefaultTheme()
     apex.color.textMuted     = juce::Colour(0xff687083);
 
     apex.color.activeGreen   = juce::Colour(0xff12c878);
+
+   #if defined(APEX_LITE) && APEX_LITE
+    colors.background = colors.trackLane = colors.obsidian = apex.color.deepestA = lite::canvas;
+    colors.backgroundDark = colors.panelDepth1 = apex.color.deepestB = juce::Colour(0xff10121a);
+    colors.graphite = colors.surface = colors.trackHeader = colors.panelDepth2 = apex.color.panelA = lite::panel;
+    colors.charcoal = colors.controlIdle = colors.panelDepth3 = apex.color.panelB = lite::control;
+    colors.surfaceHover = colors.smoke = apex.color.panelC = lite::hot;
+    colors.border = colors.pewter = apex.color.borderSoftB = lite::edge;
+    apex.color.borderSoftA = juce::Colour(0xff353947);
+    colors.textSecondary = apex.color.textSecondary = juce::Colour(0xffbcc2d2);
+    apex.color.textMuted = juce::Colour(0xff919ab1);
+    apex.color.magenta = lite::rose;
+   #endif
 
     // ── Typography ────────────────────────────────────────────────────────────
     // Clear scale: 11 → 12 → 13 → 15 → 18

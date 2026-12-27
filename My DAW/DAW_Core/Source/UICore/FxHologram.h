@@ -1,4 +1,7 @@
 #pragma once
+#if defined(APEX_LITE) && APEX_LITE
+#include "ApexLitePaint.h"
+#endif
 #include <juce_graphics/juce_graphics.h>
 #include <cmath>
 
@@ -40,6 +43,11 @@ namespace DAW::fxglass
     inline void beam (juce::Graphics& g, juce::Point<float> top, juce::Point<float> base, float phase = 0.f)
     {
         using namespace juce;
+       #if defined(APEX_LITE) && APEX_LITE
+        g.setColour(lite::rose);
+        g.drawLine({top,base},1.5f);
+        return;
+       #endif
         const float height = base.y - top.y;
         if (height < 1.f) return;
         Graphics::ScopedSaveState save (g);
@@ -91,6 +99,10 @@ namespace DAW::fxglass
         using namespace juce;
         if (bounds.isEmpty()) return;
         Graphics::ScopedSaveState save (g);
+       #if defined(APEX_LITE) && APEX_LITE
+        lite::eye(g,bounds,gaze);
+        return;
+       #endif
         const float unit = bounds.getWidth() / 240.f;
         const bool mini = bounds.getWidth() <= 38.f;
         g.addTransform (AffineTransform::scale (unit).translated (bounds.getCentreX(), bounds.getCentreY()));

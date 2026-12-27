@@ -1,5 +1,6 @@
 #pragma once
 #include "../UICore/GraphicsQuality.h"
+#include "ApexLitePluginPaint.h"
 #include "AndroidPluginFullscreen.h"
 #include "../CommandCore/PluginEditHistory.h"
 #include "../VocalTuneCore/ApexTuneTransferAudio.h"
@@ -977,7 +978,11 @@ public:
                 }
 
                 // ── Content area fill ──
+#if defined(APEX_LITE) && APEX_LITE
+                g.setColour(::APEX::LitePluginPaint::panel);
+#else
                 g.setColour(juce::Colour(0xFF1A1A1C));
+#endif
                 g.fillRect(full);
             }
 
@@ -1157,8 +1162,12 @@ public:
                         g.fillRoundedRectangle(line, 1.f);
                         if (value_ > 0.f)
                         {
+#if defined(APEX_LITE) && APEX_LITE
+                            g.setColour(::APEX::LitePluginPaint::rose);
+#else
                             g.setGradientFill(juce::ColourGradient(juce::Colour(0xffeb5cff), line.getTopLeft(),
                                                                    juce::Colour(0xff50ebff), line.getTopRight(), false));
+#endif
                             g.fillRoundedRectangle(line.withWidth(line.getWidth() * value_), 1.f);
                         }
                     }

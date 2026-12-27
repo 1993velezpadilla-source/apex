@@ -1,5 +1,6 @@
 #pragma once
 #include "../UICore/VisualRepaint.h"
+#include "../PluginHostCore/ApexLitePluginPaint.h"
 
 #include <JuceHeader.h>
 #include <array>
@@ -30,8 +31,13 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 
     static void circle(Graphics& g, Box r, Colour top, Colour bottom, bool radial = false)
     {
+#if defined(APEX_LITE) && APEX_LITE
+        juce::ignoreUnused(bottom,radial);
+        g.setColour(top);
+#else
         g.setGradientFill(juce::ColourGradient(top, r.getCentreX(), radial ? r.getCentreY() : r.getY(),
                                                bottom, r.getCentreX(), r.getBottom(), radial));
+#endif
         g.fillEllipse(r);
     }
 
@@ -101,6 +107,9 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
                 return Box(x - d, y - d, 2.0f * d, 2.0f * d);
             };
             constexpr auto sweep = 2.35f;
+#if defined(APEX_LITE) && APEX_LITE
+            LitePluginPaint::dial(g,x,y,radius*.87f,-sweep,sweep,normal,colour,centre);
+#else
             auto angle = [](float n) { return (2.0f * n - 1.0f) * 2.35f; };
             auto ring = [&](float start, float end, Colour c) {
                 if (std::abs(end - start) < 0.0001f) return;
@@ -131,6 +140,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
             circle(g, box(0.79f), Colour(0xff050509), Colour(0xff313038));
             circle(g, box(0.735f), champagne, Colour(0xff654f40));
             circle(g, box(0.701f), Colour(0xff3a3742), Colour(0xff111017));
+#endif
             if (master && diameter > 56.0f)
             {
                 circle(g, box(0.62f), rose.withAlpha(0.19f + 0.22f * normal + 0.042f * float(activity)), rose.withAlpha(0.0f), true);
@@ -150,7 +160,9 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
                 g.setColour(silk);
                 g.fillEllipse(box(0.042f).translated(-radius * 0.06f, -radius * 0.09f));
             }
+#if !defined(APEX_LITE) || !APEX_LITE
             tick(angle(normal), master ? 0.54f : 0.30f, 0.69f, juce::jlimit(1.7f, 4.0f, radius * 0.065f), colour);
+#endif
         }
 
     private:
@@ -340,18 +352,27 @@ public:
 
     void paint(Graphics& g) override
     {
+#if defined(APEX_LITE) && APEX_LITE
+        g.fillAll(LitePluginPaint::panel);
+#else
         g.setGradientFill(juce::ColourGradient(Colour(0xff25232a), 0.0f, 0.0f, dark, 0.0f, float(getHeight()), false));
         g.fillAll();
+#endif
         auto r = title;
         if (r.getWidth() > 210)
             label(g, "APEX", r.removeFromLeft(60), 16.0f, champagne, Align::centredLeft);
         label(g, "GENESIS", r, getWidth() < 470 ? 19.0f : 28.0f, silk, Align::centredLeft);
         for (const auto& panel : panels)
         {
+#if defined(APEX_LITE) && APEX_LITE
+            if(g.clipRegionIntersects(panel))
+                LitePluginPaint::plate(g,panel.toFloat(),LitePluginPaint::canvas);
+#else
             g.setColour(Colour(0xff15141a));
             g.fillRoundedRectangle(panel.toFloat(), 10.0f);
             g.setColour(Colour(0xff3b383f));
             g.drawRoundedRectangle(panel.toFloat().reduced(0.5f), 10.0f, 1.0f);
+#endif
         }
         for (size_t i = 0; i < bars.size(); ++i) paintMeter(g, i);
     }

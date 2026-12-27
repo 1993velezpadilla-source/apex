@@ -7,6 +7,7 @@
 #include "GlassMixerLookAndFeel.h"
 #include "FloatingGlass.h"
 #include "ButtonTapFeedback.h"
+#include "MixerMetalFrame.h"
 #include "MobilePanelGeometry.h"
 
 namespace DAW {
@@ -286,7 +287,7 @@ public:
 protected:
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(juce::Colour(0xff090a10));
+        g.fillAll(juce::Colour(hardware::liteHardware ? 0xff15171e : 0xff090a10));
         if (isEmbedded()) return;
         const auto bounds = getLocalBounds().toFloat();
         const auto header = bounds.reduced((float)frameInset()).withHeight((float)kTitleH);
@@ -302,8 +303,16 @@ protected:
             const auto cell = header.withSizeKeepingCentre(width,header.getHeight());
             floatingglass::title(g,cell.withTrimmedBottom(4.f),"MIXER",14.f);
             auto grab = cell.withSizeKeepingCentre(38.f,1.75f).withY(cell.getBottom()-5.f);
-            g.setGradientFill(floatingglass::spectrum(grab));
-            g.fillRoundedRectangle(grab,.88f);
+            if constexpr (hardware::liteHardware)
+            {
+                g.setColour(juce::Colour(0xffff4788));
+                g.fillRect(grab);
+            }
+            else
+            {
+                g.setGradientFill(floatingglass::spectrum(grab));
+                g.fillRoundedRectangle(grab,.88f);
+            }
         }
         const auto mouse = getMouseXYRelative().toFloat();
         for (int id : { 1, 2 })

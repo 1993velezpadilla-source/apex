@@ -12,6 +12,12 @@ namespace DAW::MixerRoutingArt
 using Point = juce::Point<float>;
 using Ink = juce::Colour;
 
+#if defined(APEX_LITE) && APEX_LITE
+inline constexpr bool liteRouting = true;
+#else
+inline constexpr bool liteRouting = false;
+#endif
+
 inline bool finitePoint(Point p) noexcept
 {
     return std::isfinite(p.x) && std::isfinite(p.y);
@@ -129,7 +135,7 @@ inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
         : violet ? Ink(highlighted ? 0xffe2beff : 0xffb97bff)
         : highlighted ? tint.interpolatedWith(juce::Colours::white,.27f) : tint;
     const Ink light = bypassed ? Ink(0xffc2bfd1) : Ink(0xfffaf2ff);
-    disc(g,centre,r,Ink(0xff080611));
+    disc(g,centre,r,Ink(liteRouting ? 0xff252833 : 0xff080611));
     const auto sweep = [&](float end, Ink colour, float width)
     {
         juce::Path arc;
@@ -141,11 +147,18 @@ inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
                                     : base.interpolatedWith(tint,.26f),.126f*r);
     if (value > .0001f)
     {
-        if (highlighted && !bypassed)
+        if (!liteRouting && highlighted && !bypassed)
             sweep(angle,rim.withAlpha(.26f),.235f*r);
         sweep(angle,rim,.143f*r);
     }
     disc(g,centre + Point{0.f,-.88f*r},.056f*r,light);
+    if constexpr (liteRouting)
+    {
+        g.setColour(light);
+        g.drawLine({centre + axis * (.21f*r), centre + axis * (.55f*r)}, .126f*r);
+        disc(g, centre + axis * (.88f*r), .088f*r, light);
+        return;
+    }
     // A narrow turned-metal edge and a recessed, softly lit face.
     const auto metal = [&](float size, const juce::ColourGradient& gradient)
     {
@@ -180,6 +193,12 @@ inline void sendDial(juce::Graphics& g, Point centre, float radius, float gain,
 inline void socket(juce::Graphics& g, Point p, Ink tint, float opacity, bool active)
 {
     const float r = active ? 9.f : 6.5f;
+    if constexpr (liteRouting)
+    {
+        disc(g, p, r, tint.withAlpha(opacity));
+        disc(g, p, r*.6f, Ink(active ? 0xffe1e5ee : 0xff15171e).withAlpha(opacity));
+        return;
+    }
     if (active) disc(g,p,r+2.5f,tint.withAlpha(.23f * opacity));
     disc(g,p,r,Ink(0xff06091b).withAlpha(.96f * opacity));
     disc(g,p,r*.86f,tint.withAlpha(opacity));
@@ -250,6 +269,11 @@ inline void pulse(juce::Graphics& g, const Curve& curve, Ink tint, float scale,
     const float tail = std::max(0.f,progress - span);
     const Point head = curve.at(progress);
     const auto light = tint.interpolatedWith(juce::Colours::white,.87f);
+    if constexpr (liteRouting)
+    {
+        disc(g, head, 3.8f*scale, light.withAlpha(alpha));
+        return;
+    }
     juce::Path streak;
     std::array<Point, 11> returnEdge;
     streak.startNewSubPath(curve.at(tail));
@@ -301,12 +325,16 @@ inline void send(juce::Graphics& g, Point from, Point to, float bottomY, Ink tin
     const float alpha = std::clamp(opacity, 0.f, 1.f) * (active ? 1.f : .42f);
     juce::Path wire;
     curve.trace(wire);
-    if (active) stroke(g,wire,tint.withAlpha(.13f*alpha),9.f*scale);
-    stroke(g,wire,Ink(0xff08041a).withAlpha(.91f*alpha),6.f*scale);
+    if constexpr (!liteRouting)
+    {
+        if (active) stroke(g,wire,tint.withAlpha(.13f*alpha),9.f*scale);
+        stroke(g,wire,Ink(0xff08041a).withAlpha(.91f*alpha),6.f*scale);
+    }
     stroke(g,wire,tint.withAlpha(.98f*alpha),3.85f*scale);
     if (active)
     {
-        stroke(g,wire,tint.interpolatedWith(juce::Colours::white,.48f).withAlpha(.70f*alpha),1.12f*scale);
+        if constexpr (!liteRouting)
+            stroke(g,wire,tint.interpolatedWith(juce::Colours::white,.48f).withAlpha(.70f*alpha),1.12f*scale);
         if (!reducedMotion && std::isfinite(seconds) && curve.length > 12.f)
             pulse(g,curve,tint,scale,seconds,alpha);
     }
@@ -343,6 +371,23 @@ inline void chain(juce::Graphics& g, Point from, Point to, float bottomY,
     const auto blue = Ink(0xff51d9ff);
     const float alpha = std::clamp(opacity,0.f,1.f) * (active ? 1.f : .42f);
     const float scale = std::clamp(thickness,.72f,1.45f);
+    if constexpr (liteRouting)
+    {
+        // Keep sidechains distinguishable even if the send is also cyan.
+        // Follow the same arc-length positions with one dashed path.
+        const int count = (int)std::clamp(std::ceil(curve.length / (12.f * scale)), 1.f, 112.f);
+        juce::Path dashes;
+        dashes.preallocateSpace(count * 6);
+        for (int i = 0; i < count; ++i)
+        {
+            dashes.startNewSubPath(curve.at(float(i) / count));
+            dashes.lineTo(curve.at((float(i) + .62f) / count));
+        }
+        stroke(g, dashes, blue.withAlpha(alpha), 2.8f*scale);
+        socket(g,from,blue,alpha,active);
+        socket(g,to,blue,alpha,active);
+        return;
+    }
     const float pitch = 9.5f*scale;
     const int count = (int)std::clamp(std::round(curve.length / pitch), 1.f, 112.f);
     const float half = std::max(4.2f*scale, curve.length/(2.f*count)+1.85f*scale);

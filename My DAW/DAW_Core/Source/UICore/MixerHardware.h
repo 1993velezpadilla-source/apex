@@ -69,25 +69,36 @@ inline void readout(juce::Graphics& g, Box b, float db, float clipOverDb, bool d
     const bool clipped = clipOverDb > 0.f;
     const auto ink = juce::Colour(0xffff168d);
     const float radius = juce::jlimit(1.5f,7.f,b.getHeight()*.19f);
-    auto bevel = juce::ColourGradient::vertical(juce::Colour(clipped ? 0xffffa3a7 : 0xff85858a),
-                                                juce::Colour(clipped ? 0xfff24b59 : 0xff47474a), b);
-    bevel.addColour(.45,juce::Colour(clipped ? 0xffbd283b : 0xff303032));
-    g.setGradientFill(bevel);
-    g.fillRoundedRectangle(b,radius);
-    b = b.reduced(.78f);
-    auto glass = juce::ColourGradient::vertical(juce::Colour(clipped ? 0xffe21e3a : 0xff010102),
-                                                juce::Colour(clipped ? 0xff790518 : 0xff101012), b);
-    glass.addColour(.65,juce::Colour(clipped ? 0xffa40823 : 0xff080809));
-    g.setGradientFill(glass);
-    g.fillRoundedRectangle(b,radius*.86f);
-    if (graphics::quality() != graphics::Quality::Low)
+    if constexpr (liteHardware)
     {
-        const auto top = b.getTopLeft();
-        auto gloss = juce::ColourGradient(juce::Colour(0x37ebfaff),top,juce::Colour(0x00ebfaff),
-                                         top+juce::Point<float>(b.getWidth()*.18f,b.getHeight()*.5f),false);
-        gloss.addColour(.78,juce::Colour(0x0aebfaff));
-        g.setGradientFill(gloss);
+        g.setColour(juce::Colour(clipped ? 0xffff5668 : dragging ? 0xffff4788 : 0xff424755));
+        g.fillRect(b);
+        b = b.reduced(.78f);
+        g.setColour(juce::Colour(clipped ? 0xffaf1637 : 0xff0b0d13));
+        g.fillRect(b);
+    }
+    else
+    {
+        auto bevel = juce::ColourGradient::vertical(juce::Colour(clipped ? 0xffffa3a7 : 0xff85858a),
+                                                    juce::Colour(clipped ? 0xfff24b59 : 0xff47474a), b);
+        bevel.addColour(.45,juce::Colour(clipped ? 0xffbd283b : 0xff303032));
+        g.setGradientFill(bevel);
+        g.fillRoundedRectangle(b,radius);
+        b = b.reduced(.78f);
+        auto glass = juce::ColourGradient::vertical(juce::Colour(clipped ? 0xffe21e3a : 0xff010102),
+                                                    juce::Colour(clipped ? 0xff790518 : 0xff101012), b);
+        glass.addColour(.65,juce::Colour(clipped ? 0xffa40823 : 0xff080809));
+        g.setGradientFill(glass);
         g.fillRoundedRectangle(b,radius*.86f);
+        if (graphics::quality() != graphics::Quality::Low)
+        {
+            const auto top = b.getTopLeft();
+            auto gloss = juce::ColourGradient(juce::Colour(0x37ebfaff),top,juce::Colour(0x00ebfaff),
+                                             top+juce::Point<float>(b.getWidth()*.18f,b.getHeight()*.5f),false);
+            gloss.addColour(.78,juce::Colour(0x0aebfaff));
+            g.setGradientFill(gloss);
+            g.fillRoundedRectangle(b,radius*.86f);
+        }
     }
     if (clipped)
     {
@@ -98,7 +109,7 @@ inline void readout(juce::Graphics& g, Box b, float db, float clipOverDb, bool d
         g.drawFittedText(value,b.reduced(2.f,0.f).toNearestInt(),juce::Justification::centred,1,.62f);
         return;
     }
-    if (dragging)
+    if (dragging && !liteHardware)
     {
         g.setColour(ink);
         g.drawRoundedRectangle(b,radius*.86f,.85f);
@@ -115,12 +126,25 @@ inline void rail(juce::Graphics& g, Box lane, Box cap, bool horizontal, bool dra
     if (cap.isEmpty() || !g.clipRegionIntersects(lane.expanded(30,3).getSmallestIntegerContainer())) return;
     juce::Graphics::ScopedSaveState state(g);
     const float across = horizontal ? cap.getHeight() : cap.getWidth();
-    const auto pink = juce::Colour(0xffff128a);
+    const auto pink = juce::Colour(liteHardware ? 0xffff4788 : 0xffff128a);
     const float thickness = horizontal ? juce::jlimit(1.5f,4.f,across*.16f)
                                        : juce::jlimit(1.45f,3.8f,across*.079f);
     const float radius = juce::jlimit(2.f,10.f,across*.29f);
     const auto trough = horizontal ? lane.withSizeKeepingCentre(lane.getWidth()+across*.68f,across*.82f)
                                    : lane;
+    if constexpr (liteHardware)
+    {
+        g.setColour(juce::Colour(0xff0b0d13));
+        g.fillRect(trough);
+        const auto slot = horizontal ? lane.withSizeKeepingCentre(lane.getWidth(), thickness)
+                                     : lane.withSizeKeepingCentre(thickness, lane.getHeight());
+        g.setColour(juce::Colour(0xff424755));
+        g.fillRect(slot);
+        g.setColour(pink);
+        g.fillRect(horizontal ? slot.withRight(cap.getCentreX()) : slot.withTop(cap.getCentreY()));
+        fader(g, cap, horizontal, dragging);
+        return;
+    }
     if (flatAndroidFinish())
     {
         g.setColour(juce::Colour(0xff3a393e));

@@ -1,5 +1,25 @@
 #pragma once
 #include <JuceHeader.h>
+#if defined(APEX_LITE) && APEX_LITE
+#include "ApexBrand.h"
+
+// No movie decode, playback device or timer while the first Lite window mounts.
+namespace DAW {
+class BootEyeView final : public juce::Component
+{
+public:
+    BootEyeView() { setOpaque(true); }
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(lite::canvas);
+        const auto b = getLocalBounds().toFloat();
+        const auto w = juce::jmin(228.f, b.getWidth()*.62f, b.getHeight()*1.2f);
+        lite::eye(g, b.withSizeKeepingCentre(w*.68f,w*.30f).translated(0,-w*.12f));
+        ApexBrand::get().wordmark(g, b.withSizeKeepingCentre(w,w*.2f).translated(0,w*.20f), false);
+    }
+};
+}
+#else
 #include "BootMedia.h"
 #include "BootAudioHandoff.h"
 
@@ -99,3 +119,4 @@ private:
     juce::AudioDeviceManager device;
 };
 }
+#endif

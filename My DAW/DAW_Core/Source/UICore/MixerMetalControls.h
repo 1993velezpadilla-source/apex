@@ -68,7 +68,7 @@ inline void paintFaderFinish(juce::Graphics& g, const juce::Path& body,
         g.strokePath(body, juce::PathStrokeType(stroke));
         return;
     }
-    if (graphics::quality() != graphics::Quality::Low)
+    if (!liteHardware && graphics::quality() != graphics::Quality::Low)
     {
         g.setColour(Colour(0x96000000));
         g.strokePath(body, juce::PathStrokeType(stroke*2.5f, juce::PathStrokeType::curved));
@@ -129,6 +129,18 @@ inline void fader(juce::Graphics& g, Box b, bool horizontal, bool down)
     const float h = juce::jmin(axis, across * (horizontal ? 1.56f : 1.96f));
     const float w = juce::jmin(across, axis * (horizontal ? .84f : .66f));
     if (w < 1.f || h < 1.f) return;
+    if constexpr (liteHardware)
+    {
+        const auto cap = b.withSizeKeepingCentre(horizontal ? h : w, horizontal ? w : h);
+        g.setColour(Colour(down ? 0xffffd4e3 : 0xffe1e5ee));
+        g.fillRect(cap);
+        // Keep the stripe centred on the value, without rotating the canvas.
+        g.setColour(Colour(0xff15171e));
+        g.fillRect(cap.withSizeKeepingCentre(horizontal ? 4.f : w, horizontal ? w : 4.f));
+        g.setColour(Colour(0xffff4788));
+        g.fillRect(cap.withSizeKeepingCentre(horizontal ? 2.f : w, horizontal ? w : 2.f));
+        return;
+    }
     const float stroke = juce::jlimit(.5f, 1.25f, .024f*w);
     g.addTransform(juce::AffineTransform::translation(-.5f*w, -.5f*h)
         .rotated(horizontal ? -juce::MathConstants<float>::halfPi : 0.f)
@@ -163,45 +175,56 @@ inline void key(juce::Graphics& g, Box b, const juce::String& label, bool active
     juce::Graphics::ScopedSaveState save(g);
     const auto outline = b.withSizeKeepingCentre(w,h);
     const auto top = outline.reduced(.071f*h).translated(0.f, (active ? .008f : -.026f)*h);
-    const auto edge = octagon(outline, .17f*h);
-    const auto cap = octagon(top, .135f*h);
     const auto ink = arm ? Colour(0xffff233e) : accent;
-    if (graphics::quality() != graphics::Quality::Low)
+    if constexpr (liteHardware)
     {
-        g.setColour(Colour(0x96000000));
-        g.strokePath(edge, juce::PathStrokeType(juce::jmin(3.f, .085f*h)));
-    }
-    if (flatAndroidFinish())
-    {
-        g.setColour(Colour(0xff77747f));
-        g.fillPath(edge);
-        g.setColour(Colour(0xff323239));
-        g.fillPath(cap);
+        g.setColour(active ? ink : Colour(hovered ? 0xff929bad : 0xff424755));
+        g.fillRect(outline);
+        const auto face = Colour(0xff252833);
+        g.setColour(active ? face.interpolatedWith(ink, .3f) : face);
+        g.fillRect(outline.reduced(1.f));
     }
     else
     {
-        auto bevel = Ramp::vertical(Colour(0xffe7e5e6), Colour(0xff101014), outline);
-        bevel.addColour(.11, Colour(0xff66656a)); bevel.addColour(.19, Colour(0xff302f32));
-        bevel.addColour(.77, Colour(0xff6d6a6b)); bevel.addColour(.84, Colour(0xffacabaf));
-        bevel.addColour(.9, Colour(0xff242429));
-        g.setGradientFill(bevel);
-        g.fillPath(edge);
-        g.setGradientFill(Ramp::vertical(Colour(0xff464548), Colour(0xff242425), top));
-        g.fillPath(cap);
+        const auto edge = octagon(outline, .17f*h);
+        const auto cap = octagon(top, .135f*h);
+        if (!liteHardware && graphics::quality() != graphics::Quality::Low)
+        {
+            g.setColour(Colour(0x96000000));
+            g.strokePath(edge, juce::PathStrokeType(juce::jmin(3.f, .085f*h)));
+        }
+        if (flatAndroidFinish())
+        {
+            g.setColour(Colour(0xff77747f));
+            g.fillPath(edge);
+            g.setColour(Colour(0xff323239));
+            g.fillPath(cap);
+        }
+        else
+        {
+            auto bevel = Ramp::vertical(Colour(0xffe7e5e6), Colour(0xff101014), outline);
+            bevel.addColour(.11, Colour(0xff66656a)); bevel.addColour(.19, Colour(0xff302f32));
+            bevel.addColour(.77, Colour(0xff6d6a6b)); bevel.addColour(.84, Colour(0xffacabaf));
+            bevel.addColour(.9, Colour(0xff242429));
+            g.setGradientFill(bevel);
+            g.fillPath(edge);
+            g.setGradientFill(Ramp::vertical(Colour(0xff464548), Colour(0xff242425), top));
+            g.fillPath(cap);
+        }
+        if (active || hovered)
+        {
+            g.setColour(active ? ink.withAlpha(.39f) : Colour(0x1dffffff));
+            g.fillPath(cap);
+        }
+        g.setColour(active ? ink : Colour(0x9009080a));
+        g.strokePath(cap, juce::PathStrokeType(juce::jlimit(.54f,1.3f,.027f*h)));
     }
-    if (active || hovered)
-    {
-        g.setColour(active ? ink.withAlpha(.39f) : Colour(0x1dffffff));
-        g.fillPath(cap);
-    }
-    g.setColour(active ? ink : Colour(0x9009080a));
-    g.strokePath(cap, juce::PathStrokeType(juce::jlimit(.54f,1.3f,.027f*h)));
     if (arm)
     {
         const auto led = top.withSizeKeepingCentre(.395f*h,.395f*h);
         if (active)
         {
-            if (graphics::quality() != graphics::Quality::Low)
+            if (!liteHardware && graphics::quality() != graphics::Quality::Low)
             {
                 g.setColour(ink.withAlpha(.26f)); g.fillEllipse(led.expanded(.08f*h));
             }
@@ -240,12 +263,17 @@ inline void dial(juce::Graphics& g, Box b, float value)
     const auto rim = b.withSizeKeepingCentre(d,d).translated(0.f,.047f*d);
     const float cx = rim.getCentreX(), cy = rim.getCentreY();
     const auto cyan = Colour(0xff01f1fa);
-    if (graphics::quality() != graphics::Quality::Low)
+    if (!liteHardware && graphics::quality() != graphics::Quality::Low)
     {
         g.setColour(Colour(0xb5000000));
         g.fillEllipse(rim.expanded(.025f*d).translated(0.f,.016f*d));
     }
-    if (flatAndroidFinish())
+    if constexpr (liteHardware)
+    {
+        g.setColour(Colour(0xff252833));
+        g.fillEllipse(rim);
+    }
+    else if (flatAndroidFinish())
     {
         g.setColour(Colour(0xff8e8e97));
         g.fillEllipse(rim);
@@ -306,7 +334,7 @@ inline void dial(juce::Graphics& g, Box b, float value)
     const auto pointer = juce::Point<float>(std::sin(angle), -std::cos(angle)) * d;
     const juce::Line<float> index(rim.getCentre()+pointer*.135f, rim.getCentre()+pointer*.484f);
     const float width = juce::jmax(1.3f,.061f*d);
-    if (graphics::quality() != graphics::Quality::Low)
+    if (!liteHardware && graphics::quality() != graphics::Quality::Low)
     {
         g.setColour(cyan.withAlpha(.14f)); g.drawLine(index, 1.75f*width);
     }
@@ -357,19 +385,26 @@ inline void pan(juce::Graphics& g, Box b, float value)
     arc.startNewSubPath(cx-half,y);
     arc.quadraticTo(cx,y+2.f*drop,cx+half,y);
     const float line = juce::jlimit(.87f, 2.2f, h*.028f);
-    const auto magenta = Colour(0xffff1b92), violet = Colour(0xffae46ff);
-    auto neon = Ramp::horizontal(magenta,cx-half,violet,cx+half);
-    neon.addColour(.42, Colour(0xffff70ce));
-    neon.addColour(.66, Colour(0xffd185ff));
-    if (graphics::quality() != graphics::Quality::Low)
+    if constexpr (liteHardware)
     {
-        auto halo = neon;
-        halo.multiplyOpacity(.085f);
-        g.setGradientFill(halo);
-        g.strokePath(arc, juce::PathStrokeType(line*5.f));
-        g.strokePath(arc, juce::PathStrokeType(line*2.6f));
+        g.setColour(Colour(0xffff4788));
     }
-    g.setGradientFill(neon);
+    else
+    {
+        const auto magenta = Colour(0xffff1b92), violet = Colour(0xffae46ff);
+        auto neon = Ramp::horizontal(magenta,cx-half,violet,cx+half);
+        neon.addColour(.42, Colour(0xffff70ce));
+        neon.addColour(.66, Colour(0xffd185ff));
+        if (!liteHardware && graphics::quality() != graphics::Quality::Low)
+        {
+            auto halo = neon;
+            halo.multiplyOpacity(.085f);
+            g.setGradientFill(halo);
+            g.strokePath(arc, juce::PathStrokeType(line*5.f));
+            g.strokePath(arc, juce::PathStrokeType(line*2.6f));
+        }
+        g.setGradientFill(neon);
+    }
     g.strokePath(arc, juce::PathStrokeType(line));
     if (b.getWidth() >= 52.f && h >= 23.f)
     {
@@ -384,6 +419,14 @@ inline void pan(juce::Graphics& g, Box b, float value)
     const float x = cx + value*half;
     // Keep the tab under the L/R legends even at full deflection.
     const float cy = y + .059f*h + .38f*drop*(1.f-value*value);
+    if constexpr (liteHardware)
+    {
+        g.setColour(Colour(0xffe1e5ee));
+        g.fillRect(x - .5f*tw, cy - .5f*th, tw, th);
+        g.setColour(Colour(0xff15171e));
+        g.fillRect(x - .5f*line, cy - .4f*th, line, .8f*th);
+        return;
+    }
     juce::Path jewel;
     jewel.startNewSubPath(x-.24f*tw,cy-.5f*th);
     jewel.lineTo(x+.24f*tw,cy-.5f*th); jewel.lineTo(x+.5f*tw,cy-.16f*th);

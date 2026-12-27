@@ -310,13 +310,15 @@ public:
     {
         using namespace BubblegumGlass;
         lens(g,getLocalBounds().toFloat(),!fullScreenMode_);
+        if constexpr (hardware::liteHardware)
+            if (!g.clipRegionIntersects(getLocalBounds().withHeight(kHeaderH + 28))) return;
         const auto eye=eyeBtnBounds();
         emblem(g,eye.reduced(eyeBtnPressed_?4.f:eyeBtnHovered_?0.f:1.f));
         const auto close=closeBtnBounds();
         const auto x=close.getCentreX(),y=close.getCentreY();
         const float r=closeBtnPressed_?4.7f:6.f;
         if(closeBtnHovered_ || closeBtnPressed_) glow(g,x,y,17.f,Ink(0x75ff249c));
-        g.setColour(Ink(0xfffaf2ff));
+        g.setColour(Ink(hardware::liteHardware && (closeBtnHovered_ || closeBtnPressed_) ? 0xffff4788 : 0xfffaf2ff));
         g.drawLine(x-r,y-r,x+r,y+r,1.45f); g.drawLine(x+r,y-r,x-r,y+r,1.45f);
         const auto pin=pinBounds();
         const float px=pin.getCentreX(),py=pin.getCentreY();
@@ -356,9 +358,17 @@ public:
             labels(g,Box(float(viewport_.getX()),57.f,float(content_.getWidth()),22.f));
         }
         const float lineY=fullScreenMode_?55.f:56.f;
-        juce::ColourGradient line(Ink(0xffff22b6),17.f,lineY,Ink(0x55159aff),float(getWidth()-17),lineY,false);
-        line.addColour(.45,Ink(0xffc554ff));
-        g.setGradientFill(line);g.fillRect(15.f,lineY,float(getWidth()-30),1.f);
+        if constexpr (hardware::liteHardware)
+        {
+            g.setColour(Ink(0xffff4788));
+        }
+        else
+        {
+            juce::ColourGradient line(Ink(0xffff22b6),17.f,lineY,Ink(0x55159aff),float(getWidth()-17),lineY,false);
+            line.addColour(.45,Ink(0xffc554ff));
+            g.setGradientFill(line);
+        }
+        g.fillRect(15.f,lineY,float(getWidth()-30),1.f);
         glow(g,50.f,lineY,6.f,Ink(0xa7ef249a));
     }
 

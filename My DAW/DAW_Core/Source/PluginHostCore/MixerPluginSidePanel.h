@@ -1,5 +1,6 @@
 #pragma once
 #include "../UICore/GraphicsQuality.h"
+#include "ApexLitePluginPaint.h"
 #include "UserPresetUI.h"
 #include "../UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
@@ -330,7 +331,11 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+#if defined(APEX_LITE) && APEX_LITE
+        const auto pink = ::APEX::LitePluginPaint::rose;
+#else
         const auto pink = juce::Colour(0xffff27a2);
+#endif
         auto title = titleBounds_.reduced(2, 1);
         const bool compact = headerHeight() < 50;
         auto heading = title.removeFromTop(compact ? 15 : 21);
@@ -355,11 +360,16 @@ public:
             const bool hot = enabled && (hoverAction_ == id || pressedAction_ == id);
             auto pill = target.toFloat().reduced(1.5f,4.f);
             if (pill.isEmpty()) return;
+#if defined(APEX_LITE) && APEX_LITE
+            ::APEX::LitePluginPaint::plate(g,pill,::APEX::LitePluginPaint::control,
+                                            hot ? pink : ::APEX::LitePluginPaint::edge);
+#else
             g.setGradientFill(juce::ColourGradient(juce::Colour(hot ? 0xff603053 : 0xff30243e),
                               pill.getTopLeft(),juce::Colour(0xff101022),pill.getBottomLeft(),false));
             g.fillRoundedRectangle(pill,8.f);
             g.setColour(hot ? pink : juce::Colour(0xff554462));
             g.drawRoundedRectangle(pill,8.f,.85f);
+#endif
             g.setColour(juce::Colour(enabled ? 0xfffdf8ff : 0xffb1a8c1));
             g.setFont(juce::FontOptions(target.getWidth() < 43 ? 10.8f : 12.8f));
             g.drawText(label,target,juce::Justification::centred);
@@ -368,8 +378,12 @@ public:
         action(pasteBounds_,HeaderAction::paste,"Paste",canPaste());
 
         const auto close = closeBtnBounds_.toFloat().getCentre();
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(closeHovered_ ? pink : ::APEX::LitePluginPaint::ink);
+#else
         if (closeHovered_) fxglass::bloom(g,close,17.f,pink.withAlpha(.44f));
         g.setColour(juce::Colour(0xfff6eaff));
+#endif
         g.drawLine(close.x-5.f,close.y-5.f,close.x+5.f,close.y+5.f,1.5f);
         g.drawLine(close.x+5.f,close.y-5.f,close.x-5.f,close.y+5.f,1.5f);
         const bool pinned = phonePresentation_ ? isSlimePinned && isSlimePinned()
@@ -382,16 +396,24 @@ public:
         glyph.lineTo(-5.5f,3.f); glyph.lineTo(5.5f,3.f);
         glyph.lineTo(3.f,0.f); glyph.lineTo(3.f,-6.f);
         glyph.startNewSubPath(0.f,3.f); glyph.lineTo(0.f,8.f);
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(pinned || detachHovered_ ? pink : ::APEX::LitePluginPaint::ink);
+#else
         g.setColour(pinned ? pink : juce::Colour(0xffdfd7ed));
+#endif
         g.strokePath(glyph,juce::PathStrokeType(1.6f,juce::PathStrokeType::curved,
                      juce::PathStrokeType::rounded),
                      juce::AffineTransform::rotation(pinned ? 0.f : .63f).translated(pin.x,pin.y));
 
         const float y = float(headerHeight() - 1);
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(::APEX::LitePluginPaint::edge);
+#else
         juce::ColourGradient divider(pink.withAlpha(.58f),4.f,y,juce::Colour(0x445d73ee),float(getWidth()),y,false);
         divider.addColour(.24,juce::Colour(0xffb4bfff));
         divider.addColour(.47,juce::Colour(0x997d49b2));
         g.setGradientFill(divider);
+#endif
         g.fillRect(4.f,y,float(juce::jmax(0,getWidth()-14)),.9f);
         if (!chain_)
         {
@@ -403,6 +425,10 @@ public:
         const bool bypass = allEffectsBypassed();
         const auto tint = juce::Colour(bypass ? 0xffff5267 : 0xff02f69b);
         const auto b = bypassBtnBounds_.toFloat().reduced(5.f,compact ? 5.f : 10.f);
+#if defined(APEX_LITE) && APEX_LITE
+        ::APEX::LitePluginPaint::plate(g,b,juce::Colour(bypass ? 0xff2a0c1b : 0xff061f1e),
+                                        tint.withAlpha(.68f));
+#else
         g.setColour(juce::Colour(bypass ? 0xff2a0c1b : 0xff061f1e));
         g.fillRoundedRectangle(b,8.f);
         if (graphics::quality() != graphics::Quality::Low)
@@ -412,6 +438,7 @@ public:
         }
         g.setColour(tint.withAlpha(.68f));
         g.drawRoundedRectangle(b,8.f,.95f);
+#endif
         const auto lamp = b.getCentre().withX(b.getX()+13.f);
         fxglass::bloom(g,lamp,11.f,tint.withAlpha(.40f));
         g.setColour(tint);
@@ -977,7 +1004,11 @@ private:
         const float x = b.getCentreX(), y = b.getY() + rail.thumb(viewport_.getViewPositionY());
         const auto top = b.getY()+7.f, bottom = b.getBottom()-7.f;
         const auto pink = juce::Colour(0xffff228b), purple = juce::Colour(0xff9553ff);
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(::APEX::LitePluginPaint::edge);
+#else
         g.setGradientFill(juce::ColourGradient(pink,x,top,purple,x,bottom,false));
+#endif
         g.drawLine(x,top,x,bottom,1.5f);
         for (const auto point : {juce::Point<float>{x,top},juce::Point<float>{x,bottom}})
         {

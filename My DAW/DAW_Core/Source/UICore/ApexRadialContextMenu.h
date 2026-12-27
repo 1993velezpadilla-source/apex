@@ -123,17 +123,22 @@ public:
     {
         const auto bounds=wheelPaintBounds().getIntersection(getLocalBounds());
         if (bounds.isEmpty()) return;
+       #if defined(APEX_LITE) && APEX_LITE
+        constexpr int scale = 1;
+       #else
+        constexpr int scale = 2;
+       #endif
         if (!cachedWheel_.isValid() || cachedBounds_!=bounds)
         {
             cachedBounds_=bounds;
             // Supersample only the small wheel, not the full DAW window.
-            cachedWheel_=juce::Image(juce::Image::ARGB,bounds.getWidth()*2,bounds.getHeight()*2,true);
+            cachedWheel_=juce::Image(juce::Image::ARGB,bounds.getWidth()*scale,bounds.getHeight()*scale,true);
             juce::Graphics cg(cachedWheel_);
-            cg.addTransform(juce::AffineTransform::translation(float(-bounds.getX()),float(-bounds.getY())).scaled(2.f));
+            cg.addTransform(juce::AffineTransform::translation(float(-bounds.getX()),float(-bounds.getY())).scaled(float(scale)));
             paintWheel(cg);
         }
         g.setOpacity(opacity_);
-        g.drawImageTransformed(cachedWheel_,juce::AffineTransform::scale(0.5f).translated(float(bounds.getX()),float(bounds.getY())));
+        g.drawImageTransformed(cachedWheel_,juce::AffineTransform::scale(1.f/scale).translated(float(bounds.getX()),float(bounds.getY())));
     }
 
     void paintWheel(juce::Graphics& g)
@@ -182,6 +187,10 @@ public:
             const bool active = enabled && (selected || (!more && item->isTicked));
             const auto accent = !more && item->subMenu ? c.violetBright : c.magentaBright;
             const auto base = c.panelB.interpolatedWith(accent, active ? 0.23f : 0.035f);
+#if defined(APEX_LITE) && APEX_LITE
+            g.setColour(base);
+            g.fillPath(sector);
+#else
             juce::ColourGradient surface(base.brighter(active ? 0.20f : 0.045f),
                 centre.x,centre.y-outer,c.deepestA.interpolatedWith(accent,active ? 0.16f : 0.025f),
                 centre.x,centre.y+outer,false);
@@ -192,6 +201,7 @@ public:
                 g.setColour(accent.withAlpha(0.12f*appear));
                 g.strokePath(sector,juce::PathStrokeType(5.f));
             }
+#endif
             g.setColour((active ? accent : c.borderSoftB).withAlpha(enabled ? 0.95f : 0.45f));
             g.strokePath(sector,juce::PathStrokeType(active ? 1.8f : 1.f));
 

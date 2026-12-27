@@ -25,6 +25,9 @@ public:
     explicit StartupPanel(bool mobileLayout = kDefaultMobileLayout) : mobileLayout_(mobileLayout)
     {
         setAlwaysOnTop(true);
+       #if defined(APEX_LITE) && APEX_LITE
+        setOpaque(true);
+       #endif
         (void) ApexBrand::get();
         loadRecentFiles();
         addAction(0, "New Project", [this] { if (onNewProject) onNewProject(); });
@@ -87,9 +90,13 @@ public:
     // transition from the actual handoff, independent of plug-in scanning.
     void beginEntrance()
     {
+#if defined(APEX_LITE) && APEX_LITE
+        black_ = 0.f;
+#else
         revealStart_ = juce::Time::getMillisecondCounterHiRes();
         black_ = 1.f;
         startTimerHz(60);
+#endif
         repaint();
     }
 
@@ -160,6 +167,17 @@ public:
     void paint(juce::Graphics& g) override
     {
         using C = juce::Colour;
+#if defined(APEX_LITE) && APEX_LITE
+        g.fillAll(lite::canvas);
+        const auto r = card_.toFloat(), hero = hero_.toFloat();
+        const float ax = hero.getCentreX(), ay = hero.getCentreY();
+        g.setColour(lite::panel);
+        g.fillRoundedRectangle(r, 9.f);
+        g.setColour(lite::edge);
+        g.drawRoundedRectangle(r.reduced(.5f), 9.f, 1.f);
+        g.setColour(lite::rose);
+        g.fillRect(r.getX()+12.f,r.getY(),r.getWidth()-24.f,2.f);
+#else
         g.fillAll(C(0xe8030409));
         const auto r = card_.toFloat();
         const auto cx = r.getCentreX(), y = r.getY();
@@ -186,6 +204,7 @@ public:
         shine.addColour(.68, C(0xffa479ff));
         g.setGradientFill(shine);
         g.fillRect(r.getX(), y, r.getWidth(), 1.5f);
+#endif
         const bool subtitle = hero.getHeight() >= 70;
         const float width = juce::jmin(182.f, hero.getWidth() * .68f, hero.getHeight() * 2.45f);
         ApexBrand::get().wordmark(g, {ax - width / 2, ay - (subtitle ? 33.f : 19.f), width, 36.f}, false);
@@ -257,6 +276,9 @@ private:
                 g.drawLine(x-4, mid+4, x+4, mid-4, 1.6f);
                 return;
             }
+#if defined(APEX_LITE) && APEX_LITE
+            lite::button(g, b, id == 0 || down, hot);
+#else
             g.setGradientFill(juce::ColourGradient(C(id == 0 ? 0xff3a1b31 : utility ? 0xff14151f : 0xff1c1d2b),
                 0, mid, C(id == 0 ? 0xff221724 : 0xff13141e), b.getRight(), mid, false));
             g.fillRoundedRectangle(b, 11.f);
@@ -267,6 +289,7 @@ private:
             }
             g.setColour(hot ? accent : id == 0 ? C(0xff8c345e) : C(0xff303140));
             g.drawRoundedRectangle(b, 11.f, 1.f);
+#endif
             const float x = tight ? 16.f : 29.f;
             const bool icon = !tight || getWidth() >= 155;
             if (icon)

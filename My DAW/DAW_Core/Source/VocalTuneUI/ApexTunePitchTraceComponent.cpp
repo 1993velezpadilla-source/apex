@@ -1136,8 +1136,10 @@ void ApexTunePitchTraceComponent::paintContour(juce::Graphics& g, size_t index, 
         connected = true;
         previousX = x;
     }
+#if !defined(APEX_LITE) || !APEX_LITE
     g.setColour(juce::Colour(0xff201525).withAlpha(.8f));
     g.strokePath(path, juce::PathStrokeType(3.1f, juce::PathStrokeType::curved));
+#endif
     g.setColour(state_->bypassed ? offTrace() : Col::VocalTune::pitchTrace());
     g.strokePath(path, juce::PathStrokeType(1.7f, juce::PathStrokeType::curved));
 

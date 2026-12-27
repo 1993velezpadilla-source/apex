@@ -1,4 +1,7 @@
 #pragma once
+#if defined(APEX_LITE) && APEX_LITE
+#include "ApexLitePaint.h"
+#endif
 #include "GraphicsQuality.h"
 #include "ApexSelectionSheet.h"
 #include "TouchTransportSlider.h"
@@ -540,6 +543,9 @@ public:
         auto& a = t.apex;
         auto  b = getLocalBounds().toFloat();
 
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(a.color.deepestB);
+#else
        #if JUCE_ANDROID
         if (graphics::quality() == graphics::Quality::Low)
             g.setColour(a.color.deepestB);
@@ -547,6 +553,7 @@ public:
        #endif
             g.setGradientFill(juce::ColourGradient(a.color.deepestB, 0, 0,
                                                    a.color.deepestA, 0, b.getBottom(), false));
+#endif
         g.fillRect(b);
 
         // Keep a continuous background through the system gesture band.
@@ -590,7 +597,13 @@ public:
                     if (!g.clipRegionIntersects(juce::Rectangle<int>(ink.x, ink.y, ink.width, ink.height).expanded(4))) return;
                    #endif
                     auto r = juce::Rectangle<int>(ink.x, ink.y, ink.width, ink.height).toFloat();
+                   #if defined(APEX_LITE) && APEX_LITE
+                    const auto inkColour = glyph == phoneui::Glyph::Sends ? lite::rose
+                        : glyph == phoneui::Glyph::Fx ? lite::mint : lite::ink;
+                    phoneui::drawGlyph(g, glyph, r.removeFromTop(22.f).withSizeKeepingCentre(19.f,19.f), inkColour);
+                   #else
                     phoneui::drawGlyph(g, glyph, r.removeFromTop(22.f).withSizeKeepingCentre(19.f,19.f), a.color.textPrimary);
+                   #endif
                     g.setColour(a.color.textSecondary);
                     g.setFont(juce::Font(juce::FontOptions(10.f)));
                     g.drawText(name, r, juce::Justification::centred);

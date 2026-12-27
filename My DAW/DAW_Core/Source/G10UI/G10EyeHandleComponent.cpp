@@ -101,6 +101,20 @@ void G10EyeHandleComponent::paint (juce::Graphics& g)
     const float open = 1.0f - blink_;
     const float squash = 0.08f + 0.92f * open; // 8% minimum height when closed
 
+    if constexpr (G10Colors::lite)
+    {
+        // Retain the original eye profile, iris and blink with solid colours.
+        g.setColour (halo);
+        g.fillPath (makePredatoryEye (c, 10.2f, 6.15f * squash));
+        g.setColour (G10Colors::textPrimary().withAlpha (open));
+        g.fillPath (makePredatoryEye (c, 8.45f, 4.25f * squash));
+        g.setColour (core.withAlpha (open));
+        g.fillEllipse (c.x - 2.4f, c.y - 3.5f * squash, 4.8f, 7.0f * squash);
+        g.setColour (juce::Colours::black.withAlpha (open));
+        g.fillEllipse (c.x - 0.65f, c.y - 2.6f * squash, 1.3f, 5.2f * squash);
+        return;
+    }
+
     // ---- Aura (soft almond halo) -----------------------------------------
     {
         juce::ColourGradient aura (halo.withAlpha (0.28f * open + 0.04f),

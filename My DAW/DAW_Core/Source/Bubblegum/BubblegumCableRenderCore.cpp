@@ -176,14 +176,24 @@ namespace bubblegum
 
         // ── Visibility filter ─────────────────────────────────────────────────
         std::vector<CableWorldSnapshot> visible;
-        visible.reserve(snapshots.size());
-
-        for (const auto& s : snapshots)
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        // The mobile painter consumes visible routes directly. Lite checks
+        // visibility in the paint loop to avoid a second vector every frame.
+        constexpr bool direct = true;
+       #else
+        constexpr bool direct = false;
+       #endif
+        if constexpr (!direct)
         {
-            if (!visibilityCore.shouldRenderSnapshot(s, visibilityInputs))
-                continue;
-            ++stats.visible;
-            visible.push_back(s);
+            visible.reserve(snapshots.size());
+
+            for (const auto& s : snapshots)
+            {
+                if (!visibilityCore.shouldRenderSnapshot(s, visibilityInputs))
+                    continue;
+                ++stats.visible;
+                visible.push_back(s);
+            }
         }
 
        #if JUCE_ANDROID
@@ -195,8 +205,14 @@ namespace bubblegum
         //
         // A simple two-layer Bézier is deliberately cheap even in DEBUG. It
         // does not touch audio DSP, sidechain state or send automation.
-        for (const auto& snapshot : visible)
+        for (const auto& snapshot : direct ? snapshots : visible)
         {
+            if constexpr (direct)
+            {
+                if (!visibilityCore.shouldRenderSnapshot(snapshot, visibilityInputs))
+                    continue;
+                ++stats.visible;
+            }
             const auto src = snapshot.endpoints.source;
             const auto dst = snapshot.endpoints.destination;
             if (!std::isfinite(src.x) || !std::isfinite(src.y)
@@ -213,9 +229,12 @@ namespace bubblegum
                               ? 0.32f : 0.92f;
             const auto accent = snapshot.isMasterTarget
                 ? juce::Colour(0xffff4da1) : juce::Colour(0xffae6aff);
-            g.setColour(juce::Colours::black.withAlpha(alpha * 0.88f));
-            g.strokePath(cable, juce::PathStrokeType(7.0f,
-                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            if constexpr (!direct)
+            {
+                g.setColour(juce::Colours::black.withAlpha(alpha * 0.88f));
+                g.strokePath(cable, juce::PathStrokeType(7.0f,
+                    juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
             g.setColour(accent.withAlpha(alpha));
             g.strokePath(cable, juce::PathStrokeType(3.5f,
                 juce::PathStrokeType::curved, juce::PathStrokeType::rounded));

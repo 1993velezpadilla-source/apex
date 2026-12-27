@@ -1,5 +1,6 @@
 #pragma once
 #include "../UICore/GraphicsQuality.h"
+#include "../PluginHostCore/ApexLitePluginPaint.h"
 #include "../CommandCore/PluginEditScope.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Precision C. Original JUCE hierarchy informed by published dynamics
@@ -27,6 +28,9 @@ public:
         const float cx=x+w*0.5f, cy=y+h*0.5f;
         const float radius=side*0.46f;
         const auto gold=juce::Colour(0xffffc44d);
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::dial(g,cx,cy,radius,start+.07f,end-.07f,pos,gold);
+#else
         // Warm graphite disk, hairline metal ring, short amber stroke.
         g.setGradientFill(juce::ColourGradient(
             juce::Colour(0xff343137),cx,cy-radius,
@@ -59,6 +63,7 @@ public:
                    cy-std::cos(a)*radius*0.28f,
                    cx+std::sin(a)*radius*0.54f,
                    cy-std::cos(a)*radius*0.54f,1.8f);
+#endif
         juce::ignoreUnused(s);
     }
 
@@ -586,10 +591,14 @@ public:
     void panel(juce::Graphics& g,UI::Box b)
     {
         auto r=box(b).toFloat();
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::plate(g,r);
+#else
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff191a25),r.getTopLeft(),
                           juce::Colour(0xff0c0e16),r.getBottomLeft(),false));
         g.fillRoundedRectangle(r,9.0f);
         g.setColour(juce::Colour(0xff30303e));g.drawRoundedRectangle(r,9.0f,1.0f);
+#endif
     }
     void text(juce::Graphics& g,const juce::String& t,juce::Rectangle<int> r,
               float size=12.0f,juce::Colour colour=juce::Colour(0xffb9bac5))
@@ -609,7 +618,11 @@ public:
         constexpr std::array<const char*,8> names{{"THRESHOLD","RATIO","ATTACK","RELEASE","KNEE","WET GAIN","DRY GAIN","OUTPUT"}};
         if(layout_.showPrimary)for(std::size_t i=0;i<knobs_.size();++i)
         {
-            const auto c=layout_.cards[i];panel(g,c);
+            const auto c=layout_.cards[i];
+#if defined(APEX_LITE) && APEX_LITE
+            if(!g.clipRegionIntersects(box(c).expanded(1))) continue;
+#endif
+            panel(g,c);
             const auto r=box(c);
             auto label=layout_.portrait?r.withTrimmedLeft(48).withTrimmedTop(29).withHeight(14)
                                       :r.withTrimmedTop(c.h-12).withHeight(10).reduced(4,0);

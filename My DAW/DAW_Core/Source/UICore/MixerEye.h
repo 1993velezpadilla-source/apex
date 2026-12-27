@@ -27,10 +27,8 @@ inline void apexEye(juce::Graphics& g, Box area, float openness)
         p.cubicTo(361, bottom, 415, 136, 497, 127);
     };
 
-    if (close < .995f)
+    const auto aperture = [&](juce::Path& opening)
     {
-        const State socket(g);
-        juce::Path opening;
         opening.startNewSubPath(3, 127);
         lowerLid(opening);
         opening.quadraticTo(451, 117 + sweep * .25f, 397, corner);
@@ -38,6 +36,48 @@ inline void apexEye(juce::Graphics& g, Box area, float openness)
         opening.lineTo(103, corner);
         opening.quadraticTo(49, 117 + sweep * .25f, 3, 127);
         opening.closeSubPath();
+    };
+
+    if constexpr (liteHardware)
+    {
+        // The iris, pupil, lid travel and bypass silhouette use the same grid
+        // as the metal eye, without the lens, fibres and reflected highlights.
+        if (close < .995f)
+        {
+            const State socket(g);
+            juce::Path opening;
+            aperture(opening);
+            g.reduceClipRegion(opening);
+            g.setColour(Colour(0xffff4788));
+            g.fillRect(0.f, 0.f, 250.f, 250.f);
+            g.setColour(Colour(0xff994bff));
+            g.fillRect(250.f, 0.f, 250.f, 250.f);
+            juce::Path pupil;
+            pupil.startNewSubPath(214, 114);
+            pupil.cubicTo(210, 147, 226, 201, 250, 225);
+            pupil.cubicTo(274, 201, 290, 147, 286, 114);
+            pupil.closeSubPath();
+            g.setColour(Colour(0xff05010b));
+            g.fillPath(pupil);
+        }
+        juce::Path lid;
+        lid.startNewSubPath(3, 127);
+        lowerLid(lid);
+        lid.cubicTo(450, 139, 357, bottom + 22, 250, bottom + 24);
+        lid.cubicTo(143, bottom + 22, 50, 139, 3, 127);
+        lid.closeSubPath();
+        lid.addQuadrilateral(17, 6 + sweep, 250, 77 + sweep, 250, 130 + sweep, 50, 56 + sweep);
+        lid.addQuadrilateral(250, 77 + sweep, 483, 6 + sweep, 450, 56 + sweep, 250, 130 + sweep);
+        g.setColour(Colour(0xffe1e5ee));
+        g.fillPath(lid);
+        return;
+    }
+
+    if (close < .995f)
+    {
+        const State socket(g);
+        juce::Path opening;
+        aperture(opening);
         g.reduceClipRegion(opening);
 
         static const auto iris = []

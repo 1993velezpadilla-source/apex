@@ -1,4 +1,7 @@
 #pragma once
+#if defined(APEX_LITE) && APEX_LITE
+#include "ApexLitePaint.h"
+#endif
 #include <JuceHeader.h>
 #include <array>
 #include "ApexBrandData.h"
@@ -16,14 +19,33 @@ public:
     void wordmark(juce::Graphics& g, juce::Rectangle<float> area, bool tint) const
     {
         juce::Graphics::ScopedSaveState state(g);
+#if defined(APEX_LITE) && APEX_LITE
+        const float width = juce::jmin(area.getWidth(), area.getHeight()*6.4f);
+        auto mark = area.withSizeKeepingCentre(width, area.getHeight());
+        auto badge = mark.removeFromRight(width*.265f);
+        if (!tint) g.setColour(lite::ink);
+        g.drawImage(mask, mark.reduced(width*.02f,0.f), juce::RectanglePlacement::centred, true);
+        const float h = juce::jmin(area.getHeight()*.66f, badge.getWidth()*.52f);
+        badge = badge.withSizeKeepingCentre(badge.getWidth(), h);
+        g.setColour(lite::mint);
+        g.fillRoundedRectangle(badge, 2.5f);
+        g.setColour(lite::canvas);
+        g.setFont(juce::FontOptions(h*.80f, juce::Font::bold));
+        g.drawText("LITE", badge, juce::Justification::centred, false);
+#else
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         if (!tint) g.setOpacity(1.f);
         g.drawImage(tint ? mask : silver, area, juce::RectanglePlacement::centred, tint);
+#endif
     }
 
     void eye(juce::Graphics& g, juce::Rectangle<float> area, double seconds) const
     {
         if (area.isEmpty()) return;
+#if defined(APEX_LITE) && APEX_LITE
+        juce::ignoreUnused(seconds);
+        lite::eye(g,area);
+#else
         // Play the original lids backwards then forwards, resting wide open.
         const auto t = std::fmod(seconds, 5.8);
         const auto frame = juce::jlimit(0, 8, juce::roundToInt(
@@ -34,12 +56,17 @@ public:
         g.setOpacity(1.f);
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         g.drawImage(eyes[(size_t)frame], area.translated(0, dy), juce::RectanglePlacement::centred);
+#endif
     }
 
 private:
+#if defined(APEX_LITE) && APEX_LITE
+    juce::Image mask;
+#else
     juce::Image silver, mask;
     std::array<juce::Image, 9> eyes;
 
+#endif
     static juce::Image decode(int index, bool silhouette = false)
     {
         juce::MemoryOutputStream bytes;
@@ -62,9 +89,13 @@ private:
         return image;
     }
 
+#if defined(APEX_LITE) && APEX_LITE
+    ApexBrand() : mask(decode(0, true)) {}
+#else
     ApexBrand() : silver(decode(0)), mask(decode(0, true))
     {
         for (size_t i = 0; i < eyes.size(); ++i) eyes[i] = decode(int(i) + 1);
     }
+#endif
 };
 }

@@ -143,9 +143,14 @@ namespace ArrangementEditor
         auto b = getLocalBounds().toFloat();
 
         // Background
+#if defined(APEX_LITE) && APEX_LITE
+        g.setColour(juce::Colour(0xff15171e));
+        g.fillRect(b);
+#else
         g.setColour(fromU32(Col::panel));
         g.fillRect(b);
 
+#endif
         // Grid + labels
         drawGrid(g);
 

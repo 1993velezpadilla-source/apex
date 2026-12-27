@@ -20,10 +20,21 @@ public:
     explicit InstrumentEffectLook(InstrumentFinish f)
         : InstrumentSkin(juce::Colour(f.accent)),paper(f.paper),trace(f.trace) {}
     const juce::Colour paper,trace;
+    juce::Colour chassis() const {
+#if defined(APEX_LITE) && APEX_LITE
+        return LitePluginPaint::panel;
+#else
+        return paper;
+#endif
+    }
     void prepareDial(juce::Slider& dial) {
         styleDial(dial);
         dial.setColour(juce::Slider::textBoxTextColourId,ink);
+#if defined(APEX_LITE) && APEX_LITE
+        dial.setColour(juce::Slider::textBoxHighlightColourId,accent.darker(.6f));
+#else
         dial.setColour(juce::Slider::textBoxHighlightColourId,accent);
+#endif
     }
     juce::Slider::SliderLayout getSliderLayout(juce::Slider& s) override {
         auto layout=juce::LookAndFeel_V4::getSliderLayout(s);
@@ -34,14 +45,23 @@ public:
         return layout;
     }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down) override {
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::plate(g,b.getLocalBounds().toFloat().reduced(1,2),
+                               down?LitePluginPaint::edge:LitePluginPaint::control,
+                               over?accent:LitePluginPaint::edge);
+#else
         g.setColour(ink.withAlpha(down?.18f:over?.12f:.075f));
         g.fillRoundedRectangle(b.getLocalBounds().toFloat().reduced(1,2),6);
+#endif
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool) override {
         text(g,b.getButtonText(),b.getLocalBounds().reduced(4,0),13,ink,juce::Justification::centred);
     }
     void heading(juce::Graphics& g,juce::Rectangle<int> bounds,const juce::String& name) const {
-        g.fillAll(paper);
+        g.fillAll(chassis());
+#if defined(APEX_LITE) && APEX_LITE
+        if (!g.clipRegionIntersects(bounds)) return;
+#endif
         auto area=bounds.reduced(13,0);
         auto mark=area.removeFromRight(48);
         g.setFont(juce::FontOptions(juce::jmin(27.f,bounds.getHeight()*.60f),juce::Font::bold));
@@ -49,7 +69,11 @@ public:
         text(g,"APEX",mark,14,accent,juce::Justification::centredRight);
     }
     void screen(juce::Graphics& g,juce::Rectangle<int> bounds) const {
+#if defined(APEX_LITE) && APEX_LITE
+        LitePluginPaint::plate(g,bounds.toFloat(),displayInk());
+#else
         g.setColour(ink);g.fillRoundedRectangle(bounds.toFloat(),9);
+#endif
     }
     void caption(juce::Graphics& g,const juce::Slider& dial,const char* name) const {
         text(g,name,dial.getBounds().withHeight(16).translated(0,-17),11,ink,juce::Justification::centred);

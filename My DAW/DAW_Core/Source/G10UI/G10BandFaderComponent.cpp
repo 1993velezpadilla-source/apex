@@ -119,22 +119,36 @@ void G10BandFaderComponent::paint (juce::Graphics& g)
 {
     const int w = getWidth();
     const int x = w / 2;
-    g.setColour (G10Colors::panel().withAlpha (dragging_ ? 0.95f : 0.6f));
-    g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f, 1.0f), 7.0f);
-    if (dragging_)
+    if constexpr (G10Colors::lite)
     {
-        g.setColour (G10Colors::bandHalo (bandIndex_).withAlpha (0.38f));
-        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.5f, 1.5f), 7.0f, 1.0f);
-    }
-
-    // ---- Track (2px, fino) ---------------------------------------------------
-    {
-        juce::Path track;
-        track.addRoundedRectangle ((float) x - 1.0f, trackTop(),
-                                   2.0f, (trackBottom() - trackTop()),
-                                   1.0f, 1.0f);
+        const auto bounds = getLocalBounds().reduced (2, 1);
+        g.setColour (G10Colors::panel());
+        g.fillRect (bounds);
+        g.setColour (dragging_ ? G10Colors::bandHalo (bandIndex_) : G10Colors::panelLine());
+        g.drawRect (bounds, 1);
         g.setColour (G10Colors::ctlTrack());
-        g.fillPath (track);
+        g.fillRect (juce::Rectangle<float> ((float) x - 1.0f, trackTop(), 2.0f,
+                                            trackBottom() - trackTop()));
+    }
+    else
+    {
+        g.setColour (G10Colors::panel().withAlpha (dragging_ ? 0.95f : 0.6f));
+        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f, 1.0f), 7.0f);
+        if (dragging_)
+        {
+            g.setColour (G10Colors::bandHalo (bandIndex_).withAlpha (0.38f));
+            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.5f, 1.5f), 7.0f, 1.0f);
+        }
+
+        // ---- Track (2px, fino) ---------------------------------------------------
+        {
+            juce::Path track;
+            track.addRoundedRectangle ((float) x - 1.0f, trackTop(),
+                                       2.0f, (trackBottom() - trackTop()),
+                                       1.0f, 1.0f);
+            g.setColour (G10Colors::ctlTrack());
+            g.fillPath (track);
+        }
     }
 
     // ---- Gain fill (0 dB -> handle, sutil, color de banda) -------------------
@@ -146,7 +160,10 @@ void G10BandFaderComponent::paint (juce::Graphics& g)
         const float hgt = std::abs (yHandle - yZero);
         if (hgt > 0.5f)
         {
-            g.setColour (G10Colors::bandCore (bandIndex_).withAlpha (0.35f));
+            const auto core = G10Colors::bandCore (bandIndex_);
+            g.setColour (G10Colors::lite
+                ? (core.getPerceivedBrightness() > 0.6f ? core : G10Colors::bandHalo (bandIndex_))
+                : core.withAlpha (0.35f));
             g.fillRect (juce::Rectangle<float> ((float) x - 1.0f, top, 2.0f, hgt));
         }
     }

@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../PluginHostCore/ApexLitePluginPaint.h"
 #include "FxHologram.h"
 #include "GraphicsQuality.h"
 #include "FxPanelInteractionCore.h"
@@ -8,10 +9,14 @@ namespace DAW::fxglass
 {
 inline void bloom(juce::Graphics& g, juce::Point<float> centre, float radius, juce::Colour colour)
 {
+#if defined(APEX_LITE) && APEX_LITE
+    juce::ignoreUnused(g,centre,radius,colour);
+#else
     if (radius <= 0.f || graphics::quality() == graphics::Quality::Low) return;
     g.setGradientFill(juce::ColourGradient(colour, centre, colour.withAlpha(0.f),
                                           centre.translated(radius, 0.f), true));
     g.fillEllipse(centre.x-radius, centre.y-radius, radius*2.f, radius*2.f);
+#endif
 }
 
 inline void grip(juce::Graphics& g, juce::Point<float> c, bool highlighted)
@@ -32,6 +37,9 @@ inline void wetDial(juce::Graphics& g, juce::Rectangle<float> area, float wet, b
     if (r < 1.f) return;
     const auto accent = juce::Colour(global ? 0xffa22aff : 0xff17eaff);
     const float start = -juce::MathConstants<float>::pi * .75f;
+#if defined(APEX_LITE) && APEX_LITE
+    ::APEX::LitePluginPaint::dial(g,c.x,c.y,r,start,-start,value,accent);
+#else
     const float angle = start - start * 2.f * value;
     const float weight = global ? 2.3f : 1.8f;
     juce::ColourGradient sphere(juce::Colour(0xff48445a), c.translated(-.42f*r,-.94f*r),
@@ -56,6 +64,7 @@ inline void wetDial(juce::Graphics& g, juce::Rectangle<float> area, float wet, b
     }
     g.setColour(juce::Colour(0xffeeeaff));
     g.drawLine({c.getPointOnCircumference(r*.57f,angle),c.getPointOnCircumference(r,angle)},1.3f);
+#endif
     const auto valueBounds = inlineValue ? area.withTrimmedLeft(28.f)
         : juce::Rectangle<float>(c.x-18.f,c.y+r*.62f,36.f,13.f);
     g.setFont(juce::FontOptions(inlineValue || global ? 12.3f : 10.8f));
@@ -69,6 +78,11 @@ inline void slot(juce::Graphics& g, juce::Rectangle<int> area, const juce::Strin
     const auto card = area.toFloat().reduced(1.5f,4.f);
     if (card.isEmpty()) return;
     const float cy = card.getCentreY();
+#if defined(APEX_LITE) && APEX_LITE
+    ::APEX::LitePluginPaint::plate(g,card,::APEX::LitePluginPaint::control,
+                                    selected ? ::APEX::LitePluginPaint::rose
+                                             : hovered ? juce::Colour(0xffb178e1) : ::APEX::LitePluginPaint::edge);
+#else
     const float round = juce::jmin(16.f,card.getHeight()*.4f);
     juce::ColourGradient glass(juce::Colour(hovered ? 0xff382747 : 0xff251d38),0,card.getY(),
                                juce::Colour(0xff201830),0,card.getBottom(),false);
@@ -81,6 +95,7 @@ inline void slot(juce::Graphics& g, juce::Rectangle<int> area, const juce::Strin
     edge.addColour(.64,juce::Colour(selected ? 0xff9050ff : 0xff3b2d56));
     g.setGradientFill(edge);
     g.drawRoundedRectangle(card,round,selected ? 1.5f : .9f);
+#endif
     const auto region = [&](int start, int end)
     {
         return juce::Rectangle<float>(float(start),0.f,float(juce::jmax(0,end-start)),float(area.getHeight()));
@@ -109,6 +124,11 @@ inline void addEffect(juce::Graphics& g, juce::Rectangle<float> area, bool highl
 {
     const auto b = area.reduced(5.f,4.f);
     if (b.isEmpty()) return;
+#if defined(APEX_LITE) && APEX_LITE
+    ::APEX::LitePluginPaint::plate(g,b,highlight ? ::APEX::LitePluginPaint::edge
+                                                : ::APEX::LitePluginPaint::control,
+                                    ::APEX::LitePluginPaint::rose);
+#else
     const float radius = b.getHeight()*.5f;
     const auto pink = juce::Colour(0xffff119d), violet = juce::Colour(0xff6046ff);
     juce::ColourGradient edge(pink,b.getTopLeft(),violet,b.getBottomRight(),false);
@@ -130,6 +150,7 @@ inline void addEffect(juce::Graphics& g, juce::Rectangle<float> area, bool highl
     g.setGradientFill(edge);
     g.drawRoundedRectangle(b,radius,highlight ? 1.85f : 1.15f);
     bloom(g,b.getCentre().translated(0.f,-radius),9.f,juce::Colour(0x88e499ff));
+#endif
     g.setColour(juce::Colour(0xfffcf9ff));
     g.setFont(juce::FontOptions(juce::jmin(16.f,b.getHeight()*.55f),juce::Font::bold));
     g.drawText("+ ADD EFFECT",b,juce::Justification::centred);

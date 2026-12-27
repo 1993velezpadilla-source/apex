@@ -1,0 +1,162 @@
+"""Exercise the uninstrumented Lite build on a fresh, disposable CI emulator."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+import numpy as np
+from PIL import Image
+
+import test_adaptive_window as window
+from run_ui_runtime_benchmark import capture_low_end_profile
+from check_plugin_window import tap, find_add_button, find_close, changes
+
+PACKAGE = "com.xziel.apex.lite"
+OUT = window.EVIDENCE
+shell = window.shell
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apk", required=True, type=Path)
+    apk = parser.parse_args().apk.resolve()
+    if os.getenv("GITHUB_ACTIONS") != "true" or not any(
+            shell("getprop", p) == "1" for p in ("ro.kernel.qemu", "ro.boot.qemu")):
+        raise RuntimeError("Only run this on the disposable CI emulator")
+    aapt = Path(os.environ["ANDROID_SDK_ROOT"]) / "build-tools/35.0.0/aapt"
+    badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
+    if f"package: name='{PACKAGE}'" not in badging or "native-code: 'x86_64'" not in badging:
+        raise RuntimeError("Expected the x86_64 APEX Lite APK")
+    if "package:" + PACKAGE in shell("pm", "list", "packages").splitlines():
+        raise RuntimeError("Refusing to replace an existing app")
+    OUT.mkdir(exist_ok=True)
+    capture_low_end_profile(OUT, requested_mib=4096)
+    window.PACKAGE = PACKAGE
+    shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+    shell("wm", "fixed-to-user-rotation", "enabled")
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    shell("wm", "dismiss-keyguard")
+    print(window.adb("install", "--no-incremental", "-g", str(apk)), flush=True)
+    time.sleep(8)
+    report = {}
+    identity = None
+    screen = None
+
+    def frame(name, delay=1.15):
+        nonlocal identity
+        time.sleep(delay)
+        w, h, dpi = screen
+        identity, peer = window.observe(name, w, h, identity)
+        image = np.asarray(Image.open(OUT / f"adaptive-{name}.png").convert("RGB"), dtype=np.int16)
+        peak = image.max(axis=2)
+        # Skip corners, camera cutouts and the outermost rounding pixel.
+        edges = [peak[1, w//8:-w//8], peak[-2, w//8:-w//8],
+                 peak[h//8:-h//8, 1], peak[h//8:-h//8, -2]]
+        coverage = [round(float((line >= 5).mean())*100) for line in edges]
+        report[name] = dict(display=screen, peer=peer, identity=identity, edges_pct=coverage)
+        print(name, report[name], flush=True)
+        (OUT / "lite.json").write_text(json.dumps(report, indent=2))
+        if min(coverage) < 70 or (peak > 130).sum() < 300:
+            raise RuntimeError(f"Blank or incomplete surface: {name}")
+        return image
+
+    def rotate(tablet, turn):
+        nonlocal screen
+        w, h, dpi = (1280, 1792, 240) if tablet else (720, 1500, 320)
+        if not screen or screen[2] != dpi:
+            shell("wm", "size", f"{w}x{h}")
+            shell("wm", "density", str(dpi))
+        shell("wm", "user-rotation", "lock", str(turn))
+        screen = (h, w, dpi) if turn else (w, h, dpi)
+        time.sleep(1.6)
+        if not shell("wm", "density").endswith(": " + str(dpi)):
+            raise RuntimeError("Unexpected display density")
+
+    def launch():
+        print(shell("am", "start", "-W", "-n", PACKAGE + "/.ApexImmersiveActivity"), flush=True)
+
+    rotate(True, 1)
+    launch()
+    frame("welcome")
+    tap(190, 1100)
+    tap(176, 311)
+    frame("tablet-landscape")
+    rotate(True, 0)
+    frame("tablet-portrait")
+    rotate(False, 0)
+    phone = frame("phone-portrait")
+    rotate(False, 1)
+    frame("phone-landscape")
+    rotate(False, 3)
+    frame("phone-reverse")
+    rotate(False, 0)
+    frame("phone-back")
+    tap(120, 1454)
+    mixer = frame("mixer-phone-portrait", 1.8)
+    if changes(phone, mixer).mean() < .025:
+        raise RuntimeError("Portrait Mixer did not open")
+    rotate(False, 1)
+    frame("mixer-phone-landscape")
+    rotate(True, 0)
+    frame("mixer-tablet-portrait")
+    rotate(True, 1)
+    frame("mixer-tablet-landscape")
+    tap(1558, 1242)
+    frame("restore")
+
+    # Fresh launch for each overlay so a modal cannot mask a different test.
+    def workspace():
+        nonlocal identity
+        shell("am", "force-stop", PACKAGE)
+        identity = None
+        launch()
+        frame("reopen")
+        tap(190, 1100)
+        tap(176, 311)
+        return frame("selected")
+
+    initial = workspace()
+    tap(1736, 1242)
+    sends = frame("sends-tablet-landscape")
+    rotate(True, 0)
+    frame("sends-tablet-portrait")
+    rotate(True, 1)
+    arranger = workspace()
+    tap(1648, 1242)
+    panel = frame("fx-rack", 1.8)
+    tap(*find_add_button(arranger, panel))
+    frame("fx-picker")
+    tap(855, 550)
+    editor = frame("plugin-tablet-landscape", 2.1)
+    find_close(editor, panel)
+    rotate(True, 0)
+    frame("plugin-tablet-portrait")
+    rotate(False, 0)
+    frame("plugin-phone-portrait")
+    rotate(False, 1)
+    frame("plugin-phone-landscape")
+
+    rotate(True, 1)
+    workspace()
+    rotate(False, 0)
+    plain = frame("tools-before")
+    tap(660, 145)
+    tools = frame("tools-phone-portrait")
+    rotate(True, 1)
+    workspace()
+    rotate(False, 0)
+    tap(192, 406)
+    frame("track-menu-phone")
+    if PACKAGE in window.adb("logcat", "-b", "events", "-d", "-s", "am_anr:I", "am_crash:I"):
+        raise RuntimeError("APEX Lite crashed or stopped responding")
+    if changes(initial, sends).mean() < .012 or changes(plain, tools).mean() < .012:
+        raise RuntimeError("Missing Sends or Tools overlay")
+    print("PASS: Lite phone/tablet rotation, edge coverage, mixer, sends, tools and native editor")
+
+
+if __name__ == "__main__":
+    main()
