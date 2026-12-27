@@ -77,11 +77,22 @@ for num,(name,query) in enumerate(PLUGINS[idx*7:idx*7+7]):
         print(shell("am","start","-W","-n",pkg+"/.ApexImmersiveActivity"),flush=True)
         grab("start")
         tap(190,1100)
-        tap(176,311)
-        base=grab("arranger")
+        time.sleep(1)
+        # The track overflow button selects its track and explicitly opens
+        # the wheel. Close the wheel before tapping the FX launcher.
+        tap(373,196)
+        grab("radial", .7)
+        tap(1060,700)
+        base=grab("arranger", .7)
         tap(1648,1242)
         fx=grab("fx",1.25)
-        tap(*find_add_button(base,fx))
+        try:
+            add = find_add_button(base,fx)
+        except RuntimeError:
+            tap(1648,1242)
+            fx=grab("fx-retry",2)
+            add=find_add_button(base,fx)
+        tap(*add)
         picker=grab("picker")
         tap(820,334)
         time.sleep(.42)
