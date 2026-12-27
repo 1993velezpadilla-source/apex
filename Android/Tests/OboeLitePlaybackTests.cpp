@@ -72,7 +72,7 @@ struct Session
 struct Core
 {
     bool playing = true, recording = false, looping = false;
-    bool monitor = false, armed = false;
+    apex_oboe::LiveTracks live;
     std::vector<int> lanes, native;
     Core& getTransport() { return *this; }
     Core& getRecordingEngine() { return *this; }
@@ -81,13 +81,10 @@ struct Core
     Core& getSnapshotPublisher() { return *this; }
     const Core* get() const { return this; }
     const auto* getEffectiveLaneSnapshotRT() const { return &native; }
-    int getNumTracks() const { return 12; }
-    const Core* getTrack(int) const { return this; }
+    bool hasLiveTracksRT() const { return live.any(); }
     bool isPlaying() const { return playing; }
     bool isRecording() const { return recording; }
     bool isLooping() const { return looping; }
-    bool isArmed() const { return armed; }
-    bool isMonitoring() const { return monitor; }
 };
 
 #define JUCE_ANDROID 1
@@ -151,12 +148,29 @@ int main()
     Core core;
     assert(apex_oboe::canGroupPlayback(core, core, false));
     assert(!apex_oboe::canGroupPlayback(core, core, true));
-    for (auto* state : {&core.playing, &core.recording, &core.armed, &core.monitor, &core.looping})
+    for (auto* state : {&core.playing, &core.recording, &core.looping})
     {
         *state = !*state;
         assert(!apex_oboe::canGroupPlayback(core, core, false));
         *state = !*state;
     }
+    {
+        Core second;
+        apex_oboe::LiveTracks::Membership armed, monitoring;
+        armed.attach(core.live, false);
+        armed.set(true);
+        armed.set(true);
+        assert(!apex_oboe::canGroupPlayback(core, core, false));
+        assert(apex_oboe::canGroupPlayback(second, second, false));
+        // Restore another live track and delete the original.
+        monitoring.attach(core.live, true);
+        armed.set(false);
+        assert(!apex_oboe::canGroupPlayback(core, core, false));
+        monitoring.set(false);
+        assert(apex_oboe::canGroupPlayback(core, core, false));
+        monitoring.set(true);
+    }
+    assert(apex_oboe::canGroupPlayback(core, core, false));
     for (auto* lanes : {&core.lanes, &core.native})
     {
         lanes->push_back(1);

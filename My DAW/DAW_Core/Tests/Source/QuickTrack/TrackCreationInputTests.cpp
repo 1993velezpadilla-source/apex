@@ -2054,6 +2054,24 @@ public:
             expect(h.engine.getResampleReadStateCountsForTesting().second==1);
             expect(h.engine.getClipRenderHistoryCountsForTesting().second==1);
             h.transport.stop();
+           #if defined(APEX_LITE) && APEX_LITE
+            beginTest("Muted, remapped and reused clip IDs release old playback snapshots");
+            survivor->setPlaylistAudible(false);
+            std::weak_ptr<const AudioFileManager::CachedAudio> previous =
+                h.audioFiles.getCachedAudioSnapshot(survivorId);
+            expect(!previous.expired());
+            h.audioFiles.unloadClip(survivorId);
+            expect(h.audioFiles.loadForClip(survivorId,file,true).success);
+            h.engine.prepare(44100.0,512);
+            expect(previous.expired());
+            previous = h.audioFiles.getCachedAudioSnapshot(survivorId);
+            expect(!previous.expired());
+            h.engine.releaseClipSourcesForProjectChange();
+            h.audioFiles.clearAll();
+            expect(previous.expired());
+            const auto released=h.engine.getClipResourceCountsForTesting();
+            expect(released[8]==0 && released[9]==0 && released[10]==0);
+           #endif
             h.engine.releaseResources();
             counts=h.engine.getResampleReadStateCountsForTesting();
             expect(counts.first==0 && counts.second==0);

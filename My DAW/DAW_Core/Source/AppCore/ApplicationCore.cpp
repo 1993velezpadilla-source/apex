@@ -2379,6 +2379,10 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
                                        juce::StringArray* mediaIssues,
                                        const AudioFileManager::PreparedSources* preparedAudio)
 {
+   #if defined(APEX_LITE) && APEX_LITE
+    if (isProjectStateRestoreSuspended())
+        audioEngine_.releaseClipSourcesForProjectChange();
+   #endif
     audioFileManager_.clearAll();
     if(mediaIssues) mediaIssues->clear();
     const auto reportIssue=[mediaIssues](const juce::String& issue)

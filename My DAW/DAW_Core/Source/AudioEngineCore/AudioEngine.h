@@ -908,6 +908,17 @@ public:
     /** Supply the FolderBus state model so the audio thread reads pre-baked mute/solo. */
     void setFolderBusStateModel(FolderBusStateModel* model) { folderBusStateModel_ = model; }
 
+   #if defined(APEX_LITE) && APEX_LITE
+    // Called only while project restore has drained the device and barred
+    // offline renders. IDs can be reused by a completely unrelated song.
+    void releaseClipSourcesForProjectChange() noexcept
+    {
+        clipAudioCacheMap_.clear();
+        lastClipGain_.clear();
+        clipPanRampMap_.clear();
+    }
+   #endif
+
     void prepare(double sampleRate, int blockSize)
     {
         if(playlistAuditSession_)setPlaylistCallbackAuditForTests(nullptr);
@@ -978,7 +989,9 @@ public:
         constexpr size_t kMaxEdges = 4096;
         connectionGainRamps_.reserve(kMaxEdges);
         clipAudioCacheMap_.reserve(kMaxClips);
+       #if !defined(APEX_LITE) || !APEX_LITE
         if (audioFiles_) audioFiles_->collectRetiredAudioOnControlThread();
+       #endif
 
         constexpr double liveInputTauSeconds = 0.005;
         liveInputMonitorSmoothingCoeff_ = (float) (1.0 - std::exp(-1.0 / juce::jmax(1.0, sampleRate_ * liveInputTauSeconds)));
@@ -1022,6 +1035,11 @@ public:
                    #endif
                 }
         }
+       #if defined(APEX_LITE) && APEX_LITE
+        // Retire replaced sources after the last prewarmed handle with the
+        // same clip ID was refreshed, even for muted or unplayed clips.
+        if (audioFiles_) audioFiles_->collectRetiredAudioOnControlThread();
+       #endif
         for (auto& [id, core] : trackVolumeRampMap_)
             if (core) core->prepare(sampleRate, worstCaseBlock);
         stepSequencerPlayback_.prepareToPlay(sampleRate, blockSize);

@@ -13,6 +13,9 @@
 #include "../RecordingCore/LiveRecordWaveformCore.h"
 #include <atomic>
 #include <cmath>
+#if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+ #include "../../../../Android/Source/ApexOboePlayback.h"
+#endif
 
 namespace DAW {
 
@@ -420,6 +423,10 @@ private:
     MixerPeakWindow mixerPeaks_;
     std::atomic<float> clipOverDb_{0.f};
     class PluginChainCore* pluginChain_ = nullptr; // Non-owning pointer — owned by ApplicationCore
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    friend class TrackManager;
+    apex_oboe::LiveTracks::Membership liveMembership_;
+   #endif
     TrackMonitoringStateModel monitoringState_;
     InputFxChain              inputFxChain_;
     InputTrimCore             inputTrim_;
@@ -471,6 +478,9 @@ public:
     Track* getTrack(const TrackID& id) const;
     Track* getTrack(int index) const;
     int getNumTracks() const { return tracks_.size(); }
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    bool hasLiveTracksRT() const noexcept { return liveTracks_.any(); }
+   #endif
     
     const juce::OwnedArray<Track>& getAllTracks() const { return tracks_; }
     
@@ -513,6 +523,10 @@ public:
     
 private:
     juce::Colour nextTrackColour() const;
+    void appendTrack(Track* track);
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    apex_oboe::LiveTracks liveTracks_; // Outlives every owned track.
+   #endif
     juce::OwnedArray<Track> tracks_;
     std::unique_ptr<Track>  masterTrack_;
     juce::ListenerList<Listener> listeners_;

@@ -107,16 +107,28 @@ void Track::setPolarityInverted(bool inverted)
 
 void Track::setArmed(bool shouldBeArmed)
 {
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    if (shouldBeArmed) liveMembership_.set(true);
+   #endif
     const bool wasArmed = armed_.exchange(shouldBeArmed, std::memory_order_relaxed);
     // Only an arm transition changes monitoring. Direct monitor toggles stay independent.
     if (shouldBeArmed != wasArmed)
         monitoringState_.setMode(shouldBeArmed ? InputMonitorMode::On : InputMonitorMode::Off);
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    if (!shouldBeArmed) liveMembership_.set(isMonitoring());
+   #endif
     notifyPropertyChanged();
 }
 
 void Track::setMonitoring(bool shouldBeMonitoring)
 {
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    if (shouldBeMonitoring) liveMembership_.set(true);
+   #endif
     monitoringState_.setMode(shouldBeMonitoring ? InputMonitorMode::On : InputMonitorMode::Off);
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    if (!shouldBeMonitoring) liveMembership_.set(isArmed());
+   #endif
     notifyPropertyChanged();
 }
 
@@ -279,6 +291,9 @@ void Track::restoreState(const juce::ValueTree& state)
     soloed_.store((bool)state.getProperty(IDs::SOLOED, false), std::memory_order_relaxed);
     manualSolo_.store(soloed_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     polarityInverted_.store((bool)state.getProperty("polarityInverted", false), std::memory_order_relaxed);
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    liveMembership_.set(true); // In-place restore may change both flags.
+   #endif
     armed_.store((bool)state.getProperty(IDs::ARMED, false), std::memory_order_relaxed);
     const int savedRecordMode = (int) state.getProperty("recordMode", (int) TrackRecordMode::Dry);
     recordMode_.store(savedRecordMode == (int) TrackRecordMode::PostFader
@@ -329,6 +344,9 @@ void Track::restoreState(const juce::ValueTree& state)
         (int)(oldMonitorButton ? InputMonitorMode::On : InputMonitorMode::Off));
     const bool enabled = mode == InputMonitorMode::On || (mode == InputMonitorMode::Auto && isArmed());
     monitoringState_.setMode(enabled ? InputMonitorMode::On : InputMonitorMode::Off);
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    liveMembership_.set(isArmed() || enabled);
+   #endif
     if (state.hasProperty("inputTrimDb"))
         inputTrim_.setTargetGainDb((float) state.getProperty("inputTrimDb", 0.0f));
     inputMeter_.setVuReferenceDb((float) state.getProperty("trimVuReferenceDb", -18.0f));
@@ -363,6 +381,14 @@ TrackManager::~TrackManager()
     tracks_.clear();
 }
 
+void TrackManager::appendTrack(Track* track)
+{
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    track->liveMembership_.attach(liveTracks_, track->isArmed() || track->isMonitoring());
+   #endif
+    tracks_.add(track);
+}
+
 juce::Colour TrackManager::nextTrackColour() const
 {
     const auto& palette = trackPalette();
@@ -393,7 +419,7 @@ Track* TrackManager::createTrack(const juce::String& name, std::optional<juce::C
     // reset to internal routing (no hardware input) after creation.
     track->setInputSource(0, true);
 
-    tracks_.add(track);
+    appendTrack(track);
     
     listeners_.call([track](Listener& l) { l.trackAdded(track); });
 
@@ -421,7 +447,7 @@ Track* TrackManager::recreateTrackFromState(const juce::ValueTree& state)
 
     track->restoreState (state);
     track->setIndex (tracks_.size());
-    tracks_.add (track);
+    appendTrack(track);
 
     // The restored ID may have come from a later session than the current
     // counter; never issue it again on a subsequent createTrack().
@@ -441,7 +467,7 @@ Track* TrackManager::createMidiTrack(const juce::String& name)
     auto* track = new MidiTrackCore(id, name);
     track->setColor(nextTrackColour());
     track->setIndex(tracks_.size());
-    tracks_.add(track);
+    appendTrack(track);
 
     listeners_.call([track](Listener& l) { l.trackAdded(track); });
 
@@ -687,7 +713,7 @@ void TrackManager::restoreState(const juce::ValueTree& state)
             track = new Track(id, name);
 
         track->restoreState(trackState);
-        tracks_.add(track);
+        appendTrack(track);
 
         listeners_.call([track](Listener& l) { l.trackAdded(track); });
     }
