@@ -63,7 +63,8 @@ def grab(label, delay=.4):
         raise RuntimeError(f"Blank screen in {name} {label}")
     return image
 failed=[]
-for num,(name,query) in enumerate(PLUGINS[idx*7:idx*7+7]):
+groups={0:PLUGINS[3:7], 1:PLUGINS[7:10], 2:PLUGINS[10:14], 3:PLUGINS[16:19], 4:PLUGINS[19:] }
+for num,(name,query) in enumerate(groups[idx]):
     try:
         print("Opening",name,flush=True)
         rotate(False,1)

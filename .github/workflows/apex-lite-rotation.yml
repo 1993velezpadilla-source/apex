@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [0, 1, 2]
+        group: [0, 1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     steps:
@@ -40,7 +40,7 @@ jobs:
           emulator-boot-timeout: 600
           cores: 2
           ram-size: 4096M
-          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu off -noaudio -no-snapshot -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
           script: python3 Android/scripts/lite_gallery.py ${{ matrix.group }}
       - if: always()
         uses: actions/upload-artifact@v4
