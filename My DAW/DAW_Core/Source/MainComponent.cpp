@@ -3,6 +3,7 @@
 #include "Bubblegum/BubblegumSendLevelCommand.h"
 #include "UICore/ApexSelectionSheet.h"
 #include "UICore/GraphicsQualitySettings.h"
+#include "G10Core/G10NativePluginFormat.h"
 #include "UICore/ProjectBrowser.h"
 #include "PluginHostCore/AndroidPluginFullscreen.h"
 #include "PluginHostCore/PluginInstanceCore.h"
@@ -12353,6 +12354,22 @@ bool MainComponent::prepareTimelineNavigationBenchmark(bool withClip, bool deepZ
     }
     resized();
     updateTimelineViewportContentBounds();
+    if (qaG10Mode != 0)
+    {
+        auto* track = tracks.getTrack(0);
+        if (!track) return false;
+        auto* chain = appCore_.getPluginChain(track->getID());
+        juce::String error;
+        if (!chain || chain->getNumSlots() != 0) return false;
+        const int idx = chain->appendPlugin(APEX::G10::G10NativePluginFormat::createG10Description(),
+                appCore_.getPluginScanner().getFormatManager(), error);
+        if (idx != 0 || !chain->getSlot(0)) return false;
+        auto* g10 = dynamic_cast<APEX::G10::G10Processor*>(chain->getSlot(0)->getProcessor());
+        if (!g10) return false;
+        for (int i=0; i<10; ++i)
+            g10->getG10Parameter(APEX::G10::kBand31 + i)->setValueNotifyingHost(i % 2 ? .625f : .375f);
+        chain->setSlotBypassed(0, qaG10Mode == 2);
+    }
     if (deepZoom && arrangement_)
         arrangement_->getCore()->zoomTo({ 9'000.0, 240.0 }, {});
     if (rulerReplay)
@@ -12447,6 +12464,18 @@ juce::var MainComponent::timelineNavigationBenchmarkState(bool finishPhase)
     state->setProperty("waveformCachedDraws", static_cast<juce::int64>(TimelinePaintMetrics::waveformCachedDraws.load()));
     state->setProperty("graphicsQuality", DAW::graphics::name(DAW::graphics::quality()));
     state->setProperty("graphicsAuto", DAW::graphics::followsDevice);
+    state->setProperty("seq", stepSequencerWindow_ != nullptr);
+    int liveMode = 0;
+    if (auto* first = appCore_.getTrackManager().getTrack(0))
+        if (auto chain = appCore_.findPresetChain(first->getID()).lock())
+            if (chain->getNumSlots() > 0)
+                if (auto* slot = chain->getSlot(0))
+                    if (auto* g10 = dynamic_cast<APEX::G10::G10Processor*>(slot->getProcessor()))
+                    {
+                        liveMode = slot->isBypassed() ? 2 : 1;
+                        state->setProperty("g10dB", g10->getOutputMeterDb());
+                    }
+    state->setProperty("eq", liveMode);
     state->setProperty("waveformPeaksWalked", static_cast<juce::int64>(TimelinePaintMetrics::waveformPeaksWalked.load()));
     // A paint() entry alone does not prove that source peaks were ready or visible.
     // Export the actual visible audio-cache readiness for the Android runtime gauntlet.

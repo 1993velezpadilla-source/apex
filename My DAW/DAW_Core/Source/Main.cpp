@@ -22,6 +22,7 @@ bool DAW::mobile::isIPad() noexcept
 
 #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
 #include "DeviceCore/AndroidJni.h"
+#include "UICore/GraphicsQualitySettings.h"
 namespace DAW
 {
     inline juce::String androidLaunchExtra(const char* key)
@@ -902,6 +903,23 @@ public:
     {
        #if JUCE_ANDROID
         apexAndroidBootLog ("01 JUCEApplication initialise entered");
+       #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+        // QA APK only. Seed the same preferences the Settings UI writes.
+        if (DAW::androidLaunchExtra("apex_scene") == "playback")
+        {
+            const auto level = DAW::androidLaunchExtra("apex_test_graphics");
+            if (level.isNotEmpty())
+            {
+                if (level != "Auto") DAW::graphics::applyPreference(DAW::graphics::preferenceId(level.toStdString(), true));
+                const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                    .getChildFile("DAW_Core").getChildFile("android-audio-v1.xml");
+                juce::XmlElement requested("ApexAndroidAudio");
+                requested.setAttribute("block", 2048);
+                requested.setAttribute("rate", 44100);
+                if (file.getParentDirectory().createDirectory().wasOk()) file.replaceWithText(requested.toString());
+            }
+        }
+       #endif
        #endif
        #if JUCE_ANDROID || JUCE_IOS
         // Let the system apply its rotation policy. The content adapts to
@@ -2120,6 +2138,8 @@ public:
                     daw->enableAndroidGpuPresentation();
            #endif
            #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+            __android_log_print(ANDROID_LOG_INFO, "APEX_UI_BENCH", "QUALITY %s", DAW::graphics::name(DAW::graphics::quality()));
+            daw->qaG10Mode = DAW::androidLaunchExtra("apex_test_g10").getIntValue();
             const auto scene = DAW::androidLaunchExtra("apex_scene");
             const auto renderer = DAW::androidLaunchExtra("apex_renderer");
             using BenchmarkTransport = MainComponent::TimelineBenchmarkTransport;
