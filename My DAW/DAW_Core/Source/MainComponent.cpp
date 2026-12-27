@@ -12476,6 +12476,8 @@ juce::var MainComponent::timelineNavigationBenchmarkState(bool finishPhase)
                         state->setProperty("g10dB", g10->getOutputMeterDb());
                     }
     state->setProperty("eq", liveMode);
+    state->setProperty("largeDirectReads", appCore_.getAudioEngine().qaDirectReads.load(std::memory_order_relaxed));
+    state->setProperty("clipLockMisses", appCore_.getAudioEngine().qaClipLockMisses.load(std::memory_order_relaxed));
     state->setProperty("waveformPeaksWalked", static_cast<juce::int64>(TimelinePaintMetrics::waveformPeaksWalked.load()));
     // A paint() entry alone does not prove that source peaks were ready or visible.
     // Export the actual visible audio-cache readiness for the Android runtime gauntlet.

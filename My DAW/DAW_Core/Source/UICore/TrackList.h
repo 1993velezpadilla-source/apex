@@ -220,6 +220,13 @@ public:
     void setDesiredHeight(int h) { height_ = h; }
     void setHeaderImageBuffering(bool enabled)
     {
+       #if JUCE_ANDROID
+        // JUCE changes the image cache without forcing a repaint. Restore
+        // the full header after a pinch, including on unbuffered take rows.
+        if (enabled && !headerImageBufferRequested_ && inlineMixer_ == nullptr
+            && graphics::quality() == graphics::Quality::Low)
+            repaint(0, 0, getWidth(), getPrimaryHeight());
+       #endif
         headerImageBufferRequested_=enabled;
         // Expanded take headers are virtual rows, not one enormous bitmap.
         juce::Component::setBufferedToImage(enabled && playlistExtraHeight_==0 && inlineMixer_==nullptr);
@@ -597,10 +604,27 @@ public:
             {
                 const auto tint = master ? masterAccentColour() : track_.getColor();
                 const bool selected = selected_ && !quickSendModeActive_;
-                headerFace_.paint(g, lane.getWidth(), primaryHeight, tint, selected,
-                                  headerImageBufferRequested_ && (selected || master)
-                                      && graphics::quality() != graphics::Quality::Low,
-                                  selectionPulse_);
+               #if JUCE_ANDROID
+                // During a vertical pinch each intermediate row height would
+                // rebuild all the metal gradients. Keep its silhouette,
+                // selection and live controls until HeightZoomPaint settles.
+                if (!headerImageBufferRequested_ && graphics::quality() == graphics::Quality::Low)
+                {
+                    const auto outline = hardware::bezel::rowRim((float)lane.getWidth(),
+                                                                 (float)primaryHeight, true).path();
+                    g.setColour(juce::Colour(0xff19191e));
+                    g.fillPath(outline);
+                    g.setColour(selected ? champagne::highlight() : tint.withAlpha(0.72f));
+                    g.strokePath(outline, juce::PathStrokeType(selected ? 2.0f : 1.0f));
+                }
+                else
+               #endif
+                {
+                    headerFace_.paint(g, lane.getWidth(), primaryHeight, tint, selected,
+                                      headerImageBufferRequested_ && (selected || master)
+                                          && graphics::quality() != graphics::Quality::Low,
+                                      selectionPulse_);
+                }
                 if (foldedNumber_ >= 0)
                 {
                     g.setColour(selected ? champagne::highlight() : a.color.textPrimary);

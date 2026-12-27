@@ -9,7 +9,7 @@ on:
       - "feature/android-port-4gb-queue-20261226"
       - "feature/android-port-4gb-pulse-20261226"
       - "feature/android-port-4gb-wave-20261226"
-      - "qa/memory-playback-4gb-20261227"
+      - "qa/gesture-4gb-20261227"
       - "feature/android-port-adaptive-screen-20261220"
       - "feature/android-port-bubblegum-dials-20261220"
       - "feature/android-port-bubblegum-side-tabs-20261220"
@@ -147,7 +147,7 @@ jobs:
           submodules: recursive
 
       - name: Check constrained device validation and preview peak reduction
-        if: github.ref_name == 'feature/android-port-workflow-20261226' || (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/memory-playback-4gb-20261227')
+        if: github.ref_name == 'feature/android-port-workflow-20261226' || (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/gesture-4gb-20261227')
         run: |
           python3 Android/scripts/tests/test_low_end_profile.py
           g++ -std=c++17 -O2 -Wall -Wextra -Werror Android/Tests/ClipPreviewRasterTests.cpp -o "$RUNNER_TEMP/clip-preview-test"
@@ -408,7 +408,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Measure APEX on a memory-limited two-core Android emulator
-        if: github.ref_name == 'feature/android-port-workflow-20261226' || (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/memory-playback-4gb-20261227')
+        if: github.ref_name == 'feature/android-port-workflow-20261226' || (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/gesture-4gb-20261227')
         uses: reactivecircus/android-emulator-runner@v2
         with:
           # API 35 raised the guest to 2560 MiB even with -memory 2048.
@@ -420,13 +420,13 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           cores: 2
-          ram-size: ${{ (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/memory-playback-4gb-20261227') && '4096' || '2048' }}M
-          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory ${{ (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/memory-playback-4gb-20261227') && '4096' || '2048' }} -no-boot-anim -camera-back none -camera-front none
+          ram-size: ${{ (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/gesture-4gb-20261227') && '4096' || '2048' }}M
+          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory ${{ (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/gesture-4gb-20261227') && '4096' || '2048' }} -no-boot-anim -camera-back none -camera-front none
           # The action launches each script line in a separate shell.
-          script: APEX_GRAPHICS_TEST=1 python3 Android/scripts/run_ui_runtime_benchmark.py --memory-mib ${{ (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/memory-playback-4gb-20261227') && '4096' || '2048' }} --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
+          script: APEX_GRAPHICS_TEST=1 python3 Android/scripts/run_ui_runtime_benchmark.py --memory-mib ${{ (github.ref_name == 'feature/android-port-4gb-20261226' || github.ref_name == 'feature/android-port-4gb-queue-20261226' || github.ref_name == 'feature/android-port-4gb-pulse-20261226' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'qa/gesture-4gb-20261227') && '4096' || '2048' }} --apk "$(find android-ui-runtime-apk -name 'APEX-Android-Original-Release-Optimized-X86_64-Preview-*.apk' -print -quit)"
 
       - name: Exercise the production APEX UI on Android
-        if: github.ref_name != 'feature/android-port-workflow-20261226' && github.ref_name != 'feature/android-port-4gb-20261226' && github.ref_name != 'feature/android-port-4gb-queue-20261226' && github.ref_name != 'feature/android-port-4gb-pulse-20261226' && github.ref_name != 'feature/android-port-4gb-wave-20261226' && github.ref_name != 'qa/memory-playback-4gb-20261227'
+        if: github.ref_name != 'feature/android-port-workflow-20261226' && github.ref_name != 'feature/android-port-4gb-20261226' && github.ref_name != 'feature/android-port-4gb-queue-20261226' && github.ref_name != 'feature/android-port-4gb-pulse-20261226' && github.ref_name != 'feature/android-port-4gb-wave-20261226' && github.ref_name != 'qa/gesture-4gb-20261227'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

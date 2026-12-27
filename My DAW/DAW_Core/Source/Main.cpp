@@ -915,7 +915,7 @@ public:
                     .getChildFile("DAW_Core").getChildFile("android-audio-v1.xml");
                 juce::XmlElement requested("ApexAndroidAudio");
                 requested.setAttribute("block", 2048);
-                requested.setAttribute("rate", 44100);
+                requested.setAttribute("rate", DAW::androidLaunchExtra("apex_test_rate") == "48000" ? 48000 : 44100);
                 if (file.getParentDirectory().createDirectory().wasOk()) file.replaceWithText(requested.toString());
             }
         }

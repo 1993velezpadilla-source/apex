@@ -57,7 +57,7 @@ float legacy(const Source& s, int p, int ch)
 void verify(Cache& c, Cursor& cur, std::uint64_t block, const Source& s,
             std::int64_t pos, int n, bool accept = true)
 {
-    std::array<float, 194> out[2];
+    std::array<float, Cache::maxDirectFrames + 2> out[2];
     for (auto& channel : out) channel.fill(guard);
     CHECK(c.read(cur, block, s, pos, n, out[0].data()+1, out[1].data()+1) == accept);
     for (int ch = 0; ch < 2; ++ch)
@@ -237,9 +237,43 @@ void native192()
     ++s.generation;
     verify(c, cur, 2, s, 192, 192);
     CHECK(cur.slot == Cache::capacity);
-    verify(c, cur, 3, s, 384, 129, false); // partial block falls back
+    verify(c, cur, 3, s, 384, 129); // direct partial block at the clip end
     verify(c, cur, 4, s, 321, 192);
     verify(c, cur, 5, s, 322, 192, false);
+}
+
+void nativeDeliveries()
+{
+    Cache c;
+    std::array<float, 8192> left{}, right{};
+    for (int i = 0; i < 8192; ++i)
+    {
+        left[i] = ((i * 79) % 4093 - 2046) / 2048.f;
+        right[i] = ((i * 47) % 2309 - 1154) / 1155.f;
+    }
+    for (const double ratio : { 1.0, 48000.0 / 44100.0, 44100.0 / 48000.0 })
+        for (int mode = 0; mode < 8; ++mode)
+        {
+            Cursor cur;
+            Source s { 1, left.data(), (mode & 1) ? left.data() : right.data(),
+                       11, 8179, 8171, ratio, 0.74f, -0.37f,
+                       0, 0, 1275, 2600, (mode & 2) != 0 };
+            if (mode & 4) { s.fadeIn = 501; s.fadeOut = 1150; }
+            std::uint64_t block = 0;
+            for (const int n : { 97, 128, 191, 192, 193, 240, 256, 480, 512,
+                                 768, 960, 1024, 1536, 2047, 2048 })
+            {
+                for (auto pos : { 0, 520, int(s.length) - n })
+                    verify(c, cur, ++block, s, pos, n);
+                CHECK(cur.slot == Cache::capacity);
+            }
+            verify(c, cur, ++block, s, 0, 2049, false);
+            verify(c, cur, ++block, s, s.length - 255, 256, false);
+            // A short tail after a direct delivery must not replay old PCM.
+            verify(c, cur, ++block, s, 0, 32);
+            verify(c, cur, ++block, s, 32, 256);
+            verify(c, cur, ++block, s, 288, 13);
+        }
 }
 
 void capacity()
@@ -268,7 +302,7 @@ void boundaries()
     Cache c;
     Cursor cur;
     const auto s = pcm.source();
-    for (int n : {-1, 0, 97, 128, 191, 193, 256, 2048}) verify(c, cur, 1, s, 0, n, false);
+    for (int n : {-1, 0, 2049, 4096}) verify(c, cur, 1, s, 0, n, false);
     verify(c, cur, 1, s, -1, 1, false);
     verify(c, cur, 1, s, 512, 2, false);
     verify(c, cur, 1, s, std::numeric_limits<std::int64_t>::max(), 32, false);
@@ -308,6 +342,7 @@ int main()
     preparedWindow();
     auto64();
     native192();
+    nativeDeliveries();
     capacity();
     boundaries();
     std::printf("APEX_PLAYBACK_READ_AHEAD_PASS channelSamples=%d\n", samplesChecked);

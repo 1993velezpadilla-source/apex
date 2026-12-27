@@ -342,8 +342,13 @@ def screenshot(path: Path) -> None:
     path.write_bytes(data)
 
 
-def eq_case(index):
-    return 1 if index in (3, 6) else 2 if index in (4, 5) else 0
+# Keep the original eight runs in order. G10 modes are absent, active, bypassed.
+PLAYBACK_CASES = (
+    (44100, "Auto", 0), (44100, "High", 0), (44100, "Auto", 1), (44100, "Auto", 2),
+    (44100, "Auto", 2), (44100, "Auto", 1), (44100, "High", 0), (44100, "Auto", 0),
+    (48000, "Auto", 0), (48000, "Auto", 1), (48000, "Auto", 2), (48000, "Auto", 0),
+)
+
 
 def run_case(output: Path, renderer: str, scene: str, repeat: int,
              suppress_master_preview: bool = False,
@@ -352,7 +357,8 @@ def run_case(output: Path, renderer: str, scene: str, repeat: int,
              retain_translated_timeline: bool = False,
              legacy_full_tree_raster: bool = False,
              pan_replay: str = "normal", cold_scroll_replay: bool = False,
-             prepare_edges: bool = True, ruler_atlas: bool = False, quality: str = "") -> dict:
+             prepare_edges: bool = True, ruler_atlas: bool = False, quality: str = "",
+             rate: int = 44100, g10: int = 0) -> dict:
     variant = "retained-scroll" if retain_translated_timeline else (
         "precise-damage" if precise_arranger_damage else (
             "horizontal-reuse" if reuse_horizontal_bitmaps else renderer))
@@ -371,7 +377,8 @@ def run_case(output: Path, renderer: str, scene: str, repeat: int,
     adb("shell", "pm", "grant", PACKAGE, "android.permission.RECORD_AUDIO")
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ApexImmersiveActivity",
-        "--es", "apex_test_g10", str(eq_case(repeat)), "--es", "apex_test_graphics", quality, "--es", "apex_renderer", renderer, "--es", "apex_scene", scene,
+        "--es", "apex_test_rate", str(rate), "--es", "apex_test_g10", str(g10),
+        "--es", "apex_test_graphics", quality, "--es", "apex_renderer", renderer, "--es", "apex_scene", scene,
         "--ez", "apex_master_preview_suppressed",
         "true" if suppress_master_preview else "false",
         "--ez", "apex_horizontal_bitmap_reuse",
@@ -531,6 +538,39 @@ def profile_summary(phases):
     return rows
 
 
+def playback_summary(phases, rate):
+    # Keep the output endpoint counter separate from JUCE's mixed XRun total.
+    # Use the same Late counter as the device panel, plus native callback overruns.
+    first = phases[0]["before"]
+    counters = ("playbackXRuns", "callbackOverruns", "nativeLate", "inputGaps", "nativeCalls")
+    rows = profile_summary(phases)
+    previous = first
+    for phase, row in zip(phases, rows):
+        start, end = phase["before"], phase["after"]
+        for state in (start, end):
+            if state["audioRate"] != rate or state["audioBlock"] != 2048:
+                raise ValueError(f"Expected {rate}/2048, got {state['audioRate']}/{state['audioBlock']}")
+            if any(state[key] <= 0 or state[key] != first[key] for key in ("audioGeneration", "audioStream")):
+                raise ValueError("Audio device or stream changed during playback")
+            if state["audioQueue"] <= 0 or state["nativeFrames"] <= 0:
+                raise ValueError("Unavailable queue or native callback size")
+            if state["audioPoll"] <= 0 or state["audioPoll"] % 2:
+                raise ValueError("Incomplete output endpoint poll")
+            if any(not 0 <= previous[key] <= state[key] for key in counters):
+                raise ValueError("Unavailable or reset audio counters")
+            previous = state
+        if end["audioPoll"] <= start["audioPoll"] or end["nativeCalls"] <= start["nativeCalls"]:
+            raise ValueError("No new output poll or native callback during gesture")
+        row["combined_xruns"] = row.pop("xruns")
+        row.update(rate=start["audioRate"], block=start["audioBlock"],
+                   cb_start=start["nativeFrames"], cb_end=end["nativeFrames"],
+                   q_start=start["audioQueue"], q_end=end["audioQueue"],
+                   out_start=start["playbackXRuns"], out_end=end["playbackXRuns"],
+                   late_start=start["callbackOverruns"], late_end=end["callbackOverruns"])
+        row.update({key: end[key] - start[key] for key in counters})
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", type=Path, required=True)
@@ -557,23 +597,32 @@ def main() -> int:
     time.sleep(15)  # cold-boot system setup is outside the measurement
     if args.memory_mib == 4096 and __import__("os").getenv("APEX_GRAPHICS_TEST") == "1":
         failures = []
-        for n, quality in enumerate(("Auto", "High", "Auto", "Auto", "Auto", "Auto", "High", "Auto"), 1):
+        for n, (rate, quality, g10) in enumerate(PLAYBACK_CASES, 1):
             dest = args.output / f"{n}-{quality}"
             dest.mkdir(exist_ok=True)
             try:
                 result = run_case(dest, "optimized-canvas", "playback", n, precise_arranger_damage=True,
-                                  cold_scroll_replay=False, prepare_edges=False, ruler_atlas=True, quality=quality)
+                                  cold_scroll_replay=False, prepare_edges=False, ruler_atlas=True,
+                                  quality=quality, rate=rate, g10=g10)
                 for phase in result["phases"]:
                     for state in (phase["before"], phase["after"]):
                         if state.get("graphicsAuto") != (quality=="Auto") or state.get("graphicsQuality") != ("Low" if quality=="Auto" else quality):
                             raise RuntimeError(f"Incorrect graphics profile for {quality}")
-                        if state.get("seq") is not False or state.get("eq") != eq_case(n):
+                        if state.get("seq") is not False or state.get("eq") != g10:
                             raise RuntimeError("Unexpected sequencer or live G10 load")
-                if eq_case(n)==1 and not any(q["after"].get("g10dB",-180)>-90 for q in result["phases"]):
+                if g10 == 1 and not any(q["after"].get("g10dB",-180)>-90 for q in result["phases"]):
                     raise RuntimeError("No G10 output measured")
-                summary = profile_summary(result["phases"])
+                summary = playback_summary(result["phases"], rate)
                 (dest / "summary.json").write_text(json.dumps(summary, indent=2))
-                print(n, quality, summary, flush=True)
+                first, last = result["phases"][0]["before"], result["phases"][-1]["after"]
+                totals = {"rate": rate, "quality": quality, "g10": g10,
+                          "q_start": first["audioQueue"], "q_end": last["audioQueue"],
+                          "before_gestures": {k: first[k] for k in ("playbackXRuns", "callbackOverruns", "inputGaps")},
+                          "during_test": {k: last[k] - first[k] for k in ("playbackXRuns", "callbackOverruns", "inputGaps")}}
+                (dest / "audio-totals.json").write_text(json.dumps(totals, indent=2))
+                print(n, totals, flush=True)
+                for row in summary:
+                    print(n, row, flush=True)
             except Exception as error:
                 print(n, quality, str(error), flush=True)
                 failures.append(str(error))
