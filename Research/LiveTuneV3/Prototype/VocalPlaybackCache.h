@@ -145,10 +145,20 @@ public:
                 bool allow16=false) noexcept {
         // Some hosts request 16-frame slices of a larger callback. Keep the
         // same proven silence/loop checks and memory budget for those slices.
-        if(position<0 || (n<32 && !(allow16 && n==16)) || n>256 || !e.ready || !e.shifter.live ||
+#if defined(__ANDROID__) || (defined(JUCE_ANDROID) && JUCE_ANDROID)
+        constexpr bool android=true;
+#else
+        constexpr bool android=false;
+#endif
+        const bool shortTail=n<32 && !(allow16 && n==16);
+        if(position<0 || n<=0 || (shortTail && !android) || n>256 || !e.ready || !e.shifter.live ||
            e.controller.acquisition!=AcquisitionProfile::ExperimentalRecent10ms){
             interrupt();e.process(x,x,n);return;
         }
+        // render() receives at most 256 frames from the native insert. An
+        // odd final slice cannot be indexed for replay, but a run of exact
+        // zeros is still continuous across that boundary.
+        if(shortTail){endReplay();keep=false;}
         // Skip empty backing tracks only after the entire retained input
         // and both taps are silent. Keep the original analysis clock and
         // ratio smoothing even for long Retune settings. No gate threshold.
@@ -156,16 +166,34 @@ public:
         if(std::memcmp(x,empty.data(),sizeof(float)*n)==0){
             auto& c=e.controller;
             auto& s=e.shifter;
-            if(zeros==historySize && c.analyzed && c.held==0 && c.note==-1 &&
-               c.desired==0 && c.fundamental==0 && s.delay==s.nominal &&
-               !s.fadeLength && s.unvoiced>=int(s.sr*.012)){
+            // prepare() clears both histories. Before the first ring wrap,
+            // zeros == filled proves every sample since prepare was +0.
+            // Any real input or interrupted history forces normal processing
+            // until the original full-history rest condition is met.
+            const bool fresh=android && s.filled<historySize && zeros==s.filled &&
+                c.count==std::min(c.length,s.filled) && (c.analyzed || c.count<c.length) &&
+                c.logRatio==0 && !s.returning;
+            const bool drained=zeros==historySize && c.analyzed && s.unvoiced>=int(s.sr*.012);
+            if((fresh || drained) && c.held==0 && c.note==-1 && c.desired==0 &&
+               c.fundamental==0 && s.delay==s.nominal && !s.fadeLength){
 #if defined(APEX_VOCAL_REST_TEST)
                 ++rests;
 #endif
                 if(c.logRatio!=0)
                     for(int i=0;i<n;++i)c.logRatio+=c.coeff*(c.desired-c.logRatio);
                 c.write=(c.write+n)%c.length;
-                c.since=(c.since+n)%c.hop;
+                if(c.analyzed)c.since=(c.since+n)%c.hop;
+                else if(c.count+n>=c.length){
+                    // The first empty window reports unvoiced exactly on
+                    // sample length. Only subsequent samples advance since.
+                    c.analyzed=true;
+                    c.since=(c.count+n-c.length)%c.hop;
+                }
+                if(fresh){
+                    c.count=std::min(c.length,c.count+n);
+                    s.filled=std::min(historySize,s.filled+n);
+                    zeros=s.filled;
+                }
                 s.write=(s.write+n)%historySize;
                 s.unvoiced=std::min(int(s.sr),s.unvoiced+n);
                 consecutive=0;verifiedNext=0;

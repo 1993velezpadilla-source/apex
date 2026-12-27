@@ -540,10 +540,13 @@ public:
         auto& a = t.apex;
         auto  b = getLocalBounds().toFloat();
 
-        // Deep-navy transport deck: subtle top→bottom gradient
-        juce::ColourGradient bg(a.color.deepestB, 0, 0,
-                                a.color.deepestA, 0, b.getBottom(), false);
-        g.setGradientFill(bg);
+       #if JUCE_ANDROID
+        if (graphics::quality() == graphics::Quality::Low)
+            g.setColour(a.color.deepestB);
+        else
+       #endif
+            g.setGradientFill(juce::ColourGradient(a.color.deepestB, 0, 0,
+                                                   a.color.deepestA, 0, b.getBottom(), false));
         g.fillRect(b);
 
         // Keep a continuous background through the system gesture band.
@@ -582,6 +585,10 @@ public:
                         {bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight()},
                         getHeight(), deckBottom_);
                     if (ink.width <= 0) return;
+                   #if JUCE_ANDROID
+                    // Small button invalidations do not need three more icon paths and text runs.
+                    if (!g.clipRegionIntersects(juce::Rectangle<int>(ink.x, ink.y, ink.width, ink.height).expanded(4))) return;
+                   #endif
                     auto r = juce::Rectangle<int>(ink.x, ink.y, ink.width, ink.height).toFloat();
                     phoneui::drawGlyph(g, glyph, r.removeFromTop(22.f).withSizeKeepingCentre(19.f,19.f), a.color.textPrimary);
                     g.setColour(a.color.textSecondary);

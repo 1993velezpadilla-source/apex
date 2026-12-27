@@ -56,31 +56,18 @@ inline juce::Image turnedFace(float diameter)
 }
 } // namespace metal
 
-inline void fader(juce::Graphics& g, Box b, bool horizontal, bool down)
+inline void paintFaderFinish(juce::Graphics& g, const juce::Path& body,
+                             float w, float h, float stroke)
 {
-    if (b.isEmpty()) return;
-    juce::Graphics::ScopedSaveState save(g);
     using namespace metal;
-    // The horizontal head has shorter shoulders. The illuminated centre is
-    // always on the exact value, including the two end stops.
-    const float axis = horizontal ? b.getWidth() : b.getHeight();
-    const float across = horizontal ? b.getHeight() : b.getWidth();
-    const float h = juce::jmin(axis, across * (horizontal ? 1.56f : 1.96f));
-    const float w = juce::jmin(across, axis * (horizontal ? .84f : .66f));
-    if (w < 1.f || h < 1.f) return;
-    const float stroke = juce::jlimit(.5f, 1.25f, .024f*w);
-    g.addTransform(juce::AffineTransform::translation(-.5f*w, -.5f*h)
-        .rotated(horizontal ? -juce::MathConstants<float>::halfPi : 0.f)
-        .translated(b.getCentreX(), b.getCentreY()));
-
-    juce::Path body;
-    body.startNewSubPath(.11f*w, .01f*h);
-    body.lineTo(.89f*w, .01f*h);
-    body.lineTo(.99f*w, .31f*h); body.lineTo(.91f*w, .5f*h);
-    body.lineTo(.99f*w, .69f*h); body.lineTo(.89f*w, .99f*h);
-    body.lineTo(.11f*w, .99f*h); body.lineTo(.01f*w, .69f*h);
-    body.lineTo(.09f*w, .5f*h); body.lineTo(.01f*w, .31f*h);
-    body.closeSubPath();
+    if (flatAndroidFinish())
+    {
+        g.setColour(Colour(0xff87838d));
+        g.fillPath(body);
+        g.setColour(Colour(0xffcbc8d1));
+        g.strokePath(body, juce::PathStrokeType(stroke));
+        return;
+    }
     if (graphics::quality() != graphics::Quality::Low)
     {
         g.setColour(Colour(0x96000000));
@@ -128,6 +115,34 @@ inline void fader(juce::Graphics& g, Box b, bool horizontal, bool down)
     g.setColour(Colour(0x99ffffff));
     g.strokePath(cheek, juce::PathStrokeType(stroke*.72f));
     g.strokePath(cheek, juce::PathStrokeType(stroke*.72f), reflect);
+}
+
+inline void fader(juce::Graphics& g, Box b, bool horizontal, bool down)
+{
+    if (b.isEmpty()) return;
+    juce::Graphics::ScopedSaveState save(g);
+    using namespace metal;
+    // The horizontal head has shorter shoulders. The illuminated centre is
+    // always on the exact value, including the two end stops.
+    const float axis = horizontal ? b.getWidth() : b.getHeight();
+    const float across = horizontal ? b.getHeight() : b.getWidth();
+    const float h = juce::jmin(axis, across * (horizontal ? 1.56f : 1.96f));
+    const float w = juce::jmin(across, axis * (horizontal ? .84f : .66f));
+    if (w < 1.f || h < 1.f) return;
+    const float stroke = juce::jlimit(.5f, 1.25f, .024f*w);
+    g.addTransform(juce::AffineTransform::translation(-.5f*w, -.5f*h)
+        .rotated(horizontal ? -juce::MathConstants<float>::halfPi : 0.f)
+        .translated(b.getCentreX(), b.getCentreY()));
+
+    juce::Path body;
+    body.startNewSubPath(.11f*w, .01f*h);
+    body.lineTo(.89f*w, .01f*h);
+    body.lineTo(.99f*w, .31f*h); body.lineTo(.91f*w, .5f*h);
+    body.lineTo(.99f*w, .69f*h); body.lineTo(.89f*w, .99f*h);
+    body.lineTo(.11f*w, .99f*h); body.lineTo(.01f*w, .69f*h);
+    body.lineTo(.09f*w, .5f*h); body.lineTo(.01f*w, .31f*h);
+    body.closeSubPath();
+    paintFaderFinish(g, body, w, h, stroke);
     const float groove = juce::jmax(.86f, w*(horizontal ? .065f : .064f));
     const float inset = horizontal ? .06f*w : .20f*w;
     const juce::Line<float> guide(inset, h*.5f, w-inset, h*.5f);
@@ -156,14 +171,24 @@ inline void key(juce::Graphics& g, Box b, const juce::String& label, bool active
         g.setColour(Colour(0x96000000));
         g.strokePath(edge, juce::PathStrokeType(juce::jmin(3.f, .085f*h)));
     }
-    auto bevel = Ramp::vertical(Colour(0xffe7e5e6), Colour(0xff101014), outline);
-    bevel.addColour(.11, Colour(0xff66656a)); bevel.addColour(.19, Colour(0xff302f32));
-    bevel.addColour(.77, Colour(0xff6d6a6b)); bevel.addColour(.84, Colour(0xffacabaf));
-    bevel.addColour(.9, Colour(0xff242429));
-    g.setGradientFill(bevel);
-    g.fillPath(edge);
-    g.setGradientFill(Ramp::vertical(Colour(0xff464548), Colour(0xff242425), top));
-    g.fillPath(cap);
+    if (flatAndroidFinish())
+    {
+        g.setColour(Colour(0xff77747f));
+        g.fillPath(edge);
+        g.setColour(Colour(0xff323239));
+        g.fillPath(cap);
+    }
+    else
+    {
+        auto bevel = Ramp::vertical(Colour(0xffe7e5e6), Colour(0xff101014), outline);
+        bevel.addColour(.11, Colour(0xff66656a)); bevel.addColour(.19, Colour(0xff302f32));
+        bevel.addColour(.77, Colour(0xff6d6a6b)); bevel.addColour(.84, Colour(0xffacabaf));
+        bevel.addColour(.9, Colour(0xff242429));
+        g.setGradientFill(bevel);
+        g.fillPath(edge);
+        g.setGradientFill(Ramp::vertical(Colour(0xff464548), Colour(0xff242425), top));
+        g.fillPath(cap);
+    }
     if (active || hovered)
     {
         g.setColour(active ? ink.withAlpha(.39f) : Colour(0x1dffffff));
@@ -220,19 +245,29 @@ inline void dial(juce::Graphics& g, Box b, float value)
         g.setColour(Colour(0xb5000000));
         g.fillEllipse(rim.expanded(.025f*d).translated(0.f,.016f*d));
     }
-    auto steel = Ramp::vertical(Colour(0xffa9a6a5), Colour(0xff5c5a5a), rim);
-    steel.addColour(.18, Colour(0xffefeded)); steel.addColour(.44, Colour(0xff565359));
-    steel.addColour(.64, Colour(0xff343336)); steel.addColour(.88, Colour(0xffb5b1b2));
-    g.setGradientFill(steel);
-    g.fillEllipse(rim);
-    g.setColour(Colour(0xff101014));
-    g.fillEllipse(rim.reduced(.035f*d));
-    const auto face = rim.reduced(.053f*d);
-    const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
-    g.setOpacity(1.f);
-    g.drawImage(turnedFace(face.getWidth()*scale), face);
-    g.setGradientFill(Ramp::vertical(Colour(0x70ffffff), Colour(0xaa000000), face));
-    g.drawEllipse(face, juce::jmax(.5f,.012f*d));
+    if (flatAndroidFinish())
+    {
+        g.setColour(Colour(0xff8e8e97));
+        g.fillEllipse(rim);
+        g.setColour(Colour(0xff242429));
+        g.fillEllipse(rim.reduced(.053f*d));
+    }
+    else
+    {
+        auto steel = Ramp::vertical(Colour(0xffa9a6a5), Colour(0xff5c5a5a), rim);
+        steel.addColour(.18, Colour(0xffefeded)); steel.addColour(.44, Colour(0xff565359));
+        steel.addColour(.64, Colour(0xff343336)); steel.addColour(.88, Colour(0xffb5b1b2));
+        g.setGradientFill(steel);
+        g.fillEllipse(rim);
+        g.setColour(Colour(0xff101014));
+        g.fillEllipse(rim.reduced(.035f*d));
+        const auto face = rim.reduced(.053f*d);
+        const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+        g.setOpacity(1.f);
+        g.drawImage(turnedFace(face.getWidth()*scale), face);
+        g.setGradientFill(Ramp::vertical(Colour(0x70ffffff), Colour(0xaa000000), face));
+        g.drawEllipse(face, juce::jmax(.5f,.012f*d));
+    }
     // One signed angle drives both the twelve-o'clock LED arc and the index.
     // The last lit segment ends on the index, including at either hard stop.
     const float sweep = panDialAngle(1.f);
@@ -354,12 +389,20 @@ inline void pan(juce::Graphics& g, Box b, float value)
     jewel.lineTo(x+.24f*tw,cy-.5f*th); jewel.lineTo(x+.5f*tw,cy-.16f*th);
     jewel.lineTo(x+.3f*tw,cy+.48f*th); jewel.lineTo(x-.3f*tw,cy+.48f*th);
     jewel.lineTo(x-.5f*tw,cy-.16f*th); jewel.closeSubPath();
-    auto metalFace = Ramp::vertical(Colour(0xff625d67), cy-.5f*th, Colour(0xff28252b), cy+.48f*th);
-    metalFace.addColour(.33, Colour(0xffefebf2)); metalFace.addColour(.36, Colour(0xff37313c));
-    metalFace.addColour(.84, Colour(0xff776d7d));
-    g.setColour(Colour(0xd8000000));
-    g.strokePath(jewel, juce::PathStrokeType(line*2.15f));
-    g.setGradientFill(metalFace); g.fillPath(jewel);
+    if (flatAndroidFinish())
+    {
+        g.setColour(Colour(0xff48424f));
+        g.fillPath(jewel);
+    }
+    else
+    {
+        auto metalFace = Ramp::vertical(Colour(0xff625d67), cy-.5f*th, Colour(0xff28252b), cy+.48f*th);
+        metalFace.addColour(.33, Colour(0xffefebf2)); metalFace.addColour(.36, Colour(0xff37313c));
+        metalFace.addColour(.84, Colour(0xff776d7d));
+        g.setColour(Colour(0xd8000000));
+        g.strokePath(jewel, juce::PathStrokeType(line*2.15f));
+        g.setGradientFill(metalFace); g.fillPath(jewel);
+    }
     g.setColour(Colour(0xffd9cedd)); g.strokePath(jewel, juce::PathStrokeType(line*.56f));
     light(g,Colour(0xfffceffa),{x,cy-.415f*th,x,cy+.265f*th},line*.86f);
 }
