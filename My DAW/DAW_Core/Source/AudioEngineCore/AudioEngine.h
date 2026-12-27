@@ -1084,7 +1084,6 @@ public:
                 const auto latencies=getChainLatenciesRT();
                 masterPdc_.sync(*prepSnap,latencies.get(),worstCaseBlock);
             }
-        masterMeter_.prepare(sampleRate, blockSize);
         prepareTrackInputProcessors(sampleRate, blockSize);
 
         // RC7.16: construct the same initially lazy ramp cores on the drained
@@ -2225,7 +2224,6 @@ private:
     // Reduced-mode compensation cap, computed in prepare().
     std::atomic<int> monitoringPdcMode_ { (int) DAW::LiveMonitoringBypassCore::Mode::Bypass };
     int monitoringPdcReducedCap_ = 1024;
-    MeteringFacadeCore masterMeter_;
     // Pre-allocated scratch buffers for PDC sidechain reads — avoids
     // heap allocation inside the audio callback (Bug 46).
     std::vector<float> pdcScratchL_;
@@ -4384,7 +4382,6 @@ private:
             juce::jmin(1, outChannels - 1), output.startSample);
         auto* srcL = masterBuf.getReadPointer(0);
         auto* srcR = masterBuf.getReadPointer(juce::jmin(1, masterBuf.getNumChannels() - 1));
-        masterMeter_.processBlock(srcL, srcR, safeSamples);
 
         SoundEngine::ApexMixFanoutCore::copyStereo(srcL, srcR, outL, outR, safeSamples);
 
@@ -4747,7 +4744,8 @@ private:
                 // A new clip/ramp/transform always goes through the normal
                 // dispatch. Source generation and effective automation are
                 // checked again even when this slice falls inside a window.
-                if (plainPlayback && readAhead_ && numSamples <= SoundEngine::PlaybackReadAhead::window
+                if (plainPlayback && readAhead_
+                    && SoundEngine::PlaybackReadAhead::acceptsBlock(numSamples)
                     && ac && !useTunedAudio
                     && !tuned.hasRenderedSource && srcBuf && srcChans > 0
                     && renderHistory.pathValid && renderHistory.path == kIdentityDirectRenderPath

@@ -16,6 +16,12 @@ class PlaybackReadAhead final
 public:
     static constexpr int window = 96;
     static constexpr unsigned capacity = 64;
+    // A 192-frame delivery can be rendered in-place in isolated clip scratch.
+    // No larger cache, extra waiting, or advance into the next callback.
+    static constexpr bool acceptsBlock(int n) noexcept
+    {
+        return (n > 0 && n <= window) || n == 192;
+    }
     struct Cursor { unsigned slot = capacity; };
 
     struct Source
@@ -52,7 +58,7 @@ public:
     bool read(Cursor& cursor, std::uint64_t block, const Source& src,
               std::int64_t offset, int n, float* dstL, float* dstR) noexcept
     {
-        if (n <= 0 || n > window || offset < 0 || src.length < n || offset > src.length - n
+        if (!acceptsBlock(n) || offset < 0 || src.length < n || offset > src.length - n
             || src.length > std::numeric_limits<int>::max()
             || !dstL || !dstR || src.fadeIn < 0 || src.fadeOut < 0
             || src.start < 0 || src.end <= src.start || !src.left || !src.right
@@ -61,7 +67,7 @@ public:
 
         // A full native delivery has no tail to save. Render into isolated
         // clip scratch directly, without taking a slot or copying a window.
-        if (n == window)
+        if (n >= window)
         {
             render(src, offset, n, dstL, dstR);
             return true;

@@ -57,7 +57,7 @@ float legacy(const Source& s, int p, int ch)
 void verify(Cache& c, Cursor& cur, std::uint64_t block, const Source& s,
             std::int64_t pos, int n, bool accept = true)
 {
-    std::array<float, 98> out[2];
+    std::array<float, 194> out[2];
     for (auto& channel : out) channel.fill(guard);
     CHECK(c.read(cur, block, s, pos, n, out[0].data()+1, out[1].data()+1) == accept);
     for (int ch = 0; ch < 2; ++ch)
@@ -85,7 +85,9 @@ void slices()
     constexpr int widths[][10] = {
         {16, 32, 16, 32, 7, 21, 1, 32, 32, 19},
         {64, 32, 64, 64, 64, 96, 33, 21, 1, 95},
-        {96, 96, 96, 96, 96, 96, 96, 96, 96, 96}
+        {96, 96, 96, 96, 96, 96, 96, 96, 96, 96},
+        {192, 192, 96, 33, 64, 32, 16, 32, 64, 96},
+        {64, 192, 192, 65, 64, 32, 16, 32, 64, 96}
     };
     for (const double ratio : {1.0, 48000.0 / 44100.0, 44100.0 / 48000.0, 0.5, 64.0})
         for (int mode = 0; mode < 8; ++mode)
@@ -221,6 +223,25 @@ void auto64()
     verify(c, cur, 9, s, 512, 1);
 }
 
+void native192()
+{
+    PCM pcm;
+    Cache c;
+    Cursor cur;
+    auto s = pcm.source();
+    verify(c, cur, 1, s, 0, 192);
+    CHECK(cur.slot == Cache::capacity);
+    // Update samples in place. A direct read must not replay any cached tail.
+    pcm.l[192] = 0.25f;
+    pcm.r[192] = -0.75f;
+    ++s.generation;
+    verify(c, cur, 2, s, 192, 192);
+    CHECK(cur.slot == Cache::capacity);
+    verify(c, cur, 3, s, 384, 129, false); // partial block falls back
+    verify(c, cur, 4, s, 321, 192);
+    verify(c, cur, 5, s, 322, 192, false);
+}
+
 void capacity()
 {
     PCM pcm;
@@ -247,7 +268,7 @@ void boundaries()
     Cache c;
     Cursor cur;
     const auto s = pcm.source();
-    for (int n : {-1, 0, 97, 128}) verify(c, cur, 1, s, 0, n, false);
+    for (int n : {-1, 0, 97, 128, 191, 193, 256, 2048}) verify(c, cur, 1, s, 0, n, false);
     verify(c, cur, 1, s, -1, 1, false);
     verify(c, cur, 1, s, 512, 2, false);
     verify(c, cur, 1, s, std::numeric_limits<std::int64_t>::max(), 32, false);
@@ -286,6 +307,7 @@ int main()
     edits();
     preparedWindow();
     auto64();
+    native192();
     capacity();
     boundaries();
     std::printf("APEX_PLAYBACK_READ_AHEAD_PASS channelSamples=%d\n", samplesChecked);
