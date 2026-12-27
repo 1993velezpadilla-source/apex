@@ -15,6 +15,9 @@ public:
         maxBlockSize_ = juce::jmax(1, maxBlockSize);
         smoothingCoeff_ = computeSmoothingCoefficient();
         ramp_.resize((size_t) maxBlockSize_, currentGain_);
+       #if defined(APEX_LITE) && APEX_LITE
+        flatSamples_ = 0;
+       #endif
     }
 
     void reset(bool muted) noexcept
@@ -22,6 +25,9 @@ public:
         currentGain_ = muted ? 0.0f : 1.0f;
         targetGain_ = currentGain_;
         std::fill(ramp_.begin(), ramp_.end(), currentGain_);
+       #if defined(APEX_LITE) && APEX_LITE
+        flatSamples_ = (int) ramp_.size();
+       #endif
     }
 
     const float* generate(bool muted, int numSamples)
@@ -33,6 +39,13 @@ public:
         const int safeSamples = juce::jmin(numSamples, (int) ramp_.size());
         jassert(safeSamples == numSamples);
         targetGain_ = muted ? 0.0f : 1.0f;
+       #if defined(APEX_LITE) && APEX_LITE
+        // Only a whole, constant prefix at exactly 0 or 1 is reusable.
+        // Preserve the original float recurrence for every transition.
+        if (currentGain_ == targetGain_ && safeSamples <= flatSamples_)
+            return ramp_.data();
+        flatSamples_ = currentGain_ == targetGain_ ? safeSamples : 0;
+       #endif
 
         // At a fixed point every remaining sample is identical. A float
         // unmute can stall just short of unity, so preserve the actual gain.
@@ -71,6 +84,9 @@ private:
     double smoothingCoeff_ = 1.0;
     float currentGain_ = 1.0f;
     float targetGain_ = 1.0f;
+   #if defined(APEX_LITE) && APEX_LITE
+    int flatSamples_ = 0;
+   #endif
     std::vector<float> ramp_;
 };
 

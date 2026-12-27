@@ -1,5 +1,10 @@
 #pragma once
 #include <JuceHeader.h>
+#if defined(APEX_LITE) && APEX_LITE
+ #include <cstdint>
+ #include <cstring>
+ #include <type_traits>
+#endif
 #include "G10Types.h"
 #include "G10CurveEngineCore.h"
 
@@ -266,6 +271,9 @@ public:
     }
 
 private:
+   #if defined(APEX_LITE) && APEX_LITE
+    friend class G10AnalogChainCore;
+   #endif
     double baseRate_ = 48000.0;
     int maxBlockSize_ = 512;
     int numChannels_ = 2;
@@ -343,6 +351,9 @@ public:
     float getDcState (int ch) const noexcept { return dcState_[ch]; }
 
 private:
+   #if defined(APEX_LITE) && APEX_LITE
+    friend class G10AnalogChainCore;
+   #endif
     double sampleRate_ = 48000.0;
     float dcCoeff_ = 0.0f;
     float dcState_[kMaxChannels] = { 0.0f, 0.0f };
@@ -417,6 +428,9 @@ public:
     float getFlux (int ch) const noexcept { return std::tanh (fluxRaw_[ch]); }
 
 private:
+   #if defined(APEX_LITE) && APEX_LITE
+    friend class G10AnalogChainCore;
+   #endif
     double sampleRate_ = 48000.0;
     float fluxCoeff_ = 0.0f;
     float fluxRaw_[kMaxChannels] = { 0.0f, 0.0f };
@@ -562,23 +576,42 @@ public:
             }
         }
 
+       #if defined(APEX_LITE) && APEX_LITE
+        // Centered mono sources often arrive as two identical channels.
+        // Compare the actual floats (including signed zero) and every delay
+        // cell. A one-sample pan change can leave tails for many blocks.
+        const bool dualMono = chans == 2 && numChannels_ == 2
+                           && canShareProcessing (buffer, numSamples);
+        const int workChannels = dualMono ? 1 : chans;
+       #else
+        const int workChannels = chans;
+       #endif
+
         // 3. Upsample.
-        up_.processUp (buffer, chans, numSamples, osBuffer_);
+        up_.processUp (buffer, workChannels, numSamples, osBuffer_);
 
         // 4. Discrete input stage (oversampled).
-        discrete_.process (osBuffer_, chans, numSamples * factor_);
+        discrete_.process (osBuffer_, workChannels, numSamples * factor_);
 
         // 5. The SAME clean curve engine, at the oversampled rate.
         float* osData[kMaxChannels] = { nullptr, nullptr };
-        for (int ch = 0; ch < chans; ++ch)
+        for (int ch = 0; ch < workChannels; ++ch)
             osData[ch] = osBuffer_.getWritePointer (ch);
-        engine_.processBlock (osData, chans, numSamples * factor_);
+        engine_.processBlock (osData, workChannels, numSamples * factor_);
 
         // 6. Iron output stage (oversampled rate).
-        iron_.process (osBuffer_, chans, numSamples * factor_);
+        iron_.process (osBuffer_, workChannels, numSamples * factor_);
 
         // 7. Downsample back to the base rate.
-        down_.processDown (osBuffer_, chans, numSamples, buffer);
+        down_.processDown (osBuffer_, workChannels, numSamples, buffer);
+
+       #if defined(APEX_LITE) && APEX_LITE
+        if (dualMono)
+        {
+            visitChannelPairs ([] (auto& pair) noexcept { pair[1] = pair[0]; return true; });
+            buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
+        }
+       #endif
 
         // 8. Output trim + bypass crossfade (per-sample, shared).
         if (unityWetOutput) return;
@@ -607,6 +640,45 @@ public:
     }
 
 private:
+   #if defined(APEX_LITE) && APEX_LITE
+    bool canShareProcessing (const juce::AudioBuffer<float>& buffer, int samples) noexcept
+    {
+        // JUCE buffer views can overlap. copyFrom requires disjoint ranges.
+        const auto bytes = static_cast<std::size_t> (samples) * sizeof (float);
+        const auto left = reinterpret_cast<std::uintptr_t> (buffer.getReadPointer (0));
+        const auto right = reinterpret_cast<std::uintptr_t> (buffer.getReadPointer (1));
+        if ((left > right ? left - right : right - left) < bytes
+            || std::memcmp (buffer.getReadPointer (0), buffer.getReadPointer (1), bytes) != 0)
+            return false;
+
+        static_assert (sizeof (G10ButterworthAA) == G10ButterworthAA::kMaxSections * 7 * sizeof (float) + sizeof (int));
+        static_assert (sizeof (G10SvfSection) == 7 * sizeof (float) && sizeof (G10ShelfBiquad) == 7 * sizeof (float));
+        return visitChannelPairs ([] (const auto& pair) noexcept
+        {
+            static_assert (std::is_trivially_copyable_v<std::decay_t<decltype (pair[0])>>);
+            return std::memcmp (&pair[0], &pair[1], sizeof (pair[0])) == 0;
+        });
+    }
+
+    // Keep the comparison and synchronization lists identical. Include
+    // inactive sections, which may be switched back in by automation.
+    template <typename Visit>
+    bool visitChannelPairs (Visit visit) noexcept
+    {
+        if (! visit (up_.aa_) || ! visit (down_.aa_)
+            || ! visit (discrete_.dcState_) || ! visit (iron_.fluxRaw_))
+            return false;
+        for (int i = 0; i < kNumBands; ++i)
+        {
+            auto& band = engine_.getBand (i);
+            if (! visit (band.secA_) || ! visit (band.secB_)
+                || ! visit (band.support_) || ! visit (band.shelf_))
+                return false;
+        }
+        return true;
+    }
+   #endif
+
     double baseRate_ = 48000.0;
     int maxBlockSize_ = 512;
     int numChannels_ = 2;

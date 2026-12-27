@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../../../Source/PreampCore/ApexPreampProcessor.h"
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -11,7 +12,7 @@ public:
     PreampTests():juce::UnitTest("APEX Preamp DSP and editor","APEX.Preamp"){}
     void runTest() override {
         juce::ScopedJuceInitialiser_GUI init;
-        testAudio();testState();testLayout();
+        testAudio();testDualMono();testState();testLayout();
     }
 private:
     void testAudio(){
@@ -76,6 +77,32 @@ private:
         beginTest("Prepared processor performs no heap allocation in processBlock");
         {juce::UnitTestAllocationChecker checker(*this);for(int i=0;i<30;++i)p.processBlock(audio,midi);}
         #endif
+    }
+    void testDualMono(){
+        beginTest("Dual mono, one-sample stereo divergence and filter history");
+        for(double rate:{44100.,48000.,96000.}){
+            Settings s;s.hp=80;s.tone=2;s.drive=17;
+            Engine stereo,a,b;
+            for(auto* e:{&stereo,&a,&b})e->prepare(rate,s);
+            for(int block=0;block<36;++block){
+                if(block%9==2){
+                    s.phase=!s.phase;s.character=(s.character+1)%3;s.drive=24-s.drive;
+                    for(auto* e:{&stereo,&a,&b})e->setSettings(s);
+                }
+                if(block==17)for(auto* e:{&stereo,&a,&b})e->reset();
+                const int n=block%3==0?1:block%3==1?127:512;
+                std::array<float,512> l{},r{};
+                for(int i=0;i<n;++i)l[i]=r[i]=.23f*std::sin(float(512*block+i)*.1f);
+                if(block==5||block==23)r[n-1]=.95f;
+                auto refL=l,refR=r;
+                stereo.process(l.data(),r.data(),n);
+                a.process(refL.data(),nullptr,n);b.process(refR.data(),nullptr,n);
+                expect(std::memcmp(l.data(),refL.data(),sizeof(float)*n)==0,"left mono reference");
+                expect(std::memcmp(r.data(),refR.data(),sizeof(float)*n)==0,"right mono reference");
+                expectEquals(stereo.inputPeak(),juce::jmax(a.inputPeak(),b.inputPeak()));
+                expectEquals(stereo.outputPeak(),juce::jmax(a.outputPeak(),b.outputPeak()));
+            }
+        }
     }
     void testState(){
         beginTest("Factory programs, stable identity and session restoration");

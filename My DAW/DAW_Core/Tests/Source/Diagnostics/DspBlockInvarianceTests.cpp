@@ -678,6 +678,39 @@ public:
             }
         }
 
+        beginTest ("stage10.settled-mixer-variable-blocks");
+        {
+            VolumeRampCore volume;
+            MuteFadeCore mute;
+            volume.prepare (kSr, 2048);
+            mute.prepare (kSr, 2048);
+            for (float pan : { -1.0f, 0.0f, 1.0f })
+            {
+                volume.setTargetPan (pan);
+                volume.setTargetVolume (0.25f);
+                volume.reset();
+                mute.reset (pan == 0.0f);
+                const auto angle = (pan + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
+                for (int n : { 64, 64, 2048, 17, 0, 512, 2048 })
+                {
+                    volume.generateRamps (n);
+                    const auto* ramp = mute.generate (pan == 0.0f, n);
+                    bool valid = true;
+                    for (int i = 0; i < n; ++i)
+                        valid = valid && std::abs (volume.getLeftRamp()[i] - 0.25f * std::cos (angle)) < 1.0e-6f
+                            && std::abs (volume.getRightRamp()[i] - 0.25f * std::sin (angle)) < 1.0e-6f
+                            && ramp[i] == (pan == 0.0f ? 0.0f : 1.0f);
+                    expect (valid, "a short block cannot leave a stale suffix in a longer block");
+                }
+                volume.setTargetVolume (0.75f);
+                volume.generateRamps (64);
+                expect (volume.getLeftRamp()[63] + volume.getRightRamp()[63]
+                        > volume.getLeftRamp()[0] + volume.getRightRamp()[0]);
+                const auto* transition = mute.generate (pan != 0.0f, 64);
+                expect (transition[0] != transition[63]);
+            }
+        }
+
         beginTest ("stage11.mute-and-meter.192");
         {
             constexpr int n = 192;

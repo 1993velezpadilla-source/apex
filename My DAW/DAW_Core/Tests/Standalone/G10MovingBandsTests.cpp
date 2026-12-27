@@ -4,6 +4,7 @@
 #include "../../Source/G10Core/G10MiniEqCore.h"
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace
 {
@@ -107,12 +108,58 @@ bool checkChannels (double rate, int factor)
     }
     return true;
 }
+
+// The two identical channels must keep independent histories from the very
+// first different sample onward, even when all future inputs match again.
+bool checkDualMono (double rate, int factor)
+{
+    G10AnalogChainCore stereo, left, right;
+    juce::AudioBuffer<float> pair (2, capacity), mono (2, capacity);
+    float* rightData = mono.getWritePointer (1);
+    juce::AudioBuffer<float> rightView (&rightData, 1, capacity);
+    for (int block = 0; block < 55; ++block)
+    {
+        const int n = sizes[block % 11];
+        for (auto* chain : { &stereo, &left, &right })
+        {
+            // Re-prepare with live AA history. Only reset clears all delays.
+            if (block == 0 || block == 17)
+                chain->prepare (rate, capacity, chain == &stereo ? 2 : 1, factor);
+            if (block == 22)
+                chain->reset();
+            chain->setBandTargetGainDb (block % kNumBands, block % 2 ? 6.f : -4.f);
+            chain->setInputTargetDb (block >= 22 ? -2.f : 0.f);
+            chain->setOutputTargetDb (block >= 22 ? 1.f : 0.f);
+            chain->setBypassTarget (block >= 38 && block < 42);
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = 0.2f * std::sin (.04f * i);
+            const bool split = (block == 15 && i == n - 1) || (block == 33 && i == 0);
+            pair.setSample (0, i, x);
+            pair.setSample (1, i, split ? -.31f : x);
+        }
+        for (int ch = 0; ch < 2; ++ch)
+            mono.copyFrom (ch, 0, pair, ch, 0, n);
+        stereo.processBlock (pair, 2, n);
+        left.processBlock (mono, 1, n);
+        right.processBlock (rightView, 1, n);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            if (std::memcmp (pair.getReadPointer (ch), mono.getReadPointer (ch), n * sizeof (float)) != 0)
+                return false;
+            checks += n;
+        }
+    }
+    return true;
+}
 }
 
 int main()
 {
     for (double rate : { 44100., 48000., 96000., 192000. })
-        if (! checkBands (rate) || ! checkChannels (rate, 2) || ! checkChannels (rate, 4))
+        if (! checkBands (rate) || ! checkChannels (rate, 2) || ! checkChannels (rate, 4)
+            || ! checkDualMono (rate, 2) || ! checkDualMono (rate, 4))
         {
             std::fprintf (stderr, "G10 mismatch at %.0f Hz after %u checks\n", rate, checks);
             return 1;

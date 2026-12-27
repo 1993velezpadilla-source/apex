@@ -3337,7 +3337,14 @@ private:
         // change during DSP can still crossfade in the same block.
         const bool inPlace = !combinedLayout && !offlinePrepared_ && copyChannels == 2
             && buffer.getNumChannels() == copyChannels && numSamples <= buffer.getNumSamples()
-            && !slot.isSandboxed();
+            && !slot.isSandboxed() && [&]() noexcept
+            {
+                // External JUCE views may share or overlap channel storage.
+                const auto left = reinterpret_cast<std::uintptr_t>(buffer.getReadPointer(0));
+                const auto right = reinterpret_cast<std::uintptr_t>(buffer.getReadPointer(1));
+                const auto distance = left > right ? left - right : right - left;
+                return distance >= static_cast<std::uintptr_t>(numSamples) * sizeof(float);
+            }();
        #else
         constexpr bool inPlace = false;
        #endif

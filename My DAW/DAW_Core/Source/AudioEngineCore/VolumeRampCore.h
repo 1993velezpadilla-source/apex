@@ -33,6 +33,9 @@ public:
         maxBlockSize_   = juce::jmax(1, maxBlockSize);
         validSamples_ = 0;
         smoothingCoeff_ = computeSmoothingCoefficient();
+       #if defined(APEX_LITE) && APEX_LITE
+        flatSamples_ = 0;
+       #endif
 
         leftRamp_.resize ((size_t) maxBlockSize_, 0.0f);
         rightRamp_.resize((size_t) maxBlockSize_, 0.0f);
@@ -46,6 +49,9 @@ public:
     void reset()
     {
         validSamples_ = 0;
+       #if defined(APEX_LITE) && APEX_LITE
+        flatSamples_ = 0;
+       #endif
         smoothedVolume_ = targetVolume_.load(std::memory_order_relaxed);
         smoothedPan_    = targetPan_   .load(std::memory_order_relaxed);
         std::fill(leftRamp_ .begin(), leftRamp_ .end(), 0.0f);
@@ -82,10 +88,22 @@ public:
         const float vTarget = targetVolume_.load(std::memory_order_relaxed);
         const float pTarget = targetPan_   .load(std::memory_order_relaxed);
 
+       #if defined(APEX_LITE) && APEX_LITE
+        // Reuse only the prefix last written with these exact targets.
+        // A ramp in flight is never cached, even if its final value settled.
+        if (flatSamples_ >= safeSamples && flatSamples_ > 0
+            && smoothedPan_ == pTarget && smoothedVolume_ == vTarget
+            && std::signbit(smoothedVolume_) == std::signbit(vTarget))
+            return;
+        flatSamples_ = 0;
+       #endif
         const bool panSettled = std::abs(pTarget - smoothedPan_) < 1.0e-5f;
         const bool volSettled = std::abs(vTarget - smoothedVolume_) < 1.0e-5f;
         if (panSettled && volSettled)
         {
+           #if defined(APEX_LITE) && APEX_LITE
+            flatSamples_ = safeSamples;
+           #endif
             smoothedPan_ = pTarget;
             smoothedVolume_ = vTarget;
             const float panAngle = (smoothedPan_ + 1.0f) * 0.25f
@@ -171,6 +189,9 @@ private:
     double sampleRate_     = 44100.0;
     int    maxBlockSize_   = 512;
     int    validSamples_ = 0;
+   #if defined(APEX_LITE) && APEX_LITE
+    int flatSamples_ = 0;
+   #endif
     double smoothingCoeff_ = 1.0;
 
     // UI-thread-writable, audio-thread-readable

@@ -3,6 +3,11 @@
 #include "../G10Core/G10AnalogEngineCore.h"
 #include <array>
 #include <cmath>
+#if defined(APEX_LITE) && APEX_LITE
+ #include <cstdint>
+ #include <cstring>
+ #include <type_traits>
+#endif
 
 namespace APEX::Preamp {
 struct Settings {
@@ -51,6 +56,19 @@ public:
     }
     void process(float* left,float* right,int samples) noexcept {
         if(!prepared_ || left==nullptr || samples<=0)return;
+       #if defined(APEX_LITE) && APEX_LITE
+        // Dual mono can share the 4x colour stage only while the full IIR
+        // history also agrees. Returning to mono input after stereo is not
+        // enough. Keep aliased buffers on the original per-channel path.
+        const auto bytes=static_cast<std::size_t>(samples)*sizeof(float);
+        const auto l=reinterpret_cast<std::uintptr_t>(left);
+        const auto r=reinterpret_cast<std::uintptr_t>(right);
+        const bool mirror=right && (l<r?r-l:l-r)>=bytes
+            && std::memcmp(&channels_[0],&channels_[1],sizeof(Channel))==0
+            && std::memcmp(left,right,bytes)==0;
+        float* const duplicate=mirror?right:nullptr;
+        if(mirror)right=nullptr;
+       #endif
         inputPeak_=outputPeak_=0;
         const bool smoothing=current_!=target_;
         for(int i=0;i<samples;++i){
@@ -89,6 +107,12 @@ public:
                 outputPeak_=juce::jmax(outputPeak_,std::abs(sample));
             }
         }
+       #if defined(APEX_LITE) && APEX_LITE
+        if(duplicate){
+            std::memcpy(duplicate,left,bytes);
+            channels_[1]=channels_[0];
+        }
+       #endif
     }
     float inputPeak() const noexcept {return inputPeak_;}
     float outputPeak() const noexcept {return outputPeak_;}
@@ -105,6 +129,12 @@ private:
     static float edge(float x) noexcept {return x>=1.5f?1.0f:x<=-1.5f?-1.0f:x-(4.0f/27)*x*x*x;}
     enum {Input,Drive,Low,High,HpK,HpMix,Output,Mix,Warm,Edge,Link,Phase,Bypass,Count};
     struct Channel {APEX::G10::G10ButterworthAA up,down;float hp1=0,hp2=0,tone=0,dc=0;};
+   #if defined(APEX_LITE) && APEX_LITE
+    // Two filters of five fully initialised seven-float biquads and a
+    // section count each, plus four scalars. Do not compare padding.
+    static_assert(std::is_trivially_copyable_v<Channel>
+        && sizeof(Channel)==2*(APEX::G10::G10ButterworthAA::kMaxSections*7*sizeof(float)+sizeof(int))+4*sizeof(float));
+   #endif
     std::array<Channel,2> channels_;
     std::array<float,Count> current_{},target_{};
     Settings last_{};

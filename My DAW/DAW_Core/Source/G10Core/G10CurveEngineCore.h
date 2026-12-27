@@ -309,6 +309,9 @@ public:
     }
 
 private:
+   #if defined(APEX_LITE) && APEX_LITE
+    friend class G10AnalogChainCore;
+   #endif
     G10CurveFamily family_ = G10CurveFamily::Focus1k;
     double sampleRate_ = 44100.0;
 
