@@ -97,6 +97,12 @@ def run(turn, folder):
     time.sleep(6)
     screenshot(path/"launch.png")
     try:
+        # First open Lite's project list, then enter the system picker.
+        shell("input","tap","360","742")
+        time.sleep(1.4)
+        screenshot(path/"projects.png")
+        shell("input","tap","144","1336")
+        time.sleep(2)
         choose(TEST,path)
         wait(lambda:"restore=ready tracks=19 clips=21" in projectlog(),75,"project load")
     finally:
