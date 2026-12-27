@@ -141,6 +141,11 @@ public:
         const double targetGain = dbToGain(parameters_.gainDb);
         const double targetColorBlend = parameters_.colorEnabled ? 1.0 : 0.0;
         const double targetColorDrive = parameters_.colorDrive;
+        // Bias only becomes signal-dependent above the asymmetric knee.
+        // Share its exact baseline and the settled makeup between channels.
+        const double biasBase = std::clamp (colorBiasBase_ * 11.23, 0.0, 0.50);
+        const double baseTanh = std::tanh(biasBase);
+        const double settledMakeup = dbToGain(colorMakeupDb_);
         const double emphasis = std::clamp((parameters_.emphasis - 0.5) * 2.0, 0.0, 1.0);
         const double highPass = 1.0 - emphasis;
         const double pr = parameters_.peakReduction * 0.01;
@@ -247,12 +252,12 @@ public:
             {
                 const double drive = currentColorDrive_ * colorDriveScale_;
                 const double slope = 0.5 + 2.2 * std::max (0.0, drive - 0.375);
-                const double biasBase = std::clamp (colorBiasBase_ * 11.23, 0.0, 0.50);
-                const double coloredL = color(wetL, slope, biasBase, 0.020);
-                const double coloredR = stereo ? color(wetR, slope, biasBase, 0.020) : coloredL;
+                const double coloredL = color(wetL, slope, biasBase, baseTanh, 0.020);
+                const double coloredR = stereo ? color(wetR, slope, biasBase, baseTanh, 0.020) : coloredL;
                 wetL += (coloredL - wetL) * currentColorBlend_;
                 wetR += (coloredR - wetR) * currentColorBlend_;
-                const double colorMakeup = dbToGain (colorMakeupDb_ * currentColorBlend_);
+                const double colorMakeup = currentColorBlend_ == 1.0
+                    ? settledMakeup : dbToGain (colorMakeupDb_ * currentColorBlend_);
                 wetL *= colorMakeup;
                 wetR *= colorMakeup;
             }
@@ -517,14 +522,15 @@ private:
         return std::clamp (base + trim, 0.0, 90.0);
     }
 
-    static double color (double input, double slope, double biasBase, double odd2) noexcept
+    static double color (double input, double slope, double biasBase, double baseTanh, double odd2) noexcept
     {
         // A simple level-dependent asymmetric saturation, not a validated
         // transformer/tube circuit clone. DC-free at zero input.
         const double asym = std::clamp ((std::abs (input) - 1.15) / 0.20, 0.0, 1.0);
         const double bias = biasBase + 0.35 * asym;
-        const double slopeAtZero = slope * (1.0 - std::tanh(bias) * std::tanh(bias));
-        return (std::tanh(slope * input + bias) - std::tanh(bias)
+        const double biasTanh = asym == 0.0 ? baseTanh : std::tanh(bias);
+        const double slopeAtZero = slope * (1.0 - biasTanh * biasTanh);
+        return (std::tanh(slope * input + bias) - biasTanh
                 + odd2 * input * std::abs (input)) / slopeAtZero;
     }
 

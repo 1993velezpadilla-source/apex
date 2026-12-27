@@ -32,8 +32,8 @@ struct Delay {
     float read(float samples) const noexcept {
         const float d = std::clamp(samples, 1.0f, float(data.size() - 2));
         const auto whole = size_t(d); const float frac = d - float(whole);
-        const auto a = (write + data.size() - whole) % data.size();
-        const auto b = (a + data.size() - 1) % data.size();
+        const auto a = write >= whole ? write - whole : write + data.size() - whole;
+        const auto b = a ? a - 1 : data.size() - 1;
         return data[a] + frac * (data[b] - data[a]);
     }
     // Four-point interpolation preserves more upper harmonics during slow sweeps.
@@ -55,6 +55,7 @@ class Widener {
 public:
     void prepare(double sr) {
         rate = sr;
+        poleValid = false;
         constexpr double ms[] = {3.17, 7.43, 11.73};
         for (size_t i = 0; i < lines.size(); ++i) lines[i].prepare(size_t(std::ceil(sr * ms[i] / 1000)) + 2);
         reset();
@@ -71,7 +72,13 @@ public:
         // Cancel that direct component so a centred transient starts centred.
         decorrelated += (.63f*.63f*.63f) * ((left + right)*.5f);
         // Remove bass from the *added* side signal. Original L/R are untouched.
-        const float a = float(std::exp(-2 * pi * std::min(double(lowHz), rate * .45) / rate));
+        // Recompute on every moving sample, but reuse the exact pole once settled.
+        if (!poleValid || lowHz != lastHz) {
+            lastHz = lowHz;
+            pole = float(std::exp(-2 * pi * std::min(double(lowHz), rate * .45) / rate));
+            poleValid = true;
+        }
+        const float a = pole;
         for (size_t i = 0; i < hpIn.size(); ++i) {
             const float y = a * (hpOut[i] + decorrelated - hpIn[i]);
             hpIn[i] = decorrelated; hpOut[i] = y; decorrelated = y;
@@ -82,6 +89,8 @@ public:
     }
 private:
     double rate = 48000;
+    float lastHz = 0, pole = 0;
+    bool poleValid = false;
     std::array<Delay, 3> lines;
     std::array<float, 2> hpIn{}, hpOut{};
 };

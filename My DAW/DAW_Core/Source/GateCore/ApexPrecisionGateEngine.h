@@ -19,6 +19,9 @@ public:
  const float h=1-std::exp(-6.2831853f*std::clamp(s.hp,1.f,float(sr*.45))/float(sr));
  const float p=1-std::exp(-6.2831853f*std::clamp(s.lp,1.f,float(sr*.45))/float(sr));
  const int hold=int(sr*s.hold*.001);
+ // Open gate and fully closed gate are the common plateaus. The variable
+ // part of the expander still uses the original dB curve for every sample.
+ const float closedGain=std::pow(10.f,-s.range*.05f);
  for(int i=0;i<n;++i){
  float x[2]={l[i],r[i]}, peak=0;
  for(int c=0;c<2;++c){low[c]+=h*(x[c]-low[c]);high[c]+=p*(x[c]-low[c]-high[c]);peak=std::max(peak,std::abs(high[c]));}
@@ -28,7 +31,9 @@ public:
  else if(open && db<s.threshold-s.hysteresis){if(remaining>0)--remaining;else open=false;}
  else if(open)remaining=hold;
  const float reduction=open?0.f:std::clamp((s.threshold-db)*(s.ratio-1),0.f,s.range);
- const float target=std::pow(10.f,-reduction*.05f), c=target>gain?a:rel;
+ const float target=reduction==0.f ? 1.f
+                  : reduction==s.range ? closedGain : std::pow(10.f,-reduction*.05f);
+ const float c=target>gain?a:rel;
  gain=target+c*(gain-target);l[i]*=gain;r[i]*=gain;
  }
  }

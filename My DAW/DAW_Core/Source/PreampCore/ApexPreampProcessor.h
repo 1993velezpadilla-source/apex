@@ -33,7 +33,9 @@ public:
         {0,2,1.5f,65,0,90,0,1,0,0}, {0,17,1,120,-2,32,2,1,0,0}};
     static constexpr int programCount = (int)std::size(presets);
     static_assert(std::size(presetNames)==programCount);
-    Processor():AudioPluginInstance(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)),params_(*this,nullptr,"ApexPreampState",layout()){}
+    Processor():AudioPluginInstance(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)),params_(*this,nullptr,"ApexPreampState",layout()){
+        for(size_t i=0;i<raw_.size();++i) raw_[i]=params_.getRawParameterValue(ids[i]);
+    }
     const juce::String getName() const override {return kPluginName;}
     void fillInPluginDescription(juce::PluginDescription& d) const override {
         d.name=d.descriptiveName=kPluginName;d.pluginFormatName="APEX Native";d.manufacturerName="APEX";
@@ -42,8 +44,8 @@ public:
     }
     AP& parameters() noexcept {return params_;}
     Settings settings() const noexcept {
-        auto v=[&](const char* id){return params_.getRawParameterValue(id)->load(std::memory_order_relaxed);};
-        return {v("input"),v("drive"),v("tone"),v("hp"),v("output"),v("mix"),juce::roundToInt(v("character")),v("link")>=.5f,v("phase")>=.5f,v("bypass")>=.5f};
+        const auto v=[this](size_t i){return raw_[i]->load(std::memory_order_relaxed);};
+        return {v(0),v(1),v(2),v(3),v(4),v(5),juce::roundToInt(v(6)),v(7)>=.5f,v(8)>=.5f,v(9)>=.5f};
     }
     void prepareToPlay(double rate,int) override {engine_.prepare(rate,settings());}
     void releaseResources() override {}
@@ -72,6 +74,7 @@ public:
     void setStateInformation(const void* data,int size) override {if(auto xml=getXmlFromBinary(data,size))if(xml->hasTagName(params_.state.getType())){auto state=juce::ValueTree::fromXml(*xml);program_.store(juce::jlimit(0,programCount-1,(int)state.getProperty("program",0)),std::memory_order_relaxed);params_.replaceState(state);}}
 private:
     Engine engine_;AP params_;std::atomic<int> program_{0};
+    std::array<std::atomic<float>*,std::size(ids)> raw_{};
     std::atomic<float> input_{0},output_{0};std::atomic<uint32_t> sequence_{0};
 };
 } // namespace APEX::Preamp

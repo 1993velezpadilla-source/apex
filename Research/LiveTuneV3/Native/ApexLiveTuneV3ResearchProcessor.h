@@ -170,12 +170,7 @@ private:
         const auto timeline=apex::VocalPlaybackScope::position;
         const bool usePlayback=playback && !bypass && timeline>=0 &&
             timeline<=std::numeric_limits<std::int64_t>::max()-buffer.getNumSamples();
-#if defined(__ANDROID__) || (defined(JUCE_ANDROID) && JUCE_ANDROID)
-        constexpr bool androidAudio=true;
-#else
-        constexpr bool androidAudio=false;
-#endif
-        const bool restOnly=androidAudio && playback && !bypass && !usePlayback;
+        const bool restOnly=playback && !bypass && !usePlayback;
         if(playback && !usePlayback && !restOnly)playback->interrupt();
         const bool repeating=usePlayback && playback->repeating(timeline,buffer.getNumSamples(),
                                                                apex::VocalPlaybackScope::loopFrames);
@@ -198,7 +193,7 @@ private:
             if (bypass && bypassBlend < target) count=std::min(count,target-bypassBlend);
             // Between bypass fades the delayed tap is never audible. Keep
             // the complete dry history for a change on the very next frame.
-            const bool steadyWet=androidAudio && !bypass && bypassBlend==0;
+            const bool steadyWet=!bypass && bypassBlend==0;
             if(steadyWet){
                 auto* input=x+offset;
                 for(int i=0;i<count;++i){
@@ -226,7 +221,7 @@ private:
                 offset += count;
                 continue;
             }
-            if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset,repeating,androidAudio);
+            if(usePlayback)playback->render(*engine,x+offset,count,timeline+offset,repeating,true);
             else if(restOnly)playback->renderWithoutReplay(*engine,x+offset,count);
             else engine->process(x+offset,x+offset,count);
             if(!steadyWet){

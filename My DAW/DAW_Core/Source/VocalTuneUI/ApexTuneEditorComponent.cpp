@@ -799,7 +799,7 @@ bool ApexTuneEditorComponent::keyPressed (const juce::KeyPress& key)
 
 void ApexTuneEditorComponent::timerCallback()
 {
-    if (pitchTrace_ == nullptr) return;
+    if (pitchTrace_ == nullptr || (getParentComponent() && !isShowing())) return;
     const int64_t pos = transportPositionProvider_ ? transportPositionProvider_() : -1;
     pitchTrace_->setPlayheadSample (pos);
     if (readLoop)

@@ -222,8 +222,13 @@ private:
     }
     void syncPreset()
     {
-        auto name = processor.getProgramName(processor.getCurrentProgram());
-        if (processor.modified()) name += " *";
+        const auto program = processor.getCurrentProgram();
+        const bool modified = processor.modified();
+        if (program == captionProgram && modified == captionModified) return;
+        captionProgram = program;
+        captionModified = modified;
+        auto name = processor.getProgramName(program);
+        if (modified) name += " *";
         name += "  " + juce::String::charToString(0x2304);
         if (preset.getButtonText() != name) preset.setButtonText(name);
     }
@@ -240,6 +245,8 @@ private:
         "Lower sh and ch sounds", "Up-front consonants", "Layered backing tracks",
         "Bright microphone peaks", "Light top-end control"};
     static_assert(std::size(presetHints)==std::size(Processor::presetNames));
+    int captionProgram = -1;
+    bool captionModified = false;
     Processor& processor;
     SpaceUI::InstrumentEffectLook skin{SpaceUI::sibilanceFinish};
     ReductionView reduction{skin};

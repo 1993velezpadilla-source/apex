@@ -5,6 +5,7 @@
 #include "../CommandCore/PluginEditScope.h"
 #include "PrismPresets.h"
 #include "PrismSpectrumProjection.h"
+#include "PrismResponseCache.h"
 #include "../ParametricEQCore/ParametricEQProcessor.h"
 #include "../PluginHostCore/ApexEvoEyeStamp.h"
 #include "../UICore/ApexSelectionSheet.h"
@@ -3008,14 +3009,8 @@ private:
         const auto rate = std::max (8000.0, processor_.getSampleRate());
         const auto mode = param (kDesignModeParameter)->getBool()
             ? DesignMode::AnalogMatched : DesignMode::Realtime;
-        std::array<ResponseCore::PreparedBandResponse, kMaxBands> filters;
         for (int i = 0; i < kMaxBands; ++i)
-        {
-            auto& band = cachedBands_[static_cast<std::size_t> (i)];
-            band = settingsForBand (i);
-            if (band.enabled && ! band.bypassed)
-                filters[i] = ResponseCore::prepareBandResponse (band, mode, rate);
-        }
+            cachedBands_[static_cast<std::size_t> (i)] = settingsForBand (i);
 
         // Sample the exact centre and shoulders of every narrow peak as
         // well as the uniform grid. The composite uses identical abscissae.
@@ -3032,17 +3027,19 @@ private:
         }
         std::sort (xs.begin(), xs.begin() + samples);
         responseSampleCount_ = samples;
+        PrismResponseCache::Grid frequencies;
+        for (int i = 0; i < samples; ++i)
+            frequencies[i] = xToHz (xs[i]);
+        responseCache_.update (cachedBands_, mode, rate, frequencies, samples);
         for (int i = 0; i < samples; ++i)
         {
             const float x = xs[i];
-            const double hz = xToHz (x);
             double result = 0.0;
             for (int b = 0; b < kMaxBands; ++b)
             {
                 const auto& s = cachedBands_[static_cast<std::size_t> (b)];
                 if (! s.enabled || s.bypassed) continue;
-                const double amp = std::abs (filters[b].response (hz, rate));
-                const double db = 20.0 * std::log10 (std::max (1.0e-8, amp));
+                const double db = responseCache_.db (b, i);
                 result += db;
                 auto& path = bandCurves_[static_cast<std::size_t> (b)];
                 if (i == 0) path.startNewSubPath (x, dbToY (db));
@@ -3253,7 +3250,7 @@ private:
             auto& held = heldPeaks_[static_cast<std::size_t> (mode)];
             const auto& bins = spectrum_[static_cast<std::size_t> (mode)];
             for (std::size_t i = 0; i < bins.size(); ++i)
-                if (std::isfinite (bins[i]))
+                if (std::isfinite (bins[i]) && (! heldPeakReady_[mode] || bins[i] > held[i]))
                 {
                     held[i] = std::max (held[i], bins[i]);
                     peakPower_[mode][i] = std::pow (10.0f, held[i] * 0.1f);
@@ -3839,19 +3836,23 @@ private:
         }
         if (! draw) return;
         spectrumGeometryDirty_ |= spectrumMoving_ && ! analyzerFrozen_;
-        bool changed = false;
+        const auto design = param (kDesignModeParameter)->getBool()
+            ? DesignMode::AnalogMatched : DesignMode::Realtime;
+        bool changed = ! responseCache_.matches (design, std::max (8000.0, processor_.getSampleRate()));
+        bool ringChanged = false;
         for (int b = 0; b < kMaxBands; ++b)
         {
             const auto s = settingsForBand (b);
             const auto& old = cachedBands_[static_cast<std::size_t> (b)];
-            if (s.enabled != old.enabled || s.bypassed != old.bypassed
-                || s.frequencyHz != old.frequencyHz || s.gainDb != old.gainDb
-                || s.q != old.q || s.shape != old.shape
-                || s.slopeDbPerOctave != old.slopeDbPerOctave)
-                changed = true;
+            changed |= ! PrismResponseCache::sameBand (s, old);
+            // Automation may edit a ring without moving its static filter.
+            const float ring = param (dynamicParameterIndex (b, DynamicBandOffset::Enable))->getBool()
+                ? param (dynamicParameterIndex (b, DynamicBandOffset::Range))->getValue() : -1.0f;
+            ringChanged |= displayedRing_[b] != ring;
+            displayedRing_[b] = ring;
         }
         if (changed) curveDirty_ = true;
-        if (dragBand_ < 0 && (controlTick_ >= 3 || changed))
+        if (dragBand_ < 0 && (controlTick_ >= 3 || changed || ringChanged))
         {
             controlTick_ %= 3;
             sync();
@@ -3860,9 +3861,8 @@ private:
         // when dynamics switch off and keep direct edits immediate.
         const bool live = lastDynamicActiveMask_ != 0 || hadLiveDynamics_;
         hadLiveDynamics_ = lastDynamicActiveMask_ != 0;
-        const bool redrawBand = live || changed || curveDirty_ || isMouseButtonDown (true)
-                                || selected_ != paintedBand_
-                                || ::DAW::graphics::quality() != ::DAW::graphics::Quality::Low;
+        const bool redrawBand = live || changed || ringChanged || curveDirty_
+                                || isMouseButtonDown (true) || selected_ != paintedBand_;
         paintedBand_ = selected_;
         if (selected_ >= 0)
         {
@@ -3873,7 +3873,8 @@ private:
             if (redrawBand) gain_.repaint();
         }
         syncAnalyzerText();
-        if (curveDirty_ || (spectrumReady_ && spectrumGeometryDirty_) || (selected_ >= 0 && redrawBand))
+        if (curveDirty_ || ringChanged || live || (spectrumReady_ && spectrumGeometryDirty_)
+            || (selected_ >= 0 && redrawBand))
             repaint (graph_);
     }
 
@@ -3926,7 +3927,9 @@ private:
     bool syncing_ = false, curveDirty_ = true;
     juce::Point<float> dragOrigin_;
     float dragStartGain_ = 0.0f;
-    std::array<float, 510 + 5 * kMaxBands> responseXs_ {};
+    PrismResponseCache responseCache_;
+    std::array<float, PrismResponseCache::maxPoints> responseXs_ {};
+    std::array<float, kMaxBands> displayedRing_ {};
     int responseSampleCount_ = 0;
     juce::Path response_, rangePreview_;
     int previewBand_ = -1;

@@ -39,6 +39,7 @@ public:
     void prepareToPlay(double rate, int) override
     {
         sampleRate = juce::jmax(1.0, rate);
+        coefficientsValid = false;
         attack = float(std::exp(-1.0 / (.001 * sampleRate)));
         release = float(std::exp(-1.0 / (.055 * sampleRate)));
         reset();
@@ -81,9 +82,20 @@ public:
         juce::ScopedNoDenormals guard;
         const int channels = juce::jmin(2, audio.getNumChannels());
         const float crossover = std::min(double(frequency->load()), .45 * sampleRate);
-        const float pole = float(std::exp(-juce::MathConstants<double>::twoPi * crossover / sampleRate));
-        const float onset = juce::Decibels::decibelsToGain(threshold->load());
-        const float floor = juce::Decibels::decibelsToGain(-range->load());
+        const float thresholdDb = threshold->load();
+        const float rangeDb = range->load();
+        // Audio-thread cache. Automation still takes effect at this block's
+        // boundary, with no change in envelope or meter processing.
+        if (!coefficientsValid || crossover != lastCrossover)
+            pole = float(std::exp(-juce::MathConstants<double>::twoPi * crossover / sampleRate));
+        if (!coefficientsValid || thresholdDb != lastThreshold)
+            onset = juce::Decibels::decibelsToGain(thresholdDb);
+        if (!coefficientsValid || rangeDb != lastRange)
+            floorGain = juce::Decibels::decibelsToGain(-rangeDb);
+        lastCrossover = crossover;
+        lastThreshold = thresholdDb;
+        lastRange = rangeDb;
+        coefficientsValid = true;
         float minimumGain = 1;
         auto samples = audio.getArrayOfWritePointers();
         for (int i = 0; i < audio.getNumSamples(); ++i)
@@ -98,7 +110,7 @@ public:
             }
             const float smoothing = peak > envelope ? attack : release;
             envelope = peak + smoothing * (envelope - peak);
-            const float gain = envelope > onset ? std::max(floor, onset / envelope) : 1.f;
+            const float gain = envelope > onset ? std::max(floorGain, onset / envelope) : 1.f;
             minimumGain = std::min(minimumGain, gain);
             for (int ch = 0; ch < channels; ++ch)
                 samples[ch][i] += (gain - 1.f) * high[ch];
@@ -173,6 +185,9 @@ private:
     std::atomic<float>* threshold = state.getRawParameterValue("threshold");
     std::atomic<float>* range = state.getRawParameterValue("range");
     double sampleRate = 48000;
+    bool coefficientsValid = false;
+    float lastCrossover = 0, lastThreshold = 0, lastRange = 0;
+    float pole = 0, onset = 0, floorGain = 0;
     std::array<float, 2> low{};
     float attack = 0, release = 0, envelope = 0;
 };

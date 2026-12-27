@@ -54,6 +54,7 @@ G10SpectrumAnalyzerComponent::G10SpectrumAnalyzerComponent()
     for (int i = 0; i < kWindowSize; ++i)
         gainSum += window_[i];
     coherentGain_ = gainSum / (float) kWindowSize;
+    updateBinRanges();
 }
 
 G10SpectrumAnalyzerComponent::~G10SpectrumAnalyzerComponent()
@@ -163,6 +164,24 @@ void G10SpectrumAnalyzerComponent::tick()
     }
 }
 
+// The 140 FFT-bin intervals depend only on the sample rate, never the signal.
+void G10SpectrumAnalyzerComponent::updateBinRanges() noexcept
+{
+    const float binHz = (float) juce::jmax (1.0, sampleRate_) / (float) kWindowSize;
+    const int halfN = kWindowSize / 2;
+    const float logMin = std::log (kMinFreqHz);
+    const float logMax = std::log (kMaxFreqHz);
+
+    for (int b = 0; b < kNumBars; ++b)
+    {
+        const float f0 = std::exp (logMin + (logMax - logMin) * (float) b / (float) kNumBars);
+        const float f1 = std::exp (logMin + (logMax - logMin) * (float) (b + 1) / (float) kNumBars);
+        const int bin0 = juce::jmax (1, (int) std::floor (f0 / binHz));
+        const int bin1 = juce::jmin (halfN, (int) std::ceil (f1 / binHz));
+        binRanges_[(size_t) b] = { bin0, bin1 };
+    }
+}
+
 void G10SpectrumAnalyzerComponent::computeBars()
 {
     const float sampleRate = (float) juce::jmax (1.0, sampleRate_);
@@ -202,18 +221,11 @@ void G10SpectrumAnalyzerComponent::computeBars()
     // Bars: 140 log-spaced divisions over 20 Hz..20 kHz. Each bar holds the
     // PEAK dBFS of its real bin range, so a sine lands in its own bar and
     // amplitude is never smeared across neighbors.
-    const float logMin = std::log (kMinFreqHz);
-    const float logMax = std::log (kMaxFreqHz);
-
     for (int b = 0; b < kNumBars; ++b)
     {
-        const float f0 = std::exp (logMin + (logMax - logMin) * (float) b / (float) kNumBars);
-        const float f1 = std::exp (logMin + (logMax - logMin) * (float) (b + 1) / (float) kNumBars);
-        const int bin0 = juce::jmax (1, (int) std::floor (f0 / binHz));
-        const int bin1 = juce::jmin (halfN, (int) std::ceil (f1 / binHz));
-
+        const auto range = binRanges_[(size_t) b];
         float maxDb = -300.0f;
-        for (int bin = bin0; bin <= bin1; ++bin)
+        for (int bin = range.first; bin <= range.last; ++bin)
             maxDb = juce::jmax (maxDb, binDb_[(size_t) bin]);
 
         // Un-smoothed measurement target. The presentation clock glides the
@@ -304,6 +316,20 @@ float G10SpectrumAnalyzerComponent::frequencyToX (float frequencyHz) const noexc
 
 void G10SpectrumAnalyzerComponent::resized()
 {
+    // The logarithmic display axis changes only with the plot geometry.
+    const auto plot = ApexEqPlotGeometry::plotBounds ((float) getWidth(), (float) getHeight());
+    const float logMin = std::log (kMinFreqHz);
+    const float logMax = std::log (kMaxFreqHz);
+    auto freqToPlotX = [&] (float freqHz) -> float
+    {
+        const float clamped = juce::jlimit (kMinFreqHz, kMaxFreqHz, freqHz);
+        const float t = (std::log (clamped) - logMin) / (logMax - logMin);
+        return plot.getX() + t * plot.getWidth();
+    };
+
+    for (int bar = 0; bar < kNumBars; ++bar)
+        traceX_[(size_t) bar] = freqToPlotX (getBarCenterHz (bar));
+
     if (eqSurface_ != nullptr)
         eqSurface_->setBounds (getLocalBounds());
     rebuildStaticCache();
@@ -504,19 +530,10 @@ void G10SpectrumAnalyzerComponent::rebuildTraceCache()
     const float plotTop    = plot.getY();
     const float plotHeight = juce::jmax (1.0f, baseline - plotTop);
 
-    const float logMin = std::log (kMinFreqHz);
-    const float logMax = std::log (kMaxFreqHz);
-    auto freqToPlotX = [&] (float freqHz) -> float
-    {
-        const float clamped = juce::jlimit (kMinFreqHz, kMaxFreqHz, freqHz);
-        const float t = (std::log (clamped) - logMin) / (logMax - logMin);
-        return plot.getX() + t * plot.getWidth();
-    };
-
     float firstX = 0.0f;
     for (int bar = 0; bar < kNumBars; ++bar)
     {
-        const float x = freqToPlotX (getBarCenterHz (bar));
+        const float x = traceX_[(size_t) bar];
         const float y = baseline
                       - juce::jlimit (0.0f, 1.0f, barLevels_[(size_t) bar]) * plotHeight;
 
@@ -534,7 +551,7 @@ void G10SpectrumAnalyzerComponent::rebuildTraceCache()
         }
     }
 
-    const float lastX = freqToPlotX (getBarCenterHz (kNumBars - 1));
+    const float lastX = traceX_.back();
     spectrumFillPath_.lineTo (lastX, baseline);
     spectrumFillPath_.lineTo (firstX, baseline);
     spectrumFillPath_.closeSubPath();

@@ -57,6 +57,13 @@ public:
         a3_ = g_ * a2_;
     }
 
+    // Stereo sections use identical tuning but have independent integrators.
+    void copyCoefficientsFrom (const G10SvfSection& src) noexcept
+    {
+        g_ = src.g_; k_ = src.k_;
+        a1_ = src.a1_; a2_ = src.a2_; a3_ = src.a3_;
+    }
+
     void process (float in, float& low, float& band, float& high) noexcept
     {
         const float v3 = in - ic2eq_;
@@ -123,6 +130,12 @@ public:
         b2_ = b2 / a0;
         a1_ = a1 / a0;
         a2_ = a2 / a0;
+    }
+
+    void copyCoefficientsFrom (const G10ShelfBiquad& src) noexcept
+    {
+        b0_ = src.b0_; b1_ = src.b1_; b2_ = src.b2_;
+        a1_ = src.a1_; a2_ = src.a2_;
     }
 
     float process (float x) noexcept
@@ -491,21 +504,30 @@ private:
             }
         }
 
-        // Identical coefficients for every channel; only the delay/filter
-        // state differs per channel.
-        for (int ch = 0; ch < kMaxChannels; ++ch)
+        // Design once for both channels. Copy coefficients only, never delay
+        // state. AIR uses the shelf instead of the first SVF.
+        if (family_ == G10CurveFamily::Air16k)
+            shelf_[0].setCoefficients (f0A_, q_, (float) sampleRate_, db);
+        else
+            secA_[0].setCoefficients (f0A_, q_, (float) sampleRate_);
+        if (f0B_ > 0.0f)
+            secB_[0].setCoefficients (f0B_, (family_ == G10CurveFamily::Deep31) ? 0.55f : 0.60f,
+                                      (float) sampleRate_);
+        if (supportWeight_ > 0.0f)
         {
-            secA_[ch].setCoefficients (f0A_, q_, (float) sampleRate_);
-            if (f0B_ > 0.0f)
-                secB_[ch].setCoefficients (f0B_, (family_ == G10CurveFamily::Deep31) ? 0.55f : 0.60f,
-                                           (float) sampleRate_);
-            if (supportWeight_ > 0.0f)
-            {
-                const float supportF0 = (family_ == G10CurveFamily::Punch63) ? 120.0f : 9000.0f;
-                support_[ch].setCoefficients (supportF0, 0.80f, (float) sampleRate_);
-            }
+            const float supportF0 = (family_ == G10CurveFamily::Punch63) ? 120.0f : 9000.0f;
+            support_[0].setCoefficients (supportF0, 0.80f, (float) sampleRate_);
+        }
+        for (int ch = 1; ch < kMaxChannels; ++ch)
+        {
             if (family_ == G10CurveFamily::Air16k)
-                shelf_[ch].setCoefficients (f0A_, q_, (float) sampleRate_, db);
+                shelf_[ch].copyCoefficientsFrom (shelf_[0]);
+            else
+                secA_[ch].copyCoefficientsFrom (secA_[0]);
+            if (f0B_ > 0.0f)
+                secB_[ch].copyCoefficientsFrom (secB_[0]);
+            if (supportWeight_ > 0.0f)
+                support_[ch].copyCoefficientsFrom (support_[0]);
         }
     }
 };
@@ -597,21 +619,23 @@ public:
         const bool bypassTarget = bypassTarget_;
 
         // The oversampled color chain owns trim and bypass at base rate.
-        // For a stationary curve process only non-transparent bands, in the
-        // same order and with the same filter histories and denormal floor.
+        // A moving band must stay in the signal path even if its first sample
+        // is transparent. Other bands at rest need no smoothing in this block.
+        // The order of filters and the final denormal floor stay unchanged.
         if (! bypassTarget && bypassMix_ == 0.0f
             && inputTargetDb_ == 0.0f && inputSmoothDb_ == 0.0f
             && outputTargetDb_ == 0.0f && outputSmoothDb_ == 0.0f)
         {
-            int active[kNumBands];
-            int count = 0;
-            bool stable = true;
+            int active[kNumBands], moving[kNumBands];
+            int count = 0, movingCount = 0;
             for (int b = 0; b < kNumBands; ++b)
             {
-                if (! bands_[b].stationary (bandSmoothCoeff_)) { stable = false; break; }
-                if (std::abs (bands_[b].getSmoothedDb()) >= 1.0e-4f) active[count++] = b;
+                const bool ramps = ! bands_[b].stationary (bandSmoothCoeff_);
+                if (ramps) moving[movingCount++] = b;
+                if (ramps || std::abs (bands_[b].getSmoothedDb()) >= 1.0e-4f)
+                    active[count++] = b;
             }
-            if (stable)
+            if (movingCount == 0)
             {
                 for (int ch = 0; ch < chans; ++ch)
                     if (auto* d = channelData[ch])
@@ -624,6 +648,22 @@ public:
                         }
                 return;
             }
+            // Same per-sample trajectory as the general path, shared across
+            // channels. No unit-gain trim or bypass calculations during a drag.
+            for (int s = 0; s < numSamples; ++s)
+            {
+                for (int i = 0; i < movingCount; ++i)
+                    bands_[moving[i]].advanceSmoothing (bandSmoothCoeff_);
+                for (int ch = 0; ch < chans; ++ch)
+                    if (auto* d = channelData[ch])
+                    {
+                        float x = d[s];
+                        for (int i = 0; i < count; ++i)
+                            x = bands_[active[i]].applyShaping (x, ch);
+                        d[s] = std::abs (x) < 1.0e-30f ? 0.0f : x;
+                    }
+            }
+            return;
         }
 
         for (int s = 0; s < numSamples; ++s)

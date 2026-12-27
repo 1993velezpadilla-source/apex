@@ -465,6 +465,14 @@ void G10Editor::paint (juce::Graphics& g)
 void G10Editor::paintContent (juce::Graphics& g)
 {
     const int w = content_->getWidth();
+    // Spectrum, meter and fader repaints almost never touch the header.
+    // Avoid shaping its text and constructing the eye stamp on those frames.
+    if (! g.clipRegionIntersects ({ 0, 0, w, headerHeight_ + 1 }))
+    {
+        g.setColour (G10Colors::panelLine());
+        g.drawHorizontalLine (stripTop_ - 4, 12.0f, (float) w - 12.0f);
+        return;
+    }
     const bool compact = headerHeight_ < 50;
     g.setColour (G10Colors::ctlAccent());
     g.fillEllipse (16.0f, compact ? 10.0f : 19.0f, 10.0f, 10.0f);

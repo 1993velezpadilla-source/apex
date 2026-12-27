@@ -169,6 +169,7 @@ private:
         auto* l=b.getWritePointer(0);auto* r=b.getNumChannels()>1?b.getWritePointer(1):nullptr;
         const bool monoInput=getTotalNumInputChannels()==1;
         float inPeak=0,outPeak=0;double ll=0,rr=0,lr=0,ss=0;
+        float previousDb=0.f, gain=1.f;
         for(int n=0;n<b.getNumSamples();++n) {
             const float dryL=finite(l[n]),dryR=monoInput||!r?dryL:finite(r[n]);
             float left=dryL,right=dryR,refL=dryL,refR=dryR;
@@ -183,7 +184,10 @@ private:
             } else modulation.tick(left,right,K==Kind::Chorus,v[0],v[1],v[2],v[3],v[4]);
             // Preserve the exact dry path at nominal 0 dB across compilers.
             const float db=v[size_t(count-1)];
-            const float gain=std::abs(db)<1.e-6f ? 1.f : std::pow(10.f,db*.05f);
+            if(db!=previousDb) {
+                gain=std::abs(db)<1.e-6f ? 1.f : std::pow(10.f,db*.05f);
+                previousDb=db;
+            }
             left=refL+active*(left*gain-refL);right=refR+active*(right*gain-refR);
             l[n]=r?left:(left+right)*.5f;if(r)r[n]=right;
             inPeak=std::max(inPeak,std::max(std::abs(dryL),std::abs(dryR)));

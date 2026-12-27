@@ -117,6 +117,11 @@ public:
     int latency() const { return delay; }
     void set(Settings s,bool immediate=false)
     {
+        if(!immediate && s.input==settings.input && s.low==settings.low && s.mid==settings.mid
+           && s.high==settings.high && s.amount==settings.amount && s.drive==settings.drive
+           && s.output==settings.output && s.quality==settings.quality && s.character==settings.character
+           && s.limiter==settings.limiter && s.external==settings.external && s.bypass==settings.bypass)
+            return;
         settings=s;
         const int n=immediate?0:int(sampleRate*.012f);
         input.set(gain(s.input),n); eq[0].set(gain(s.low),n);
@@ -131,6 +136,9 @@ public:
     float inputRms() const { return std::sqrt(std::max(inputPower,0.f)); }
     float outputRms() const { return std::sqrt(std::max(outputPower,0.f)); }
     float inputGain() const { return input.value; }
+private:
+    float lastAmount=-1.f, lastMakeup=1.f;
+public:
     void process(float& l,float& r,float scL=0,float scR=0,bool hasKey=false,bool forceDry=false) noexcept
     {
         const float inL=safe(l),inR=safe(r);
@@ -155,8 +163,8 @@ public:
         }
         // Gentle parallel coloration and makeup. Output trim is before the
         // final limiter so its ceiling stays valid even with positive trim.
-        const float makeup=gain(1.25f*amt);
-        l*=makeup; r*=makeup;
+        if(amt!=lastAmount) { lastMakeup=gain(1.25f*amt); lastAmount=amt; }
+        l*=lastMakeup; r*=lastMakeup;
         colour.process(l,r,amt,mode);
         const float trim=output.next(); l*=trim; r*=trim;
         limiter.process(l,r,drive.next(),limit.next());

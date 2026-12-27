@@ -353,15 +353,17 @@ public:
             {
                 hpfCoeffNorm_ = hpfSmoothedNorm_;
                 const float fc = hpfHzFromNorm (hpfCoeffNorm_);
-                for (int ch = 0; ch < channels; ++ch)
-                    hpfSvf_[ch].setCoefficients (fc, butterQ, (float) sampleRate_);
+                hpfSvf_[0].setCoefficients (fc, butterQ, (float) sampleRate_);
+                for (int ch = 1; ch < channels; ++ch)
+                    hpfSvf_[ch].copyCoefficientsFrom (hpfSvf_[0]);
             }
             if (lpfMix_ != 0.0f && lpfCoeffNorm_ != lpfSmoothedNorm_)
             {
                 lpfCoeffNorm_ = lpfSmoothedNorm_;
                 const float fc = lpfHzFromNorm (lpfCoeffNorm_);
-                for (int ch = 0; ch < channels; ++ch)
-                    lpfSvf_[ch].setCoefficients (fc, butterQ, (float) sampleRate_);
+                lpfSvf_[0].setCoefficients (fc, butterQ, (float) sampleRate_);
+                for (int ch = 1; ch < channels; ++ch)
+                    lpfSvf_[ch].copyCoefficientsFrom (lpfSvf_[0]);
             }
             for (int i = 0; i < kMaxBells; ++i)
             {
@@ -372,8 +374,9 @@ public:
                 key = { bellSmoothedFreqNorm_[i], bellSmoothedGainDb_[i], bellSmoothedQNorm_[i] };
                 const float fc = bellHzFromNorm (key.freq);
                 const float q = bellQFromNorm (key.q);
-                for (int ch = 0; ch < channels; ++ch)
-                    bellBiquads_[i][ch].setCoefficients (fc, q, (float) sampleRate_, key.gain);
+                bellBiquads_[i][0].setCoefficients (fc, q, (float) sampleRate_, key.gain);
+                for (int ch = 1; ch < channels; ++ch)
+                    bellBiquads_[i][ch].copyCoefficientsFrom (bellBiquads_[i][0]);
             }
 
             for (int ch = 0; ch < channels; ++ch)
@@ -487,6 +490,12 @@ private:
             b2_ = b2 / a0;
             a1_ = a1 / a0;
             a2_ = a2 / a0;
+        }
+
+        void copyCoefficientsFrom (const CleanBellBiquad& src) noexcept
+        {
+            b0_ = src.b0_; b1_ = src.b1_; b2_ = src.b2_;
+            a1_ = src.a1_; a2_ = src.a2_;
         }
 
         float process (float x) noexcept

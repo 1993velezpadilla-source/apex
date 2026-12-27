@@ -115,9 +115,12 @@ public:
         const float desiredFeedback=settings_.feedback;
         const float desiredMix=settings_.mix;
         const double desiredOutput=std::pow(10.0,settings_.outputDb/20.0);
-        const double hpCoeff=std::exp(-twoPi*settings_.highpassHz/rate_);
+        const double drive=1.0+settings_.analog*0.25;
+        const double normalizer=settings_.analog>0 ? std::tanh(drive) : 1.0;
+        const double phaseStep=twoPi*settings_.modulationHz/rate_;
+        const double hpCoeff=settings_.highpassHz>20.01f ? std::exp(-twoPi*settings_.highpassHz/rate_) : 0.0;
         const double highCut=std::min(static_cast<double>(settings_.lowpassHz),rate_*0.45);
-        const double lowCoeff=std::exp(-twoPi*highCut/rate_);
+        const double lowCoeff=settings_.lowpassHz<19999.0f ? std::exp(-twoPi*highCut/rate_) : 0.0;
         const bool highEnabled=settings_.highpassHz>20.01f;
         const bool lowEnabled=settings_.lowpassHz<19999.0f;
         const std::size_t length=ring_[0].size();
@@ -131,22 +134,22 @@ public:
             currentOutput_=smoothCoeff_*currentOutput_+(1.0-smoothCoeff_)*desiredOutput;
             const double desiredBypass=settings_.bypass?0.0:1.0;
             bypassBlend_=smoothCoeff_*bypassBlend_+(1.0-smoothCoeff_)*desiredBypass;
-            phase_+=twoPi*settings_.modulationHz/rate_;
+            phase_+=phaseStep;
             if(phase_>=twoPi) phase_-=twoPi;
-            const double mod=std::sin(phase_)*settings_.modulationDepth*rate_*0.008;
+            const double mod=settings_.modulationDepth==0 ? 0.0 : std::sin(phase_)*settings_.modulationDepth*rate_*0.008;
             const double offset=std::clamp(currentTime_+mod,1.0,
                                         static_cast<double>(length-3));
             double pos=static_cast<double>(write_)-offset;
             if(pos<0.0) pos+=static_cast<double>(length);
             const std::size_t a=static_cast<std::size_t>(pos);
-            const std::size_t b=(a+1)%length;
+            const std::size_t b=a+1==length ? 0 : a+1;
             const float fraction=static_cast<float>(pos-static_cast<double>(a));
             const float delayedL=ring_[0][a]+(ring_[0][b]-ring_[0][a])*fraction;
             const float delayedR=stereo
                 ?ring_[1][a]+(ring_[1][b]-ring_[1][a])*fraction:delayedL;
-            const float wetL=colourAndFilter(delayedL,0,hpCoeff,lowCoeff,highEnabled,lowEnabled);
+            const float wetL=colourAndFilter(delayedL,0,hpCoeff,lowCoeff,highEnabled,lowEnabled,drive,normalizer);
             const float wetR=stereo
-                ?colourAndFilter(delayedR,1,hpCoeff,lowCoeff,highEnabled,lowEnabled):wetL;
+                ?colourAndFilter(delayedR,1,hpCoeff,lowCoeff,highEnabled,lowEnabled,drive,normalizer):wetL;
             float feedL=0.0f,feedR=0.0f;
             if (settings_.pingPong && stereo)
             {
@@ -190,7 +193,7 @@ private:
         return std::isfinite(x)?std::clamp(x,-64.0f,64.0f):0.0f;
     }
     float colourAndFilter(float s,int ch,double hp,double lp,
-                          bool highEnabled,bool lowEnabled) noexcept
+                          bool highEnabled,bool lowEnabled,double drive,double normalizer) noexcept
     {
         double x=s;
         if(highEnabled)
@@ -214,8 +217,7 @@ private:
         if(settings_.analog>0)
         {
             // Four APEX-original curves, no attempt at vendor circuit modeling.
-            const double drive=1.0+settings_.analog*0.25;
-            x=std::tanh(x*drive)/std::tanh(drive);
+            x=std::tanh(x*drive)/normalizer;
         }
         return finite(static_cast<float>(x));
     }
