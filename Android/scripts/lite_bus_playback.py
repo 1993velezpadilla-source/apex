@@ -116,6 +116,7 @@ def run(turn, folder):
     shell("input","tap","355","1365")
     time.sleep(2)
     screenshot(path/"before.png")
+    record(path,"audio-start.txt","dumpsys","media.audio_flinger")
     shell("dumpsys","gfxinfo",APP,"reset")
     t=time.monotonic()
     for i in range(4):
@@ -124,8 +125,8 @@ def run(turn, folder):
         time.sleep(1.6)
     elapsed=time.monotonic()-t
     info=record(path,"gfx.txt","dumpsys","gfxinfo",APP,"framestats")
-    mem=record(path,"ram.txt","dumpsys","meminfo",APP)
     record(path,"audio.txt","dumpsys","media.audio_flinger")
+    mem=record(path,"ram.txt","dumpsys","meminfo",APP)
     screenshot(path/"after.png")
     print(turn,folder,round(elapsed,2),[s.strip() for s in info.splitlines() if 'percentile' in s or 'Janky frames' in s or 'Total frames rendered' in s][:7],
           [s.strip() for s in mem.splitlines() if 'TOTAL PSS' in s],flush=True)
@@ -161,5 +162,5 @@ if __name__=="__main__":
             return False
     wait(stage,90,"shared Download folder")
     shell("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/"+TEST)
-    for turn,folder in enumerate(("old","new","new","old"),1):
+    for turn,folder in enumerate(("new","old","old","new"),1):
         run(turn,folder)
