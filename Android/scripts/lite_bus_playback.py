@@ -2,6 +2,7 @@
 import io
 import math
 import os
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -104,7 +105,8 @@ def run(turn, folder):
         shell("input","tap","144","1336")
         time.sleep(2)
         choose(TEST,path)
-        wait(lambda:"restore=ready tracks=19 clips=21" in projectlog(),75,"project load")
+        wait(lambda: "restore=" in projectlog(),75,"project load")
+        assert re.search(r"restore=ready tracks=19 clips=21 decoded=[1-9]",projectlog()),projectlog()
     finally:
         print(projectlog(),flush=True)
         (path/"restore.log").write_text(projectlog())
@@ -148,7 +150,16 @@ if __name__=="__main__":
     shell("wm","dismiss-keyguard")
     record(OUT,"memory.txt","cat","/proc/meminfo")
     record(OUT,"cpu.txt","cat","/sys/devices/system/cpu/online")
-    adb("push",TEST,"/sdcard/Download/"+TEST)
+    # The launcher may be ready before shared storage has been mounted.
+    def stage():
+        try:
+            shell("mkdir","-p","/sdcard/Download")
+            adb("push",TEST,"/sdcard/Download/"+TEST)
+            return int(shell("stat","-c","%s","/sdcard/Download/"+TEST))==Path(TEST).stat().st_size
+        except (ValueError,subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            time.sleep(3)
+            return False
+    wait(stage,90,"shared Download folder")
     shell("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/"+TEST)
     for turn,folder in enumerate(("old","new","new","old"),1):
         run(turn,folder)

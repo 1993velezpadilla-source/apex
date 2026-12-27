@@ -42,7 +42,7 @@ jobs:
           emulator-boot-timeout: 600
           cores: 2
           ram-size: 4096M
-          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu off -no-snapshot -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
           script: python3 Android/scripts/lite_bus_playback.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -50,62 +50,4 @@ jobs:
           name: APEX-Lite-Comparison
           path: results/
           if-no-files-found: error
-          retention-days: 5
-  rotate-tested-apk:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
-          path: new
-          run-id: 52169477093
-          github-token: ${{ github.token }}
-      - name: Prepare rotation checks
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          python3 -m pip install numpy pillow
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("Android/scripts/check_lite.py")
-          s = p.read_text()
-          find = '        bottom = -2 - (round(48 * dpi / 160) if name == "delay-only" else 0)'
-          replace = """        bottom = -2
-                  if name == "delay-only":
-                      # API 33 shows one of two navigation bars during text input.
-                      # Capture system insets and check right above the visible bar.
-                      (OUT / "window.txt").write_text(shell("dumpsys","window"))
-                      for dp in (48,64):
-                          pixels = round(dp*dpi/160)
-                          last = peak[-pixels-1,w//8:-w//8]
-                          bar = peak[-pixels,w//8:-w//8]
-                          if (bar == 0).mean() > .95 and (last >= 4).mean() >= .70:
-                              bottom = -2-pixels
-                              print("IME navigation bar in pixels", pixels, flush=True)
-                              break"""
-          assert s.count(find) == 1
-          p.write_text(s.replace(find,replace))
-          PY
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 33
-          target: google_apis
-          profile: pixel_6
-          arch: x86_64
-          disable-animations: true
-          emulator-boot-timeout: 600
-          cores: 2
-          ram-size: 4096M
-          emulator-options: -no-window -gpu off -noaudio -no-snapshot -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
-          script: python3 Android/scripts/check_lite.py --apk "$(find new -name '*.apk' -print -quit)"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: APEX-Lite-Rotation
-          path: android-ui-runtime-evidence/
           retention-days: 5
