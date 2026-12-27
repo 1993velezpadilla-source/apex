@@ -54,6 +54,17 @@ namespace DAW::graphics
         setQuality (followsDevice ? deviceDefault : fromId (id));
     }
 
+    // Keep a small scroll margin so alternating direction at a screen edge
+    // does not constantly destroy and rebuild the same software image.
+    constexpr bool nearVisibleBank (int start, int size, int origin, int extent) noexcept
+    {
+        if (extent <= 0) return true;
+        const auto margin = extent / 3;
+        const auto offset = static_cast<long long> (start) - origin;
+        return size > 0 && offset < static_cast<long long> (extent) + margin
+                     && offset + size > -margin;
+    }
+
     inline int visualHz (int originalHz) noexcept
     {
         const auto q = quality();

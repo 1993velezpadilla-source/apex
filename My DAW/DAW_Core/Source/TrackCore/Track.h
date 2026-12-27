@@ -117,6 +117,7 @@ public:
 
     // Identity
     TrackID getID() const { return id_; }
+    bool hasID(const TrackID& id) const noexcept { return id_ == id; }
     juce::String getName() const { return name_; }
     void setName(const juce::String& newName);
     

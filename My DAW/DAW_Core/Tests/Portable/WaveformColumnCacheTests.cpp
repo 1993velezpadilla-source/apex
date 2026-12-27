@@ -8,6 +8,8 @@ struct Columns
     int marker = 0;
     bool isEmpty() const noexcept { return marker == 0; }
     void clear() noexcept { marker = 0; }
+    int getNumRectangles() const noexcept { return marker; }
+    void swapWith(Columns& other) noexcept { std::swap(marker, other.marker); }
 };
 
 int main()
@@ -28,6 +30,26 @@ int main()
 
     draw(base, false);
     for (int i = 0; i < 38; ++i) draw(base, true);
+
+    // Reuse only data shared by two equal-scale windows, in either direction.
+    {
+        Cache pan;
+        auto initial = pan.acquire(audio, base);
+        initial.columns->marker = 1024;
+        auto shifted = base;
+        shifted.start += 7;
+        shifted.end += 7;
+        auto right = pan.acquire(audio, shifted);
+        assert(!right.hit && right.previous && right.columns->isEmpty());
+        assert(right.previousStart == 128 && right.reuseStart == 135 && right.reuseEnd == 1152);
+        right.columns->marker = 1024;
+        auto left = pan.acquire(audio, base);
+        assert(!left.hit && left.previous && left.columns->isEmpty());
+        assert(left.previousStart == 135 && left.reuseStart == 135 && left.reuseEnd == 1152);
+        left.columns->marker = 1024;
+        shifted.width *= 1.5;
+        assert(!pan.acquire(audio, shifted).previous);
+    }
 
     // Every independent source-to-pixel input must invalidate the old geometry.
     auto change = [&](auto mutate)

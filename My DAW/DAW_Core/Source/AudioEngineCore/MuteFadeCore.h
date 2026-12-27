@@ -34,12 +34,21 @@ public:
         jassert(safeSamples == numSamples);
         targetGain_ = muted ? 0.0f : 1.0f;
 
+        // At a fixed point every remaining sample is identical. A float
+        // unmute can stall just short of unity, so preserve the actual gain.
         for (int s = 0; s < safeSamples; ++s)
         {
+            const float previous = currentGain_;
             currentGain_ += (targetGain_ - currentGain_) * (float) smoothingCoeff_;
             if (std::abs(currentGain_ - targetGain_) < 1.0e-6f)
                 currentGain_ = targetGain_;
-            ramp_[(size_t) s] = std::sqrt(juce::jlimit(0.0f, 1.0f, currentGain_));
+            const float value = std::sqrt(juce::jlimit(0.0f, 1.0f, currentGain_));
+            if (currentGain_ == previous)
+            {
+                std::fill(ramp_.begin() + s, ramp_.begin() + safeSamples, value);
+                break;
+            }
+            ramp_[(size_t) s] = value;
         }
 
         return ramp_.data();

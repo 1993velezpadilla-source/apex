@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -14,8 +15,8 @@ namespace ArrangementEditor
     class WaveformColumnCache final
     {
     public:
-        // At most 1 MiB of rectangle payload across the application. Larger
-        // views, and tiny damage stripes, use the original renderer unchanged.
+        // At most 1 MiB of cached rectangles and one shared 32 KiB pan
+        // scratch list. Tiny damage stripes and larger views render directly.
         static constexpr unsigned capacity = 32;
         static constexpr int maxColumns = 2048;
 
@@ -28,9 +29,9 @@ namespace ArrangementEditor
             int inCurve, outCurve;
             bool reversed, detail;
 
-            auto fields() const noexcept
+            auto geometry() const noexcept
             {
-                return std::tie(start, end, width, scale, firstSample, lastSample,
+                return std::tie(width, scale, firstSample, lastSample,
                                 top, bottom, gain, length, fadeIn, fadeOut,
                                 inCurve, outCurve, reversed, detail);
             }
@@ -40,6 +41,8 @@ namespace ArrangementEditor
         {
             List* columns = nullptr;
             bool hit = false;
+            const List* previous = nullptr;
+            std::int64_t previousStart = 0, reuseStart = 0, reuseEnd = 0;
         };
 
         // On a miss the caller fills the empty list immediately, before
@@ -51,13 +54,31 @@ namespace ArrangementEditor
                 || key.end - key.start < 12 || key.end - key.start > maxColumns)
                 return {};
 
+            Result result;
             Entry* slot = nullptr;
             for (auto& entry : entries)
             {
                 if (entry.snapshot.owner_before(snapshot) || snapshot.owner_before(entry.snapshot))
                     continue;
-                if (entry.key.fields() == key.fields() && !entry.columns.isEmpty())
-                    return { &entry.columns, true };
+                const auto& old = entry.key;
+                if (old.geometry() == key.geometry() && !entry.columns.isEmpty())
+                {
+                    if (old.start == key.start && old.end == key.end)
+                        return { &entry.columns, true };
+
+                    // Exact overlap in integer physical columns only. Any change
+                    // to source, zoom, scale or envelope forces a fresh pass.
+                    const auto first = std::max(old.start, key.start);
+                    const auto last = std::min(old.end, key.end);
+                    if (last - first >= 12 && entry.columns.getNumRectangles() == old.end - old.start)
+                    {
+                        scratch.swapWith(entry.columns);
+                        result.previous = &scratch;
+                        result.previousStart = old.start;
+                        result.reuseStart = first;
+                        result.reuseEnd = last;
+                    }
+                }
                 slot = &entry;
                 break;
             }
@@ -69,7 +90,8 @@ namespace ArrangementEditor
             }
             slot->key = key;
             slot->columns.clear();
-            return { &slot->columns, false };
+            result.columns = &slot->columns;
+            return result;
         }
 
     private:
@@ -80,6 +102,7 @@ namespace ArrangementEditor
             List columns;
         };
         std::array<Entry, capacity> entries{};
+        List scratch; // borrowed only until the next message-thread acquire()
         unsigned next = 0;
     };
 }

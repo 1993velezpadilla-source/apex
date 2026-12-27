@@ -1619,6 +1619,24 @@ namespace ArrangementEditor
         // the connected waveform has the same edge as a full paint.
         for (int64_t px = std::max<int64_t>(0, startPx - 1); px < endPx; ++px)
         {
+            bool bridgeOnly = px < startPx;
+           #if JUCE_ANDROID
+            if (cached.previous && px == cached.reuseStart)
+            {
+                // The old Y extents already include their preceding column.
+                // Rebase X only. Do not rescan audio for the shared interior.
+                auto* previous = cached.previous->begin() + (px - cached.previousStart);
+                for (; px < cached.reuseEnd; ++px, ++previous)
+                    waveformColumns.addWithoutMerging(previous->withX(float(px - startPx)));
+                if (px == endPx)
+                    break;
+
+                // Re-read the last reused column for the raw (unconnected)
+                // extrema needed by the first newly exposed column on the right.
+                --px;
+                bridgeOnly = true;
+            }
+           #endif
             // Map output pixel â†’ source peak range
             const double visualPx = reversed ? columns - 1.0 - double(px) : double(px);
             const double fStart = firstPeak + static_cast<double>(visualPx) * peaksPerPixel;
@@ -1684,7 +1702,7 @@ namespace ArrangementEditor
             prevBot  = centreY - displayMin * halfHeight;
             havePrev = true;
 
-            if (px < startPx)
+            if (bridgeOnly)
                 continue;
 
             // Guarantee at least a hairline so silence still draws a centreline

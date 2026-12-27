@@ -532,13 +532,14 @@ void TrackManager::deleteAllTracks()
 
 Track* TrackManager::getTrack(const TrackID& id) const
 {
-    // Check master track first
-    if (masterTrack_ && masterTrack_->getID() == id)
+    // A routing callback scans once per track. Compare in place to avoid
+    // retaining and releasing a ref-counted string for each candidate.
+    if (masterTrack_ && masterTrack_->hasID(id))
         return masterTrack_.get();
 
     for (auto* track : tracks_)
     {
-        if (track->getID() == id)
+        if (track->hasID(id))
             return track;
     }
     return nullptr;

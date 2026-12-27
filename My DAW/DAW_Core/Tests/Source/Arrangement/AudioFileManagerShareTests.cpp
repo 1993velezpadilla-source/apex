@@ -540,8 +540,16 @@ public:
             auto normalized=mgr.getCachedAudioSnapshot("normalize-original");
             expect(normalized && normalized->hasReversibleNormalization());
             if(!normalized) continue;
+            expect(&normalized->getPreNormalizeBufferRef()==&dry->buffer,
+                   "Normalize must retain the original dry PCM without a second allocation");
+            expect(&normalized->getBufferRef()!=&dry->buffer && normalized->preNormalizeBuffer.getNumSamples()==0);
+            expect(normalized->getRawMaxRef().size()==AudioFileManager::CachedAudio::kOverviewCols);
             expect(mgr.normalizePeak("normalize-original",31,480,-1.f)==AudioFileManager::NormalizeResult::Applied);
             auto repeated=mgr.getCachedAudioSnapshot("normalize-original");
+            expect(repeated && &repeated->getPreNormalizeBufferRef()==&dry->buffer);
+            if(!repeated) continue;
+            expect(repeated->getRawMinRef()==normalized->getRawMinRef()
+                   && repeated->getRawMaxRef()==normalized->getRawMaxRef());
             bool equal=true;
             for(int ch=0;ch<2;++ch)
                 for(int s=0;s<512;++s) equal=equal && repeated->getBufferRef().getSample(ch,s)==normalized->getBufferRef().getSample(ch,s);
@@ -563,6 +571,17 @@ public:
                 for(int ch=0;ch<2;++ch)
                     for(int s=0;s<512;++s) dryExact=dryExact && reverted->getBufferRef().getSample(ch,s)==dry->buffer.getSample(ch,s);
             expect(dryExact,"Copied normalized clip reverts to its exact dry source");
+            expect(reverted && &reverted->getBufferRef()==&dry->buffer,
+                   "Revert must reuse dry PCM without another full-file allocation");
+            expect(mgr.togglePeakNormalize("normalize-copy",31,480,-1.f)==AudioFileManager::NormalizeResult::Applied);
+            auto reader=mgr.getCachedAudioSnapshot("normalize-copy");
+            expect(reader && &reader->getPreNormalizeBufferRef()==&dry->buffer);
+            std::weak_ptr<const AudioFileManager::CachedAudio> retired=reader;
+            expect(mgr.togglePeakNormalize("normalize-copy")==AudioFileManager::NormalizeResult::Applied);
+            reader.reset();
+            expect(!retired.expired(),"Playback cannot free a retired wet buffer");
+            mgr.collectRetiredAudioOnControlThread();
+            expect(retired.expired(),"Reverted dry clips must not pin old wet buffers");
         }
 
         beginTest("Retained Clip FX runtime chains reject collisions and engine reconfiguration");

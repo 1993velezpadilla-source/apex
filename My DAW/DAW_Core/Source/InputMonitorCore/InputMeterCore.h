@@ -37,9 +37,17 @@ public:
         float newPeakL = 0.0f, newPeakR = 0.0f;
         double sumSqL = 0.0, sumSqR = 0.0;
         float vuL = 0.0f, vuR = 0.0f;
-        std::array<float, 5> vuMax {};
+        float maxL = 0.0f, maxR = 0.0f, maxSum = 0.0f;
 
-        for (int s = 0; s < numSamples; ++s)
+        // An untouched strip often has no source. At exact rest the VU
+        // recurrence stays zero for every leading silent frame. Never skip
+        // a release, a quiet signal or the normal peak decay/publication.
+        int first = 0;
+        if (vuL_.atRest() && vuR_.atRest())
+            while (first < numSamples && (!L || L[first] == 0.0f) && (!R || R[first] == 0.0f))
+                ++first;
+
+        for (int s = first; s < numSamples; ++s)
         {
             const float l = L && std::isfinite(L[s]) ? std::abs(L[s]) : 0.0f;
             const float r = R && std::isfinite(R[s]) ? std::abs(R[s]) : 0.0f;
@@ -49,13 +57,13 @@ public:
             sumSqR += (double) r * r;
             vuL = vuL_.process(l);
             vuR = vuR_.process(r);
-            // Hold the maximum of each combined reading at the same instant,
-            // not an average of L/R maxima which may occur at different times.
-            const std::array<float, 5> levels { juce::jmax(vuL, vuR), vuL, vuR,
-                                                0.5f * (vuL + vuR), vuL + vuR };
-            for (size_t i = 0; i < vuMax.size(); ++i)
-                vuMax[i] = juce::jmax(vuMax[i], levels[i]);
+            maxL = juce::jmax(maxL, vuL);
+            maxR = juce::jmax(maxR, vuR);
+            // The stereo maximum must come from simultaneous L/R readings.
+            maxSum = juce::jmax(maxSum, vuL + vuR);
         }
+        const std::array<float, 5> vuMax { juce::jmax(maxL, maxR), maxL, maxR,
+                                           0.5f * maxSum, maxSum };
 
         const float decayMult = std::pow(peakDecayPerSample_, (float) numSamples);
         float dL = peakLevelL_.load(std::memory_order_relaxed) * decayMult;

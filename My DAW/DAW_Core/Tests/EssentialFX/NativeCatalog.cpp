@@ -45,6 +45,10 @@ int testEssentialNativeCatalog(const juce::File& folder)
         require(dial->isDoubleClickReturnEnabled() && dial->getDoubleClickReturnValue()==0.0,
                 "Prism Output must reset to unity on double-click");
 
+        // The processor accepts continuous automation. Verify fractional
+        // decibels, not just the rounded one-decimal readout.
+        dial->setValue(-2.375,juce::sendNotificationSync);
+        require(std::abs(gain->getUnitsValue()+2.375f)<.001f,"Prism Output quantized the hosted gain");
         dial->setValue(-6.0,juce::sendNotificationSync);
         require(std::abs(gain->getUnitsValue()+6.f)<.01f,"Prism Output edit missed the hosted gain");
         juce::MemoryBlock state;

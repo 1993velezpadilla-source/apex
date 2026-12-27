@@ -549,8 +549,11 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         clipIndicator_.wakeMeters = std::move(callback);
     }
 
+    void releaseStripImage() { cachedPremiumBase_ = {}; }
+
     void graphicsQualityChanged()
     {
+        releaseStripImage();
         selectionPulse_ = {};
         eyeState_.resetMotion(static_cast<unsigned>(track_.getID().hashCode()));
         repaint();
@@ -3770,6 +3773,10 @@ public:
     /** Lay out normal strips while preserving their preferred sequence x. */
     void layoutNormalStripBounds(int masterX)
     {
+        const bool trimBank = viewport_ != nullptr && !stripsInArranger
+            && graphics::quality() == graphics::Quality::Low;
+        const int bankLeft = trimBank ? viewport_->getViewPositionX() : 0;
+        const int bankWidth = trimBank ? viewport_->getMaximumVisibleWidth() : 0;
         int x = 0;
         for (auto* strip : stripPtrs_)
         {
@@ -3797,6 +3804,8 @@ public:
                              childTopInset,
                              visibleW,
                              getHeight() - childTopInset - childBottomLift);
+            if (trimBank && !graphics::nearVisibleBank(actualX, fullW, bankLeft, bankWidth))
+                strip->releaseStripImage();
             // The clipped component may keep its bounds as preferred width changes.
             strip->layoutWidthGrip();
             x += stripW + kStripGap;
@@ -4385,28 +4394,20 @@ void bindRouting(RoutingGraph* graph, void*)
             return;
         }
 
-        // ── Static background cache ───────────────────────────────────────
-        // APEX signal-core gradient is fully static; only re-bake on resize.
+        // The mixer may span thousands of pixels outside the viewport.
+        // Only the top pixel varies. Fill the dirty clip directly instead
+        // of allocating an RGB surface for the entire channel bank.
         auto& a = Theme::getInstance().apex;
-        const int w = bounds.getWidth(), h = bounds.getHeight();
-        if (!panelBgCache_.isValid() || panelBgCache_.getWidth() != w || panelBgCache_.getHeight() != h)
+        g.fillAll(a.color.deepestA.interpolatedWith(a.color.deepestB, .55f));
+        const auto seam = bounds.withHeight(1);
+        if (g.clipRegionIntersects(seam))
         {
-            panelBgCache_ = juce::Image(juce::Image::RGB, juce::jmax(1, w), juce::jmax(1, h), false);
-            juce::Graphics ig(panelBgCache_);
-            const auto fb = panelBgCache_.getBounds().toFloat();
-
-            // Leave the open space above and below the metalwork on the
-            // same dark backing. Track and header lighting lives on the frame.
-            ig.fillAll(a.color.deepestA.interpolatedWith(a.color.deepestB, .55f));
-            // Match the floating frame at the seam without tinting the meters.
-            {
-                auto hl = floatingglass::spectrum(fb.withHeight(1.f));
-                hl.multiplyOpacity(.40f);
-                ig.setGradientFill(hl);
-                ig.fillRect(fb.withHeight(1.f));
-            }
+            juce::Graphics::ScopedSaveState save(g);
+            auto hl = floatingglass::spectrum(seam.toFloat());
+            hl.multiplyOpacity(.40f);
+            g.setGradientFill(hl);
+            g.fillRect(seam);
         }
-        g.drawImageAt(panelBgCache_, 0, 0, false);
 
         paintFolderHierarchyBackplates(g);
     }
@@ -4428,7 +4429,6 @@ void bindRouting(RoutingGraph* graph, void*)
 
     void resized() override
     {
-        panelBgCache_ = {};  // invalidate on resize
         updateMasterStripPosition();
         layoutMasterUtilityPanel();
     }
@@ -4802,6 +4802,9 @@ private:
 
     void visibilityChanged() override
     {
+        if (!isShowing() && !stripsInArranger && graphics::quality() == graphics::Quality::Low)
+            for (auto* strip : stripPtrs_)
+                if (strip && strip->getParentComponent() == this) strip->releaseStripImage();
         updatePresentationDemand();
     }
 
@@ -5592,9 +5595,6 @@ strip->onQuickSendToggleRequested = [this, track](const TrackID&)
         double smoothedFps_          = 0.0;
     };
     mutable MixerPaintRateMeter mixerPaintRateMeter_;
-
-    // ── Panel background image cache ──────────────────────────────────────
-    mutable juce::Image panelBgCache_;
 
     bool rebuildPending_ = false;
     bool retiredStripCleanupPending_ = false;

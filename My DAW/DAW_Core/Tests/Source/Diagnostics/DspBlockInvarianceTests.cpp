@@ -7,6 +7,7 @@
 #include "../../../Source/SoundEngineCore/ApexRoutingBufferCore.h"
 #include "../../../Source/AudioEngineCore/VolumeRampCore.h"
 #include "../../../Source/AudioEngineCore/MuteFadeCore.h"
+#include "../../../Source/InputMonitorCore/InputMeterCore.h"
 #include "../../../Source/AutomationCore/AutomationSnapshotCore.h"
 #include "../../../Source/TapeStop/TapeStopProcessorCore.h"
 #include "../../../Builds/VisualStudio2026/ArrangementEditor/TimePitchDSPCore.h"
@@ -674,6 +675,46 @@ public:
                 expect (mr != nullptr, "mute ramp exists");
                 for (int i = 0; i < n; ++i)
                     expect (std::isfinite (mr[i]), "mute ramp finite");
+            }
+        }
+
+        beginTest ("stage11.mute-and-meter.192");
+        {
+            constexpr int n = 192;
+            MuteFadeCore mute;
+            mute.prepare (kSr, n);
+            DAW::InputMeterCore meter;
+            meter.prepare (kSr);
+            DAW::ClassicVuDetectorCore vuL, vuR;
+            vuL.prepare (kSr);
+            vuR.prepare (kSr);
+            std::array<float, 5> holds {};
+            float level = 1.0f;
+            const float step = (float) (1.0 - std::exp (-1.0 / (kSr * 0.005)));
+            for (int block = 0; block < 240; ++block)
+            {
+                std::array<float, n> l {}, r {};
+                if (block == 5) r.back() = 0.25f;
+                if (block == 26) l.front() = 0.9f;
+                const bool muted = (block >= 10 && block < 80) || block == 86;
+                const float* ramp = mute.generate (muted, n);
+                const auto peaks = meter.processBlockWithPeaks (l.data(), r.data(), n);
+                expect (peaks[0] == l.front() && peaks[1] == r.back());
+                bool sameRamp = true;
+                for (int i = 0; i < n; ++i)
+                {
+                    const float target = muted ? 0.f : 1.f;
+                    level += (target - level) * step;
+                    if (std::abs (level - target) < 1.0e-6f) level = target;
+                    sameRamp = sameRamp && ramp[i] == std::sqrt (level);
+                    const float a = vuL.process (l[i]), b = vuR.process (r[i]);
+                    for (size_t mode = 0; mode < holds.size(); ++mode)
+                        holds[mode] = std::max (holds[mode], DAW::combineChannelPeaks (
+                            a, b, static_cast<DAW::VuChannelMode> (mode)));
+                }
+                expect (sameRamp);
+                for (size_t mode = 0; mode < holds.size(); ++mode)
+                    expect (holds[mode] == meter.getVuMaxLevel (static_cast<DAW::VuChannelMode> (mode)));
             }
         }
 

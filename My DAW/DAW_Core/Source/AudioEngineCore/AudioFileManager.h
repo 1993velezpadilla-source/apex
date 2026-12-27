@@ -50,6 +50,10 @@ public:
         // blade splits, which was the root cause of std::bad_alloc.
         std::shared_ptr<const CachedAudio> source_;
 
+        // A normalized clip owns only its wet PCM. Retain the immutable dry
+        // backing once, without retaining a split wrapper or an earlier wet edit.
+        std::shared_ptr<const CachedAudio> drySource_;
+
         // Raw waveform overview — built ONCE at load, covers the full file.
         static constexpr int kOverviewCols = 16384;
         std::vector<float> rawMin;
@@ -100,7 +104,8 @@ public:
 
         const juce::AudioBuffer<float>& getPreNormalizeBufferRef() const
         {
-            return source_ ? source_->getPreNormalizeBufferRef() : preNormalizeBuffer;
+            if (source_) return source_->getPreNormalizeBufferRef();
+            return drySource_ ? drySource_->getBufferRef() : preNormalizeBuffer;
         }
 
         bool hasReversibleNormalization() const
@@ -272,78 +277,7 @@ public:
                                   SamplePosition endSample = 0,
                                   float targetDb = 0.0f)
     {
-        auto current = getCachedAudioSnapshot(clipId);
-        if (!current)
-            return NormalizeResult::MissingAudio;
-
-        // ── Selective copy: buffer + metadata ────────────────────────────
-        // Do NOT use the implicit copy constructor — it deep-copies the
-        // entire CachedAudio (buffer + preNormalizeBuffer + overview images),
-        // which for large files triggers std::bad_alloc.
-        //
-        // CRITICAL: Do NOT set source_ on the normalized copy.  The
-        // normalized clip must OWN its buffer so that getBufferRef()
-        // returns the normalized data (not source_->buffer).  Setting
-        // source_ caused two fatal bugs:
-        //   1. makeCopyOf copies the full decoded audio into next->buffer
-        //      but getBufferRef() returns source_->buffer, making the
-        //      copy dead weight — hundreds of MBs of wasted allocation
-        //      per normalize call (std::bad_alloc on large files).
-        //   2. Gain multiplication writes to next->buffer but
-        //      rebuildWaveformOverview reads via getBufferRef() → source_->buffer,
-        //      so normalization was applied to a buffer never used for
-        //      playback or overview rendering.
-        auto next = std::make_shared<CachedAudio>();
-        next->sampleRate = current->sampleRate;
-        if (current->normalizeActive && !current->hasReversibleNormalization())
-            return NormalizeResult::MissingAudio;
-        next->normalizeActive = true;
-        // Copy the decoded audio we need to modify — this IS the
-        // normalized buffer that will be used for playback.
-        // Explicit Normalize (including reload) is idempotent against the
-        // original dry source, not a previously normalized version.
-        const auto& dry = current->normalizeActive
-            ? current->getPreNormalizeBufferRef() : current->getBufferRef();
-        next->buffer.makeCopyOf(dry);
-        next->preNormalizeBuffer.makeCopyOf(dry);
-        // overviewImage/dynamicImage left invalid — rebuilt lazily by drawWaveform()
-
-        auto& cached = *next;
-        const int total = cached.buffer.getNumSamples();
-        const int channels = cached.buffer.getNumChannels();
-        if (total <= 0 || channels <= 0)
-            return NormalizeResult::MissingAudio;
-
-        const int start = juce::jlimit(0, total - 1, (int)startSample);
-        const int end = endSample > startSample
-            ? juce::jlimit(start + 1, total, (int)endSample)
-            : total;
-        const int count = end - start;
-
-        float peak = 0.0f;
-        for (int ch = 0; ch < channels; ++ch)
-            peak = juce::jmax(peak, cached.buffer.getMagnitude(ch, start, count));
-
-        if (peak <= 0.000001f)
-            return NormalizeResult::NoAudioPeak;
-
-        const float targetLinear = juce::Decibels::decibelsToGain(targetDb);
-        const float gain = targetLinear / peak;
-
-        for (int ch = 0; ch < channels; ++ch)
-            juce::FloatVectorOperations::multiply(cached.buffer.getWritePointer(ch, start), gain, count);
-
-        rebuildWaveformOverview(cached);
-        invalidateRenderedWaveforms(cached);
-
-        {
-            const juce::ScopedWriteLock sl(cacheLock_);
-            replaceCachedAudioLocked(clipId, std::move(next));
-            bumpCacheGeneration();
-        }
-        collectRetiredAudioOnControlThread();
-
-        return NormalizeResult::Applied;
+        return updatePeakNormalization(clipId, startSample, endSample, targetDb, false);
     }
 
     bool isPeakNormalized(const ClipID& clipId) const
@@ -357,89 +291,75 @@ public:
                                         SamplePosition endSample = 0,
                                         float targetDb = 0.0f)
     {
+        return updatePeakNormalization(clipId, startSample, endSample, targetDb, true);
+    }
+
+private:
+    NormalizeResult updatePeakNormalization(const ClipID& clipId, SamplePosition startSample,
+                                             SamplePosition endSample, float targetDb, bool toggle)
+    {
         auto current = getCachedAudioSnapshot(clipId);
-        if (!current)
+        if (!current || (current->normalizeActive && !current->hasReversibleNormalization()))
             return NormalizeResult::MissingAudio;
 
-        // ── Selective copy: buffer + metadata ────────────────────────────
-        // Same rationale as normalizePeak: never deep-copy images, and
-        // do NOT set source_ — the normalized/un-normalized clip must own
-        // its buffer so getBufferRef() returns the correct data.
-        // rawMin/rawMax left empty — rebuilt by rebuildWaveformOverview().
+        // Split clips share the same backing. A second explicit Normalize must
+        // start from the original dry PCM, never the last normalized result.
+        auto original = current;
+        while (original->source_) original = original->source_;
+        if (current->normalizeActive) original = original->drySource_;
+        const auto& dry = original ? original->getBufferRef() : current->getPreNormalizeBufferRef();
         auto next = std::make_shared<CachedAudio>();
         next->sampleRate = current->sampleRate;
-        next->normalizeActive = current->normalizeActive;
-        next->buffer.makeCopyOf(current->getBufferRef());
-        // Carry the pre-normalize copy across cache entries. The revert path
-        // restores from it, so without this the new entry restores an EMPTY
-        // buffer: the waveform vanished from clip properties and playback
-        // produced garbage/noise.
-        if (current->normalizeActive && !current->hasReversibleNormalization())
-            return NormalizeResult::MissingAudio;
-        next->preNormalizeBuffer.makeCopyOf(current->getPreNormalizeBufferRef());
 
-        auto& cached = *next;
-        if (cached.normalizeActive)
+        if (toggle && current->normalizeActive)
         {
-            cached.buffer = cached.preNormalizeBuffer;
-            cached.preNormalizeBuffer.setSize(0, 0);
-            cached.normalizeActive = false;
-            rebuildWaveformOverview(cached);
-            invalidateRenderedWaveforms(cached);
-
-            {
-                const juce::ScopedWriteLock sl(cacheLock_);
-                replaceCachedAudioLocked(clipId, std::move(next));
-                // Same as the apply path: the buffer was swapped, so the
-                // generation must change or the engine keeps resolving the
-                // stale (normalized) buffer — audible as garbage/pitch noise
-                // — and the rendered waveform cache never invalidates.
-                bumpCacheGeneration();
-            }
-            collectRetiredAudioOnControlThread();
-
-            return NormalizeResult::Applied;
+            // Revert uses the existing dry allocation and its full-resolution
+            // overview. Older standalone snapshots may only carry private PCM.
+            if (original) next->source_ = std::move(original);
+            else next->buffer.makeCopyOf(dry);
+            if (next->getRawMinRef().empty() || next->getRawMaxRef().empty())
+                rebuildWaveformOverview(*next);
         }
+        else
+        {
+            const int total = dry.getNumSamples();
+            const int channels = dry.getNumChannels();
+            if (total <= 0 || channels <= 0)
+                return NormalizeResult::MissingAudio;
+            const int start = juce::jlimit(0, total - 1, (int)startSample);
+            const int end = endSample > startSample
+                ? juce::jlimit(start + 1, total, (int)endSample) : total;
+            const int count = end - start;
+            float peak = 0.0f;
+            for (int ch = 0; ch < channels; ++ch)
+                peak = juce::jmax(peak, dry.getMagnitude(ch, start, count));
+            if (peak <= 0.000001f)
+                return NormalizeResult::NoAudioPeak;
 
-        cached.preNormalizeBuffer = cached.buffer;
-        const int total = cached.buffer.getNumSamples();
-        const int channels = cached.buffer.getNumChannels();
-        if (total <= 0 || channels <= 0)
-            return NormalizeResult::MissingAudio;
+            // Allocate after scanning so silent clips allocate no extra PCM.
+            // Keep source_ empty here so playback and peaks use the wet data.
+            next->buffer.makeCopyOf(dry);
+            if (original) next->drySource_ = std::move(original);
+            else next->preNormalizeBuffer.makeCopyOf(dry);
+            const float gain = juce::Decibels::decibelsToGain(targetDb) / peak;
+            for (int ch = 0; ch < channels; ++ch)
+                juce::FloatVectorOperations::multiply(next->buffer.getWritePointer(ch, start), gain, count);
 
-        const int start = juce::jlimit(0, total - 1, (int)startSample);
-        const int finish = endSample > startSample
-            ? juce::jlimit(start + 1, total, (int)endSample)
-            : total;
-        const int count = finish - start;
-
-        float peak = 0.0f;
-        for (int ch = 0; ch < channels; ++ch)
-            peak = juce::jmax(peak, cached.buffer.getMagnitude(ch, start, count));
-
-        if (peak <= 0.000001f)
-            return NormalizeResult::NoAudioPeak;
-
-        const float targetLinear = juce::Decibels::decibelsToGain(targetDb);
-        const float gain = targetLinear / peak;
-
-        for (int ch = 0; ch < channels; ++ch)
-            juce::FloatVectorOperations::multiply(cached.buffer.getWritePointer(ch, start), gain, count);
-
-        cached.normalizeActive = true;
-        rebuildWaveformOverview(cached);
-        invalidateRenderedWaveforms(cached);
+            next->normalizeActive = true;
+            rebuildWaveformOverview(*next);
+        }
 
         {
             const juce::ScopedWriteLock sl(cacheLock_);
             replaceCachedAudioLocked(clipId, std::move(next));
             bumpCacheGeneration();
         }
+        current.reset(); // allow the superseded wet PCM to retire on this pass
         collectRetiredAudioOnControlThread();
-
         return NormalizeResult::Applied;
     }
 
+public:
     /** Get the source file's sample rate. */
     double getSourceSampleRate(const ClipID& clipId) const
     {

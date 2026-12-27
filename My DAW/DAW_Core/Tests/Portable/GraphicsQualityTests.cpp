@@ -17,6 +17,23 @@ int main()
     if (quality() != Quality::High || fromId (0) != Quality::High
         || fromName ("") != Quality::High || fromName ("unknown") != Quality::High)
         return 1;
+    // A scroll cache keeps all visible channels plus a small look-ahead.
+    static_assert (nearVisibleBank (0, 1, 0, 0));
+    static_assert (nearVisibleBank (0, 120, 0, 600));
+    static_assert (!nearVisibleBank (0, 100, 300, 600));
+    static_assert (!nearVisibleBank (1100, 80, 300, 600));
+    static_assert (nearVisibleBank (1099, 80, 300, 600));
+    for (int x = 0; x < 32 * 100; ++x)
+    {
+        int retained = 0;
+        for (int i = 0; i < 32; ++i)
+        {
+            const bool near = nearVisibleBank (100 * i, 100, x, 600);
+            if (100 * i < x + 600 && 100 * (i + 1) > x && !near) return 10;
+            retained += near ? 1 : 0;
+        }
+        if (retained > 11) return 11;
+    }
     static_assert (androidDefault (0, false, true) == Quality::Low); // SM-P610
     static_assert (androidDefault (0, false, false) == Quality::High);
     static_assert (androidDefault (8192, true, false) == Quality::Low);

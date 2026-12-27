@@ -3597,14 +3597,20 @@ MainComponent::MainComponent()
     addAndMakeVisible(pianoRollWindow_.get());
     }
 
-    // Beat-making system (FL Studio clone)
-    stepSequencerWindow_ = std::make_unique<DAW::StepSequencerWindow>();
-    drumSamplerEngine_ = std::make_unique<DAW::DrumSamplerEngine>(16);
-    patternManager_ = std::make_unique<DAW::PatternManagerCore>(stepSequencerWindow_->getStepSequencer().getModel());
-    stepSeqPlayback_.prepareToPlay(44100.0, 512);
-
-    // Wire drum sampler to step sequencer
-    stepSequencerWindow_->getStepSequencer().setDrumSampler(drumSamplerEngine_.get());
+    // The sequencer launcher is disabled for this audio-first release.
+    // On memory-limited Android hosts avoid constructing its hidden desktop
+    // window, pattern snapshots, 60 Hz transport poll and unused drum voices.
+    // Never change these owners from a quality switch during playback.
+   #if JUCE_ANDROID
+    if (DAW::graphics::deviceDefault() != DAW::graphics::Quality::Low)
+   #endif
+    {
+        stepSequencerWindow_ = std::make_unique<DAW::StepSequencerWindow>();
+        drumSamplerEngine_ = std::make_unique<DAW::DrumSamplerEngine>(16);
+        patternManager_ = std::make_unique<DAW::PatternManagerCore>(stepSequencerWindow_->getStepSequencer().getModel());
+        stepSeqPlayback_.prepareToPlay(44100.0, 512);
+        stepSequencerWindow_->getStepSequencer().setDrumSampler(drumSamplerEngine_.get());
+    }
 
     clipPropertiesWindow_ = std::make_unique<DAW::ClipPropertiesWindow>();
     clipPropertiesWindow_->getPanel().onResizeRequest = [this](int width, int height)
@@ -8634,6 +8640,9 @@ void MainComponent::bindArrangerMixStrips()
             if (weak == nullptr) return false;
             weak->tickMeter();
             return weak->needsMeterPresentationTick();
+        }, [weak = juce::Component::SafePointer<DAW::MixerStrip>(strip)]
+        {
+            if (weak != nullptr) weak->releaseStripImage();
         });
     }
     for (const auto& entry : strips)
@@ -10472,7 +10481,8 @@ void MainComponent::applyAudioDevicePreparation(
     prepareToPlay(currentBlockSize, currentSampleRate);
 
     // Prepare step sequencer playback with actual audio device settings
-    stepSeqPlayback_.prepareToPlay(currentSampleRate, currentBlockSize);
+    if (stepSequencerWindow_)
+        stepSeqPlayback_.prepareToPlay(currentSampleRate, currentBlockSize);
 
     // Drum sampler: pad resampling + envelopes track the actual device rate.
     if (drumSamplerEngine_ != nullptr)

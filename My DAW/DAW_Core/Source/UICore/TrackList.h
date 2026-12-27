@@ -439,7 +439,17 @@ public:
         repaint();
     }
 
-    void setInlineMixer(juce::Component* strip, std::function<bool()> meterTick = {})
+    void releaseOffscreenImages()
+    {
+        // Discard pixels only. JUCE rebuilds this cache from the current
+        // track when it is exposed again, even after an edit off screen.
+        if (auto* image = getCachedComponentImage()) image->releaseResources();
+        headerFace_.release();
+        if (inlineMixer_ != nullptr && releaseInlineImage_) releaseInlineImage_();
+    }
+
+    void setInlineMixer(juce::Component* strip, std::function<bool()> meterTick = {},
+                        std::function<void()> releaseImage = {})
     {
         if (inlineMixer_.getComponent() == strip) return;
         if (inlineMixer_ != nullptr && inlineMixer_->getParentComponent() == this)
@@ -449,6 +459,7 @@ public:
         // The hardware owns its density-aware cache and live meter layers.
         setHeaderImageBuffering(headerImageBufferRequested_);
         inlineMeterTick_ = std::move(meterTick);
+        releaseInlineImage_ = std::move(releaseImage);
         if (strip != nullptr) addAndMakeVisible(strip);
         resized();
         repaint();
@@ -2252,6 +2263,7 @@ public:
     juce::Rectangle<float> preFaderBounds_;
     juce::Component::SafePointer<juce::Component> inlineMixer_;
     std::function<bool()> inlineMeterTick_;
+    std::function<void()> releaseInlineImage_;
     int foldedNumber_ = -1;
     bool compactPhoneRow_ = false;
     TrackPlaylistTouchTap takeTouchTap_;
@@ -3212,6 +3224,7 @@ public:
         {
             TimelinePaintMetrics::inc(TimelinePaintMetrics::trackListScrollRowBoundsAssignments);
             row->setBounds(0, y, getWidth(), row->getDesiredHeight());
+            trimDistantRow(*row);
             y += row->getDesiredHeight();
         }
 
@@ -3836,10 +3849,19 @@ private:
 
             TimelinePaintMetrics::inc(TimelinePaintMetrics::trackListScrollRowPositionUpdates);
             row->setTopLeftPosition(0, y);
+            trimDistantRow(*row);
             y += row->getDesiredHeight();
         }
 
         updatePresentationDemand();
+    }
+
+    void trimDistantRow(TrackRow& row) const
+    {
+        if (graphics::quality() != graphics::Quality::Low) return;
+        const int header = arrangementHeaderHeight();
+        if (!graphics::nearVisibleBank(row.getY(), row.getPrimaryHeight(), header, getHeight() - header))
+            row.releaseOffscreenImages();
     }
 
     bool hasVisiblePresentationWork() const

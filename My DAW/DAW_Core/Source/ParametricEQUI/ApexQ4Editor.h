@@ -2076,7 +2076,9 @@ private:
         output_.setTooltip ("Output gain in dB. Double-tap to reset to 0 dB.");
         output_.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         output_.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
-        output_.setRange (-36.0, 36.0, .1);
+        // Match the continuous hosted parameter. A decimal step measured from
+        // -36 can round a double-tap reset just off zero on fused multiply-add.
+        output_.setRange (-36.0, 36.0);
         output_.setTextValueSuffix (" dB");
         output_.setMouseDragSensitivity (360);
         output_.setDoubleClickReturnValue (true, 0.0);

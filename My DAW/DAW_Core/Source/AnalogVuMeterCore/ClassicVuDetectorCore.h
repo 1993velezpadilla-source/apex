@@ -40,6 +40,9 @@ public:
         return (float) (output > 0.0 ? output : 0.0);
     }
 
+    // A zero needle reading alone cannot identify a finished release.
+    bool atRest() const noexcept { return z1_ == 0.0 && z2_ == 0.0; }
+
     void reset() noexcept { z1_ = z2_ = 0.0; }
 
 private:
