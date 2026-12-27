@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/VisualRepaint.h"
 #include <JuceHeader.h>
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "../DeEsserCore/ApexDeEsserProcessor.h"
@@ -11,6 +12,7 @@ namespace APEX::DeEsser
 // The plot is measured high-band attenuation, not a fabricated spectrum.
 class ReductionView final : public juce::Component
 {
+    DAW::graphics::VisualRepaint paintClock;
 public:
     explicit ReductionView(const SpaceUI::InstrumentEffectLook& look) : skin(look) {}
     void advance(float measuredDb, bool receiving, double delta)
@@ -27,7 +29,7 @@ public:
             history[write] = receiving ? measuredDb : 0;
             write = (write + 1) % history.size();
         }
-        repaint();
+        if (paintClock.due()) repaint();
     }
     float displayedReduction() const noexcept { return reduction; }
     void paint(juce::Graphics& g) override

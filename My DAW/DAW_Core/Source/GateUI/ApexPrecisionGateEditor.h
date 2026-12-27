@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/VisualRepaint.h"
 #include <JuceHeader.h>
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "../GateCore/ApexPrecisionGateProcessor.h"
@@ -48,7 +49,7 @@ public:
         running_=running;open_=meter.open;
         elapsed_+=dt;
         while(elapsed_>=kHistoryStep){elapsed_-=kHistoryStep;levels_[(size_t)next_]=detector_;next_=(next_+1)%kHistorySize;}
-        repaint();
+        if (paintClock_.due()) repaint();
     }
     float displayedDetectorDb() const noexcept {return detector_;}
     float displayedReductionDb() const noexcept {return reduction_;}
@@ -109,7 +110,8 @@ public:
 private:
     void finishGesture(){if(gesture_)processor_.getParameterState().getParameter("threshold")->endChangeGesture();gesture_=false;dragging_=false;}
     float yForDb(float db) const {const auto r=plotBounds();return r.getBottom()-juce::jlimit(0.0f,1.0f,(db+80)/80)*r.getHeight();}
-    void onPresentationTick(double seconds) override {advance(seconds);}
+    DAW::graphics::VisualRepaint paintClock_;
+    void onPresentationTick(double seconds) override {if(isShowing())advance(seconds);}
     static constexpr int kHistorySize=160;
     static constexpr float kHistoryStep=.04f;
     Processor& processor_;

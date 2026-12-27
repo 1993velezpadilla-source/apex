@@ -9,6 +9,7 @@
 #include "../Bubblegum/BubblegumV2System.h"
 #include "../TrackCore/Track.h"
 #include "../UICore/CursorThemeCore.h"
+#include "../UICore/GraphicsQuality.h"
 
 namespace DAW {
 
@@ -44,7 +45,7 @@ public:
 
     void visibilityChanged() override
     {
-        if (isVisible()) startTimerHz(60);
+        if (isVisible()) startTimerHz(graphics::visualHz(60));
         else             stopTimer();
     }
 
@@ -55,6 +56,13 @@ public:
         // 54-pixel slot as well as in the original 64-pixel component.
         const float r = juce::jmin(kOrbSize * .5f, .41f * juce::jmin(bounds.getWidth(), bounds.getHeight()));
         if (r <= 0.f) return;
+        if (graphics::quality() == graphics::Quality::Low)
+        {
+            // Keep the native open eye and active rim without running idle motion.
+            orbGlass::drawOrbGlass(g, bounds.getCentre(), r, {}, 0.f, 0.f,
+                                   bgV2_ && bgV2_->isActive(), 0.0);
+            return;
+        }
         orbGlass::drawOrbGlass(g, bounds.getCentre(), r * (motion_.getScale() + reactiveScale_),
                                 drip_.compute(), motion_.getGlowAlpha() + reactiveOuterGlow_,
                                 reactiveInnerLight_, bgV2_ && bgV2_->isActive(),
@@ -143,6 +151,11 @@ public:
 
         bool active = bgV2_ && bgV2_->isActive();
         motion_.setActive(active);
+        if (graphics::quality() == graphics::Quality::Low)
+        {
+            lastActive_ = active;
+            repaint();
+        }
     }
 
 private:
@@ -159,18 +172,29 @@ private:
 
     juce::Point<int> dragStartPos_;
     bool dragging_ = false;
+    bool staticOrb_ = false, lastActive_ = false;
 
     void timerCallback() override
     {
         if (!isShowing()) return;
-        constexpr float dt = 1000.f / 60.f; // ~16.6ms
+        const auto hz = graphics::visualHz(60);
+        if (getTimerInterval() != 1000 / hz) startTimerHz(hz);
+        const bool active = bgV2_ && bgV2_->isActive();
+        if (graphics::quality() == graphics::Quality::Low)
+        {
+            if (!staticOrb_ || active != lastActive_) repaint();
+            staticOrb_ = true;
+            lastActive_ = active;
+            return;
+        }
+        staticOrb_ = false;
+        const float dt = 1000.f / hz;
 
         // Motion physics
         motion_.tick(dt);
         drip_.tick(dt);
 
         // Audio reactivity (only when Bubblegum active + source exists)
-        bool active = bgV2_ && bgV2_->isActive();
         bool hasSource = bgV2_ && bgV2_->sourceSync.getSourceTrackId().isNotEmpty();
 
         if (active && hasSource && audioReactive_.isEnabled())

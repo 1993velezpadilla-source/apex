@@ -1,13 +1,14 @@
 #pragma once
 #include <JuceHeader.h>
 #include "FxHologram.h"
+#include "GraphicsQuality.h"
 #include "FxPanelInteractionCore.h"
 
 namespace DAW::fxglass
 {
 inline void bloom(juce::Graphics& g, juce::Point<float> centre, float radius, juce::Colour colour)
 {
-    if (radius <= 0.f) return;
+    if (radius <= 0.f || graphics::quality() == graphics::Quality::Low) return;
     g.setGradientFill(juce::ColourGradient(colour, centre, colour.withAlpha(0.f),
                                           centre.translated(radius, 0.f), true));
     g.fillEllipse(centre.x-radius, centre.y-radius, radius*2.f, radius*2.f);
@@ -113,11 +114,14 @@ inline void addEffect(juce::Graphics& g, juce::Rectangle<float> area, bool highl
     juce::ColourGradient edge(pink,b.getTopLeft(),violet,b.getBottomRight(),false);
     edge.addColour(.53,juce::Colour(0xffd880ff));
     edge.addColour(.68,juce::Colour(0xff9c53ff));
-    g.setGradientFill(edge);
-    g.setOpacity(highlight ? .20f : .08f);
-    g.drawRoundedRectangle(b,radius,8.f);
-    g.setOpacity(.20f);
-    g.drawRoundedRectangle(b,radius,4.f);
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        g.setGradientFill(edge);
+        g.setOpacity(highlight ? .20f : .08f);
+        g.drawRoundedRectangle(b,radius,8.f);
+        g.setOpacity(.20f);
+        g.drawRoundedRectangle(b,radius,4.f);
+    }
     juce::ColourGradient glass(juce::Colour(0xff2f102d),b.getTopLeft(),
                                juce::Colour(0xff141236),b.getBottomRight(),false);
     glass.addColour(.52,juce::Colour(0xff111023));

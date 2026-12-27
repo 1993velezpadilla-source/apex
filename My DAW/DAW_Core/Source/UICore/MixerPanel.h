@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "GraphicsQuality.h"
+#include "MixerRackEye.h"
 #include <JuceHeader.h>
 #include "../SelectionCore/TrackSelectionGesture.h"
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
@@ -71,11 +72,13 @@ struct PremiumBaseKey
     bool horizontal = false;
     float density = 1.f, maxDb = 6.f;
     juce::Colour accent;
+    bool staticEye = false, closed = false;
 
     bool operator==(const PremiumBaseKey& o) const noexcept
     {
         return width == o.width && height == o.height && selected == o.selected
-            && horizontal == o.horizontal && density == o.density && maxDb == o.maxDb && accent == o.accent;
+            && horizontal == o.horizontal && density == o.density && maxDb == o.maxDb && accent == o.accent
+            && staticEye == o.staticEye && closed == o.closed;
     }
     bool operator!=(const PremiumBaseKey& o) const noexcept { return !(*this == o); }
 };
@@ -154,7 +157,7 @@ public:
             ? savedModes.getMode (volumeParameter_->getID())
             : savedModes.getGlobalDefaultMode();
 
-        blinkWait_ = 32 + (int)((unsigned)track_.getID().hashCode() % 97u);
+        eyeState_.resetMotion(static_cast<unsigned>(track_.getID().hashCode()));
         initChildren();
         // initChildren only wires components; its button starts labelled OFF.
         // Synchronise its visible state immediately, without waiting for an
@@ -549,8 +552,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     void graphicsQualityChanged()
     {
         selectionPulse_ = {};
-        blinkFrame_ = 0;
-        blinkWait_ = 32 + (int)((unsigned)track_.getID().hashCode() % 97u);
+        eyeState_.resetMotion(static_cast<unsigned>(track_.getID().hashCode()));
         repaint();
     }
 
@@ -762,9 +764,12 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             auto goldCol  = juce::Colour(0xFFFFC94D);
             auto rowBounds = getLocalBounds().toFloat();
 
-            // Outer glow halo
-            g.setColour(goldCol.withAlpha(0.10f));
-            g.drawRect(rowBounds.expanded(2.f), 4.f);
+            if (graphics::quality() != graphics::Quality::Low)
+            {
+                // Outer glow halo
+                g.setColour(goldCol.withAlpha(0.10f));
+                g.drawRect(rowBounds.expanded(2.f), 4.f);
+            }
 
             // Strong gold outline
             g.setColour(goldCol.withAlpha(0.75f));
@@ -787,9 +792,12 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             auto cyanCol = juce::Colour(0xFF00FFFF);
             auto stripBounds = getLocalBounds().toFloat();
 
-            // Outer glow halo
-            g.setColour(cyanCol.withAlpha(0.15f));
-            g.drawRect(stripBounds.expanded(1.5f), 3.f);
+            if (graphics::quality() != graphics::Quality::Low)
+            {
+                // Outer glow halo
+                g.setColour(cyanCol.withAlpha(0.15f));
+                g.drawRect(stripBounds.expanded(1.5f), 3.f);
+            }
 
             // Solid cyan outline
             g.setColour(cyanCol.withAlpha(0.8f));
@@ -1436,8 +1444,7 @@ private:
         return { b.x, b.y, b.width, b.height };
     }
 
-    int blinkWait_ = 0, blinkFrame_ = 0;
-    bool rackClosed_ = false;
+    hardware::MixerRackEye eyeState_;
     champagne::Pulse selectionPulse_;
 
     champagne::Rim selectionRim() const
@@ -1452,35 +1459,14 @@ private:
     {
         if (!listenersAttached_) return;
         const bool closed = isRackBypassed && isRackBypassed(track_);
-        if (closed != rackClosed_)
-        {
-            rackClosed_ = closed;
-            blinkFrame_ = 0;
-            rackEye_.repaint();
-        }
-        // Keep rack bypass state live even when decorative blinking is off.
-        const auto quality = graphics::quality();
-        if (closed || quality == graphics::Quality::Low || --blinkWait_ > 0) return;
-        blinkFrame_ += quality == graphics::Quality::Medium ? 2 : 1;
-        if (blinkFrame_ > 4)
-        {
-            blinkFrame_ = 0;
-            blinkWait_ = 84 + (int)((unsigned)track_.getID().hashCode() % 71u);
-        }
-        if (quickMix_)
-        {
-            const auto row = mobile::hardwareRow(getWidth(), getHeight(), false);
-            if (row.fitted) repaint(quickBounds(row.eye).expanded(1));
-        }
-        else if (const int h = verticalLayout().crown; h > 0)
-            repaint(0, 0, verticalWidth(), h);
+        if (eyeState_.step(closed, graphics::quality()))
+            repaint(rackEye_.getBounds().expanded(1).getIntersection(getLocalBounds()));
     }
 
     void paintHardwareEye(juce::Graphics& g, juce::Rectangle<float> area)
     {
         if (area.isEmpty() || !g.clipRegionIntersects(area.getSmallestIntegerContainer())) return;
-        constexpr float openness[] = { 1.f, .56f, .09f, .46f, .88f };
-        hardware::apexEye(g, area, rackClosed_ ? 0.f : openness[blinkFrame_]);
+        hardware::apexEye(g, area, eyeState_.openness(graphics::quality()));
     }
 
     void paintQuickMix(juce::Graphics& g)
@@ -1489,7 +1475,6 @@ private:
         g.fillAll(juce::Colour(0xff06070a));
         if (!row.fitted) return;
         paintMetalBase(g, selectionVisual_.isSelected() && !quickSendModeActive_);
-        paintHardwareEye(g, hardware::rect(row.eye));
         hardware::title(g, hardware::rect(row.name), track_.getName(), channelNumber_,
                         track_.getColor(), track_.isMaster(), true);
         hardware::readout(g, hardware::rect(row.value), FaderRangeCore::gainToDb(track_.getVolume()),
@@ -2760,10 +2745,13 @@ private:
         g.setColour(familyColour.brighter(0.45f).withAlpha(0.95f));
         g.fillPath(folderGlyph);
 
-        // Track name with text shadow for contrast
-        g.setColour(juce::Colours::black.withAlpha(0.60f));
-        g.setFont(juce::Font(11.0f, juce::Font::bold));
-        g.drawText(track_.getName(), nameBounds.toNearestInt().translated(0, 1), juce::Justification::centredLeft, true);
+        if (graphics::quality() != graphics::Quality::Low)
+        {
+            // Track name with text shadow for contrast
+            g.setColour(juce::Colours::black.withAlpha(0.60f));
+            g.setFont(juce::Font(11.0f, juce::Font::bold));
+            g.drawText(track_.getName(), nameBounds.toNearestInt().translated(0, 1), juce::Justification::centredLeft, true);
+        }
 
         g.setColour(juce::Colours::white);
         g.setFont(juce::Font(11.0f, juce::Font::bold));
@@ -2796,8 +2784,13 @@ private:
         if (w <= 0 || h <= 0) return;
         const auto accent = track_.isMaster() ? juce::Colour(0xffff168d) : track_.getColor();
         const auto density = juce::jlimit(1.f,4.f,g.getInternalContext().getPhysicalPixelScaleFactor());
-        const PremiumBaseKey key {w,h,selected,quickMix_,density,faderRange_.getMaxDb(),accent};
+        const auto quality = graphics::quality();
+        const bool staticEye = quality == graphics::Quality::Low;
+        const PremiumBaseKey key {w,h,selected,quickMix_,density,faderRange_.getMaxDb(),accent,
+                                  staticEye,staticEye && eyeState_.openness(quality) == 0.f};
         const auto l = verticalLayout();
+        const auto eye = quickMix_ ? hardware::rect(mobile::hardwareRow(w,h,false).eye)
+                                   : hardware::eyeArea(w,l.crown);
         const auto drawStatic = [&](juce::Graphics& ig)
         {
             hardware::chassis(ig,w,h,l.crown,h-l.laneBottom,quickMix_,accent,selected);
@@ -2810,6 +2803,9 @@ private:
                 for (float y : { (float)l.crown, (float)l.title })
                     ig.drawLine(.13f*w,y,.87f*w,y,.65f);
             }
+            // Low reuses the existing strip image for the stationary eye.
+            // Tapping bypass invalidates only this strip's key, never the hit area.
+            if (staticEye) paintHardwareEye(ig, eye);
         };
         const int px = (int)std::ceil(w*density), py = (int)std::ceil(h*density);
         // Bound the cost of unusually large zoom levels. A direct draw is
@@ -2834,8 +2830,8 @@ private:
         }
         if (selected && selectionPulse_.strength > 0.f)
             selectionRim().paint(g, selectionPulse_, accent);
-        if (!quickMix_ && l.crown > 0)
-            paintHardwareEye(g,hardware::eyeArea(w,l.crown));
+        if (!staticEye)
+            paintHardwareEye(g,eye);
     }
 
     void paintSimplePurpleSelection(juce::Graphics& g, juce::Rectangle<float> bounds)
@@ -4780,10 +4776,7 @@ private:
 
             // Only force a strip repaint if lava is animating and strip is visible.
             if (lavaActive)
-            {
                 strip->repaint();
-                needsRepaint = true;
-            }
         }
 
         masterUtilityPanel_.presentationTick();

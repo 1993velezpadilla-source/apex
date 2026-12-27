@@ -174,6 +174,7 @@ public:
         smoothedDb_ = targetDb_;
         lastCoeffDb_ = smoothedDb_;
         recomputeCoefficients();
+        updateMixGains();
     }
 
     void setTargetGainDb (float db) noexcept
@@ -183,19 +184,28 @@ public:
 
     float getTargetGainDb() const noexcept { return targetDb_; }
 
+    // Compare one real smoothing step, not an epsilon against the target.
+    // A float ramp may stop moving a few ULPs short of its target.
+    bool stationary (float smoothCoeff) const noexcept
+    {
+        return nextDb (smoothCoeff) == smoothedDb_;
+    }
+
     // Audio thread: advance the per-sample smoothing exactly once per sample
     // (shared across channels). Lazy bounded coefficient update.
     void advanceSmoothing (float smoothCoeff) noexcept
     {
-        smoothedDb_ += (targetDb_ - smoothedDb_) * smoothCoeff;
-        if (std::abs (smoothedDb_) < 1.0e-5f)
-            smoothedDb_ = 0.0f;
+        const float next = nextDb (smoothCoeff);
+        if (next == smoothedDb_) return;
+        smoothedDb_ = next;
 
         if (std::abs (smoothedDb_ - lastCoeffDb_) > 1.0e-4f)
         {
             lastCoeffDb_ = smoothedDb_;
             recomputeCoefficients();
         }
+        // Gains follow every smoothed step, even below the Q update threshold.
+        updateMixGains();
     }
 
     // Audio thread: apply this band's shaping to one sample using the current
@@ -207,23 +217,17 @@ public:
         if (std::abs (db) < 1.0e-4f)
             return x; // exact transparency
 
-        constexpr float kLog2Scale = 0.16609640474436813f;
-
         if (family_ == G10CurveFamily::Shine8k)
         {
             // Continuous broad bell <-> high-shelf morph.
             float low, band, high;
             secA_[channel].process (x, low, band, high);
-            const float bellDb = db * (1.0f - morph_);
-            const float shelfDb = db * morph_;
-            const float bellGain = std::exp2 (bellDb * kLog2Scale) - 1.0f;
-            const float shelfGain = std::exp2 (shelfDb * kLog2Scale) - 1.0f;
-            x += bellGain * band;
-            if (std::abs (shelfGain) > 1.0e-5f)
+            x += gainA_ * band;
+            if (std::abs (gainB_) > 1.0e-5f)
             {
                 float l2, b2, h2;
                 secB_[channel].process (x, l2, b2, h2);
-                x += shelfGain * h2;
+                x += gainB_ * h2;
             }
             return x;
         }
@@ -238,8 +242,7 @@ public:
             {
                 float l2, b2, h2;
                 support_[channel].process (y, l2, b2, h2);
-                const float sg = std::exp2 (db * supportWeight_ * kLog2Scale) - 1.0f;
-                y += sg * b2;
+                y += supportGain_ * b2;
             }
             return y;
         }
@@ -248,23 +251,20 @@ public:
         // optional support contour.
         float lowA, bandA, highA;
         secA_[channel].process (x, lowA, bandA, highA);
-        const float aGain = std::exp2 (db * gainWeightA_ * kLog2Scale) - 1.0f;
-        x += aGain * bandA;
+        x += gainA_ * bandA;
 
         if (gainWeightB_ > 0.0f)
         {
             float lowB, bandB, highB;
             secB_[channel].process (x, lowB, bandB, highB);
-            const float bGain = std::exp2 (db * gainWeightB_ * kLog2Scale) - 1.0f;
-            x += bGain * lowB;
+            x += gainB_ * lowB;
         }
 
         if (supportWeight_ > 0.0f)
         {
             float l2, b2, h2;
             support_[channel].process (x, l2, b2, h2);
-            const float sg = std::exp2 (db * supportWeight_ * kLog2Scale) - 1.0f;
-            x += sg * b2;
+            x += supportGain_ * b2;
         }
 
         return x;
@@ -311,6 +311,32 @@ private:
     float gainWeightA_ = 1.0f; // fraction of db applied to section A
     float gainWeightB_ = 0.0f; // fraction of db applied to section B
     float supportWeight_ = 0.0f; // fraction of db applied to support contour
+
+    // Shared scalar weights only. Never share the stereo filter memories.
+    float gainA_ = 0.0f, gainB_ = 0.0f, supportGain_ = 0.0f;
+
+    float nextDb (float coeff) const noexcept
+    {
+        const float next = smoothedDb_ + (targetDb_ - smoothedDb_) * coeff;
+        return std::abs (next) < 1.0e-5f ? 0.0f : next;
+    }
+
+    void updateMixGains() noexcept
+    {
+        if (std::abs (smoothedDb_) < 1.0e-4f) return;
+        if (family_ == G10CurveFamily::Shine8k)
+        {
+            gainA_ = dbToGain (smoothedDb_ * (1.0f - morph_)) - 1.0f;
+            gainB_ = dbToGain (smoothedDb_ * morph_) - 1.0f;
+            return;
+        }
+        if (family_ != G10CurveFamily::Air16k)
+            gainA_ = dbToGain (smoothedDb_ * gainWeightA_) - 1.0f;
+        if (gainWeightB_ > 0.0f)
+            gainB_ = dbToGain (smoothedDb_ * gainWeightB_) - 1.0f;
+        if (supportWeight_ > 0.0f)
+            supportGain_ = dbToGain (smoothedDb_ * supportWeight_) - 1.0f;
+    }
 
     // Per-channel SVF filter history/state (fixed-size, no heap allocation).
     // Coefficients are shared; only these delay states differ per channel.
@@ -569,6 +595,36 @@ public:
             return;
 
         const bool bypassTarget = bypassTarget_;
+
+        // The oversampled color chain owns trim and bypass at base rate.
+        // For a stationary curve process only non-transparent bands, in the
+        // same order and with the same filter histories and denormal floor.
+        if (! bypassTarget && bypassMix_ == 0.0f
+            && inputTargetDb_ == 0.0f && inputSmoothDb_ == 0.0f
+            && outputTargetDb_ == 0.0f && outputSmoothDb_ == 0.0f)
+        {
+            int active[kNumBands];
+            int count = 0;
+            bool stable = true;
+            for (int b = 0; b < kNumBands; ++b)
+            {
+                if (! bands_[b].stationary (bandSmoothCoeff_)) { stable = false; break; }
+                if (std::abs (bands_[b].getSmoothedDb()) >= 1.0e-4f) active[count++] = b;
+            }
+            if (stable)
+            {
+                for (int ch = 0; ch < chans; ++ch)
+                    if (auto* d = channelData[ch])
+                        for (int s = 0; s < numSamples; ++s)
+                        {
+                            float x = d[s];
+                            for (int i = 0; i < count; ++i)
+                                x = bands_[active[i]].applyShaping (x, ch);
+                            d[s] = std::abs (x) < 1.0e-30f ? 0.0f : x;
+                        }
+                return;
+            }
+        }
 
         for (int s = 0; s < numSamples; ++s)
         {

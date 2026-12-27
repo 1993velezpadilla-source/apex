@@ -1580,25 +1580,32 @@ MainComponent::MainComponent()
     });
     menuBar_->setMenuAction("Settings", "Graphics Quality...", [this]
     {
-        using DAW::graphics::Quality;
-        const auto current = DAW::graphics::quality();
+        const int current = DAW::graphics::selectedId();
+        using Sheet = DAW::UI::ApexSelectionSheet;
+        std::vector<Sheet::Choice> choices;
+       #if JUCE_ANDROID
+        const auto automatic = juce::String("Auto (") + DAW::graphics::name(DAW::graphics::deviceDefault()) + ")";
+        const auto model = DAW::graphics::deviceModel();
+        choices.push_back({ DAW::graphics::autoId, automatic,
+            model.isEmpty() ? juce::String("Device default") : model + " (device default)",
+            false, true, current == DAW::graphics::autoId });
+       #endif
+        choices.push_back({1, "Low", "Simple visuals, minimal animation", false, true, current == 1});
+        choices.push_back({2, "Medium", "Reduced animation", false, true, current == 2});
+        choices.push_back({3, "High", "Full detail", false, true, current == 3});
         juce::Component::SafePointer<MainComponent> safe(this);
-        DAW::UI::ApexSelectionSheet::show(*this, "Graphics Quality",
-            {{1, "Low", "Simple visuals, minimal animation", false, true, current == Quality::Low},
-             {2, "Medium", "Reduced animation", false, true, current == Quality::Medium},
-             {3, "High", "Full detail (default)", false, true, current == Quality::High}},
+        Sheet::show(*this, "Graphics Quality", std::move(choices),
             [safe](int id)
             {
-                if (!safe || id < 1 || id > 3) return;
-                const auto next = DAW::graphics::fromId(id);
-                const bool saved = DAW::graphics::applyQuality(next);
+                if (!safe || id < 1 || id > DAW::graphics::autoId) return;
+                const bool saved = DAW::graphics::applyPreference(id);
                 if (safe->trackList_) safe->trackList_->graphicsQualityChanged();
                 if (safe->mixerPanel_) safe->mixerPanel_->graphicsQualityChanged();
                 safe->repaint();
                 if (!saved)
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                         "Graphics Quality", "Applied for this session only. Could not save the preference.");
-            }, static_cast<int>(current), false, true);
+            }, current, false, true);
     });
     menuBar_->setMenuAction("Settings", "Control Room / Monitor...", [this]
     {
@@ -12427,6 +12434,9 @@ juce::var MainComponent::timelineNavigationBenchmarkState(bool finishPhase)
     state->setProperty("waveformRefreshes", static_cast<juce::int64>(TimelinePaintMetrics::waveformRefreshes.load()));
     state->setProperty("waveformPaints", static_cast<juce::int64>(TimelinePaintMetrics::waveformDrawCalls.load()));
     state->setProperty("waveformBatchedPaints", static_cast<juce::int64>(TimelinePaintMetrics::waveformBatchedPaints.load()));
+    state->setProperty("waveformCachedDraws", static_cast<juce::int64>(TimelinePaintMetrics::waveformCachedDraws.load()));
+    state->setProperty("graphicsQuality", DAW::graphics::name(DAW::graphics::quality()));
+    state->setProperty("graphicsAuto", DAW::graphics::followsDevice);
     state->setProperty("waveformPeaksWalked", static_cast<juce::int64>(TimelinePaintMetrics::waveformPeaksWalked.load()));
     // A paint() entry alone does not prove that source peaks were ready or visible.
     // Export the actual visible audio-cache readiness for the Android runtime gauntlet.

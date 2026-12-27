@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/VisualRepaint.h"
 
 #include <JuceHeader.h>
 #include <array>
@@ -375,7 +376,16 @@ public:
             preset.setSelectedItemIndex(program, juce::dontSendNotification);
         }
         amount.setActivity(bypass.getToggleState() ? 0.0f : (outputRms + 40.0f) / 34.0f);
-        for (auto b : bars) repaint(b);
+        if (!paintClock.due()) return;
+        for (size_t i = 0; i < bars.size(); ++i)
+        {
+            if (readings[i] != painted[i] || (i == 3 && inputRms != paintedInput)
+                || (i == 5 && outputRms != paintedOutput))
+                repaint(bars[i]);
+        }
+        painted = readings;
+        paintedInput = inputRms;
+        paintedOutput = outputRms;
     }
 
 private:
@@ -432,6 +442,9 @@ private:
     std::array<Rect, 2> panels {};
     std::array<Rect, 6> bars {};
     std::array<float, 6> readings { 0, 0, 0, -60, 0, -60 };
+    DAW::graphics::VisualRepaint paintClock;
+    std::array<float, 6> painted { 0, 0, 0, -60, 0, -60 };
+    float paintedInput = -60, paintedOutput = -60;
     float inputRms = -60, outputRms = -60;
 };
 

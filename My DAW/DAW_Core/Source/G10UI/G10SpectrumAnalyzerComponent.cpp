@@ -1,5 +1,6 @@
 #include "G10SpectrumAnalyzerComponent.h"
 #include "G10LookAndFeel.h"
+#include "../UICore/GraphicsQuality.h"
 #include <cstring>
 
 namespace APEX {
@@ -67,6 +68,7 @@ void G10SpectrumAnalyzerComponent::setPresentationActive (bool active) noexcept
     if (active == presentationActive_)
         return;
     presentationActive_ = active;
+    pendingPresentationSeconds_ = 0.0;
 
     auto& clock = DAW::ApexPresentationClock::instance();
     if (active)
@@ -222,6 +224,17 @@ void G10SpectrumAnalyzerComponent::computeBars()
 
 void G10SpectrumAnalyzerComponent::onPresentationTick (double deltaSeconds)
 {
+    // Coalesce only presentation. Preserve the actual elapsed time in the
+    // attack/release filter, independent of the Android display refresh rate.
+    const auto quality = DAW::graphics::quality();
+    if (quality != DAW::graphics::Quality::High)
+    {
+        pendingPresentationSeconds_ += deltaSeconds;
+        const double period = quality == DAW::graphics::Quality::Low ? 1.0 / 15.0 : 1.0 / 30.0;
+        if (pendingPresentationSeconds_ + 0.0005 < period) return;
+        deltaSeconds = pendingPresentationSeconds_;
+    }
+    pendingPresentationSeconds_ = 0.0;
     if (timingProbe_ != nullptr && timingProbe_->cacheHasUpdated())
         timingProbe_->recordPresentationEntry();
 
@@ -543,10 +556,14 @@ void G10SpectrumAnalyzerComponent::paint (juce::Graphics& g)
         g.reduceClipRegion (chamberClip_);
 
     // ---- Refined spectrum: depth shadow → translucent fill → bright trace --
-    // Shadow stroke (depth underneath the contour)
-    g.setColour (G10Colors::analyzerDeep().withAlpha (0.38f));
-    g.strokePath (spectrumPath_, juce::PathStrokeType (
-        3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    // On Low draw the same curve and fill with a single outline pass.
+    const bool low = DAW::graphics::quality() == DAW::graphics::Quality::Low;
+    if (! low)
+    {
+        g.setColour (G10Colors::analyzerDeep().withAlpha (0.38f));
+        g.strokePath (spectrumPath_, juce::PathStrokeType (
+            3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
 
     // Translucent fill under the trace (depth, not decoration)
     g.setGradientFill (spectrumFillGradient_);
@@ -558,9 +575,12 @@ void G10SpectrumAnalyzerComponent::paint (juce::Graphics& g)
         1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     // Subtle luminous highlight at the very top edge of the trace
-    g.setColour (juce::Colour (0xFFCC5A6A).withAlpha (0.12f));
-    g.strokePath (spectrumPath_, juce::PathStrokeType (
-        1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (! low)
+    {
+        g.setColour (juce::Colour (0xFFCC5A6A).withAlpha (0.12f));
+        g.strokePath (spectrumPath_, juce::PathStrokeType (
+            1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
     g.restoreState();
 
     if (timingProbe_ != nullptr && timingProbe_->cacheHasUpdated())

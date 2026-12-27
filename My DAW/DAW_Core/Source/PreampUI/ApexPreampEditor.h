@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/VisualRepaint.h"
 #include <JuceHeader.h>
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "../PreampCore/ApexPreampProcessor.h"
@@ -21,6 +22,18 @@ public:
         input_+=(in-input_)*(1-std::exp(-dt/(in>input_?.025f:.24f)));
         output_+=(out-output_)*(1-std::exp(-dt/(out>output_?.025f:.24f)));
         if(idle_<.2f && meter.output>1)clipHold_=1;else clipHold_=juce::jmax(0.0f,clipHold_-dt);
+        // Meter values and clip LED occupy only the top two rows.
+        if (paintClock_.due()) {
+            const std::array<int,3> current {juce::roundToInt(input_*10), juce::roundToInt(output_*10),
+                                             clipHold_>0 ? 2 : idle_>.2f ? 0 : 1};
+            if(current != shown_) { shown_=current; repaint(0,0,getWidth(),juce::jmin(48,getHeight())); }
+        }
+    }
+    void refreshCurve() {
+        const auto s=processor_.settings();
+        if(s.drive==curve_.drive && s.mix==curve_.mix && s.link==curve_.link
+            && s.character==curve_.character) return;
+        curve_=s;
         repaint();
     }
     void paint(juce::Graphics& g) override {
@@ -38,6 +51,7 @@ public:
         g.drawHorizontalLine((int)plot.getCentreY(),plot.getX(),plot.getRight());
         g.drawVerticalLine((int)plot.getCentreX(),plot.getY(),plot.getBottom());
         g.setColour(skin.paper.withAlpha(.38f));g.drawLine(plot.getX(),plot.getBottom(),plot.getRight(),plot.getY(),.7f);
+        if (g.getClipBounds().getBottom() <= 48) return;
         auto settings=processor_.settings();juce::Path curve;
         for(int i=0;i<=160;++i){
             const float x=-1+2*i/160.0f,y=Engine::transfer(x,settings);
@@ -45,12 +59,17 @@ public:
             const float py=plot.getCentreY()-juce::jlimit(-1.0f,1.0f,y)*plot.getHeight()*.5f;
             if(i==0)curve.startNewSubPath(px,py);else curve.lineTo(px,py);
         }
-        g.setColour(skin.paper.withAlpha(.12f));g.strokePath(curve,juce::PathStrokeType(7));
+        if(DAW::graphics::quality()!=DAW::graphics::Quality::Low) {
+            g.setColour(skin.paper.withAlpha(.12f));g.strokePath(curve,juce::PathStrokeType(7));
+        }
         g.setColour(skin.trace);g.strokePath(curve,juce::PathStrokeType(2));
         text(g,"Input / output transfer",{12,getHeight()-22,getWidth()-24,16},9,skin.paper.withAlpha(.8f),juce::Justification::centred);
     }
 private:
-    void onPresentationTick(double d) override {advance(d);}
+    Settings curve_{};
+    std::array<int,3> shown_{};
+    DAW::graphics::VisualRepaint paintClock_;
+    void onPresentationTick(double d) override {if(isShowing())advance(d);}
     Processor& processor_;
     const SpaceUI::InstrumentEffectLook& skin;float input_=-90,output_=-90,idle_=1,clipHold_=0;uint32_t sequence_=0;bool active_=false;
 };
@@ -133,8 +152,8 @@ private:
         void paint(juce::Graphics& g) override {editor_.skin_.heading(g,{0,0,getWidth(),editor_.headerHeight_},"Preamp");for(int i=0;i<6;++i)editor_.skin_.caption(g,editor_.knobs_[(size_t)i],labels_[i]);}
     private:Editor& editor_;
     };
-    void sync(){const int style=processor_.settings().character;for(int i=0;i<3;++i)characters_[(size_t)i].setToggleState(i==style,juce::dontSendNotification);auto name=processor_.getProgramName(processor_.getCurrentProgram());if(processor_.modified())name+=" *";name+="  "+juce::String::charToString(0x2304);if(preset_.getButtonText()!=name)preset_.setButtonText(name);visual_.repaint();}
-    void timerCallback() override {sync();}
+    void sync(){const int style=processor_.settings().character;for(int i=0;i<3;++i)characters_[(size_t)i].setToggleState(i==style,juce::dontSendNotification);auto name=processor_.getProgramName(processor_.getCurrentProgram());if(processor_.modified())name+=" *";name+="  "+juce::String::charToString(0x2304);if(preset_.getButtonText()!=name)preset_.setButtonText(name);visual_.refreshCurve();}
+    void timerCallback() override {if(isShowing())sync();}
     inline static constexpr const char* labels_[6]={"INPUT","DRIVE","TONE","LOW CUT","OUTPUT","COLOUR MIX"};
     Processor& processor_;SpaceUI::InstrumentEffectLook skin_{SpaceUI::preampFinish};Content content_{*this};Visual visual_;
     std::array<DAW::NativeParameterSlider,6> knobs_;std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,6> attachments_;

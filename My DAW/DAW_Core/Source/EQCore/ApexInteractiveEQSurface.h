@@ -618,8 +618,18 @@ public:
         model, rebuild the nominal curve cache, repaint. Keeps automation-
         driven edits live without any mouse interaction; the floating panel
         re-anchors to the node at the same cadence. */
-    void refresh()
+    void refresh (bool curveChanged = true)
     {
+        if (! curveChanged)
+        {
+            // Expire a transient message even when the analyzer is silent.
+            if (! statusMessage_.isEmpty() && juce::Time::getMillisecondCounter() - statusShownAtMs_ > 1800)
+            {
+                statusMessage_.clear();
+                repaint();
+            }
+            return;
+        }
         // Undo or automation can remove a band without going through
         // deleteBell. Retire its inspector before focus loss commits a
         // stale numeric edit to a now-unused slot.

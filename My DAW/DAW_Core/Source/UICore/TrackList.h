@@ -626,10 +626,13 @@ public:
             auto pinkCol = a.color.pink;
             auto rowBounds = bounds;
 
-            // Source: outer glow halo
-            g.setColour(pinkCol.withAlpha(0.08f));
-            g.drawRect(rowBounds.expanded(1.f), 3.f);
+            if (graphics::quality() != graphics::Quality::Low)
+            {
+                // Source: outer glow halo
+                g.setColour(pinkCol.withAlpha(0.08f));
+                g.drawRect(rowBounds.expanded(1.f), 3.f);
 
+            }
             // Strong pink outline
             g.setColour(pinkCol.withAlpha(0.55f));
             g.drawRect(rowBounds.reduced(0.5f), 1.5f);
@@ -653,14 +656,17 @@ public:
             g.setColour(pinkCol.withAlpha(0.25f * intensity));
             g.drawRect(rowBounds.reduced(0.5f), 1.f);
 
-            // Left edge glow
-            g.setColour(pinkCol.withAlpha(0.40f * intensity));
-            g.fillRect(0.f, 0.f, 2.f, bounds.getHeight());
+            if (graphics::quality() != graphics::Quality::Low)
+            {
+                // Left edge glow
+                g.setColour(pinkCol.withAlpha(0.40f * intensity));
+                g.fillRect(0.f, 0.f, 2.f, bounds.getHeight());
 
-            // Right edge glow
-            g.setColour(pinkCol.withAlpha(0.15f * intensity));
-            g.fillRect((float)getWidth() - 2.f, 0.f, 2.f, bounds.getHeight());
+                // Right edge glow
+                g.setColour(pinkCol.withAlpha(0.15f * intensity));
+                g.fillRect((float)getWidth() - 2.f, 0.f, 2.f, bounds.getHeight());
 
+            }
             // Very subtle internal tint
             g.setColour(pinkCol.withAlpha(0.02f * intensity));
             g.fillRect(rowBounds.reduced(1.f));
@@ -673,10 +679,13 @@ public:
              auto goldCol = juce::Colour(0xFFFFC94D);
              auto rowBounds = bounds;
 
-             // Outer glow halo
-             g.setColour(goldCol.withAlpha(0.10f));
-             g.drawRect(rowBounds.expanded(2.f), 4.f);
+             if (graphics::quality() != graphics::Quality::Low)
+             {
+                 // Outer glow halo
+                 g.setColour(goldCol.withAlpha(0.10f));
+                 g.drawRect(rowBounds.expanded(2.f), 4.f);
 
+             }
              // Strong gold outline
              g.setColour(goldCol.withAlpha(0.75f));
              g.drawRect(rowBounds.reduced(0.5f), 2.f);
@@ -707,10 +716,13 @@ public:
              auto cyanCol = juce::Colour(0xFF00FFFF);
              auto rowBounds = bounds;
 
-             // Outer glow halo
-             g.setColour(cyanCol.withAlpha(0.15f));
-             g.drawRect(rowBounds.expanded(1.5f), 3.f);
+             if (graphics::quality() != graphics::Quality::Low)
+             {
+                 // Outer glow halo
+                 g.setColour(cyanCol.withAlpha(0.15f));
+                 g.drawRect(rowBounds.expanded(1.5f), 3.f);
 
+             }
              // Solid cyan outline
              g.setColour(cyanCol.withAlpha(0.8f));
              g.drawRect(rowBounds.reduced(0.5f), 2.f);
@@ -765,7 +777,7 @@ public:
             else if (master)
             {
                 if (g.clipRegionIntersects(masterEyeBounds_.getSmallestIntegerContainer()))
-                    hardware::apexEye(g, masterEyeBounds_, masterLid_);
+                    hardware::apexEye(g, masterEyeBounds_, graphics::quality() == graphics::Quality::Low ? 1.f : masterLid_);
             }
             else
             {
@@ -2541,8 +2553,8 @@ public:
         // visible but empty lane. It remains inside the key's hit target.
         if (hasTrackAutomation())
         {
-            const float pulse = .5f + .5f * std::sin(autoPulsePhase_);
-            const float alpha = visible || muted ? .95f : .58f + .42f * pulse;
+            const float alpha = visible || muted ? .95f : graphics::quality() == graphics::Quality::Low
+                ? .79f : .58f + .42f * (.5f + .5f * std::sin(autoPulsePhase_));
             const float y = face.getBottom() - .15f * face.getHeight();
             g.setColour(accent.interpolatedWith(juce::Colours::white, .18f).withAlpha(alpha));
             g.drawLine(face.getCentreX() - .19f * face.getWidth(), y,
@@ -3289,13 +3301,16 @@ public:
                         getWidth(), targetRow->getHeight()).toFloat();
                     const auto folderBrown = Theme::getInstance().apex.color.folderTimber;
 
-                    // Outer glow halo
-                    for (int i = 3; i >= 1; --i)
+                    if (graphics::quality() != graphics::Quality::Low)
                     {
-                        g.setColour(folderBrown.withAlpha(0.18f / (float)i));
-                        g.drawRoundedRectangle(destBounds.expanded((float)i * 2.f), 4.f, 2.f);
-                    }
+                        // Outer glow halo
+                        for (int i = 3; i >= 1; --i)
+                        {
+                            g.setColour(folderBrown.withAlpha(0.18f / (float)i));
+                            g.drawRoundedRectangle(destBounds.expanded((float)i * 2.f), 4.f, 2.f);
+                        }
 
+                    }
                     // Inner tint + solid border
                     g.setColour(folderBrown.withAlpha(0.16f));
                     g.fillRect(destBounds);

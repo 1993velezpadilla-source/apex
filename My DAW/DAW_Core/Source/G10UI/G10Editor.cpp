@@ -1,5 +1,6 @@
 #include "../CommandCore/PluginEditScope.h"
 #include "G10Editor.h"
+#include "../UICore/GraphicsQuality.h"
 #include "G10LookAndFeel.h"
 #include "../G10Core/G10Processor.h"
 #include "../PluginHostCore/ApexEvoEyeStamp.h"
@@ -272,6 +273,9 @@ void G10Editor::stopScheduler()
 
 void G10Editor::visibilityChanged()
 {
+    pausedByParent_ = false;
+    lastCurveRate_ = -1.0;
+    skipLowAnalysisTick_ = false;
     if (isVisible())
     {
         // Visible: enable the analyzer producer, the UI scheduler and the
@@ -302,7 +306,21 @@ void G10Editor::visibilityChanged()
 
 void G10Editor::timerCallback()
 {
-    schedulerElapsedMs_ += 33;
+    // Some hosts hide the containing window without hiding its children.
+    // Retain the one timer to notice the next reveal without running the FFT.
+    if (getParentComponent() != nullptr && ! isShowing())
+    {
+        if (! pausedByParent_)
+        {
+            pausedByParent_ = true;
+            processor_.setAnalyzerActive (false);
+            analyzer_.setPresentationActive (false);
+            for (auto& fader : faders_) fader->cancelBlink();
+        }
+        return;
+    }
+    if (pausedByParent_) visibilityChanged();
+    const bool low = DAW::graphics::quality() == DAW::graphics::Quality::Low;
 
     // Consume parameter-change dirty flags on the message thread.
     consumeDirtyFlags();
@@ -311,16 +329,31 @@ void G10Editor::timerCallback()
     // Refresh the sample rate every tick: a host rate change discards the
     // partially accumulated window inside setSampleRate, so windows computed
     // with stale frequency mapping are never displayed.
-    analyzer_.setSampleRate (processor_.getSampleRate());
-    analyzer_.tick();
+    const double rate = processor_.getSampleRate();
+    analyzer_.setSampleRate (rate);
+    if (! low || ! skipLowAnalysisTick_) analyzer_.tick();
+    skipLowAnalysisTick_ = low && ! skipLowAnalysisTick_;
 
     // Mini Clean EQ surface: re-read the parameter model so host automation
     // moves nodes / the nominal curve without any mouse interaction, and the
     // curve tracks live edits at the measurement cadence.
     if (eqSurface_ != nullptr)
     {
-        eqSurface_->setSampleRate (processor_.getSampleRate());
-        eqSurface_->refresh();
+        // Direct host automation need not emit a listener notification. Poll
+        // its 17 scalars, but don't rebuild 257 response points when unchanged.
+        const auto bounds = eqSurface_->getLocalBounds();
+        bool changed = lastCurveRate_ != rate || lastCurveBounds_ != bounds;
+        for (int i = kHpf; i < kNumParams; ++i)
+        {
+            const float value = processor_.getG10Parameter (i)->getValue();
+            auto& previous = lastCurveValues_[i - kHpf];
+            changed = changed || previous != value;
+            previous = value;
+        }
+        lastCurveRate_ = rate;
+        lastCurveBounds_ = bounds;
+        eqSurface_->setSampleRate (rate);
+        eqSurface_->refresh (changed);
     }
 
     // Level meters: read the audio-thread per-block peaks (relaxed atomic
@@ -329,6 +362,13 @@ void G10Editor::timerCallback()
         inputMeter_->setLevelDb (processor_.getInputMeterDb());
     if (outputMeter_ != nullptr)
         outputMeter_->setLevelDb (processor_.getOutputMeterDb());
+
+    if (low)
+    {
+        for (auto& fader : faders_) fader->cancelBlink();
+        return;
+    }
+    schedulerElapsedMs_ += 33;
 
     // Blink scheduler: sparse, staggered DECISIONS only. The ~220 ms squash
     // animation itself runs on the display-aware presentation clock inside

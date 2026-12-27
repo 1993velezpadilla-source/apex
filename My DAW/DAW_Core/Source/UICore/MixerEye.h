@@ -1,4 +1,5 @@
 #pragma once
+#include "GraphicsQuality.h"
 #include <juce_graphics/juce_graphics.h>
 
 namespace DAW::hardware
@@ -58,7 +59,7 @@ inline void apexEye(juce::Graphics& g, Box area, float openness)
 
         // Tapered fibres are shared by all channels. Keep sub-pixel detail
         // off small strips to avoid shimmer while the mixer is resized.
-        if (scale >= .15f)
+        if (scale >= .15f && graphics::quality() != graphics::Quality::Low)
         {
             static const auto fibres = []
             {

@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/VisualRepaint.h"
 #include <JuceHeader.h>
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 #include "ApexEssentialProcessors.h"
@@ -70,7 +71,7 @@ public:
         historyIn[historyWrite]=wantedIn;historyOut[historyWrite]=wantedOut;
         repairs[historyWrite]=m.repairs>lastRepairs?float(m.repairs-lastRepairs):0;
         lastRepairs=m.repairs;historyWrite=(historyWrite+1)%historyIn.size();
-        sync();repaint(plot);
+        if (paintClock.due()) { sync(); repaint(plot); }
     }
     void resized() override {
         const int w=getWidth(),h=getHeight(),margin=10;
@@ -283,6 +284,7 @@ private:
         auto& clock=DAW::ApexPresentationClock::instance();clockActive=isShowing();
         if(clockActive)clock.requestContinuousUpdate(this);else clock.releaseContinuousUpdate(this);
     }
+    DAW::graphics::VisualRepaint paintClock;
     void onPresentationTick(double delta) override { advance(delta); }
     void paintWide(juce::Graphics& g,juce::Rectangle<float> a) {
         using namespace APEX::SpaceUI;
@@ -327,7 +329,9 @@ private:
                 if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
             }
             const auto colour=channel==0?skin.trace:skin.paper;
-            g.setColour(colour.withAlpha(.07f));g.strokePath(path,juce::PathStrokeType(7));
+            if (DAW::graphics::quality()!=DAW::graphics::Quality::Low) {
+                g.setColour(colour.withAlpha(.07f));g.strokePath(path,juce::PathStrokeType(7));
+            }
             const float thickness=chorus?1.4f:1.2f+float(std::abs(dials[3].getValue())*.018);
             g.setColour(colour.withAlpha(float(.2+.75*mix)));g.strokePath(path,juce::PathStrokeType(thickness));
         }

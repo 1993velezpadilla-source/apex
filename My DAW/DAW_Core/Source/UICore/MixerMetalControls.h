@@ -81,8 +81,11 @@ inline void fader(juce::Graphics& g, Box b, bool horizontal, bool down)
     body.lineTo(.11f*w, .99f*h); body.lineTo(.01f*w, .69f*h);
     body.lineTo(.09f*w, .5f*h); body.lineTo(.01f*w, .31f*h);
     body.closeSubPath();
-    g.setColour(Colour(0x96000000));
-    g.strokePath(body, juce::PathStrokeType(stroke*2.5f, juce::PathStrokeType::curved));
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        g.setColour(Colour(0x96000000));
+        g.strokePath(body, juce::PathStrokeType(stroke*2.5f, juce::PathStrokeType::curved));
+    }
     auto satin = Ramp::vertical(Colour(0xff605e65), 0.f, Colour(0xff39353a), h);
     satin.addColour(.22, Colour(0xffd2cfd2));
     satin.addColour(.25, Colour(0xfffaf8fa));
@@ -148,8 +151,11 @@ inline void key(juce::Graphics& g, Box b, const juce::String& label, bool active
     const auto edge = octagon(outline, .17f*h);
     const auto cap = octagon(top, .135f*h);
     const auto ink = arm ? Colour(0xffff233e) : accent;
-    g.setColour(Colour(0x96000000));
-    g.strokePath(edge, juce::PathStrokeType(juce::jmin(3.f, .085f*h)));
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        g.setColour(Colour(0x96000000));
+        g.strokePath(edge, juce::PathStrokeType(juce::jmin(3.f, .085f*h)));
+    }
     auto bevel = Ramp::vertical(Colour(0xffe7e5e6), Colour(0xff101014), outline);
     bevel.addColour(.11, Colour(0xff66656a)); bevel.addColour(.19, Colour(0xff302f32));
     bevel.addColour(.77, Colour(0xff6d6a6b)); bevel.addColour(.84, Colour(0xffacabaf));
@@ -170,7 +176,10 @@ inline void key(juce::Graphics& g, Box b, const juce::String& label, bool active
         const auto led = top.withSizeKeepingCentre(.395f*h,.395f*h);
         if (active)
         {
-            g.setColour(ink.withAlpha(.26f)); g.fillEllipse(led.expanded(.08f*h));
+            if (graphics::quality() != graphics::Quality::Low)
+            {
+                g.setColour(ink.withAlpha(.26f)); g.fillEllipse(led.expanded(.08f*h));
+            }
             g.setColour(ink); g.fillEllipse(led);
         }
         else
@@ -206,8 +215,11 @@ inline void dial(juce::Graphics& g, Box b, float value)
     const auto rim = b.withSizeKeepingCentre(d,d).translated(0.f,.047f*d);
     const float cx = rim.getCentreX(), cy = rim.getCentreY();
     const auto cyan = Colour(0xff01f1fa);
-    g.setColour(Colour(0xb5000000));
-    g.fillEllipse(rim.expanded(.025f*d).translated(0.f,.016f*d));
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        g.setColour(Colour(0xb5000000));
+        g.fillEllipse(rim.expanded(.025f*d).translated(0.f,.016f*d));
+    }
     auto steel = Ramp::vertical(Colour(0xffa9a6a5), Colour(0xff5c5a5a), rim);
     steel.addColour(.18, Colour(0xffefeded)); steel.addColour(.44, Colour(0xff565359));
     steel.addColour(.64, Colour(0xff343336)); steel.addColour(.88, Colour(0xffb5b1b2));
@@ -259,7 +271,10 @@ inline void dial(juce::Graphics& g, Box b, float value)
     const auto pointer = juce::Point<float>(std::sin(angle), -std::cos(angle)) * d;
     const juce::Line<float> index(rim.getCentre()+pointer*.135f, rim.getCentre()+pointer*.484f);
     const float width = juce::jmax(1.3f,.061f*d);
-    g.setColour(cyan.withAlpha(.14f)); g.drawLine(index, 1.75f*width);
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        g.setColour(cyan.withAlpha(.14f)); g.drawLine(index, 1.75f*width);
+    }
     g.setColour(cyan); g.drawLine(index, width);
     if (b.getWidth() >= 34.f && d >= 13.f)
     {
@@ -311,11 +326,14 @@ inline void pan(juce::Graphics& g, Box b, float value)
     auto neon = Ramp::horizontal(magenta,cx-half,violet,cx+half);
     neon.addColour(.42, Colour(0xffff70ce));
     neon.addColour(.66, Colour(0xffd185ff));
-    auto halo = neon;
-    halo.multiplyOpacity(.085f);
-    g.setGradientFill(halo);
-    g.strokePath(arc, juce::PathStrokeType(line*5.f));
-    g.strokePath(arc, juce::PathStrokeType(line*2.6f));
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        auto halo = neon;
+        halo.multiplyOpacity(.085f);
+        g.setGradientFill(halo);
+        g.strokePath(arc, juce::PathStrokeType(line*5.f));
+        g.strokePath(arc, juce::PathStrokeType(line*2.6f));
+    }
     g.setGradientFill(neon);
     g.strokePath(arc, juce::PathStrokeType(line));
     if (b.getWidth() >= 52.f && h >= 23.f)

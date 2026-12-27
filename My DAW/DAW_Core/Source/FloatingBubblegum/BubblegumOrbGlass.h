@@ -1,6 +1,7 @@
 #pragma once
 #include "BubblegumOrbDripCore.h"
 #include "../UICore/MixerHardware.h"
+#include "../UICore/GraphicsQuality.h"
 
 namespace DAW::orbGlass
 {
@@ -10,6 +11,7 @@ inline void drawOrbGlass(juce::Graphics& g, juce::Point<float> centre, float rad
                          const BubblegumOrbDripCore::DripState& edge,
                          float glow, float light, bool active, double seconds)
 {
+    const bool detailed = graphics::quality() != graphics::Quality::Low;
     const float x = centre.x, y = centre.y, r = radius;
     const auto pink = juce::Colour(0xffff21ab), cyan = juce::Colour(0xff05eaff);
     const auto white = juce::Colours::white;
@@ -31,8 +33,11 @@ inline void drawOrbGlass(juce::Graphics& g, juce::Point<float> centre, float rad
         shell.quadraticTo(points[i], (points[i] + points[(i + 1) % n]) * 0.5f);
     shell.closeSubPath();
 
-    g.setColour(juce::Colours::black.withAlpha(.42f));
-    g.fillPath(shell, juce::AffineTransform::translation(0.f, 1.8f));
+    if (detailed)
+    {
+        g.setColour(juce::Colours::black.withAlpha(.42f));
+        g.fillPath(shell, juce::AffineTransform::translation(0.f, 1.8f));
+    }
     juce::ColourGradient gel(juce::Colour(0xf40a081d), x, y,
                              juce::Colour(0xff482688), x, y + r, true);
     gel.addColour(.68, juce::Colour(0xf00e0c24));
@@ -55,11 +60,14 @@ inline void drawOrbGlass(juce::Graphics& g, juce::Point<float> centre, float rad
     rim.addColour(.29, juce::Colour(0xffec4bff));
     rim.addColour(.54, juce::Colour(0xff9875ff));
     rim.addColour(.77, juce::Colour(0xff4783ff));
-    auto bloom = rim;
-    bloom.multiplyOpacity(.04f + .14f * glow);
-    g.setGradientFill(bloom);
-    g.strokePath(shell, juce::PathStrokeType(4.8f));
-    g.strokePath(shell, juce::PathStrokeType(2.65f));
+    if (detailed)
+    {
+        auto bloom = rim;
+        bloom.multiplyOpacity(.04f + .14f * glow);
+        g.setGradientFill(bloom);
+        g.strokePath(shell, juce::PathStrokeType(4.8f));
+        g.strokePath(shell, juce::PathStrokeType(2.65f));
+    }
     g.setGradientFill(rim);
     g.strokePath(shell, juce::PathStrokeType(active ? 1.55f : 1.15f));
 

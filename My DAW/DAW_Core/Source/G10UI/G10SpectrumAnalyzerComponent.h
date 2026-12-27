@@ -214,6 +214,7 @@ private:
     ApexInteractiveEQSurface* eqSurface_ = nullptr;
     double sampleRate_ = 48000.0;
     bool presentationActive_ = false;
+    double pendingPresentationSeconds_ = 0.0;
     float scaleHint_ = 1.0f; // editor content scale (for label density)
 
     // Preallocated, GUI-thread-owned (all sized in the constructor).

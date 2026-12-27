@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/VisualRepaint.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Opto 2A â€” tactile rack editor, drawn entirely in JUCE (no embedded
 // Teletronix/UA artwork). Inspired by classic LA-2A hardware control layout.
@@ -493,6 +494,7 @@ private:
 
     void timerCallback() override
     {
+        if(!isShowing()) return;
         if(activeValueControl_==nullptr && valueReadout_.isVisible()
            && valueReadoutHideAtMs_>0.0
            && juce::Time::getMillisecondCounterHiRes()>=valueReadoutHideAtMs_)
@@ -523,7 +525,12 @@ private:
         // switching modes so the needle never interpolates between sources.
         if(mode!=lastMeterMode_ || mode!=0) needle_=target;
         else needle_+=(target-needle_)*0.18f;
+        const bool modeChanged = mode != lastMeterMode_;
         lastMeterMode_=mode;
+        const bool powerChanged = paintedPower_ != power_.getToggleState();
+        if (!modeChanged && !powerChanged && (!paintClock_.due() || needle_ == paintedNeedle_)) return;
+        paintedPower_ = power_.getToggleState();
+        paintedNeedle_ = needle_;
         if(isPortrait())
         {
             repaint(faceRect(15,51,290,159));
@@ -544,6 +551,9 @@ private:
     double valueReadoutHideAtMs_ = 0.0;
     juce::ToggleButton limit_,power_;
     int lastMeterMode_=-1;
+    DAW::graphics::VisualRepaint paintClock_;
+    bool paintedPower_ = false;
+    float paintedNeedle_ = -1.f;
     float needle_=OptoVuScale::deflection(0.0f);
 };
 

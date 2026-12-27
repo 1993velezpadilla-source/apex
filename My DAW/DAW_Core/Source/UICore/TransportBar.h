@@ -1553,15 +1553,23 @@ private:
             const float readoutH = tb.getHeight();
             auto barBeatArea = tb.removeFromTop(readoutH * barBeatFraction);
 
-            // Bar/beat LED — magenta creative-energy emphasis (real transport value)
-            static const juce::Font barBeatFont(juce::Font::getDefaultMonospacedFontName(), 13.f, juce::Font::bold);
-            g.setFont(barBeatFont);
-            g.setColour(a.color.magentaBright.withAlpha(0.20f));
-            auto posStr = juce::String::formatted("%03d : %d", readout.bar, readout.beat);
-            g.drawText(posStr, barBeatArea.translated(0, 1), juce::Justification::centred);
-            g.setColour(a.color.magentaBright);
-            g.drawText(posStr, barBeatArea, juce::Justification::centred);
+            // Skip untouched text layout when only the clock line is dirty.
+            const bool shadow = graphics::quality() != graphics::Quality::Low;
+            if (g.clipRegionIntersects(barBeatArea.expanded(0.f, 2.f).getSmallestIntegerContainer()))
+            {
+                static const juce::Font barBeatFont(juce::Font::getDefaultMonospacedFontName(), 13.f, juce::Font::bold);
+                g.setFont(barBeatFont);
+                const auto posStr = juce::String::formatted("%03d : %d", readout.bar, readout.beat);
+                if (shadow)
+                {
+                    g.setColour(a.color.magentaBright.withAlpha(0.20f));
+                    g.drawText(posStr, barBeatArea.translated(0, 1), juce::Justification::centred);
+                }
+                g.setColour(a.color.magentaBright);
+                g.drawText(posStr, barBeatArea, juce::Justification::centred);
+            }
 
+            if (!g.clipRegionIntersects(tb.expanded(0.f, 2.f).getSmallestIntegerContainer())) return;
             // Playhead clock — HH:MM:SS.mmm, cyan signal LED, monospaced tabular
             const auto totalMs = readout.milliseconds;
             const int hh = (int) (totalMs / 3600000);
@@ -1576,8 +1584,11 @@ private:
             const float scale = juce::jmin(1.f, tb.getWidth() / juce::jmax(1.f, (float)width),
                                             tb.getHeight() / 14.f);
             g.setFont(clockFont.withHeight(juce::jmax(1.f, 14.f * scale)));
-            g.setColour(a.color.cyan.withAlpha(0.20f));
-            g.drawText(clockStr, tb.translated(0, 1), juce::Justification::centred);
+            if (shadow)
+            {
+                g.setColour(a.color.cyan.withAlpha(0.20f));
+                g.drawText(clockStr, tb.translated(0, 1), juce::Justification::centred);
+            }
             g.setColour(a.color.cyan);
             g.drawText(clockStr, tb, juce::Justification::centred);
         }

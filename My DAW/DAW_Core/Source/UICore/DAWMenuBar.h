@@ -461,6 +461,12 @@ private:
     };
     HeaderButton projectButton_{"Project"}, settingsButton_{"Settings"}, notepadButton_{"Notes"};
 
+    static juce::String qualityLabel()
+    {
+        return juce::String(graphics::followsDevice ? "Graphics Quality (Auto, " : "Graphics Quality (")
+             + graphics::name(graphics::quality()) + ")";
+    }
+
     void showPhoneMenu(const juce::String& page)
     {
         const bool project = page == "Project";
@@ -481,7 +487,7 @@ private:
 
             commands.push_back(std::move(action));
             const auto label = item.label == "Graphics Quality..."
-                ? juce::String("Graphics Quality (") + graphics::name(graphics::quality()) + ")"
+                ? qualityLabel()
                 : item.label.replace("...", "");
             entries.push_back({static_cast<int>(commands.size()), label, {}, false});
             if (project && item.actionId == ActionID::ProjectOpen && recentProjects)
@@ -730,7 +736,7 @@ private:
             // Standard item with optional shortcut hint
             juce::PopupMenu::Item pi(item.label);
             if (item.label == "Graphics Quality...")
-                pi.text = juce::String("Graphics Quality (") + graphics::name(graphics::quality()) + ")...";
+                pi.text = qualityLabel() + "...";
 
             // Resolve the effective action: prefer explicit action, otherwise dispatch via ActionManager
             auto effectiveAction = item.action;

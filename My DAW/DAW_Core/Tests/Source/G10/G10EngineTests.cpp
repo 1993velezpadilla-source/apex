@@ -143,6 +143,7 @@ public:
         testMonoStereoDeterminism();
         testBlockSizeInvariance();
         testSampleRateMatrix();
+        testMiniEqReprepare();
         testCurveFamilies();
         testSmoothing();
         testBypass();
@@ -150,6 +151,36 @@ public:
     }
 
     // ------------------------------------------------------------------
+
+    void testMiniEqReprepare()
+    {
+        beginTest ("Mini EQ refreshes unchanged tuning at a new rate and channel count");
+        using APEX::G10::G10MiniEqCore;
+        G10MiniEqCore reused, fresh;
+        G10MiniEqCore::Targets targets;
+        targets.hpfNorm = 0.18f;
+        targets.lpfNorm = 0.92f;
+        targets.bell[0] = { true, false, 0.6f, 4.5f, 0.45f };
+        targets.bell[1] = { true, false, 0.4f, -3.0f, 0.2f };
+
+        constexpr int frames = 192;
+        juce::AudioBuffer<float> a (2, frames), b (2, frames);
+        reused.prepare (44100.0, 1);
+        fillBoundedSignal (a, 44100.0, 960.0);
+        reused.processBlock (a.getArrayOfWritePointers(), frames, targets);
+
+        // Same controls after device reconfiguration. Both channels must now
+        // start with the 96 kHz coefficients and freshly cleared filter state.
+        reused.prepare (96000.0, 2);
+        fresh.prepare (96000.0, 2);
+        fillBoundedSignal (a, 96000.0, 960.0);
+        b.makeCopyOf (a);
+        reused.processBlock (a.getArrayOfWritePointers(), frames, targets);
+        fresh.processBlock (b.getArrayOfWritePointers(), frames, targets);
+        for (int ch = 0; ch < 2; ++ch)
+            expect (std::equal (a.getReadPointer (ch), a.getReadPointer (ch) + frames,
+                                b.getReadPointer (ch)));
+    }
 
     void testNeutralPath()
     {

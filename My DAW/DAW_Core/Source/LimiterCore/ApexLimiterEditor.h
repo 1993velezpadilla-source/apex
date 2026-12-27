@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/VisualRepaint.h"
 #include "../CommandCore/PluginEditScope.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Bubblegum Limiter. Original JUCE implementation, visually inspired by
@@ -388,8 +389,8 @@ public:
         g.fillRoundedRectangle(panel.toFloat(),8);
         g.setColour(juce::Colour(0xff35313d));
         g.drawRoundedRectangle(panel.toFloat(),8,1);
-        paintPlot(g);
-        paintMeters(g);
+        if (g.clipRegionIntersects(plot_.expanded(2))) paintPlot(g);
+        if (g.clipRegionIntersects(meters_.expanded(2))) paintMeters(g);
         for (auto* slider : {&gain_,&ceiling_,&lookahead_,&attack_,&release_,&link_,&releaseLink_})
             if (slider->isVisible()) caption(g,slider->getName(),*slider,slider==&gain_ || slider==&ceiling_);
         draw(g,"STYLE",styleCaption_.toFloat(),10,muted);
@@ -820,6 +821,7 @@ private:
     }
     void timerCallback() override
     {
+        if (!isShowing()) return;
         auto reflect=[this](juce::Slider& slider,int i){
             if (slider.isMouseButtonDown()) return;
             for (auto* child : slider.getChildren())
@@ -855,9 +857,44 @@ private:
             displayOutput_[ch] = juce::jmax(peak,displayOutput_[ch]*0.91f);
             heldOutput_[ch] = juce::jmax(heldOutput_[ch],peak);
         }
-        repaint();
+        // Preserve the 30 Hz peak hold and release. Invalidate just the moving
+        // plot and meters, skipping the full set of controls and the title.
+        if (!paintClock_.due() && !isMouseButtonDown(true)) return;
+        const auto end = processor_.displayFramesPublished();
+        const auto ceiling = ceiling_.getValue();
+        const auto reduction = processor_.meterReduction();
+        if (end != paintedEnd_ || ceiling != paintedCeiling_ || reduction != paintedReduction_)
+        {
+            paintedEnd_ = end;
+            paintedCeiling_ = ceiling;
+            paintedReduction_ = reduction;
+            repaint(plot_);
+        }
+        const auto lufs = processor_.meterIntegratedLufs();
+        const auto range = processor_.meterLoudnessRange();
+        if (paintedOutput_ != displayOutput_ || paintedHold_ != heldOutput_
+            || lufs != paintedLufs_ || range != paintedRange_)
+        {
+            paintedOutput_ = displayOutput_;
+            paintedHold_ = heldOutput_;
+            paintedLufs_ = lufs;
+            paintedRange_ = range;
+            repaint(meters_);
+        }
+        const auto pending = processor_.audioOversamplingChangePending();
+        if (pending != paintedPending_)
+        {
+            paintedPending_ = pending;
+            if (expanded_) repaint(controls_);
+        }
     }
 
+    DAW::graphics::VisualRepaint paintClock_;
+    uint32_t paintedEnd_ = 0;
+    double paintedCeiling_ = 0.0;
+    float paintedReduction_ = 0, paintedLufs_ = 0, paintedRange_ = 0;
+    bool paintedPending_ = false;
+    std::array<float,2> paintedOutput_{}, paintedHold_{};
     Processor& processor_;
     LimiterLookAndFeel skin_;
     DAW::NativeParameterSlider gain_,ceiling_,lookahead_,attack_,release_,link_,releaseLink_;

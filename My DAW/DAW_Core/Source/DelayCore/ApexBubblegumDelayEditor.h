@@ -326,6 +326,7 @@ private:
     }
     void timerCallback() override
     {
+        if (!isShowing()) return;
         syncFromParameters();
         const double bpm=processor_.getHostTempoForDisplay();
         std::array<float,ParameterCount> values{};

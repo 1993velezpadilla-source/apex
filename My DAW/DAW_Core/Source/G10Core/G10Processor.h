@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "G10Types.h"
+#include <atomic>
 #include "G10CurveEngineCore.h"
 #include "G10AnalogEngineCore.h"
 #include "G10MiniEqCore.h"
@@ -30,7 +31,7 @@ class G10Editor; // defined in Source/G10UI/G10Editor.h (implemented in G10Proce
 //
 // Thread contract: the host writes setValue() (control thread) and the audio
 // thread reads getValue()/getUnitsValue() — the canonical JUCE parameter
-// pattern (plain float storage, no locks, no allocation).
+// pattern. Shared reads, including editor polling, use relaxed atomics.
 // ============================================================================
 
 class G10Parameter final : public juce::AudioProcessorParameterWithID
@@ -61,11 +62,11 @@ public:
 
     // ---- AudioProcessorParameter (pure virtuals) -------------------------
 
-    float getValue() const override { return value_; }
+    float getValue() const override { return value_.load (std::memory_order_relaxed); }
 
     void setValue (float newValue) override
     {
-        value_ = juce::jlimit (0.0f, 1.0f, newValue);
+        value_.store (juce::jlimit (0.0f, 1.0f, newValue), std::memory_order_relaxed);
     }
 
     float getDefaultValue() const override { return toNormalized (defaultValue_); }
@@ -114,9 +115,9 @@ public:
 
     /** Current value in product units (dB for Band/Trim, 0/1 for Toggle,
         normalized 0..1 for the Mini EQ laws). */
-    float getUnitsValue() const noexcept { return fromNormalized (value_); }
+    float getUnitsValue() const noexcept { return fromNormalized (getValue()); }
 
-    bool getBool() const noexcept { return value_ >= 0.5f; }
+    bool getBool() const noexcept { return getValue() >= 0.5f; }
 
 private:
     static juce::String formatHz (float hz) noexcept
@@ -148,7 +149,8 @@ private:
 
     const Kind kind_;
     const float minValue_, maxValue_, defaultValue_;
-    float value_;
+    static_assert (std::atomic<float>::is_always_lock_free);
+    std::atomic<float> value_;
 };
 
 // ============================================================================
@@ -418,12 +420,13 @@ public:
 
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
     {
-        // Adopt control-plane targets (JUCE canonical plain-float reads).
-        engine_.setInputTargetDb (params_[kInput]->getUnitsValue());
-        for (int b = 0; b < kNumBands; ++b)
-            engine_.setBandTargetGainDb (b, params_[kBand31 + b]->getUnitsValue());
-        engine_.setOutputTargetDb (params_[kOutput]->getUnitsValue());
-        engine_.setBypassTarget (params_[kBypass]->getBool());
+        // Adopt each target once per block, including during quality transitions.
+        const float inputDb = params_[kInput]->getUnitsValue();
+        const float outputDb = params_[kOutput]->getUnitsValue();
+        const bool bypass = params_[kBypass]->getBool();
+        engine_.setInputTargetDb (inputDb);
+        engine_.setOutputTargetDb (outputDb);
+        engine_.setBypassTarget (bypass);
 
         // Canonical identity: the analog path is always active. The legacy
         // g10.analog / g10.quality values are serialized for compatibility
@@ -433,15 +436,16 @@ public:
 
         // Keep the analog chains' targets in sync so they stay warm while
         // idle and resume smoothly when the analog path becomes active.
-        analogNormal_.setInputTargetDb (params_[kInput]->getUnitsValue());
-        analogNormal_.setOutputTargetDb (params_[kOutput]->getUnitsValue());
-        analogNormal_.setBypassTarget (params_[kBypass]->getBool());
-        analogHq_.setInputTargetDb (params_[kInput]->getUnitsValue());
-        analogHq_.setOutputTargetDb (params_[kOutput]->getUnitsValue());
-        analogHq_.setBypassTarget (params_[kBypass]->getBool());
+        analogNormal_.setInputTargetDb (inputDb);
+        analogNormal_.setOutputTargetDb (outputDb);
+        analogNormal_.setBypassTarget (bypass);
+        analogHq_.setInputTargetDb (inputDb);
+        analogHq_.setOutputTargetDb (outputDb);
+        analogHq_.setBypassTarget (bypass);
         for (int b = 0; b < kNumBands; ++b)
         {
             const float db = params_[kBand31 + b]->getUnitsValue();
+            engine_.setBandTargetGainDb (b, db);
             analogNormal_.setBandTargetGainDb (b, db);
             analogHq_.setBandTargetGainDb (b, db);
         }
@@ -456,15 +460,14 @@ public:
         // AFTER the Input trim (the trim is a linear gain, so dB adds).
         // Written once per host block; the UI reads it on its 30 Hz timer.
         inputMeterDb_.store (blockPeakDb (buffer, numChannels, numSamples)
-                             + params_[kInput]->getUnitsValue(),
+                             + inputDb,
                              std::memory_order_relaxed);
 
-        // Clean Mini EQ targets: plain-float reads of the current parameter
-        // values (canonical JUCE pattern; no locks, no allocation).
+        // Clean Mini EQ targets use the same block's bypass value.
         G10MiniEqCore::Targets miniEqTargets;
         miniEqTargets.hpfNorm = params_[kHpf]->getValue();
         miniEqTargets.lpfNorm = params_[kLpf]->getValue();
-        miniEqTargets.bypass = params_[kBypass]->getBool();
+        miniEqTargets.bypass = bypass;
         for (int b = 0; b < G10MiniEqCore::kMaxBells; ++b)
         {
             const int base = kBell1Enabled + b * 4;

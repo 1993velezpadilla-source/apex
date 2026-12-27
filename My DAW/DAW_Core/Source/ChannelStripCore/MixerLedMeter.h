@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include <juce_graphics/juce_graphics.h>
 
 namespace DAW::hardware
@@ -23,9 +24,10 @@ public:
         // stops as the thumb centre and the marks (including odd cap heights).
         const float pad = horizontal ? 0.f : verticalTravelInset;
         if (area.getHeight() <= 2.f * pad) return;
+        const bool glow = graphics::quality() != graphics::Quality::Low;
         if (area != area_ || horizontal != horizontal_ || warning != warning_ || unity != unity_
-            || scale != scale_ || pad != pad_)
-            prepare(area, horizontal, warning, unity, scale, pad);
+            || scale != scale_ || pad != pad_ || glow != glow_)
+            prepare(area, horizontal, warning, unity, scale, pad, glow);
 
         juce::Graphics::ScopedSaveState state(g);
         g.setOpacity(1.f);
@@ -91,10 +93,11 @@ private:
         return green.interpolatedWith(lime, (t - .80f) / .20f);
     }
 
-    void prepare(juce::Rectangle<float> area, bool horizontal, float warning, float unity, float scale, float pad)
+    void prepare(juce::Rectangle<float> area, bool horizontal, float warning, float unity, float scale, float pad, bool glow)
     {
         area_ = area;
         pad_ = pad;
+        glow_ = glow;
         horizontal_ = horizontal;
         warning_ = warning;
         unity_ = unity;
@@ -140,13 +143,16 @@ private:
                 const float r = juce::jmin(.85f, cell.getWidth() * .16f, cell.getHeight() * .16f);
                 off.setColour(juce::Colour(0xff1c1c1f));
                 off.fillRoundedRectangle(cell, r);
-                // A halo must not spill over the next threshold or stereo lane.
-                const auto slot = horizontal ? lane.withX(start).withWidth(pitch)
-                                             : lane.withY(lane.getBottom() - start - pitch).withHeight(pitch);
-                on.setColour(colour.withAlpha(.12f));
-                on.fillRoundedRectangle(cell.expanded(1.8f).getIntersection(slot), r + 1.5f);
-                on.setColour(colour.withAlpha(.25f));
-                on.fillRoundedRectangle(cell.expanded(.55f).getIntersection(slot), r + .55f);
+                if (glow)
+                {
+                    // A halo must not spill over the next threshold or stereo lane.
+                    const auto slot = horizontal ? lane.withX(start).withWidth(pitch)
+                                                 : lane.withY(lane.getBottom() - start - pitch).withHeight(pitch);
+                    on.setColour(colour.withAlpha(.12f));
+                    on.fillRoundedRectangle(cell.expanded(1.8f).getIntersection(slot), r + 1.5f);
+                    on.setColour(colour.withAlpha(.25f));
+                    on.fillRoundedRectangle(cell.expanded(.55f).getIntersection(slot), r + .55f);
+                }
                 on.setColour(colour);
                 on.fillRoundedRectangle(cell, r);
             }
@@ -157,7 +163,7 @@ private:
     juce::Rectangle<float> area_, channels_[2];
     float length_ = 0.f, pad_ = 0.f, scale_ = 0.f, warning_ = 0.f, unity_ = 0.f;
     int cells_ = 0, warningCell_ = 0, unityCell_ = 0;
-    bool horizontal_ = false;
+    bool horizontal_ = false, glow_ = true;
 };
 
 inline void ledMeter(juce::Graphics& g, juce::Rectangle<float> bounds, bool horizontal,

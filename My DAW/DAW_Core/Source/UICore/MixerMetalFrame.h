@@ -3,6 +3,7 @@
 #include <juce_graphics/juce_graphics.h>
 #include "MixerCableGeometry.h"
 #include "ChampagneSelection.h"
+#include "GraphicsQuality.h"
 
 namespace DAW::hardware
 {
@@ -53,15 +54,18 @@ inline void edge(juce::Graphics& g, const juce::Path& path, Ink ink, float width
 // follow the same machined edge and are stable at fractional display scales.
 inline void seam(juce::Graphics& g, const juce::Path& path, Point hot, Ink hue, float width)
 {
-    const float r = width * 14.f;
-    Ramp bloom(hue.withAlpha(.46f), hot, hue.withAlpha(0.f), hot.translated(r, 0.f), true);
-    bloom.addColour(.36, hue.withAlpha(.15f));
-    bloom.addColour(.68, hue.withAlpha(.045f));
-    g.setGradientFill(bloom);
-    g.fillRect(hot.x - r, hot.y - r, 2.f * r, 2.f * r);
-    edge(g, path, hue.withAlpha(.09f), 7.f * width);
-    edge(g, path, hue.withAlpha(.16f), 4.f * width);
-    edge(g, path, hue.withAlpha(.35f), 2.25f * width);
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        const float r = width * 14.f;
+        Ramp bloom(hue.withAlpha(.46f), hot, hue.withAlpha(0.f), hot.translated(r, 0.f), true);
+        bloom.addColour(.36, hue.withAlpha(.15f));
+        bloom.addColour(.68, hue.withAlpha(.045f));
+        g.setGradientFill(bloom);
+        g.fillRect(hot.x - r, hot.y - r, 2.f * r, 2.f * r);
+        edge(g, path, hue.withAlpha(.09f), 7.f * width);
+        edge(g, path, hue.withAlpha(.16f), 4.f * width);
+        edge(g, path, hue.withAlpha(.35f), 2.25f * width);
+    }
     edge(g, path, hue, width);
     edge(g, path, hue.interpolatedWith(juce::Colours::white, .62f), width * .39f);
 }
@@ -77,7 +81,8 @@ inline void enamel(juce::Graphics& g, const juce::Path& face, float w, float h, 
     black.addColour(.85, Ink(selected ? 0xff242038 : 0xff151517));
     g.setGradientFill(black);
     g.fillPath(face);
-    edge(g, face, Ink(0xb5000000), line * 2.7f);
+    if (graphics::quality() != graphics::Quality::Low)
+        edge(g, face, Ink(0xb5000000), line * 2.7f);
     edge(g, face, Ink(0x608c8b96), line * .66f);
 }
 

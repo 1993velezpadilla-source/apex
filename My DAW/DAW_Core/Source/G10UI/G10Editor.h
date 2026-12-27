@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "G10SpectrumAnalyzerComponent.h"
+#include "../G10Core/G10Types.h"
 #include "G10BandFaderComponent.h"
 #include "G10RotaryKnobComponent.h"
 #include "G10LevelMeterComponent.h"
@@ -123,6 +124,11 @@ private:
     // clock inside G10EyeHandleComponent.
     int blinkNextMs_[10] = {};
     int schedulerElapsedMs_ = 0;
+    bool pausedByParent_ = false;
+    bool skipLowAnalysisTick_ = false;
+    double lastCurveRate_ = -1.0;
+    juce::Rectangle<int> lastCurveBounds_;
+    float lastCurveValues_[kNumParams - kHpf] {};
 
     // Parameter-change dirty flags. AudioProcessorListener callbacks are NOT
     // guaranteed to arrive on the message thread, so parameterChanged() only

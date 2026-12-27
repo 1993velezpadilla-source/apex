@@ -223,6 +223,8 @@ public:
 
     void reset() noexcept
     {
+        hpfCoeffNorm_ = lpfCoeffNorm_ = -1.0f;
+        for (auto& tuning : bellTuning_) tuning = {};
         hpfMix_ = 0.0f;
         lpfMix_ = 0.0f;
         bypassMix_ = 1.0f; // not bypassed by default
@@ -345,6 +347,35 @@ public:
                 advanceMix (bellMix_[i], wantsActive ? 1.0f : 0.0f, c);
             }
 
+            // Exact keys follow the smoothed controls on every sample. Build
+            // coefficients only on a change, keeping the delay states warm.
+            if (hpfMix_ != 0.0f && hpfCoeffNorm_ != hpfSmoothedNorm_)
+            {
+                hpfCoeffNorm_ = hpfSmoothedNorm_;
+                const float fc = hpfHzFromNorm (hpfCoeffNorm_);
+                for (int ch = 0; ch < channels; ++ch)
+                    hpfSvf_[ch].setCoefficients (fc, butterQ, (float) sampleRate_);
+            }
+            if (lpfMix_ != 0.0f && lpfCoeffNorm_ != lpfSmoothedNorm_)
+            {
+                lpfCoeffNorm_ = lpfSmoothedNorm_;
+                const float fc = lpfHzFromNorm (lpfCoeffNorm_);
+                for (int ch = 0; ch < channels; ++ch)
+                    lpfSvf_[ch].setCoefficients (fc, butterQ, (float) sampleRate_);
+            }
+            for (int i = 0; i < kMaxBells; ++i)
+            {
+                auto& key = bellTuning_[i];
+                if (bellMix_[i] == 0.0f || bellSmoothedGainDb_[i] == 0.0f) continue;
+                if (key.freq == bellSmoothedFreqNorm_[i] && key.gain == bellSmoothedGainDb_[i]
+                    && key.q == bellSmoothedQNorm_[i]) continue;
+                key = { bellSmoothedFreqNorm_[i], bellSmoothedGainDb_[i], bellSmoothedQNorm_[i] };
+                const float fc = bellHzFromNorm (key.freq);
+                const float q = bellQFromNorm (key.q);
+                for (int ch = 0; ch < channels; ++ch)
+                    bellBiquads_[i][ch].setCoefficients (fc, q, (float) sampleRate_, key.gain);
+            }
+
             for (int ch = 0; ch < channels; ++ch)
             {
                 float x = data[ch][sample];
@@ -353,9 +384,7 @@ public:
                 // HPF (2nd-order Butterworth, true OFF via mix ramp).
                 if (hpfMix_ != 0.0f)
                 {
-                    const float fc = hpfHzFromNorm (hpfSmoothedNorm_);
                     auto& svf = hpfSvf_[ch];
-                    svf.setCoefficients (fc, butterQ, (float) sampleRate_);
                     float low, band, high;
                     svf.process (x, low, band, high);
                     x = dry * (1.0f - hpfMix_) + high * hpfMix_;
@@ -370,10 +399,7 @@ public:
                     if (gainDb == 0.0f)
                         continue; // enabled at exactly 0 dB: no sample difference
 
-                    const float fc = bellHzFromNorm (bellSmoothedFreqNorm_[i]);
-                    const float q = bellQFromNorm (bellSmoothedQNorm_[i]);
                     auto& bq = bellBiquads_[i][ch];
-                    bq.setCoefficients (fc, q, (float) sampleRate_, gainDb);
                     const float dryBell = x;
                     const float wetBell = bq.process (x);
                     x = dryBell * (1.0f - bellMix_[i]) + wetBell * bellMix_[i];
@@ -382,9 +408,7 @@ public:
                 // LPF (2nd-order Butterworth, true OFF via mix ramp).
                 if (lpfMix_ != 0.0f)
                 {
-                    const float fc = lpfHzFromNorm (lpfSmoothedNorm_);
                     auto& svf = lpfSvf_[ch];
-                    svf.setCoefficients (fc, butterQ, (float) sampleRate_);
                     float low, band, high;
                     svf.process (x, low, band, high);
                     x = dry * (1.0f - lpfMix_) + low * lpfMix_;
@@ -585,6 +609,10 @@ private:
     float bellSmoothedFreqNorm_[kMaxBells] = {};
     float bellSmoothedGainDb_[kMaxBells] = {};
     float bellSmoothedQNorm_[kMaxBells] = {};
+
+    struct BellTuning { float freq = -1.0f, gain = 0.0f, q = -1.0f; };
+    BellTuning bellTuning_[kMaxBells] {};
+    float hpfCoeffNorm_ = -1.0f, lpfCoeffNorm_ = -1.0f;
 
     // Preallocated per-channel filter state (never allocated on the audio
     // thread). The frozen G10SvfSection is the same TPT primitive the musical

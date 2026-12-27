@@ -405,8 +405,11 @@ public:
         const auto b = bypassBtnBounds_.toFloat().reduced(5.f,compact ? 5.f : 10.f);
         g.setColour(juce::Colour(bypass ? 0xff2a0c1b : 0xff061f1e));
         g.fillRoundedRectangle(b,8.f);
-        g.setColour(tint.withAlpha(.09f));
-        g.drawRoundedRectangle(b,8.f,4.f);
+        if (graphics::quality() != graphics::Quality::Low)
+        {
+            g.setColour(tint.withAlpha(.09f));
+            g.drawRoundedRectangle(b,8.f,4.f);
+        }
         g.setColour(tint.withAlpha(.68f));
         g.drawRoundedRectangle(b,8.f,.95f);
         const auto lamp = b.getCentre().withX(b.getX()+13.f);
@@ -424,8 +427,10 @@ public:
         else
         {
             juce::Graphics::ScopedSaveState saved(g);
-            g.reduceClipRegion(railBounds_.getUnion(viewport_.getBounds()));
-            livingSeal_.setGazeTarget(getMouseXYRelative().toFloat(),isMouseOver(true));
+            if (!g.reduceClipRegion(railBounds_.getUnion(viewport_.getBounds()))) return;
+            livingSeal_.setReducedMotion(graphics::quality() == graphics::Quality::Low);
+            if (!livingSeal_.isReducedMotion())
+                livingSeal_.setGazeTarget(getMouseXYRelative().toFloat(),isMouseOver(true));
             livingSeal_.paint(g);
         }
     }
@@ -1431,6 +1436,12 @@ private:
 
         // No animated background or idle repaints beneath an occupied rack.
         // Idle shimmer needs fewer frames than the opening or drag feedback.
+        const bool stationary = graphics::quality() == graphics::Quality::Low;
+        if (livingSeal_.isReducedMotion() != stationary)
+        {
+            livingSeal_.setReducedMotion(stationary);
+            if (!hasRows()) repaint(railBounds_.getUnion(viewport_.getBounds()));
+        }
         const auto elapsed = now - lastSealTick_;
         const bool idle = livingSeal_.getPhase() == ApexLivingSeal::Phase::Idle;
         if (!hasRows() && livingSeal_.needsRepaint() && elapsed >= (idle ? 48u : 30u))

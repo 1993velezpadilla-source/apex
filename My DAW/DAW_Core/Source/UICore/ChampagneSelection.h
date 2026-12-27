@@ -73,11 +73,14 @@ inline void contour(juce::Graphics& g, const juce::Path& outer, float line, juce
     };
     const TrackTones tones(track);
     auto rim = trackGradient(outer.getBounds(), tones);
-    auto glow = rim;
-    glow.multiplyOpacity(.20f);
-    g.setGradientFill(glow);
-    stroke(10.f);
-    stroke(6.f);
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        auto glow = rim;
+        glow.multiplyOpacity(.20f);
+        g.setGradientFill(glow);
+        stroke(10.f);
+        stroke(6.f);
+    }
     // Dark keyline and tinted filament keep adjacent, similarly coloured
     // tracks distinguishable even in a 24-pixel-high folded header.
     g.setColour(juce::Colour(0xc8080816));

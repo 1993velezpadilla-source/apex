@@ -2,6 +2,7 @@
 // ArrangementViewCore.cpp
 // ===========================================================================
 #include "../../../Source/UICore/ApexSelectionSheet.h"
+#include "../../../Source/UICore/GraphicsQuality.h"
 #include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
 #include "ArrangementToolCursor.h"
@@ -2459,8 +2460,11 @@ namespace ArrangementEditor
             const auto accent = juce::Colour(0xFFFF1678);
             const int top = m_ruler.getBottom();
 
-            g.setColour(accent.withAlpha(0.24f));
-            g.fillRect(x - 2, top, 5, juce::jmax(0, getHeight() - top));
+            if (DAW::graphics::quality() != DAW::graphics::Quality::Low)
+            {
+                g.setColour(accent.withAlpha(0.24f));
+                g.fillRect(x - 2, top, 5, juce::jmax(0, getHeight() - top));
+            }
             g.setColour(accent);
             g.drawVerticalLine(x, (float)top, (float)getHeight());
         }
@@ -9508,8 +9512,12 @@ namespace ArrangementEditor
             const auto glass  = clip.colour.interpolatedWith(juce::Colours::white, m_drag.duplicate ? 0.34f : 0.20f);
 
             // ── Drop shadow ──────────────────────────────────────────────
-            g.setColour(juce::Colours::black.withAlpha(m_drag.duplicate ? 0.42f : 0.22f));
-            g.fillRoundedRectangle(ghostRect.translated(0.f, 6.f).expanded(2.0f, 2.0f), 7.f);
+            const bool decorateGhost = DAW::graphics::quality() != DAW::graphics::Quality::Low;
+            if (decorateGhost)
+            {
+                g.setColour(juce::Colours::black.withAlpha(m_drag.duplicate ? 0.42f : 0.22f));
+                g.fillRoundedRectangle(ghostRect.translated(0.f, 6.f).expanded(2.0f, 2.0f), 7.f);
+            }
 
             // ── Body gradient ─────────────────────────────────────────────
             const float gradBot = ghostRect.getBottom();
@@ -9523,7 +9531,7 @@ namespace ArrangementEditor
 
             // ── Gloss sheen ───────────────────────────────────────────────
             const float sheenH = juce::jmin(18.f, ghostRect.getHeight() * 0.42f);
-            if (sheenH > 1.f)
+            if (decorateGhost && sheenH > 1.f)
             {
                 g.setColour(juce::Colours::white.withAlpha(m_drag.duplicate ? 0.28f : 0.12f));
                 g.fillRoundedRectangle(ghostRect.reduced(2.f).withHeight(sheenH), 5.f);

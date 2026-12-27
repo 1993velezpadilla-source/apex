@@ -17,6 +17,26 @@ int main()
     if (quality() != Quality::High || fromId (0) != Quality::High
         || fromName ("") != Quality::High || fromName ("unknown") != Quality::High)
         return 1;
+    static_assert (androidDefault (0, false, true) == Quality::Low); // SM-P610
+    static_assert (androidDefault (0, false, false) == Quality::High);
+    static_assert (androidDefault (8192, true, false) == Quality::Low);
+    static_assert (androidDefault (4008348 / 1024, false, false) == Quality::Low);
+    static_assert (androidDefault (4096, false, false) == Quality::Low);
+    static_assert (androidDefault (4097, false, false) == Quality::Medium);
+    static_assert (androidDefault (6144, false, false) == Quality::Medium);
+    static_assert (androidDefault (6145, false, false) == Quality::High);
+    static_assert (preferenceId ("Auto", false) == 3);
+    static_assert (preferenceId ("", false) == 3);
+    static_assert (preferenceId ("", true) == autoId);
+    static_assert (preferenceId ("bad", true) == autoId);
+    select (preferenceId ("Auto", true), androidDefault (3800, false, false));
+    if (selectedId() != autoId || quality() != Quality::Low || visualHz (60) != 15) return 6;
+    select (preferenceId ("High", true), Quality::Low);
+    if (selectedId() != 3 || quality() != Quality::High || visualHz (60) != 60) return 7;
+    select (preferenceId ("Medium", true), Quality::Low);
+    if (selectedId() != 2 || quality() != Quality::Medium) return 8;
+    select (preferenceId ("Low", true), Quality::High);
+    if (selectedId() != 1 || quality() != Quality::Low) return 9;
     for (const auto q : {Quality::High, Quality::Medium, Quality::Low, Quality::High})
     {
         setQuality (q);

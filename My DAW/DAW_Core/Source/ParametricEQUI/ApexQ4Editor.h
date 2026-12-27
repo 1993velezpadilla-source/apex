@@ -3764,18 +3764,25 @@ private:
             controlTick_ %= 3;
             sync();
         }
-        // Refresh measured response without polling audio-owned state
-        // from the GUI paint path. The visuals are never synthetic.
+        // A selected static band does not animate. Preserve the last repaint
+        // when dynamics switch off and keep direct edits immediate.
+        const bool live = lastDynamicActiveMask_ != 0 || hadLiveDynamics_;
+        hadLiveDynamics_ = lastDynamicActiveMask_ != 0;
+        const bool redrawBand = live || changed || curveDirty_ || isMouseButtonDown (true)
+                                || selected_ != paintedBand_
+                                || ::DAW::graphics::quality() != ::DAW::graphics::Quality::Low;
+        paintedBand_ = selected_;
         if (selected_ >= 0)
         {
             gain_.meterValid = dynamicMeterValid_
                 && (lastDynamicActiveMask_ & (1u << selected_)) != 0;
             gain_.measuredDb = dynamicGainDbDisplay_[
                 static_cast<std::size_t> (selected_)];
-            gain_.repaint();
+            if (redrawBand) gain_.repaint();
         }
         syncAnalyzerText();
-        if (curveDirty_ || (spectrumReady_ && spectrumGeometryDirty_) || selected_ >= 0) repaint (graph_);
+        if (curveDirty_ || (spectrumReady_ && spectrumGeometryDirty_) || (selected_ >= 0 && redrawBand))
+            repaint (graph_);
     }
 
     Processor& processor_;
@@ -3840,7 +3847,8 @@ private:
     std::array<std::vector<float>, 2> spectrumDisplay_;
     double lastSpectrumPaintMs_ = 0;
     unsigned controlTick_ = 0;
-    int visualPhase_ = 60;
+    int visualPhase_ = 60, paintedBand_ = -1;
+    bool hadLiveDynamics_ = false;
     bool spectrumMoving_ = false, resetSpectrumMotion_ = true;
     float spectrumBinHz_ = 11.71875f;
     int spectrumIndex_ = -1;

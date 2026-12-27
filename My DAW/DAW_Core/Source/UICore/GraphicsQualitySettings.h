@@ -1,6 +1,12 @@
 #pragma once
 #include "GraphicsQuality.h"
 #include <juce_data_structures/juce_data_structures.h>
+#if JUCE_ANDROID
+ #include "../DeviceCore/AndroidJni.h"
+ #if defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+  namespace juce { bool apexAndroidLowMemoryGraphicsEnabled() noexcept; }
+ #endif
+#endif
 
 namespace DAW::graphics
 {
@@ -17,17 +23,69 @@ namespace DAW::graphics
         return options;
     }
 
+   #if JUCE_ANDROID
+    // Only read the public model. Never collect a serial or other identifier.
+    inline juce::String readModel()
+    {
+        auto* env = juce::getEnv();
+        if (env == nullptr || env->ExceptionCheck()) return {};
+        const auto failed = [env]
+        {
+            if (!env->ExceptionCheck()) return false;
+            env->ExceptionClear();
+            return true;
+        };
+        juce::LocalRef<jclass> build (env->FindClass ("android/os/Build"));
+        if (failed() || !build.get()) return {};
+        const auto field = env->GetStaticFieldID (build.get(), "MODEL", "Ljava/lang/String;");
+        if (failed() || !field) return {};
+        juce::LocalRef<jstring> model (static_cast<jstring> (env->GetStaticObjectField (build.get(), field)));
+        if (failed() || !model.get()) return {};
+        return juce::juceString (model.get()).trim();
+    }
+
+    inline const juce::String& deviceModel()
+    {
+        static const auto model = readModel();
+        return model;
+    }
+   #endif
+
+    inline Quality deviceDefault()
+    {
+       #if JUCE_ANDROID
+        // Stable for the process. Avoid re-probing while a project loads or plays.
+        static const auto detected = []
+        {
+            bool lowRam = false;
+           #if defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+            lowRam = juce::apexAndroidLowMemoryGraphicsEnabled();
+           #endif
+            return androidDefault (juce::SystemStats::getMemorySizeInMegabytes(), lowRam,
+                                   deviceModel().equalsIgnoreCase ("SM-P610"));
+        }();
+        return detected;
+       #else
+        return Quality::High;
+       #endif
+    }
+
     inline void restoreQuality()
     {
         juce::PropertiesFile settings (settingsOptions());
-        setQuality (fromName (settings.getValue ("graphicsQuality").toStdString()));
+        const auto saved = settings.getValue ("graphicsQuality").toStdString();
+       #if JUCE_ANDROID
+        select (preferenceId (saved, true), deviceDefault());
+       #else
+        select (preferenceId (saved, false), Quality::High);
+       #endif
     }
 
-    inline bool applyQuality (Quality q)
+    inline bool applyPreference (int id)
     {
-        setQuality (q);
+        select (id, deviceDefault());
         juce::PropertiesFile settings (settingsOptions());
-        settings.setValue ("graphicsQuality", juce::String (name (q)));
+        settings.setValue ("graphicsQuality", juce::String (followsDevice ? "Auto" : name (quality())));
         return settings.saveIfNeeded();
     }
 }

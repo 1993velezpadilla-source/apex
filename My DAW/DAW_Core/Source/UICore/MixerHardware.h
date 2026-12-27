@@ -2,6 +2,7 @@
 #include <juce_graphics/juce_graphics.h>
 #include "../MixerScaleCore/FaderRangeCore.h"
 #include "MixerHardwareRow.h"
+#include "GraphicsQuality.h"
 #include "VerticalMixerLayout.h"
 
 namespace DAW::hardware
@@ -10,10 +11,13 @@ using Box = juce::Rectangle<float>;
 
 inline void light(juce::Graphics& g, juce::Colour hue, juce::Line<float> line, float width)
 {
-    g.setColour(hue.withAlpha(.10f));
-    g.drawLine(line, width * 2.45f);
-    g.setColour(hue.withAlpha(.24f));
-    g.drawLine(line, width * 1.55f);
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        g.setColour(hue.withAlpha(.10f));
+        g.drawLine(line, width * 2.45f);
+        g.setColour(hue.withAlpha(.24f));
+        g.drawLine(line, width * 1.55f);
+    }
     g.setColour(hue);
     g.drawLine(line, width);
 }
@@ -76,12 +80,15 @@ inline void readout(juce::Graphics& g, Box b, float db, float clipOverDb, bool d
     glass.addColour(.65,juce::Colour(clipped ? 0xffa40823 : 0xff080809));
     g.setGradientFill(glass);
     g.fillRoundedRectangle(b,radius*.86f);
-    const auto top = b.getTopLeft();
-    auto gloss = juce::ColourGradient(juce::Colour(0x37ebfaff),top,juce::Colour(0x00ebfaff),
-                                     top+juce::Point<float>(b.getWidth()*.18f,b.getHeight()*.5f),false);
-    gloss.addColour(.78,juce::Colour(0x0aebfaff));
-    g.setGradientFill(gloss);
-    g.fillRoundedRectangle(b,radius*.86f);
+    if (graphics::quality() != graphics::Quality::Low)
+    {
+        const auto top = b.getTopLeft();
+        auto gloss = juce::ColourGradient(juce::Colour(0x37ebfaff),top,juce::Colour(0x00ebfaff),
+                                         top+juce::Point<float>(b.getWidth()*.18f,b.getHeight()*.5f),false);
+        gloss.addColour(.78,juce::Colour(0x0aebfaff));
+        g.setGradientFill(gloss);
+        g.fillRoundedRectangle(b,radius*.86f);
+    }
     if (clipped)
     {
         const auto value = "CLIP +" + juce::String(clipOverDb, 1);

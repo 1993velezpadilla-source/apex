@@ -2,6 +2,9 @@
 // ClipRenderCore.cpp
 // ===========================================================================
 #include "ClipRenderCore.h"
+#if JUCE_ANDROID
+ #include "WaveformColumnCache.h"
+#endif
 #include "../../../Source/UICore/GraphicsQuality.h"
 #include "../../../Source/UICore/BeatMakingFeaturePolicy.h"
 #include "TouchNavigationMath.h"
@@ -1486,9 +1489,6 @@ namespace ArrangementEditor
         const int lastPeak = std::clamp(static_cast<int>(std::ceil(endPeak)) - 1, visibleStartPeak, totalPeaks - 1);
         const int visiblePeakCount = lastPeak - visibleStartPeak + 1;
 
-        TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformPeaksWalked,
-                                  static_cast<uint64_t>(visiblePeakCount));
-
         // â”€â”€ Visual gain/fade multipliers (REALTIME, NO CACHE REGEN) â”€â”€â”€â”€â”€â”€
         // This is the KEY FIX:
         //   displayPeak = cachedPeak * clipGainLinear * fadeMultiplier
@@ -1566,10 +1566,52 @@ namespace ArrangementEditor
         // the waveform while moving. Small overview damage strips avoid
         // allocating a list when direct rectangles are cheaper.
         const bool batchColumns = detail || endPx - startPx >= 12;
-        juce::RectangleList<float> waveformColumns;
+        TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformDrawCalls);
+        const auto submitColumns = [&](const juce::RectangleList<float>& waveformColumns)
+        {
+            bool rendered = false;
+           #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
+            // The benchmark toggles the Android arranger paint changes together.
+            if (juce::isApexAndroidArrangerDamageClippingEnabled())
+                if (auto* software = dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*>(&g.getInternalContext()))
+                    rendered = software->fillApexWaveformColumns(waveformColumns);
+           #endif
+            if (!rendered)
+                g.fillRectList(waveformColumns);
+            TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformBatchedPaints);
+        };
+
+        juce::RectangleList<float> localColumns;
+       #if JUCE_ANDROID
+        // Direct Canvas may ask for the full viewport on every playhead step.
+        // Replay the exact submitted geometry until its visible range changes.
+        using Cache = WaveformColumnCache<juce::RectangleList<float>>;
+        Cache::Result cached;
+        if (batchColumns && DAW::graphics::quality() == DAW::graphics::Quality::Low
+            && juce::MessageManager::getInstance()->isThisTheMessageThread())
+        {
+            static Cache cache;
+            cached = cache.acquire(peaksSnapshot, {
+                startPx, endPx, clipW, scale, firstSample, lastSample,
+                areaTop, areaBot, clipGainLinear, clipLengthSamples, fadeInSamp, fadeOutSamp,
+                static_cast<int>(m_model->fadeInCurve), static_cast<int>(m_model->fadeOutCurve),
+                reversed, static_cast<bool>(detail)
+            });
+            if (cached.hit)
+            {
+                submitColumns(*cached.columns);
+                TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformCachedDraws);
+                return;
+            }
+        }
+        auto& waveformColumns = cached.columns ? *cached.columns : localColumns;
+       #else
+        auto& waveformColumns = localColumns;
+       #endif
+        TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformPeaksWalked,
+                                  static_cast<uint64_t>(visiblePeakCount));
         if (batchColumns)
             waveformColumns.ensureStorageAllocated(int(endPx - startPx));
-        TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformDrawCalls);
         float prevTop = 0.f, prevBot = 0.f;
         bool  havePrev = false;
 
@@ -1665,18 +1707,7 @@ namespace ArrangementEditor
             // the next listen pass rather than producing false positives.
         }
         if (batchColumns && !waveformColumns.isEmpty())
-        {
-            bool rendered = false;
-           #if JUCE_ANDROID && defined(JUCE_APEX_OPAQUE_IMAGE_BLIT)
-            // The benchmark toggles the Android arranger paint changes together.
-            if (juce::isApexAndroidArrangerDamageClippingEnabled())
-                if (auto* software = dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*>(&g.getInternalContext()))
-                    rendered = software->fillApexWaveformColumns(waveformColumns);
-           #endif
-            if (!rendered)
-                g.fillRectList(waveformColumns);
-            TimelinePaintMetrics::inc(TimelinePaintMetrics::waveformBatchedPaints);
-        }
+            submitColumns(waveformColumns);
     }
 
     void ClipRenderCore::drawFades(juce::Graphics& g)

@@ -183,6 +183,7 @@ public:
 private:
     void timerCallback() override
     {
+        if (!isShowing()) return;
         bool changed=false;
         for(int i=0;i<10;++i)
             if(!dragging_[i])

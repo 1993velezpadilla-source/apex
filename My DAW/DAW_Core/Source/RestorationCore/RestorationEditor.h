@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/VisualRepaint.h"
 #include "../UICore/ApexInstrumentSkin.h"
 namespace APEX::Restoration {
 class Editor final : public juce::AudioProcessorEditor,private juce::Timer {
@@ -74,9 +75,11 @@ private:
 public:
     void sampleMeters() {
         history[write]=proc.change.exchange(0.f);write=(write+1)%history.size();
-        level=std::max(proc.peak.exchange(0.f),level*.80f);repaint(screen);
+        level=std::max(proc.peak.exchange(0.f),level*.80f);
+        if(paintClock.due())repaint(screen);
     }
 private:
+    DAW::graphics::VisualRepaint paintClock;
     Processor& proc;APEX::UI::InstrumentSkin skin;
     juce::Slider amount,trim;juce::ToggleButton diff,bypass;
     juce::AudioProcessorValueTreeState::SliderAttachment amountBind,trimBind;

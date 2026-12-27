@@ -26,6 +26,34 @@ namespace DAW::graphics
     inline Quality quality() noexcept { return activeQuality.load (std::memory_order_relaxed); }
     inline void setQuality (Quality q) noexcept { activeQuality.store (q, std::memory_order_relaxed); }
 
+    // UI selection and effective level are separate. Renderers always see a
+    // concrete quality even when the Android device default is selected.
+    constexpr int autoId = 4;
+    inline bool followsDevice = false; // message thread only
+    inline int selectedId() noexcept
+    {
+        return followsDevice ? autoId : static_cast<int> (quality());
+    }
+
+    constexpr Quality androidDefault (int totalMiB, bool lowRam, bool tabS6Lite) noexcept
+    {
+        if (lowRam || tabS6Lite || (totalMiB > 0 && totalMiB <= 4096)) return Quality::Low;
+        if (totalMiB > 4096 && totalMiB <= 6144) return Quality::Medium;
+        return Quality::High;
+    }
+
+    constexpr int preferenceId (std::string_view saved, bool onAndroid) noexcept
+    {
+        if (onAndroid && saved != "Low" && saved != "Medium" && saved != "High") return autoId;
+        return static_cast<int> (fromName (saved));
+    }
+
+    inline void select (int id, Quality deviceDefault) noexcept
+    {
+        followsDevice = id == autoId;
+        setQuality (followsDevice ? deviceDefault : fromId (id));
+    }
+
     inline int visualHz (int originalHz) noexcept
     {
         const auto q = quality();
@@ -34,9 +62,9 @@ namespace DAW::graphics
         return originalHz;
     }
 
-    // Subsample only the moving line during playback. Keep the most recent
-    // transport position, never queue catch-up frames after a slow repaint.
-    class PlaybackDisplayClock
+    // Sample only the latest display state. Never queue catch-up frames
+    // when a slow repaint has already missed its deadline.
+    class DisplayClock
     {
     public:
         bool due (double nowMs, Quality q) noexcept
@@ -64,4 +92,6 @@ namespace DAW::graphics
         double nextMs = 0.0;
         Quality previous = Quality::High;
     };
+
+    using PlaybackDisplayClock = DisplayClock;
 }
