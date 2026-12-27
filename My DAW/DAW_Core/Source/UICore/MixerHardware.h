@@ -121,18 +121,28 @@ inline void rail(juce::Graphics& g, Box lane, Box cap, bool horizontal, bool dra
     const float radius = juce::jlimit(2.f,10.f,across*.29f);
     const auto trough = horizontal ? lane.withSizeKeepingCentre(lane.getWidth()+across*.68f,across*.82f)
                                    : lane;
-    auto edge = juce::ColourGradient::vertical(juce::Colour(0xff29292b),juce::Colour(0xff58575b),trough);
-    edge.addColour(.25,juce::Colour(0xff111113));
-    edge.addColour(.92,juce::Colour(0xff232324));
-    g.setGradientFill(edge);
-    g.fillRoundedRectangle(trough,radius);
-    auto hollow = juce::ColourGradient::horizontal(juce::Colour(0xff060606),juce::Colour(0xff080809),trough);
-    hollow.addColour(.22,juce::Colour(0xff151516));
-    hollow.addColour(.54,juce::Colour(0xff09090a));
-    hollow.addColour(.81,juce::Colour(0xff141416));
-    if (horizontal) hollow = juce::ColourGradient::vertical(juce::Colour(0xff000000),juce::Colour(0xff18181a),trough);
-    g.setGradientFill(hollow);
-    g.fillRoundedRectangle(trough.reduced(.8f),radius*.85f);
+    if (flatAndroidFinish())
+    {
+        g.setColour(juce::Colour(0xff3a393e));
+        g.fillRect(trough);
+        g.setColour(juce::Colour(0xff0b0b0e));
+        g.fillRect(trough.reduced(.8f));
+    }
+    else
+    {
+        auto edge = juce::ColourGradient::vertical(juce::Colour(0xff29292b),juce::Colour(0xff58575b),trough);
+        edge.addColour(.25,juce::Colour(0xff111113));
+        edge.addColour(.92,juce::Colour(0xff232324));
+        g.setGradientFill(edge);
+        g.fillRoundedRectangle(trough,radius);
+        auto hollow = juce::ColourGradient::horizontal(juce::Colour(0xff060606),juce::Colour(0xff080809),trough);
+        hollow.addColour(.22,juce::Colour(0xff151516));
+        hollow.addColour(.54,juce::Colour(0xff09090a));
+        hollow.addColour(.81,juce::Colour(0xff141416));
+        if (horizontal) hollow = juce::ColourGradient::vertical(juce::Colour(0xff000000),juce::Colour(0xff18181a),trough);
+        g.setGradientFill(hollow);
+        g.fillRoundedRectangle(trough.reduced(.8f),radius*.85f);
+    }
     const auto start = horizontal ? juce::Point<float>(lane.getX(),cap.getCentreY())
                                   : juce::Point<float>(cap.getCentreX(),lane.getBottom()-thickness);
     const auto end = horizontal ? juce::Point<float>(lane.getRight(),cap.getCentreY())

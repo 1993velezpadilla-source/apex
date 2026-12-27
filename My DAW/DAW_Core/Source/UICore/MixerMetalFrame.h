@@ -26,6 +26,17 @@ inline juce::Point<float> headerInsets(float w, float h) noexcept
     return {juce::jmin(side, w*.20f), juce::jmin(rail, h*.12f)};
 }
 
+// Android Low keeps the control geometry and live indicators but skips
+// the machined finishes, including when Auto resolves to Low.
+inline bool flatAndroidFinish() noexcept
+{
+   #if JUCE_ANDROID
+    return graphics::quality() == graphics::Quality::Low;
+   #else
+    return false;
+   #endif
+}
+
 namespace bezel
 {
 using Point = juce::Point<float>;
@@ -94,6 +105,19 @@ inline void perimeter(juce::Graphics& g, const juce::Path& path, bool selected, 
         edge(g, path, Ink(0x668c8c99), line * .62f);
 }
 
+// Share the original octagon with the selection overlay. The short
+// diagonals retain the channel colour even when the strip is selected.
+inline void flatFrame(juce::Graphics& g, const champagne::Rim& rim,
+                      const juce::Path& outer, Ink track, bool selected)
+{
+    g.setColour(Ink(selected ? 0xff182939 : 0xff15151a));
+    g.fillPath(outer);
+    perimeter(g, outer, selected, rim.line, track);
+    g.setColour(track);
+    for (int i = 1; i < 8; i += 2)
+        g.drawLine({rim.corners[i], rim.corners[(i + 1) % 8]}, 1.4f * rim.line);
+}
+
 // Build the cached face and the moving overlay from identical vertices.
 inline champagne::Rim rowRim(float w, float h, bool header = false)
 {
@@ -122,6 +146,11 @@ inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, b
     const float a = rim.corners[0].y, cut = rim.corners[0].x, corner = rim.corners[2].y;
     const float line = rim.line;
     const auto outer = rim.path();
+    if (flatAndroidFinish())
+    {
+        flatFrame(g, rim, outer, track, selected);
+        return;
+    }
     Ramp steel(Ink(0xff1a191e), 0.f, 0.f, Ink(0xff242327), w, 0.f, false);
     steel.addColour(.06, Ink(0xff78767c));
     steel.addColour(.16, Ink(0xff2e2d31));
@@ -196,6 +225,15 @@ inline ColumnFrame columnFrame(float w, float h, float head, float foot)
     return {rim, shoulder, crown, lift, ankle};
 }
 
+inline void cableJoint(juce::Graphics& g, Point tip, float w, float lift,
+                       float bottom, float line, Ink track)
+{
+    seam(g, facet({{.343f*w,tip.y-.238f*lift}, tip, {.657f*w,tip.y-.238f*lift}}, false),
+         tip, track, line);
+    g.setColour(track);
+    g.drawLine(tip.x, tip.y, tip.x, bottom, line*.88f);
+}
+
 inline void column(juce::Graphics& g, float w, float h, float head, float foot, Ink track, bool selected)
 {
     const auto frame = columnFrame(w,h,head,foot);
@@ -204,6 +242,12 @@ inline void column(juce::Graphics& g, float w, float h, float head, float foot, 
     const float base = tip.y - lift, side = .054f*w, apex = side + shoulder;
     const float line = frame.rim.line, a = frame.rim.corners[0].y;
     const auto outer = frame.rim.path();
+    if (flatAndroidFinish())
+    {
+        flatFrame(g, frame.rim, outer, track, selected);
+        cableJoint(g, {tip.x,tip.y}, w, lift, h-a, line, track);
+        return;
+    }
     g.setGradientFill(charcoal({0.f,a}, {0.f,h}));
     g.fillPath(outer);
 
@@ -255,11 +299,7 @@ inline void column(juce::Graphics& g, float w, float h, float head, float foot, 
     // In the smallest dock the end of the V can be only a pixel from the
     // selection outline. Always leave the track's own colour on top.
     perimeter(g, outer, selected, line, track);
-    const Point joint(tip.x,tip.y);
-    seam(g, facet({{.343f*w,tip.y-.238f*lift}, joint, {.657f*w,tip.y-.238f*lift}}, false),
-         joint, track, line);
-    g.setColour(track);
-    g.drawLine(tip.x, tip.y, tip.x, h-a, line*.88f);
+    cableJoint(g, {tip.x,tip.y}, w, lift, h-a, line, track);
 }
 }
 

@@ -2472,19 +2472,30 @@ public:
         g.reduceClipRegion(bounds.getSmallestIntegerContainer());
         const auto b = bounds.withSizeKeepingCentre(bounds.getWidth() - 1.f,
                                                       juce::jmin(28.f, bounds.getHeight() * .83f));
-        const auto path = hardware::metal::octagon(b, juce::jmin(b.getWidth(), b.getHeight()) * .17f);
-        auto satin = juce::ColourGradient::vertical(juce::Colour(0xff38373d), juce::Colour(0xff17171c), b);
-        satin.addColour(.18, juce::Colour(0xff25242a));
-        g.setGradientFill(satin);
-        g.fillPath(path);
-        if (hovered)
+        if (hardware::flatAndroidFinish())
         {
-            g.setColour(accent.withAlpha(.14f));
-            g.fillPath(path);
+            g.setColour(hovered ? accent : juce::Colour(0xff77767e));
+            g.fillRect(b);
+            g.setColour(hovered ? juce::Colour(0xff25242a).interpolatedWith(accent, .14f)
+                                : juce::Colour(0xff25242a));
+            g.fillRect(b.reduced(.8f));
         }
-        g.setGradientFill(juce::ColourGradient::vertical(
-            hovered ? accent : juce::Colour(0xff929097), juce::Colour(0xff39383e), b));
-        g.strokePath(path, juce::PathStrokeType(.8f));
+        else
+        {
+            const auto path = hardware::metal::octagon(b, juce::jmin(b.getWidth(), b.getHeight()) * .17f);
+            auto satin = juce::ColourGradient::vertical(juce::Colour(0xff38373d), juce::Colour(0xff17171c), b);
+            satin.addColour(.18, juce::Colour(0xff25242a));
+            g.setGradientFill(satin);
+            g.fillPath(path);
+            if (hovered)
+            {
+                g.setColour(accent.withAlpha(.14f));
+                g.fillPath(path);
+            }
+            g.setGradientFill(juce::ColourGradient::vertical(
+                hovered ? accent : juce::Colour(0xff929097), juce::Colour(0xff39383e), b));
+            g.strokePath(path, juce::PathStrokeType(.8f));
+        }
 
         auto text = b.reduced(2.f, 0.f);
         if (b.getWidth() >= 24.f)
