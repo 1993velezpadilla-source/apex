@@ -36,6 +36,8 @@ on:
       - "Android/Tests/ClipPreviewRasterTests.cpp"
       - "Android/scripts/test_adaptive_window.py"
       - "Android/scripts/check_plugin_window.py"
+      - "Android/scripts/check_lite.py"
+      - "My DAW/DAW_Core/Assets/Brand/android-lite/**"
       - "Android/scripts/test_project_cold_open.py"
       - "Android/scripts/tests/test_pin_full_exporter_ndk.py"
       - ".github/workflows/apex-android-ui-runtime.yml"
@@ -435,7 +437,10 @@ jobs:
 
       - name: Prepare Lite screenshot checks
         if: startsWith(github.ref_name, 'feature/android-port-lite-')
-        run: python3 -m pip install -q pillow numpy
+        run: |
+          python3 -m pip install -q pillow numpy
+          g++ -O2 -std=c++17 "My DAW/DAW_Core/Tests/Portable/LiteEditorLayoutTests.cpp" -o "$RUNNER_TEMP/layout-lite"
+          "$RUNNER_TEMP/layout-lite"
 
       - name: Rotate the Lite app on phone and tablet screens
         if: startsWith(github.ref_name, 'feature/android-port-lite-')
@@ -449,7 +454,7 @@ jobs:
           emulator-boot-timeout: 600
           cores: 2
           ram-size: 4096M
-          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu off -noaudio -no-snapshot -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
           script: python3 Android/scripts/check_lite.py --apk "$(find android-ui-runtime-apk -name '*.apk' -print -quit)"
 
       - name: Exercise the production APEX UI on Android

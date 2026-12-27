@@ -10,6 +10,9 @@
 #include <JuceHeader.h>
 #include "PluginWindowScaleStore.h"
 #include "PluginEditorFitCore.h"
+#if defined(APEX_LITE) && APEX_LITE
+#include "LiteEditorLayout.h"
+#endif
 #include "../UICore/ApexSelectionSheet.h"
 #include "../UICore/FloatingGlass.h"
 #include "../KeyBindingCore/KeyBindingManager.h"
@@ -548,6 +551,16 @@ public:
             return local;
         }
 
+       #if defined(APEX_LITE) && APEX_LITE
+        juce::Rectangle<int> preferredLiteBounds(juce::Rectangle<int> area) const
+        {
+            const auto fit = editorfit::liteWindow(area.getWidth(), area.getHeight(),
+                juce::roundToInt(nativeEditorW_ * currentScale_),
+                juce::roundToInt(nativeEditorH_ * currentScale_) + kHostHeaderH);
+            return area.withSizeKeepingCentre(fit.w, fit.h);
+        }
+       #endif
+
         void clampToScreen()
         {
             if (embeddedParent_)
@@ -555,6 +568,15 @@ public:
                 const auto area = embeddedArea();
                 if (area.isEmpty()) return;
                 auto b = (maximized_ || isFullScreen()) ? area : getBounds().constrainedWithin(area);
+               #if defined(APEX_LITE) && APEX_LITE
+                // Growing a previously constrained portrait frame must restore
+                // the wide editor. A drag inside the same workspace stays put.
+                const auto resizedArea = area.getWidth() != lastLiteArea_.getWidth()
+                                      || area.getHeight() != lastLiteArea_.getHeight();
+                lastLiteArea_ = area;
+                if (resizedArea && !maximized_ && !isFullScreen() && nativeEditorW_ > 0 && nativeEditorH_ > 0)
+                    b = preferredLiteBounds(area);
+               #endif
                 if (getBounds() != b) setBounds(b);
                 return;
             }
@@ -1061,6 +1083,10 @@ public:
                 {
                     if(audio&&lastScale_!=1.0f){safelySetEditorScale(audio,1.0f);lastScale_=1.0f;}
                     auto requested=juce::Rectangle<int>(0,0,area.getWidth(),area.getHeight());
+                   #if defined(APEX_LITE) && APEX_LITE
+                    const auto logical = editorfit::liteCanvas(area.getWidth(), area.getHeight());
+                    requested.setSize(logical.w, logical.h);
+                   #endif
                     safelySetEditorBounds(editor_.get(),requested.withPosition(0,0));
                 }
                 const auto logicalW=editorResizable_?editor_->getWidth():nativeEditorW_;
@@ -1347,6 +1373,9 @@ public:
         juce::Component::SafePointer<juce::Component> embeddedParent_;
         int nativeEditorW_ = 0;
         int nativeEditorH_ = 0;
+       #if defined(APEX_LITE) && APEX_LITE
+        juce::Rectangle<int> lastLiteArea_;
+       #endif
         bool editorIsResizable_ = false;
         #if JUCE_ANDROID
         DAW::AndroidPluginFullscreen mobileFullscreen_;
@@ -2709,11 +2738,15 @@ private:
         if (embeddedParent)
         {
             const auto safe = window->embeddedArea();
+           #if defined(APEX_LITE) && APEX_LITE
+            window->setBounds(window->preferredLiteBounds(safe));
+           #else
             window->setBounds(safe.withSizeKeepingCentre(
                 juce::jlimit(juce::jmin(320, safe.getWidth()), safe.getWidth(),
                              juce::jmin(window->getWidth(), safe.getWidth() * 9 / 10)),
                 juce::jlimit(juce::jmin(300, safe.getHeight()), safe.getHeight(),
                              juce::jmin(window->getHeight(), safe.getHeight() * 9 / 10))));
+           #endif
             if (startMaximized) window->maximiseButtonPressed();
         }
         window->setVisible(true);

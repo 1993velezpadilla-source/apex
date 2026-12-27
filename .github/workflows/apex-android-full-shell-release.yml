@@ -16,6 +16,7 @@ on:
       - "!feature/mobile-portrait-premium-gui-20261130"
     paths:
       - "Android/scripts/generate_full_exporter.py"
+      - "My DAW/DAW_Core/Assets/Brand/android-lite/**"
       - "Android/scripts/test_preview_upgrade.py"
       - "Android/scripts/run_native_audio_import_probe.py"
       - "My DAW/DAW_Core/Scripts/create_audio_import_fixtures.py"
