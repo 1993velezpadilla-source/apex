@@ -1,0 +1,71 @@
+name: APEX paired 4 GB playback
+on:
+  push:
+    branches: [qa/paired-4gb-plugins-20261227]
+    paths: ['.github/workflows/apex-paired-playback.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paired-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: old
+          run-id: 52071424198
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: new
+          run-id: 52118260310
+          github-token: ${{ github.token }}
+      - name: Prepare one alternating run on a disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          cat > Android/scripts/paired_playback.py <<'PY'
+          import os, sys, hashlib
+          from pathlib import Path
+          import run_ui_runtime_benchmark as bench
+          assert bench.adb("shell","getprop","ro.kernel.qemu").strip()=="1"
+          os.environ["APEX_GRAPHICS_TEST"]="1"
+          cases=((44100,"Auto",0),(44100,"Auto",1),(48000,"Auto",1),(48000,"Auto",0))
+          errors=[]
+          for ix,version in enumerate(("old","new","new","old"),1):
+              apk,=Path(version).rglob("*.apk")
+              print(ix,version,apk,hashlib.sha256(apk.read_bytes()).hexdigest(),flush=True)
+              if ix>1:
+                  print(bench.adb("uninstall",bench.PACKAGE))
+              bench.PLAYBACK_CASES=cases if ix in (1,2) else cases[::-1]
+              sys.argv=["bench","--memory-mib","4096","--output",f"paired/{ix}-{version}","--apk",str(apk)]
+              if bench.main(): errors.append(ix)
+          if errors: raise RuntimeError(errors)
+          PY
+      - name: Compare the two instrumented builds on one 4 GB device in ABBA order
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          profile: pixel_6
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 600
+          cores: 2
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          script: python3 Android/scripts/paired_playback.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: APEX-paired-playback
+          path: paired/
+          if-no-files-found: error
+          retention-days: 14
