@@ -937,6 +937,8 @@ void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     transitionStep_ = 1.0 / std::max (1.0, rate * 0.010);
     bypassStep_ = 1.0 / std::max (1.0, rate * 0.010);
+    manualOutputGain_.reset (rate, 0.005);
+    manualOutputReady_ = false;
     auditionStep_ = 1.0 / std::max (1.0, rate * 0.010);
     responsePrepareEpoch_ = responseCore_.beginPrepareEpoch();
     prepared_ = true;
@@ -1008,6 +1010,7 @@ void Processor::reset()
     spectralBlend_.reset();
     characterCore_.setMode (readCharacterModeParameter());
     outputAutoGainDb_ = 0.0;
+    manualOutputReady_ = false;
     for (auto& convolver : { &convolverCurrentL_, &convolverCurrentR_,
                              &convolverCurrentLR_, &convolverCurrentRL_,
                              &convolverNextL_, &convolverNextR_,
@@ -1064,6 +1067,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
             auditionBand_.reset();
             auditionBandIndex_ = -1;
         }
+        manualOutputReady_ = false; // Adopt edits under the next dry-to-wet fade.
         // In armed mode the bypassed signal must STILL carry the reported
         // 1024-sample delay. Never switch to undelayed bypass audio.
         processSpectralMode (buffer, channels, samples, false);
@@ -1073,6 +1077,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
         return;
     }
 
+    const double initialBypassMix = bypassMix_;
     if (! bypassTarget)
         wetStateResetForBypass_ = false;
 
@@ -1104,7 +1109,8 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
         wetStateResetForBypass_ = true;
     }
 
-    applyOutputStage (buffer, channels, samples, inputRmsDb);
+    applyOutputStage (buffer, channels, samples, inputRmsDb,
+                      initialBypassMix, bypassTarget);
     processSpectralMode (buffer, channels, samples,
                          ! bypassTarget && spectralAnyBandActive_);
     analyzer_.pushPost (buffer, channels, samples);
@@ -1433,7 +1439,8 @@ float Processor::measureRmsDb (const juce::AudioBuffer<float>& buffer,
 
 void Processor::applyOutputStage (juce::AudioBuffer<float>& buffer,
                                   int channels, int samples,
-                                  float inputRmsDb) noexcept
+                                  float inputRmsDb, double bypassMix,
+                                  bool bypassTarget) noexcept
 {
     double autoGainTargetDb = 0.0;
     if (readOutputAutoGain())
@@ -1451,8 +1458,19 @@ void Processor::applyOutputStage (juce::AudioBuffer<float>& buffer,
     outputAutoGainDb_ = blockAlpha * outputAutoGainDb_
                       + (1.0 - blockAlpha) * autoGainTargetDb;
 
-    const float totalGain = juce::Decibels::decibelsToGain (
-        readOutputGainDb() + static_cast<float> (outputAutoGainDb_));
+    // Manual Output moves linearly in dB over 5 ms. Seed from the first
+    // audible block so opening a saved session never fades from unity.
+    const float manualDb = readOutputGainDb();
+    const float target = juce::Decibels::decibelsToGain (manualDb);
+    if (manualOutputReady_)
+        manualOutputGain_.setTargetValue (target);
+    else
+    {
+        manualOutputGain_.setCurrentAndTargetValue (target);
+        manualOutputReady_ = true;
+    }
+    const float totalGain = outputAutoGainDb_ == 0.0 ? target
+        : juce::Decibels::decibelsToGain (manualDb + static_cast<float> (outputAutoGainDb_));
 
     const float pan = readOutputPan();
     float leftGain = totalGain;
@@ -1466,12 +1484,42 @@ void Processor::applyOutputStage (juce::AudioBuffer<float>& buffer,
     }
 
     const float polarity = readOutputPhaseInvert() ? -1.0f : 1.0f;
+    leftGain *= polarity;
+    rightGain *= polarity;
+    if (! manualOutputGain_.isSmoothing() && leftGain == 1.0f && rightGain == 1.0f)
+        return;
+
+    int offset = 0;
+    if (manualOutputGain_.isSmoothing() || bypassMix > 0.0 || bypassTarget)
+    {
+        // Follow processChunk's 10 ms bypass envelope from the same first
+        // sample. Output reaches unity before the fully dry early return.
+        auto* left = buffer.getWritePointer (0);
+        auto* right = channels > 1 ? buffer.getWritePointer (1) : nullptr;
+        const float gainL = leftGain / target;
+        const float gainR = rightGain / target;
+        while (offset < samples && (manualOutputGain_.isSmoothing()
+                                    || bypassMix > 0.0 || bypassTarget))
+        {
+            if (bypassTarget && bypassMix >= 1.0) return;
+            const bool ramp = manualOutputGain_.isSmoothing();
+            const float gain = ramp ? manualOutputGain_.getNextValue() : target;
+            const float l = ramp ? gain * gainL : leftGain;
+            const float r = ramp ? gain * gainR : rightGain;
+            const float dry = static_cast<float> (bypassMix);
+            left[offset] *= dry + (1.0f - dry) * l;
+            if (right != nullptr) right[offset] *= dry + (1.0f - dry) * r;
+            bypassMix = bypassTarget ? std::min (1.0, bypassMix + bypassStep_)
+                                     : std::max (0.0, bypassMix - bypassStep_);
+            ++offset;
+        }
+        if (offset == samples) return;
+    }
     for (int channel = 0; channel < channels; ++channel)
     {
-        const float channelGain = polarity
-                                * (channel == 0 ? leftGain : rightGain);
+        const float channelGain = channel == 0 ? leftGain : rightGain;
         auto* data = buffer.getWritePointer (channel);
-        juce::FloatVectorOperations::multiply (data, channelGain, samples);
+        juce::FloatVectorOperations::multiply (data + offset, channelGain, samples - offset);
     }
 }
 

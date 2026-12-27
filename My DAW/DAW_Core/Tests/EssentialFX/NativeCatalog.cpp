@@ -1,9 +1,10 @@
 #include "../../Source/PluginHostCore/ApexNativePluginFormat.h"
 #include "../../Source/PluginHostCore/NativeFactoryPresets.h"
+#include "../../Source/ParametricEQUI/ApexQ4Editor.h"
 #include <iostream>
 #include <stdexcept>
 
-int testEssentialNativeCatalog()
+int testEssentialNativeCatalog(const juce::File& folder)
 {
     using namespace APEX::EssentialFX;
     int checks=0;
@@ -24,6 +25,65 @@ int testEssentialNativeCatalog()
     {
         require(catalog[i]->fileOrIdentifier!=catalog[j]->fileOrIdentifier,"duplicate native identifier");
         require(catalog[i]->uniqueId!=catalog[j]->uniqueId,"duplicate native UID");
+    }
+    // Exercise the production editor through the same host factory as a project.
+    {
+        namespace eq = APEX::ParametricEQ;
+        juce::String error;
+        auto instance=manager.createPluginInstance(*catalog[1],48000,128,error);
+        auto* prism=dynamic_cast<eq::Processor*>(instance.get());
+        require(prism!=nullptr,"Prism processor unavailable");
+        prism->prepareToPlay(48000,128);
+        auto* gain=prism->getParametricEQParameter(eq::kOutputGainParameter);
+        std::unique_ptr<juce::AudioProcessorEditor> base(prism->createEditor());
+        auto* editor=dynamic_cast<eq::ApexQ4Editor*>(base.get());
+        require(editor && gain,"Prism production editor or output parameter unavailable");
+        auto* dial=dynamic_cast<juce::Slider*>(editor->findChildWithID("peq.output.gain"));
+        require(dial && dial->isVisible() && dial->isEnabled(),"Prism Output dial missing");
+        require(dial->getMinimum()==-36.0 && dial->getMaximum()==36.0 && dial->getValue()==0.0,
+                "Prism Output must use the hosted dB range and unity default");
+        require(dial->isDoubleClickReturnEnabled() && dial->getDoubleClickReturnValue()==0.0,
+                "Prism Output must reset to unity on double-click");
+
+        dial->setValue(-6.0,juce::sendNotificationSync);
+        require(std::abs(gain->getUnitsValue()+6.f)<.01f,"Prism Output edit missed the hosted gain");
+        juce::MemoryBlock state;
+        prism->getStateInformation(state);
+        const auto now=juce::Time::getCurrentTime();
+        const auto centre=dial->getLocalBounds().toFloat().getCentre();
+        dial->mouseDoubleClick({juce::Desktop::getInstance().getMainMouseSource(),centre,{},1.f,
+                                0.f,0.f,0.f,0.f,dial,dial,now,centre,now,2,false});
+        require(dial->getValue()==0.0 && std::abs(gain->getUnitsValue())<.01f,
+                "Prism Output double-click did not restore unity");
+        prism->setStateInformation(state.getData(),static_cast<int>(state.getSize()));
+        editor->refreshForTesting();
+        require(std::abs(dial->getValue()+6.0)<.01,"Prism Output did not reflect restored state");
+        gain->setValueNotifyingHost(gain->toNormalised(-2.f));
+        editor->refreshForTesting();
+        require(std::abs(dial->getValue()+2.0)<.01,"Prism Output did not follow host automation");
+
+        const std::array<juce::Point<int>,5> sizes{{{320,620},{350,680},{460,320},{740,340},{1080,700}}};
+        for (const auto size:sizes)
+        {
+            editor->setSize(size.x,size.y);
+            const auto bounds=dial->getBounds();
+            require(dial->isVisible() && bounds.getWidth()>=44 && bounds.getHeight()>=40
+                    && editor->getLocalBounds().contains(bounds)
+                    && bounds.getY()>=editor->graphBoundsForTesting().getBottom(),
+                    "Prism Output needs an accessible target inside the footer");
+            for (auto* child:editor->getChildren())
+                if (child->isVisible() && dynamic_cast<juce::Button*>(child))
+                    require(!bounds.intersects(child->getBounds()),"Prism Output overlaps a button");
+            if (size.x==320 || size.x==460) continue;
+            auto image=editor->createComponentSnapshot(editor->getLocalBounds());
+            const auto name="PrismOutput-"+juce::String(size.x)+"x"+juce::String(size.y)+".png";
+            juce::MemoryOutputStream png;
+            require(juce::PNGImageFormat().writeImageToStream(image,png)
+                    && folder.getChildFile(name).replaceWithData(png.getData(),png.getDataSize()),
+                    "Prism Output GUI frame failed");
+        }
+        base.reset();
+        prism->releaseResources();
     }
     int banks=0;
     for (const auto* description : catalog) {

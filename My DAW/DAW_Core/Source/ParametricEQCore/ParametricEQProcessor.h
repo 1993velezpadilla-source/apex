@@ -354,7 +354,8 @@ private:
                                int channels, int samples) noexcept;
     void applyOutputStage (juce::AudioBuffer<float>& buffer,
                            int channels, int samples,
-                           float inputRmsDb) noexcept;
+                           float inputRmsDb, double bypassMix,
+                           bool bypassTarget) noexcept;
     void readBandPlacementParameters (
         std::array<BandSettings, kMaxBands>& settings) const noexcept;
 
@@ -510,6 +511,8 @@ private:
     ResponseCore responseCore_;
     Analysis::SpectrumAnalyzerCore analyzer_ { "APEX Parametric EQ Analyzer" };
     double outputAutoGainDb_ = 0.0;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> manualOutputGain_ { 1.0f };
+    bool manualOutputReady_ = false;
 };
 
 } // namespace APEX::ParametricEQ

@@ -60,6 +60,7 @@ public:
         testRapidRealtimeBandEditsNeverMute();
         testBypassContract();
         testOutputStageAndPhase9Abi();
+        testManualOutputRamp();
         testRealtimeAllocation();
         testSpectralEngineStandalone();
         testSpectralAlignedBlend();
@@ -533,6 +534,72 @@ private:
             "50% gain scale must halve static EQ gain before coefficient design");
     }
 
+
+    void testManualOutputRamp()
+    {
+        beginTest ("Output ramp lasts 5 ms across callbacks and starts immediately after reset");
+        juce::MidiBuffer midi;
+        auto render = [&] (int block)
+        {
+            auto p = std::make_unique<Processor>();
+            p->prepareToPlay (48000.0, block);
+            juce::AudioBuffer<float> buffer (2, block);
+            buffer.clear();
+            p->processBlock (buffer, midi);
+            setUnits (*p, kOutputGainParameter, -12.0f);
+            std::vector<float> result;
+            for (int n = 0; n < 384; n += block)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    std::fill_n (buffer.getWritePointer (ch), block, 1.0f);
+                p->processBlock (buffer, midi);
+                const auto* left = buffer.getReadPointer (0);
+                expect (std::equal (left, left + block, buffer.getReadPointer (1)));
+                result.insert (result.end(), left, left + block);
+            }
+            p->reset();
+            setUnits (*p, kOutputGainParameter, 0.0f);
+            buffer.setSample (0, 0, 1.0f);
+            p->processBlock (buffer, midi);
+            expectEquals (buffer.getSample (0, 0), 1.0f);
+            return result;
+        };
+        const auto output = render (192);
+        expect (output == render (64));
+        expect (output.front() < 1.0f && output.front() > 0.99f);
+        for (int i = 1; i < 240; ++i)
+            expect (output[i] < output[i - 1]);
+        expectWithinAbsoluteError (output[239], juce::Decibels::decibelsToGain (-12.0f), 1.0e-6f);
+        expectEquals (output.back(), output[239]);
+
+        beginTest ("Output follows the 10 ms bypass fade in both directions");
+        auto p = std::make_unique<Processor>();
+        p->prepareToPlay (48000.0, 192);
+        setUnits (*p, kOutputGainParameter, -12.0f);
+        juce::AudioBuffer<float> block (2, 192);
+        block.clear();
+        p->processBlock (block, midi);
+        const float trim = juce::Decibels::decibelsToGain (-12.0f);
+        for (bool bypass : { true, false })
+        {
+            setUnits (*p, kGlobalBypassParameter, bypass ? 1.0f : 0.0f);
+            float maxError = 0.0f;
+            for (int n = 0; n < 4; ++n)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    std::fill_n (block.getWritePointer (ch), 192, 1.0f);
+                p->processBlock (block, midi);
+                for (int i = 0; i < 192; ++i)
+                {
+                    const float mix = std::min (1.0f, (n * 192 + i) / 480.0f);
+                    const float dry = bypass ? mix : 1.0f - mix;
+                    const float expected = dry + (1.0f - dry) * trim;
+                    maxError = std::max (maxError, std::abs (block.getSample (0, i) - expected));
+                }
+            }
+            expect (maxError < 1.0e-6f);
+        }
+    }
 
     void testSpectralEngineStandalone()
     {

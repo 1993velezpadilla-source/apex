@@ -1,5 +1,6 @@
 #pragma once
 #include "../UICore/GraphicsQuality.h"
+#include "../BubblegumKnobCore/NativeParameterSlider.h"
 // APEX Prism EQ native editor, shared by desktop and touch hosts.
 #include "../CommandCore/PluginEditScope.h"
 #include "PrismPresets.h"
@@ -206,6 +207,7 @@ public:
         attach (displayRange_, "12 dB");
         attach (globalBypass_, "POWER");
         attach (autoGain_, "AUTO GAIN");
+        setupOutputDial();
         attach (bandPower_, "ON");
         attach (shape_, "Bell"); attach (slope_, "12 dB/oct");
         attach (placement_, "STEREO");
@@ -353,6 +355,9 @@ public:
     ~ApexQ4Editor() override
     {
         stopTimer();
+        output_.finishTouch();
+        finishOutputGesture();
+        output_.onDragStart = output_.onDragEnd = output_.onValueChange = nullptr;
         if (dragBand_ >= 0)
             finishGestures();
         // Closing the plugin mid-ring-drag must balance the hosted
@@ -410,7 +415,9 @@ public:
             analyzer_.setBounds (100, y, w - 170, 41);
             displayRange_.setBounds (w - 70, y, 66, 41);
             autoGain_.setBounds (4, h - 43, w / 2 - 50, 42);
-            globalBypass_.setBounds (w / 2 + 46, h - 43, w / 2 - 50, 42);
+            auto right = juce::Rectangle<int> (w / 2 + 46, h - 43, w / 2 - 50, 42);
+            output_.setBounds (right.removeFromLeft (juce::jlimit (44, 100, right.getWidth() / 2)));
+            globalBypass_.setBounds (right);
         }
         else
         {
@@ -418,7 +425,9 @@ public:
             phase_.setBounds (rail.removeFromLeft (w * 22 / 100));
             analyzer_.setBounds (rail.removeFromLeft (w * 30 / 100));
             displayRange_.setBounds (rail.removeFromLeft (w * 13 / 100));
-            autoGain_.setBounds (rail.removeFromLeft (rail.getWidth() / 2));
+            const int dial = juce::jlimit (54, 112, rail.getWidth() * 36 / 100);
+            autoGain_.setBounds (rail.removeFromLeft ((rail.getWidth() - dial) / 2));
+            output_.setBounds (rail.removeFromLeft (dial));
             globalBypass_.setBounds (rail);
         }
 
@@ -1881,6 +1890,45 @@ private:
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                float value, float start, float end, juce::Slider& slider) override
         {
+            if (slider.getComponentID() == "peq.output.gain")
+            {
+                // The entire footprint accepts a drag, including the dB readout.
+                const bool compact = w < 74;
+                const float radius = compact ? 10.f : 13.f;
+                const float cx = x + (compact ? w * .5f : 17.f);
+                const float cy = y + (compact ? (h - 13) * .5f : h * .5f);
+                const float zero = (start + end) * .5f;
+                const float angle = start + value * (end - start);
+                auto arc = [&] (float a, float b, juce::Colour colour)
+                {
+                    juce::Path path;
+                    path.addCentredArc (cx, cy, radius, radius, 0.f, a, b, true);
+                    g.setColour (colour);
+                    g.strokePath (path, juce::PathStrokeType (2.3f, juce::PathStrokeType::curved,
+                                                             juce::PathStrokeType::rounded));
+                };
+                g.setColour (juce::Colour (0xff241f32));
+                g.fillEllipse (cx - radius, cy - radius, 2.f * radius, 2.f * radius);
+                arc (start, end, juce::Colour (0xff585068));
+                const auto gold = slider.findColour (juce::Slider::rotarySliderFillColourId);
+                if (angle != zero) arc (std::min (zero, angle), std::max (zero, angle), gold);
+                g.setColour (juce::Colours::white);
+                g.drawLine (cx + std::sin (angle) * 3.f, cy - std::cos (angle) * 3.f,
+                            cx + std::sin (angle) * (radius - 2), cy - std::cos (angle) * (radius - 2), 1.8f);
+                const double db = slider.getValue();
+                const auto number = juce::String (db > 0.049 ? "+" : "") + juce::String (std::abs (db) < .05 ? 0.0 : db, 1);
+                g.setFont (juce::FontOptions (compact ? 10.f : 11.f, juce::Font::bold));
+                if (compact)
+                    g.drawFittedText ("OUT " + number, x, y + h - 14, w, 13, juce::Justification::centred, 1);
+                else
+                {
+                    g.setColour (gold);
+                    g.drawFittedText ("OUTPUT", x + 34, y + h/2 - 14, w - 35, 14, juce::Justification::centred, 1);
+                    g.setColour (juce::Colours::white);
+                    g.drawFittedText (number + " dB", x + 34, y + h/2, w - 35, 14, juce::Justification::centred, 1);
+                }
+                return;
+            }
             const float r = ApexQ4DynamicGainDial::dialRadius (h);
             const float cx = x + w * .5f, cy = y + r + 8;
             const auto ink = slider.findColour (juce::Slider::rotarySliderFillColourId);
@@ -2012,6 +2060,46 @@ private:
         commitHistory();
         curveDirty_ = true;
     }
+    void finishOutputGesture()
+    {
+        if (! outputGesture_) return;
+        outputGesture_ = false;
+        param (kOutputGainParameter)->endChangeGesture();
+        commitHistory();
+    }
+
+    void setupOutputDial()
+    {
+        // A global trim. Keep band gain, Auto Gain and the preset ABI independent.
+        output_.setComponentID ("peq.output.gain");
+        output_.setTitle ("Output Gain");
+        output_.setTooltip ("Output gain in dB. Double-tap to reset to 0 dB.");
+        output_.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        output_.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+        output_.setRange (-36.0, 36.0, .1);
+        output_.setTextValueSuffix (" dB");
+        output_.setMouseDragSensitivity (360);
+        output_.setDoubleClickReturnValue (true, 0.0);
+        output_.setValue (param (kOutputGainParameter)->getUnitsValue(), juce::dontSendNotification);
+        output_.onDragStart = [this]
+        {
+            if (outputGesture_) return;
+            outputGesture_ = true;
+            param (kOutputGainParameter)->beginChangeGesture();
+        };
+        output_.onDragEnd = [this] { finishOutputGesture(); };
+        output_.onValueChange = [this]
+        {
+            if (syncing_) return;
+            // Keyboard and accessibility edits may arrive without a drag.
+            const bool discrete = ! outputGesture_;
+            if (discrete) output_.onDragStart();
+            setUnits (kOutputGainParameter, static_cast<float> (output_.getValue()));
+            if (discrete) finishOutputGesture();
+        };
+        addAndMakeVisible (output_);
+    }
+
     void setupDial (juce::Slider& slider,
                     BandParameterOffset offset, const char* title)
     {
@@ -2635,6 +2723,8 @@ private:
     void sync()
     {
         syncing_ = true;
+        if (! outputGesture_)
+            output_.setValue (param (kOutputGainParameter)->getUnitsValue(), juce::dontSendNotification);
         phase_.setButtonText (param (kPhaseModeParameter)->getBool()
                                ? "LINEAR PHASE" : "ZERO LATENCY");
         globalBypass_.setButtonText (param (kGlobalBypassParameter)->getBool()
@@ -3794,6 +3884,8 @@ private:
     juce::TextButton bandPower_, shape_, slope_, placement_, advanced_, closeBand_;
     PrismRangeButton dynamic_;
     ApexQ4SoloHold soloHold_;
+    ::DAW::NativeParameterSlider output_;
+    bool outputGesture_ = false;
     juce::Slider freq_, q_;
     ApexQ4DynamicGainDial gain_;
     std::array<juce::Slider, 4> dynamicSliders_ {};
