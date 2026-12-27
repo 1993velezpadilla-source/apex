@@ -50,7 +50,13 @@ def main():
         nonlocal identity
         time.sleep(delay)
         w, h, dpi = screen
-        identity, peer = window.observe(name, w, h, identity)
+        try:
+            identity, peer = window.observe(name, w, h, identity)
+        except subprocess.TimeoutExpired as exc:
+            # Retain the exact same live Activity and repeat the read only.
+            if "dumpsys" not in exc.cmd:
+                raise
+            identity, peer = window.observe(name, w, h, identity)
         image = np.asarray(Image.open(OUT / f"adaptive-{name}.png").convert("RGB"), dtype=np.int16)
         peak = image.max(axis=2)
         # Skip corners, camera cutouts and the outermost rounding pixel.
@@ -83,7 +89,6 @@ def main():
     launch()
     frame("welcome")
     tap(190, 1100)
-    tap(176, 311)
     frame("tablet-landscape")
     rotate(True, 0)
     frame("tablet-portrait")
@@ -95,9 +100,20 @@ def main():
     frame("phone-reverse")
     rotate(False, 0)
     frame("phone-back")
+    # Measured Pixel 6 top inset and the two 44 dp phone header rows.
+    tap(660, 210)
+    tools = frame("tools-phone-portrait")
+    tap(660, 210)
+    closed_tools = frame("tools-closed")
+    tap(171, 388)
+    wheel = frame("track-menu-phone")
+    tap(490, 1068)
+    closed_wheel = frame("wheel-closed")
+    if changes(closed_tools, phone).mean() > .075 or changes(closed_wheel, phone).mean() > .075:
+        raise RuntimeError("Phone overlay stayed open")
     tap(120, 1454)
     mixer = frame("mixer-phone-portrait", 1.8)
-    if changes(phone, mixer).mean() < .025:
+    if changes(closed_wheel, mixer).mean() < .025:
         raise RuntimeError("Portrait Mixer did not open")
     rotate(False, 1)
     frame("mixer-phone-landscape")
@@ -116,7 +132,10 @@ def main():
         launch()
         frame("reopen")
         tap(190, 1100)
-        tap(176, 311)
+        time.sleep(1)
+        tap(373, 196)
+        frame("track-menu-tablet")
+        tap(1060, 700)
         return frame("selected")
 
     initial = workspace()
@@ -140,21 +159,10 @@ def main():
     rotate(False, 1)
     frame("plugin-phone-landscape")
 
-    rotate(True, 1)
-    workspace()
-    rotate(False, 0)
-    plain = frame("tools-before")
-    tap(660, 145)
-    tools = frame("tools-phone-portrait")
-    rotate(True, 1)
-    workspace()
-    rotate(False, 0)
-    tap(192, 406)
-    frame("track-menu-phone")
     if PACKAGE in window.adb("logcat", "-b", "events", "-d", "-s", "am_anr:I", "am_crash:I"):
         raise RuntimeError("APEX Lite crashed or stopped responding")
-    if changes(initial, sends).mean() < .012 or changes(plain, tools).mean() < .012:
-        raise RuntimeError("Missing Sends or Tools overlay")
+    if changes(initial, sends).mean() < .012 or changes(phone, tools).mean() < .012 or changes(phone, wheel).mean() < .012:
+        raise RuntimeError("Missing Sends, Tools or track overlay")
     print("PASS: Lite phone/tablet rotation, edge coverage, mixer, sends, tools and native editor")
 
 

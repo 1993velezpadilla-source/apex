@@ -1,0 +1,47 @@
+name: Check APEX Lite window rotation
+on:
+  push:
+    branches: [qa/apex-lite-viewport-20261227]
+    paths: ['.github/workflows/apex-lite-viewport.yml', 'Android/scripts/check_lite.py']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  viewport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: tested-apk
+          run-id: 52153757196
+          github-token: ${{ github.token }}
+      - name: Prepare disposable emulator
+        run: |
+          python3 -m pip install -q pillow numpy
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          cores: 2
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          script: python3 Android/scripts/check_lite.py --apk "$(find tested-apk -name '*.apk' -print -quit)"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Lite-Viewport
+          path: android-ui-runtime-evidence/
+          if-no-files-found: error
+          retention-days: 7
