@@ -53,7 +53,7 @@ def rotate(phone, turn):
         shell("wm","density",str(dpi))
     shell("wm","user-rotation","lock",str(turn))
     width, height = (h,w) if turn else (w,h)
-    time.sleep(1.3)
+    time.sleep(1.55)
 def grab(label, delay=.4):
     global identity
     time.sleep(delay)
@@ -63,7 +63,7 @@ def grab(label, delay=.4):
         raise RuntimeError(f"Blank screen in {name} {label}")
     return image
 failed=[]
-groups={0:PLUGINS[3:7], 1:PLUGINS[7:10], 2:PLUGINS[10:14], 3:PLUGINS[16:19], 4:PLUGINS[19:] }
+groups=[PLUGINS[i:i+4] for i in range(0, len(PLUGINS), 4)]
 for num,(name,query) in enumerate(groups[idx]):
     try:
         print("Opening",name,flush=True)
@@ -86,24 +86,23 @@ for num,(name,query) in enumerate(groups[idx]):
         tap(1060,700)
         base=grab("arranger", .7)
         tap(1648,1242)
-        fx=grab("fx",1.25)
+        fx=grab("fx",1.75)
         try:
             add = find_add_button(base,fx)
         except RuntimeError:
-            tap(1648,1242)
-            fx=grab("fx-retry",2)
+            fx=grab("fx-retry",3)
             add=find_add_button(base,fx)
         tap(*add)
         picker=grab("picker")
         tap(820,334)
-        time.sleep(.42)
+        time.sleep(.9)
         shell("input","text",query)
-        time.sleep(.43)
+        time.sleep(.85)
         filtered=grab("filtered")
         # First match, independent of list order. The 560 dp panel at
         # 240 dpi begins at y=220 and the first 48 dp row at y=442.
         tap(807,474)
-        opened=grab("tablet-landscape",1.6)
+        opened=grab("tablet-landscape",2.25)
         report=dict(query=query,activity=identity,
                     filter_pixels=int(changes(picker[450:912],filtered[450:912]).sum()),
                     editor_pixels=int(changes(base,opened).sum()))
