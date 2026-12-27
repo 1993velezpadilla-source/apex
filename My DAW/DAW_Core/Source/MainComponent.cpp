@@ -51,6 +51,9 @@
 #include <cstdlib>
 #if JUCE_ANDROID
  #include <android/log.h>
+ #if defined(APEX_LITE) && APEX_LITE && defined(APEX_OBOE_STANDARD_GROUP)
+  #include "../../../Android/Source/ApexOboePlayback.h"
+ #endif
 #endif
 
 namespace
@@ -10324,7 +10327,7 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
 
     audioCallbackTickCounter_.fetch_add(1, std::memory_order_relaxed);
 
-    const int maximumPreparedSamples = appCore_.getCurrentBlockSize();
+    int maximumPreparedSamples = appCore_.getCurrentBlockSize();
     if (maximumPreparedSamples <= 0 || outputChannelData == nullptr || numOutputChannels <= 0)
     {
         clearBackendOutput(outputChannelData, numOutputChannels, numSamples);
@@ -10334,6 +10337,16 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
     juce::AudioBuffer<float> outputBuffer(outputChannelData, numOutputChannels, numSamples);
     const int validInputChannels = DAW::RecordingInputValidityCore::clampCallbackChannels(
         numInputChannels, liveCallbackInputBuffer_.getNumChannels());
+
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE && defined(APEX_OBOE_STANDARD_GROUP)
+    // Group only plain playback. Reuse the existing prepared-chunk adapter
+    // for the original 256-frame live cadence, including any partial tail.
+    if (context.apexStandardGroup && numSamples > 256 && maximumPreparedSamples > 256
+        && !apex_oboe::canGroupPlayback(appCore_,
+            apex::automation::AutomationLaneStore::getInstance(),
+            apex::automation::AutomationTransportState::getInstance().isRecordArmed()))
+        maximumPreparedSamples = 256;
+   #endif
 
    #if JUCE_ANDROID && defined(APEX_OBOE_IDLE_RECOVERY)
     // Grant permission for this slice only. Both sides must be idle;

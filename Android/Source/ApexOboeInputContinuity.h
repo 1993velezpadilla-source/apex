@@ -48,6 +48,20 @@ constexpr int initialProcessingLimit(int preference, int rate, int burst, int ra
     return processingPreference(preference);
 }
 
+// Keep the negotiated 256-frame live limit and microphone policy. Only a
+// prepared, consenting client can process two slices from the SAME delivery.
+// Re-check the endpoint on route changes. An explicit size ends auto mode.
+struct StandardMixer
+{
+    bool automatic = false;
+
+    constexpr int group(int block, int rate, int burst) const noexcept
+    {
+        return automatic && block == 256 && rate >= 8000 && rate <= 192000
+            && burst >= 512 && burst <= rate / 40 ? 512 : block;
+    }
+};
+
 enum class CaptureResult { failed, standard, lowLatency };
 
 // Only called at the initial open. The caller closes each rejected candidate
@@ -263,12 +277,17 @@ public:
         return block < limit ? limit : 0;
     }
 
-    static int standardTarget(int current, int burst, int capacity, int rate) noexcept
+    static int standardTarget(int current, int burst, int capacity, int rate,
+                              bool automaticPlaybackOnly = false) noexcept
     {
         if (rate < 8000 || rate > 192000 || burst <= 0 || burst > rate / 40 ||
             current <= 0 || capacity <= current || capacity < burst)
             return 0;
-        const int target = std::min(2 * burst, capacity);
+        // Output-only automatic Lite can use the reserved period BEFORE an
+        // underrun. Never apply this margin to an open microphone or live edit.
+        const int target = automaticPlaybackOnly
+            ? std::min({3 * burst, capacity, 60 * rate / 1000})
+            : std::min(2 * burst, capacity);
         return current < target ? target : 0;
     }
 

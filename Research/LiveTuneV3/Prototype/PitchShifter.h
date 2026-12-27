@@ -12,6 +12,7 @@ struct DelayObservation { double primary=0, secondary=0, secondaryWeight=0; };
 template<int maxRate>
 class PitchShifterAtRate {
     friend class VocalPlaybackCache;
+    friend class VocalCorrectionPrototype;
     static constexpr int capacity=8192 * ((maxRate + 95999) / 96000);
     std::array<float,capacity> history{};
     int write=0, nominal=0, fadePos=0, fadeLength=0, filled=0;
@@ -183,12 +184,53 @@ class VocalCorrectionPrototype {
     CorrectionController controller;
     PitchShifter shifter;
     bool ready=false;
+#if defined(APEX_LITE) && APEX_LITE
+    // Between live analysis samples, pitch and retune controls are
+    // constant. Consume only that prefix, leaving the analysis sample
+    // itself (including a possible reacquisition) on the normal path.
+    int processSettled(const float* input,float* output,int n) noexcept {
+        auto& c=controller;
+        auto& s=shifter;
+        if(!c.detector.liteSchedule() || c.acquisition!=AcquisitionProfile::ExperimentalRecent10ms ||
+           !s.live || c.fundamental!=0. || s.fadeLength || s.delay!=s.nominal ||
+           s.unvoiced<int(s.sr*.012))return 0;
+        const int until=c.analyzed?c.hop-c.since:c.length-c.count;
+        const int count=std::min(n,until-1);
+        if(count<=0)return 0;
+        // This is the exact integer-tap branch of processSample. Write
+        // both rings before copying the delayed samples for in-place IO.
+        // The span (<=256) plus nominal delay (<=72) fits the history.
+        const int first=std::min(count,c.length-c.write);
+        for(int i=0;i<first;++i)c.ring[c.write+i]=std::isfinite(input[i])?input[i]:0.f;
+        for(int i=first;i<count;++i)c.ring[i-first]=std::isfinite(input[i])?input[i]:0.f;
+        c.write=(c.write+count)%c.length;
+        c.count=std::min(c.length,c.count+count);
+        if(c.analyzed)c.since+=count;
+        // No tap reads the ratio in this state. Advance the full retune
+        // recursion, omitting only the unused conversion to linear pitch.
+        if(c.logRatio!=c.desired)
+            for(int i=0;i<count;++i)c.advanceRatio();
+        constexpr int size=PitchShifter::capacity;
+        const int start=(s.write+size-s.nominal)%size;
+        for(int i=0;i<count;++i)s.history[(s.write+i)%size]=std::isfinite(input[i])?input[i]:0.f;
+        s.write=(s.write+count)%size;
+        s.filled=std::min(size,s.filled+count);
+        s.unvoiced=std::min(int(s.sr),s.unvoiced+count);
+        const int contiguous=std::min(count,size-start);
+        std::copy_n(s.history.data()+start,contiguous,output);
+        std::copy_n(s.history.data(),count-contiguous,output+contiguous);
+        return count;
+    }
+#endif
 public:
     bool prepare(double rate,TransportProfile profile=TransportProfile::Standard25ms,
                  AcquisitionProfile acquisition=AcquisitionProfile::Standard40ms) noexcept {
         ready=controller.prepare(rate,acquisition)&&shifter.prepare(rate,profile);
         return ready;
     }
+#if defined(APEX_VOCAL_REST_TEST)
+    void useReferenceForTests() noexcept {controller.detector.forceReference=true;}
+#endif
     bool setControls(Controls c) noexcept { return controller.setControls(c); }
     int nominalDelaySamples() const noexcept { return shifter.nominalDelaySamples(); }
     // Read-only observations, accessed exclusively by the audio producer.
@@ -207,6 +249,10 @@ public:
         // entries of both arrays. Only those entries are consumed below.
         std::array<double,256> ratios, pitches;
         for(int offset=0;offset<n;){
+#if defined(APEX_LITE) && APEX_LITE
+            offset+=processSettled(input+offset,output+offset,std::min(256,n-offset));
+            if(offset==n)break;
+#endif
             const int count=std::min(256,n-offset);
             controller.process(input+offset,ratios.data(),count,pitches.data());
             for(int i=0;i<count;++i)

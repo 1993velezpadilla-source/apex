@@ -148,6 +148,23 @@ def main():
         first = source.index("        void acceptBlockChange() noexcept")
         last = source.index("\n        }", first) + len("\n        }")
         (Path(directory) / "ApexAcceptBlockChange.inc").write_text(source[first:last])
+        # Compile the actual auto/manual handshake for both Android variants.
+        if "apexContext.apexStandardGroup = bufferSize == 256" not in callback:
+            raise RuntimeError("Automatic standard dispatch must identify itself to the client")
+        begin = source.index("        apex_oboe::StandardMixer standardMixer;")
+        end = source.index("        int getOutputCallbackSize() const", begin)
+        (Path(directory) / "ApexResolveGroup.inc").write_text(source[begin:end])
+        (Path(directory) / "ApexChangeQueue.inc").write_text("bool changeQueue (int frames)" + queue_edit)
+        begin = startup.index("                const int group = standardMixer.group (")
+        end = startup.index("\n            }", begin)
+        (Path(directory) / "ApexStartStandard.inc").write_text(startup[begin:end])
+        for lite in (0, 1):
+            binary = Path(directory) / "oboe-lite-playback"
+            subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                            f"-DAPEX_LITE={lite}", "-I", directory,
+                            str(root / "Android/Tests/OboeLitePlaybackTests.cpp"),
+                            "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
         for probe in ("Live16CaptureTests", "WriterWakeTests", "PlaybackReadAheadTests", "IdleMicRecoveryTests"):
             binary = Path(directory) / probe
             subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",

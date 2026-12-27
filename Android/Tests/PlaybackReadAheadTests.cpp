@@ -55,11 +55,14 @@ float legacy(const Source& s, int p, int ch)
 }
 
 void verify(Cache& c, Cursor& cur, std::uint64_t block, const Source& s,
-            std::int64_t pos, int n, bool accept = true)
+            std::int64_t pos, int n, bool accept = true, bool direct = false)
 {
     std::array<float, Cache::maxDirectFrames + 2> out[2];
     for (auto& channel : out) channel.fill(guard);
-    CHECK(c.read(cur, block, s, pos, n, out[0].data()+1, out[1].data()+1) == accept);
+    const bool read = direct
+        ? Cache::readDirect(s, pos, n, out[0].data()+1, out[1].data()+1)
+        : c.read(cur, block, s, pos, n, out[0].data()+1, out[1].data()+1);
+    CHECK(read == accept);
     for (int ch = 0; ch < 2; ++ch)
         for (int i = 0; i < static_cast<int>(out[ch].size()); ++i)
         {
@@ -114,10 +117,60 @@ void slices()
                     {
                         const int n = std::min(pattern[b % std::size(pattern)], int(s.length) - pos);
                         verify(c, cur, b, s, pos, n);
+                        verify(c, cur, b, s, pos, n, true, true);
                         pos += n;
                     }
                 }
             }
+}
+
+// A render publication may change while its dry file generation, pan and
+// even PCM address stay the same. Mix successive small slices of overlapping
+// mono vocals and dry stereo bypass, including starts and ends inside a block.
+void publishedVocalStack()
+{
+    constexpr int voices = 16;
+    PCM pcm[voices];
+    constexpr int widths[] = {1, 17, 32, 64, 48, 96, 192, 240};
+    int pos = 0;
+    for (int b = 0; pos < 640; ++b)
+    {
+        const int n = widths[b % std::size(widths)];
+        float sum[2][240]{}, expected[2][240]{};
+        for (int voice = 0; voice < voices; ++voice)
+        {
+            const int start = 7 * voice;
+            const int offset = std::max(0, pos - start);
+            const int dst = std::max(0, start - pos);
+            const int count = std::min(n - dst, 513 - offset);
+            if (count <= 0) continue;
+            auto s = pcm[voice].source();
+            s.pan = (voice - 8) / 8.0f;
+            s.gain = voice == 3 ? 0.189f : 1.0f;
+            s.ratio = voice % 4 ? 1.0 : 44100.0 / 48000.0;
+            s.fadeIn = 240; s.fadeOut = 240;
+            s.inCurve = 1380; s.outCurve = 2600;
+            if ((voice + b) % 5) s.right = s.left;
+            // Reuse the exact pointer for a different publication.
+            for (float& v : pcm[voice].l) v = -v;
+            float l[240]{}, r[240]{};
+            CHECK(Cache::readDirect(s, offset, count, l + dst, r + dst));
+            for (int i = 0; i < n; ++i)
+            {
+                sum[0][i] += l[i]; sum[1][i] += r[i];
+                if (i >= dst && i < dst + count)
+                    for (int ch = 0; ch < 2; ++ch)
+                        expected[ch][i] += legacy(s, offset + i - dst, ch);
+            }
+            samplesChecked += 2 * count;
+        }
+        CHECK(std::memcmp(sum, expected, sizeof(sum)) == 0);
+        pos += n;
+    }
+    Cache c;
+    Cursor cur;
+    verify(c, cur, 1, pcm[0].source(), 512, 2, false, true);
+    verify(c, cur, 1, pcm[0].source(), 0, Cache::maxDirectFrames + 1, false, true);
 }
 
 void edits()
@@ -338,6 +391,7 @@ void boundaries()
 int main()
 {
     slices();
+    publishedVocalStack();
     edits();
     preparedWindow();
     auto64();

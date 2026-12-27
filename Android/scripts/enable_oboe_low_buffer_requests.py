@@ -1381,6 +1381,49 @@ revise(OBOE_EDITS, 'const auto negotiated = session->getOutputCallbackSize();',
        """            session->resolveInitialLimit (bufferSize);
             const auto negotiated = session->getOutputCallbackSize();""")
 
+# Lite can group two already-delivered slices for ordinary playback. Keep
+# the hardware and input request intact, including on a duplex stream.
+# Session control owns the automatic flag. The callback sees autoGroup only.
+revise(DEVICE_EDITS, 'int* apexIdleFrames', '    int* apexIdleFrames = nullptr;',
+       '''    int* apexIdleFrames = nullptr;
+   #define APEX_OBOE_STANDARD_GROUP 1
+    bool apexStandardGroup = false;''')
+revise(OBOE_EDITS, 'void resolveInitialLimit (int preference)',
+       '        void resolveInitialLimit (int preference)',
+       '''        apex_oboe::StandardMixer standardMixer;
+
+        void resolveInitialLimit (int preference)''')
+revise(OBOE_EDITS, 'void resolveInitialLimit (int preference)',
+       '                    SystemStats::getMemorySizeInMegabytes(), true);',
+       '''                    SystemStats::getMemorySizeInMegabytes(), true);
+           #if defined(APEX_LITE) && APEX_LITE
+            standardMixer.automatic = bufferSize == 256;
+           #endif''')
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '            requestedBlock.store (frames, std::memory_order_release);',
+       '''            if (standardMixer.automatic)
+            {
+                standardMixer.automatic = false;
+                // Also honour an explicit 256: acceptBlockChange would
+                // otherwise see the same block and leave grouping enabled.
+                autoGroup.store (256);
+            }
+            requestedBlock.store (frames, std::memory_order_release);''')
+revise(OBOE_EDITS, 'startupInput.reset();',
+       '''                const int target = apex_oboe::OutputGuard::standardTarget (
+                    sampledQueue.load(), outputBurst, out->getBufferCapacityInFrames(), out->getSampleRate());''',
+       '''                const int group = standardMixer.group (bufferSize, out->getSampleRate(), outputBurst);
+                autoGroup.store (group);
+                const int target = apex_oboe::OutputGuard::standardTarget (
+                    sampledQueue.load(), outputBurst, out->getBufferCapacityInFrames(), out->getSampleRate(),
+                    group > bufferSize && in == nullptr && numInputChannels == 0);''')
+revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
+       '                if (smallDuplex) apexContext.apexIdleFrames = &idleFrames;',
+       '''                if (smallDuplex) apexContext.apexIdleFrames = &idleFrames;
+               #if defined(APEX_LITE) && APEX_LITE
+                apexContext.apexStandardGroup = bufferSize == 256 && autoGroup.load (std::memory_order_relaxed) == 512;
+               #endif''')
+
 # process() borrows the callback pointer during rendering. Its temporary
 # absence is not a stopped device and must not trigger a microphone reopen.
 revise(OBOE_EDITS, 'bool tryApexBufferChange (int frames)',

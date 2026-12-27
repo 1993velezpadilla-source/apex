@@ -74,37 +74,79 @@ class PitchDetector {
     static void store(double* dest,Batch value) noexcept {
         std::memcpy(dest,&value,sizeof(value));
     }
-    void forward() noexcept {
-        const int n=planned;
-        for(int width=n;width>=4;width/=2){
-            const int half=width/2;
-            for(int base=0;base<n;base+=width){
-                for(int j=0;j<half;j+=lanes){
-                    const int a=base+j,b=a+half,k=half+j;
-                    const Batch ar=load(&real[a]),ai=load(&imag[a]),br=load(&real[b]),bi=load(&imag[b]);
-                    const Batch dr=ar-br,di=ai-bi,wr=load(&roots.re[k]),wi=load(&roots.im[k]);
-                    store(&real[a],ar+br);store(&imag[a],ai+bi);
-                    store(&real[b],dr*wr-di*wi);store(&imag[b],dr*wi+di*wr);
+    struct ComplexBatch { Batch r,i; };
+    ComplexBatch get(int k) const noexcept { return {load(&real[k]),load(&imag[k])}; }
+    void put(int k,ComplexBatch z) noexcept {store(&real[k],z.r);store(&imag[k],z.i);}
+    template<bool inverseTransform>
+    static void butterfly(ComplexBatch& a,ComplexBatch& b,int k) noexcept {
+        const Batch ar=a.r,ai=a.i,br=b.r,bi=b.i;
+        const Batch wr=load(&roots.re[k]),wi=load(&roots.im[k]);
+        if constexpr(inverseTransform){
+            const Batch tr=br*wr+bi*wi,ti=bi*wr-br*wi;
+            a={ar+tr,ai+ti};b={ar-tr,ai-ti};
+        } else {
+            const Batch dr=ar-br,di=ai-bi;
+            a={ar+br,ai+bi};b={dr*wr-di*wi,dr*wi+di*wr};
+        }
+    }
+    // Two adjacent radix-two stages in a single sweep. The four
+    // branches stay in registers between stages, preserving the same
+    // twiddles and operation order, including at quarter turns.
+    template<bool inverseTransform>
+    void twoStages(int width) noexcept {
+        const int q=width/4;
+        for(int base=0;base<planned;base+=width){
+            for(int j=0;j<q;j+=lanes){
+                const int k=base+j;
+                auto a=get(k),b=get(k+q),c=get(k+2*q),d=get(k+3*q);
+                if constexpr(inverseTransform){
+                    butterfly<true>(a,b,q+j);
+                    butterfly<true>(c,d,q+j);
+                    butterfly<true>(a,c,2*q+j);
+                    butterfly<true>(b,d,3*q+j);
+                } else {
+                    butterfly<false>(a,c,2*q+j);
+                    butterfly<false>(b,d,3*q+j);
+                    butterfly<false>(a,b,q+j);
+                    butterfly<false>(c,d,q+j);
                 }
+                put(k,a);put(k+q,b);put(k+2*q,c);put(k+3*q,d);
             }
+        }
+    }
+    template<bool inverseTransform>
+    void stage(int width) noexcept {
+        const int half=width/2;
+        for(int base=0;base<planned;base+=width){
+            for(int j=0;j<half;j+=lanes){
+                const int k=base+j;
+                auto a=get(k),b=get(k+half);
+                butterfly<inverseTransform>(a,b,half+j);
+                put(k,a);put(k+half,b);
+            }
+        }
+    }
+    void forward() noexcept {
+        if(liteSchedule()){
+            int width=planned;
+            for(;width>=32;width/=4)twoStages<false>(width);
+            if(width==16){twoStages<false>(16);stage<false>(4);}
+            else twoStages<false>(8);
+        } else {
+            for(int width=planned;width>=4;width/=2)stage<false>(width);
         }
         pairs();
     }
     void inverse() noexcept {
         const int n=planned;
         pairs();
-        for(int width=4;width<n;width*=2){
-            const int half=width/2;
-            for(int base=0;base<n;base+=width){
-                for(int j=0;j<half;j+=lanes){
-                    const int a=base+j,b=a+half,k=half+j;
-                    const Batch ar=load(&real[a]),ai=load(&imag[a]),br=load(&real[b]),bi=load(&imag[b]);
-                    const Batch wr=load(&roots.re[k]),wi=load(&roots.im[k]);
-                    const Batch tr=br*wr+bi*wi,ti=bi*wr-br*wi;
-                    store(&real[a],ar+tr);store(&imag[a],ai+ti);
-                    store(&real[b],ar-tr);store(&imag[b],ai-ti);
-                }
-            }
+        if(liteSchedule()){
+            twoStages<true>(8);
+            int width=32;
+            for(;width<n;width*=4)twoStages<true>(width);
+            if(width==n)stage<true>(n/2);
+        } else {
+            for(int width=4;width<n;width*=2)stage<true>(width);
         }
         // The last DIT stage only feeds real[lo-1..hi+1]. analyze()
         // guarantees hi+1 <= frame length/2 <= n/2, including equality.
@@ -145,6 +187,20 @@ class PitchDetector {
         inverse();
     }
 public:
+#if defined(APEX_VOCAL_REST_TEST)
+    bool forceReference=false;
+#endif
+    bool liteSchedule() const noexcept {
+#if defined(APEX_LITE) && APEX_LITE
+    #if defined(APEX_VOCAL_REST_TEST)
+        return !forceReference;
+    #else
+        return true;
+    #endif
+#else
+        return false;
+#endif
+    }
     PitchDetector() noexcept = default;
     explicit PitchDetector(bool enableFFT) noexcept : fftEnabled(enableFFT) {}
     // Cache the initial transform size off the audio thread.
@@ -197,6 +253,25 @@ public:
             return vy;
         };
         int begin=lo-1;
+        // A usable peak is at least .95 * minPeriodicity. A conservative
+        // .90 lower bound rejects only lags that cannot win or suppress
+        // a qualifying neighbour. Retain variance in the spent FFT scratch
+        // so parabolic interpolation always uses exact adjacent scores.
+        const bool shortlist=liteSchedule() && fast && !octaveGuard && minPeriodicity>=.5 && minPeriodicity<=1.;
+        const auto normalized=[&](int lag) noexcept {
+            const double vy=imag[lag];
+            return vy>span*1e-10?std::clamp(real[lag]*fftScale/std::sqrt(vx*vy),-1.,1.):0.;
+        };
+        if(shortlist){
+            const double threshold=.9*minPeriodicity;
+            const double floorSquared=threshold*threshold;
+            for(;begin<=hi+1;++begin){
+                const double vy=nextVariance(begin);
+                imag[begin]=vy;
+                const double dot=real[begin]*fftScale;
+                corr[begin]=dot>0 && dot*dot>=floorSquared*(vx*vy)?normalized(begin):0.;
+            }
+        }
        #if (defined(__GNUC__) || defined(__clang__)) && (defined(__SSE2__) || (defined(__aarch64__) && defined(__ARM_NEON)))
         // Advance the rolling sums in their original order. Only the two
         // independent square roots and divisions run side by side. Use a
@@ -242,8 +317,12 @@ public:
             if (corr[lag] > best && corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) best = corr[lag];
         if (best < minPeriodicity) return invalid;
         for (int lag = lo; lag <= hi; ++lag) {
-            const double a = corr[lag - 1], b = corr[lag], c = corr[lag + 1];
+            double a = corr[lag - 1], b = corr[lag], c = corr[lag + 1];
             if (b < 0.95 * best || b < a || b < c) continue;
+            if(shortlist){
+                a=normalized(lag-1);
+                c=normalized(lag+1);
+            }
             const double d = a - 2 * b + c;
             const double offset = d < -1e-12 ? std::clamp(0.5 * (a - c) / d, -0.5, 0.5) : 0;
             const double hz = sr / (lag + offset);

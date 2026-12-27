@@ -2067,6 +2067,10 @@ public:
         // tiny audio block otherwise reloads the same shared map twice per
         // parameter. Gesture state and the actual binding are still live.
         const auto parameterMap = registry.getSnapshotRT();
+        #if defined(APEX_LITE) && APEX_LITE
+        const bool noLanes = (automationSnap == nullptr || automationSnap->lanes.empty())
+            && (ppqLaneMap == nullptr || ppqLaneMap->empty());
+        #endif
        #endif
 
         for (int i = 0; i < parameterInfos_.size(); ++i)
@@ -2098,6 +2102,19 @@ public:
                 if (it != parameterMap->end())
                     mirrored = it->second.get();
             }
+            #if defined(APEX_LITE) && APEX_LITE
+            // On a stacked vocal session there can be hundreds of idle
+            // controls. With both lane sets empty, a matching parameter has
+            // only one job: keep its smoother at the current manual value.
+            // Any pending mirror update still goes through gesture authority.
+            if (noLanes && (mirrored == nullptr
+                            || mirrored->getBoundPluginParameter() != pluginParam
+                            || std::abs(mirrored->getNormalizedValue() - currentValue) <= 0.0001f))
+            {
+                lastAutomationValues_[(size_t)i] = currentValue;
+                continue;
+            }
+            #endif
            #endif
 
             // User gestures are DSP-authoritative while active. The generic
@@ -3320,11 +3337,31 @@ private:
             return;
         }
 
-        for (int ch = 0; ch < need; ++ch)
-            processScratch_.clear(ch, 0, numSamples);
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        // The usual Live Tune insert receives stereo and processes mono.
+        // Fill its single scratch channel once, retaining the order of both
+        // half-gain adds. No stale tail, even on a short automation slice.
+        const bool foldStereo = mainIn == 1 && supplied == 2 && need == 1
+            && !buffer.hasBeenCleared() && !processScratch_.hasBeenCleared();
+       #else
+        constexpr bool foldStereo = false;
+       #endif
+        if (foldStereo)
+        {
+            const auto* left = buffer.getReadPointer(0);
+            const auto* right = buffer.getReadPointer(1);
+            auto* mono = processScratch_.getWritePointer(0);
+            for (int i = 0; i < numSamples; ++i)
+                mono[i] = (0.0f + left[i] * 0.5f) + right[i] * 0.5f;
+        }
+        else
+        {
+            for (int ch = 0; ch < need; ++ch)
+                processScratch_.clear(ch, 0, numSamples);
+        }
 
         // Map the caller's MAIN section into the active main input bus.
-        if (mainIn >= 1)
+        if (!foldStereo && mainIn >= 1)
         {
             if (mainIn == 1 && supplied >= 2)
             {

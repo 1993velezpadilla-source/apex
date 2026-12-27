@@ -125,7 +125,7 @@ class VocalPlaybackCache {
             ++rests;
 #endif
             if(c.logRatio!=0)
-                for(int i=0;i<n;++i)c.logRatio+=c.coeff*(c.desired-c.logRatio);
+                for(int i=0;i<n;++i)c.advanceRatio();
             c.write=(c.write+n)%c.length;
             if(c.analyzed)c.since=(c.since+n)%c.hop;
             else if(c.count+n>=c.length){

@@ -173,23 +173,32 @@ int main()
             }
     for (int n : {16,32,48,64,96,128,192})
     {
-        DAW::ClipReadEdge guard;
-        Stereo a{};
+        DAW::ClipReadEdge guard, neighbour;
+        Stereo a{}, adjacent{};
         for (int i=0; i<n; ++i)
         {
             a.x[0][i] = 0.6f;
             a.x[1][i] = -0.3f;
+            adjacent.x[0][i] = i & 1 ? 0.25f : -0.75f;
+            adjacent.x[1][i] = i == 0 ? 0.5f : 0.f; // intentional hard onset
         }
+        const Stereo untouched = adjacent;
+        assert(!neighbour.process(adjacent,n,true,1,1,0));
         assert(!guard.process(a,n,true,1,1,0));
         Stereo lost{};
         lost.x[0][n] = 42.f;
         assert(guard.process(lost,n,false,1,2,n));
+        assert(!neighbour.process(adjacent,n,true,1,2,n));
         assert(lost.x[0][0] == 0.6f && lost.x[0][n-1] == 0.f && lost.x[0][n] == 42.f);
         for (int i=0; i<n; ++i)
             assert(lost.x[0][i] == -2.f * lost.x[1][i]);
         Stereo missing{};
         assert(!guard.process(missing,n,false,1,3,2*n));
+        assert(!neighbour.process(adjacent,n,true,1,3,2*n));
         assert(!guard.process(a,n,true,1,4,3*n));
+        assert(!neighbour.process(adjacent,n,true,1,4,3*n));
+        for (int ch=0; ch<2; ++ch)
+            for (int i=0; i<n; ++i) assert(adjacent.x[ch][i] == untouched.x[ch][i]);
         assert(a.x[0][0] == 0 && a.x[0][n-1] == 0.6f);
         // Replacing a graph, seeking or skipping a callback invalidates the tail.
         assert(!guard.process(missing,n,false,2,5,4*n));

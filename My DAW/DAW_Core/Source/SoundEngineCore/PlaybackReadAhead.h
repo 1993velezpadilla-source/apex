@@ -56,16 +56,22 @@ public:
         hand = 0;
     }
 
+    // Rendered vocals can be replaced or bypassed independently of the file
+    // generation. Never cache these pointers or reuse a sample across slices,
+    // even for tiny callbacks. The current publication owns both channels.
+    static bool readDirect(const Source& src, std::int64_t offset, int n,
+                           float* dstL, float* dstR) noexcept
+    {
+        if (!validSlice(src, offset, n, dstL, dstR)) return false;
+        render(src, offset, n, dstL, dstR);
+        return true;
+    }
+
     // false always leaves both outputs intact; use the regular renderer.
     bool read(Cursor& cursor, std::uint64_t block, const Source& src,
               std::int64_t offset, int n, float* dstL, float* dstR) noexcept
     {
-        if (!acceptsBlock(n) || offset < 0 || src.length < n || offset > src.length - n
-            || src.length > std::numeric_limits<int>::max()
-            || !dstL || !dstR || src.fadeIn < 0 || src.fadeOut < 0
-            || src.start < 0 || src.end <= src.start || !src.left || !src.right
-            || !(src.ratio > 0.0 && src.ratio <= 64.0))
-            return false;
+        if (!validSlice(src, offset, n, dstL, dstR)) return false;
 
         // A full native delivery has no tail to save. Render into isolated
         // clip scratch directly, without taking a slot or copying a window.
@@ -116,6 +122,16 @@ public:
     }
 
 private:
+    static bool validSlice(const Source& src, std::int64_t offset, int n,
+                           const float* dstL, const float* dstR) noexcept
+    {
+        return acceptsBlock(n) && offset >= 0 && src.length >= n && offset <= src.length - n
+            && src.length <= std::numeric_limits<int>::max()
+            && dstL && dstR && src.fadeIn >= 0 && src.fadeOut >= 0
+            && src.start >= 0 && src.end > src.start && src.left && src.right
+            && src.ratio > 0.0 && src.ratio <= 64.0;
+    }
+
     struct Slot
     {
         const Cursor* owner = nullptr;

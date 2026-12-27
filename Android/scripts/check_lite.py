@@ -61,9 +61,19 @@ def main():
         image = np.asarray(Image.open(OUT / f"adaptive-{name}.png").convert("RGB"), dtype=np.int16)
         peak = image.max(axis=2)
         # Skip corners, camera cutouts and the outermost rounding pixel.
-        # Android shows its 48 dp input navigation strip while the effect
-        # search box has focus. Inspect the last app row above that strip.
-        bottom = -2 - (round(48 * dpi / 160) if name == "delay-only" else 0)
+        # The search box can show the API 33 phone bar or tablet taskbar.
+        # Only exclude an exact system strip with a visible app boundary.
+        bottom = -2
+        if name == "delay-only":
+            (OUT / "window.txt").write_text(shell("dumpsys", "window"))
+            for dp in (48, 64):
+                pixels = round(dp * dpi / 160)
+                last = peak[-pixels - 1, w//8:-w//8]
+                bar = peak[-pixels, w//8:-w//8]
+                if (bar == 0).mean() > .95 and (last >= 4).mean() >= .70:
+                    bottom = -2 - pixels
+                    print("IME navigation bar in pixels", pixels, flush=True)
+                    break
         edges = [peak[1, w//8:-w//8], peak[bottom, w//8:-w//8],
                  peak[h//8:-h//8, 1], peak[h//8:-h//8, -2]]
         # The picker dims the full workspace, including the rightmost lane

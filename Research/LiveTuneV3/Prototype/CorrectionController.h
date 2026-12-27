@@ -38,6 +38,7 @@ struct Controls {
 enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware, ExperimentalOctaveAware, ExperimentalConservativeOctave, ExperimentalStrictVoicing, ExperimentalFiltered40ms, ExperimentalRecentVoicing, ExperimentalRecent10ms, ExperimentalRaw10ms };
 class CorrectionController {
     friend class VocalPlaybackCache;
+    friend class VocalCorrectionPrototype;
     PitchDetector detector;
     std::array<float,4096> ring{}, frame{}, filtered{};
     Controls controls{};
@@ -47,6 +48,15 @@ class CorrectionController {
     int length = 0, hop = 0, write = 0, count = 0, since = 0;
     int note = -1, held = 0;
     double coeff = 0;
+    void advanceRatio() noexcept {
+        // A compiler can otherwise contract only one of the live and
+        // silent loops, changing the smoothing state by one ulp.
+#if defined(APEX_LITE) && APEX_LITE && defined(FP_FAST_FMA)
+        logRatio=std::fma(coeff,desired-logRatio,logRatio);
+#else
+        logRatio+=coeff*(desired-logRatio);
+#endif
+    }
     void updateCoefficient() noexcept {
         // Original prototype policy: increase time constant on sustained notes.
         // A 1 ms minimum is a safety floor, not a latency claim.
@@ -179,7 +189,7 @@ public:
             if(count>=window&&(!analyzed||++since>=hop)){
                 analyze(window); analyzed=true; since=0;
             }
-            logRatio+=coeff*(desired-logRatio);
+            advanceRatio();
             ratio[i]=std::exp2(logRatio);
             if(estimatedHz) estimatedHz[i]=fundamental;
         }

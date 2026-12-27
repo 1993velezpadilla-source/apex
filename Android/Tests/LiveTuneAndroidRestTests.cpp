@@ -19,6 +19,7 @@ static void check(int rate,int block,int onset) {
     auto cache=VocalPlaybackCache::create(4096);
     auto ref=std::make_unique<VocalCorrectionPrototype>();
     auto live=std::make_unique<VocalCorrectionPrototype>();
+    ref->useReferenceForTests();
     assert(cache);
     for(auto* engine:{ref.get(),live.get()})
         assert(engine->prepare(rate,TransportProfile::Live750us,AcquisitionProfile::ExperimentalRecent10ms));
@@ -51,10 +52,93 @@ static void check(int rate,int block,int onset) {
 }
 
 #if APEX_LITE
+// Compare the optimized analysis to the original all-lag schedule,
+// including transform-size transitions and both sides of voiced cutoffs.
+static void comparePeaks(){
+    auto ref=std::make_unique<PitchDetector>();
+    auto lite=std::make_unique<PitchDetector>();
+    ref->forceReference=true;
+    assert(!ref->liteSchedule() && lite->liteSchedule());
+    std::array<float,8192> frame{};
+    unsigned seed=11;
+    for(int sr:{44100,48000,88200,96000}){
+        for(int n:{int(.04*sr),4096,4097,8192}){
+            for(auto limits:{rangeLimits(VocalRange::Full),rangeLimits(VocalRange::Soprano)}){
+                for(double hz:{limits.low,133.1,247.7,limits.high}){
+                    for(double noise:{0.,.12,.24,1.}){
+                        for(int i=0;i<n;++i){
+                            seed=seed*1664525u+1013904223u;
+                            const double phi=6.283185307179586*hz*i/sr;
+                            frame[i]=float(.19+.3*std::sin(phi)+.06*std::sin(3*phi)
+                                           +noise*(double(seed)/4294967296.-.5));
+                        }
+                        for(double floor:{.5,.7,.8,.9,1.}){
+                            const auto run=[&](PitchDetector& d){
+                                return d.analyze(frame.data(),n,sr,limits.low,limits.high,
+                                                 false,.004,true,floor);
+                            };
+                            const auto a=run(*ref),b=run(*lite);
+                            assert(a.voiced==b.voiced && a.hz==b.hz && a.confidence==b.confidence);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// All twelve inserts reach the analysis hop in the same host callback.
+// Alternate pitched material, consonants and long tails, with different
+// controls, in-place audio, bypass history and irregular callback sizes.
+static void stackedVoices(){
+    constexpr int tracks=12,rate=48000;
+    auto ref=std::make_unique<VocalCorrectionPrototype[]>(tracks);
+    auto live=std::make_unique<VocalCorrectionPrototype[]>(tracks);
+    for(int k=0;k<tracks;++k){
+        ref[k].useReferenceForTests();
+        for(auto* e:{&ref[k],&live[k]}){
+            assert(e->prepare(rate,TransportProfile::Live750us,AcquisitionProfile::ExperimentalRecent10ms));
+            assert(e->nominalDelaySamples()==36);
+        }
+    }
+    std::array<float,1024> input{},expected{};
+    constexpr int sizes[]={1,16,47,64,127,128,192,240,256,317,480,512,1024};
+    unsigned seed=1067;
+    for(int block=0,pos=0;pos<rate*2;++block){
+        const int n=sizes[block%13];
+        for(int k=0;k<tracks;++k){
+            if(block%67==0){
+                Controls c;
+                c.vocalRange=static_cast<VocalRange>((k+block/67)%4);
+                c.tracking=(k%3)*50.;
+                c.retuneMs=std::array<double,4>{0.,20.,110.,400.}[k%4];
+                assert(ref[k].setControls(c) && live[k].setControls(c));
+            }
+            for(int i=0;i<n;++i){
+                seed=seed*1664525u+1013904223u;
+                const int at=pos+i,part=(at/12000)%4;
+                const double phi=(114.1+18*k)*6.283185307179586*at/rate;
+                input[i]=part==2?float(.15*(double(seed)/4294967296.-.5)):
+                         part==3?0.f:float(.2*std::sin(phi)+.08*std::sin(2*phi));
+            }
+            if(block%61==8)input[n/2]=std::numeric_limits<float>::infinity();
+            if(block%89==30){
+                for(auto* e:{&ref[k],&live[k]})e->ingestBypassed(input.data(),n);
+            }else{
+                ref[k].process(input.data(),expected.data(),n);
+                live[k].process(input.data(),input.data(),n);
+                assert(!std::memcmp(input.data(),expected.data(),n*sizeof(float)));
+            }
+            assert(VocalPlaybackCache::sameState(ref[k],live[k]));
+        }
+        pos+=n;
+    }
+}
 static void wholeBlocks(int sr, int prepared) {
     auto cache=VocalPlaybackCache::create(4096,prepared);
     auto ref=std::make_unique<VocalCorrectionPrototype>();
     auto live=std::make_unique<VocalCorrectionPrototype>();
+    ref->useReferenceForTests();
     assert(cache);
     auto reset=[&]{
         cache->interrupt();
@@ -98,6 +182,9 @@ static void wholeBlocks(int sr, int prepared) {
 
 int main() {
 #if APEX_LITE
+    comparePeaks();
+    stackedVoices();
+    std::puts("Live Tune Lite: exact detector peaks and 12 concurrent voices passed.");
     const auto bytes=[](int block){return VocalPlaybackCache::create(4096,block)->allocatedBytes();};
     assert(bytes(256)==bytes(2048) && bytes(256)<bytes(128) && bytes(128)<bytes(64));
     assert(bytes(64)<bytes(32) && bytes(32)==bytes(16));

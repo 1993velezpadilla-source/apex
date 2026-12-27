@@ -1957,10 +1957,19 @@ public:
             clip->setSourceStartSample(0);clip->setSourceEndSample(4096);
             clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);
             h.engine.prewarmClipDSP(clip->getID());
+           #if defined(APEX_LITE) && APEX_LITE
+            beginTest("Drained Lite prepare creates all clip nodes before the first callback");
+            h.engine.prepare(44100.0,512);
+            const auto before=h.engine.getClipResourceCountsForTesting();
+            for (const auto size : before) expect(size==1);
+           #endif
             h.transport.play();
             juce::AudioBuffer<float> buffer(2,512);
             h.transport.setPosition(0);
             h.processInto(buffer);
+           #if defined(APEX_LITE) && APEX_LITE
+            expect(h.engine.getClipResourceCountsForTesting()==before);
+           #endif
             auto counts=h.engine.getResampleReadStateCountsForTesting();
             expect(counts.first==1 && counts.second==1);
             auto history=h.engine.getClipRenderHistoryCountsForTesting();
