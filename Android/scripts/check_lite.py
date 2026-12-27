@@ -37,6 +37,7 @@ def main():
     capture_low_end_profile(OUT, requested_mib=4096)
     window.PACKAGE = PACKAGE
     shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+    shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
     shell("wm", "fixed-to-user-rotation", "enabled")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
@@ -60,9 +61,16 @@ def main():
         image = np.asarray(Image.open(OUT / f"adaptive-{name}.png").convert("RGB"), dtype=np.int16)
         peak = image.max(axis=2)
         # Skip corners, camera cutouts and the outermost rounding pixel.
-        edges = [peak[1, w//8:-w//8], peak[-2, w//8:-w//8],
+        # Android shows its 48 dp input navigation strip while the effect
+        # search box has focus. Inspect the last app row above that strip.
+        bottom = -2 - (round(48 * dpi / 160) if name == "delay-only" else 0)
+        edges = [peak[1, w//8:-w//8], peak[bottom, w//8:-w//8],
                  peak[h//8:-h//8, 1], peak[h//8:-h//8, -2]]
-        coverage = [round(float((line >= 5).mean())*100) for line in edges]
+        # The picker dims the full workspace, including the rightmost lane
+        # (peak RGB 4 on API 33). Still reject actual black gaps and require
+        # the picker itself to have opened below.
+        floor = 4 if name in ("fx-picker", "delay-only") else 5
+        coverage = [round(float((line >= floor).mean())*100) for line in edges]
         report[name] = dict(display=screen, peer=peer, identity=identity, edges_pct=coverage)
         print(name, report[name], flush=True)
         (OUT / "lite.json").write_text(json.dumps(report, indent=2))
@@ -79,6 +87,15 @@ def main():
         shell("wm", "user-rotation", "lock", str(turn))
         screen = (h, w, dpi) if turn else (w, h, dpi)
         time.sleep(1.6)
+        # A density switch can race Android's rotation setting on a busy
+        # emulator. Confirm the device itself turned before checking APEX.
+        for attempt in range(3):
+            rotations = [v.strip() for v in shell("dumpsys", "input").splitlines()
+                         if "SurfaceOrientation:" in v]
+            if not rotations or rotations[0].endswith(str(turn)):
+                break
+            shell("wm", "user-rotation", "lock", str(turn))
+            time.sleep(1.6)
         if not shell("wm", "density").endswith(": " + str(dpi)):
             raise RuntimeError("Unexpected display density")
 
@@ -153,12 +170,16 @@ def main():
         panel = frame("fx-settled", 2.5)
         add = find_add_button(arranger, panel)
     tap(*add)
-    frame("fx-picker")
+    picker = frame("fx-picker")
+    if changes(panel[260:510, 600:1250], picker[260:510, 600:1250]).mean() < .15:
+        raise RuntimeError("Missing Add Effect sheet")
     # Reproduce the former short-window failure in Bubblegum Delay.
     tap(820, 334)
     time.sleep(.6)
     shell("input", "text", "delay")
-    frame("delay-only")
+    filtered = frame("delay-only")
+    if changes(picker[450:912], filtered[450:912]).sum() < 1000:
+        raise RuntimeError("Delay search did not filter the effects")
     tap(807, 474)
     editor = frame("plugin-tablet-landscape", 2.1)
     find_close(editor, panel)

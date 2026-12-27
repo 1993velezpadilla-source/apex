@@ -24,6 +24,18 @@ int main()
             assert(dial >= 44);
             ++count;
         }
+    for (const auto screen : {LiteSize{320, 620}, LiteSize{360, 710}, LiteSize{411, 802},
+                              LiteSize{600, 900}, LiteSize{853, 1195}})
+        for (const auto portrait : {false, true})
+        {
+            const auto w = portrait ? screen.w : screen.h;
+            const auto h = portrait ? screen.h : screen.w;
+            const auto opto = liteOptoFace(w, h);
+            const auto bounds = liteWindow(w, h, opto.w, opto.h + 42);
+            const auto canvas = liteCanvas(bounds.w - 16, bounds.h - 58);
+            assert((canvas.h > canvas.w * 1.10f) == portrait);
+            if (portrait) assert(bounds.h >= 550);
+        }
     for (int i = 0; i < 600; ++i)
     {
         const auto p = liteWindow(360,710,1000,602);

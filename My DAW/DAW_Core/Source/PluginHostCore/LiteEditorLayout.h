@@ -5,6 +5,13 @@ namespace DAW::editorfit
 {
 struct LiteSize { int w, h; };
 
+// Opto exposes two different faceplates. Its initial requested size refers
+// to the display at construction time, which can change while it is open.
+constexpr LiteSize liteOptoFace(int width, int height) noexcept
+{
+    return height > width ? LiteSize{320, 550} : LiteSize{1040, 280};
+}
+
 // Use the same sizing policy on first open and every workspace change.
 // Never feed a previous device's clamped size into the next orientation.
 constexpr LiteSize liteWindow(int width, int height, int requestedW, int requestedH) noexcept

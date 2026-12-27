@@ -386,6 +386,14 @@ public:
             if (embeddedParent_ && (maximized_ || isFullScreen())) maximiseButtonPressed();
             int newW = juce::roundToInt(nativeEditorW_ * scale);
             int newH = juce::roundToInt(nativeEditorH_ * scale) + (host_ != nullptr ? kHostHeaderH : 0);
+           #if defined(APEX_LITE) && APEX_LITE
+            if (embeddedParent_ && liteOpto_)
+            {
+                const auto fit = preferredLiteBounds(embeddedArea(), scale);
+                newW = fit.getWidth();
+                newH = fit.getHeight();
+            }
+           #endif
             if (regionEditor_) newH = juce::jmax(300, newH);
             clampSizeToScreen(newW, newH);
             setSize(newW, newH);
@@ -552,11 +560,15 @@ public:
         }
 
        #if defined(APEX_LITE) && APEX_LITE
-        juce::Rectangle<int> preferredLiteBounds(juce::Rectangle<int> area) const
+        void setLiteOpto(bool opto) { liteOpto_ = opto; }
+
+        juce::Rectangle<int> preferredLiteBounds(juce::Rectangle<int> area, float scale) const
         {
+            const auto face = liteOpto_ ? editorfit::liteOptoFace(area.getWidth(), area.getHeight())
+                                       : editorfit::LiteSize{nativeEditorW_, nativeEditorH_};
             const auto fit = editorfit::liteWindow(area.getWidth(), area.getHeight(),
-                juce::roundToInt(nativeEditorW_ * currentScale_),
-                juce::roundToInt(nativeEditorH_ * currentScale_) + kHostHeaderH);
+                juce::roundToInt(face.w * scale),
+                juce::roundToInt(face.h * scale) + kHostHeaderH);
             return area.withSizeKeepingCentre(fit.w, fit.h);
         }
        #endif
@@ -575,7 +587,7 @@ public:
                                       || area.getHeight() != lastLiteArea_.getHeight();
                 lastLiteArea_ = area;
                 if (resizedArea && !maximized_ && !isFullScreen() && nativeEditorW_ > 0 && nativeEditorH_ > 0)
-                    b = preferredLiteBounds(area);
+                    b = preferredLiteBounds(area, currentScale_);
                #endif
                 if (getBounds() != b) setBounds(b);
                 return;
@@ -1375,6 +1387,7 @@ public:
         int nativeEditorH_ = 0;
        #if defined(APEX_LITE) && APEX_LITE
         juce::Rectangle<int> lastLiteArea_;
+        bool liteOpto_ = false;
        #endif
         bool editorIsResizable_ = false;
         #if JUCE_ANDROID
@@ -2716,6 +2729,9 @@ private:
         window->storeNativeEditorSize(edW, edH);
         window->setEditorIsResizable(pluginResizable);
         window->setPluginKey(pluginKey);
+       #if defined(APEX_LITE) && APEX_LITE
+        window->setLiteOpto(desc.fileOrIdentifier == "APEX::Opto2A");
+       #endif
         logOpen("window_configured",
                 "pluginResizable=" + juce::String(pluginResizable ? 1 : 0)
                 + " pluginKeyValid=" + juce::String(pluginKey.isNotEmpty() ? 1 : 0));
@@ -2739,7 +2755,7 @@ private:
         {
             const auto safe = window->embeddedArea();
            #if defined(APEX_LITE) && APEX_LITE
-            window->setBounds(window->preferredLiteBounds(safe));
+            window->setBounds(window->preferredLiteBounds(safe, window->getCurrentScale()));
            #else
             window->setBounds(safe.withSizeKeepingCentre(
                 juce::jlimit(juce::jmin(320, safe.getWidth()), safe.getWidth(),
