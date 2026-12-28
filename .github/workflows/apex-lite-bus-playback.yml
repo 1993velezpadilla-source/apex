@@ -1,7 +1,7 @@
-name: APEX Lite Boost continuous audio
+name: APEX Lite 4 FX Boost with inset-aware taps
 on:
   push:
-    branches: [qa/lite-boost-phone27]
+    branches: [qa/lite-boost-insets27]
     paths: ['.github/workflows/apex-lite-bus-playback.yml']
 permissions:
   contents: read
@@ -11,24 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layers: [new, boost, allboost, all, old, oldall]
+        layers: [boost]
     runs-on: ubuntu-24.04
     timeout-minutes: 21
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Export exact tested parent revision for local checkout
-        if: matrix.layers == 'new'
-        run: |
-          git cat-file commit HEAD^ > revision.txt
-      - uses: actions/upload-artifact@v4
-        if: matrix.layers == 'new'
-        with:
-          name: Parent-revision
-          path: revision.txt
-          retention-days: 1
       - uses: actions/download-artifact@v4
         with:
           name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW

@@ -228,15 +228,29 @@ def run(turn, folder):
     def tap(x,y):
         shell("input","tap",str(x),str(y))
         time.sleep(1.2)
+    def label_mid(file,x0,x1,y0,y1):
+        import statistics
+        im=Image.open(file).convert('RGB')
+        yy=[y for y in range(y0,y1) for x in range(x0,x1)
+            if (rgb:=im.getpixel((x,y)))[0]>200 and rgb[1]<90 and rgb[2]>80]
+        assert len(yy)>230, (file,len(yy))
+        return round(statistics.median(yy))
     def graphics(tag):
-        tap(610,45)
-        screenshot(path/("settings-"+tag+".png"))
-        tap(331,746)
-        screenshot(path/("graphics-"+tag+".png"))
+        for attempt in range(3):
+            top=path/("top-"+tag+".png")
+            screenshot(top)
+            tap(610,label_mid(top,15,98,0,180))
+            settings=path/("settings-"+tag+".png")
+            screenshot(settings)
+            im=Image.open(settings).convert('RGB')
+            if sum(im.getpixel((x,y))[0]>190 for x in range(15,98) for y in range(20,145))<90:break
+        tap(331,label_mid(settings,65,198,400,655)+205)
+        sheet=path/("graphics-"+tag+".png")
+        screenshot(sheet)
+        tap(348,label_mid(sheet,65,198,400,655)+492)
     boosted='boost' in folder
     if boosted:
         graphics("off")
-        tap(348,985)
         log=adb("logcat","-d","-s","APEX_BOOST:I")
         print(log,flush=True)
         assert "enabled=1 quality=4 decorHz=10" in log
@@ -251,7 +265,6 @@ def run(turn, folder):
     record(path,"ram.txt","dumpsys","meminfo",APP)
     if boosted:
         graphics("on")
-        tap(348,985)
         log=adb("logcat","-d","-s","APEX_BOOST:I")
         print(log,flush=True)
         (path/"boost.log").write_text(log)
