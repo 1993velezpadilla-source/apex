@@ -129,6 +129,23 @@ public:
             return;
         }
 
+       #if defined(APEX_LITE) && APEX_LITE
+        // At the native rate, fully covered blocks already land on integer samples.
+        // Preserve the interpolator for rate conversion, boundaries and edit ramps.
+        if (correction && rate == correction->rate && remaining_ == 0 && frames > 0
+            && first >= 0. && first + frames <= static_cast<double>(size))
+        {
+            const float* delta = correction->samples.data() + static_cast<size_t>(first);
+            for (int i = 0; i < frames; ++i)
+                if (delta[i] != 0.f)
+                {
+                    left[i] += delta[i];
+                    if (right) right[i] += delta[i];
+                }
+            last_ = delta[frames-1];
+            return;
+        }
+       #endif
         for (int i = 0; i < frames; ++i)
         {
             const double pos = first + i * step;

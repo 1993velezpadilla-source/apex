@@ -1039,7 +1039,13 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
     if (channels <= 0 || samples <= 0)
         return;
 
+   #if defined(APEX_LITE) && APEX_LITE
+    // Keep one consistent auto-gain choice for the input and output RMS windows.
+    const bool useAutoGain = readOutputAutoGain();
+    const float inputRmsDb = useAutoGain ? measureRmsDb (buffer, channels, samples) : -180.f;
+   #else
     const float inputRmsDb = measureRmsDb (buffer, channels, samples);
+   #endif
     analyzer_.pushPre (buffer, channels, samples);
 
     const bool bypassTarget = readBypassParameter();
@@ -1109,7 +1115,10 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
         wetStateResetForBypass_ = true;
     }
 
-    applyOutputStage (buffer, channels, samples, inputRmsDb,
+   #if !defined(APEX_LITE) || !APEX_LITE
+    const bool useAutoGain = readOutputAutoGain();
+   #endif
+    applyOutputStage (buffer, channels, samples, inputRmsDb, useAutoGain,
                       initialBypassMix, bypassTarget);
     processSpectralMode (buffer, channels, samples,
                          ! bypassTarget && spectralAnyBandActive_);
@@ -1439,11 +1448,11 @@ float Processor::measureRmsDb (const juce::AudioBuffer<float>& buffer,
 
 void Processor::applyOutputStage (juce::AudioBuffer<float>& buffer,
                                   int channels, int samples,
-                                  float inputRmsDb, double bypassMix,
+                                  float inputRmsDb, bool useAutoGain, double bypassMix,
                                   bool bypassTarget) noexcept
 {
     double autoGainTargetDb = 0.0;
-    if (readOutputAutoGain())
+    if (useAutoGain)
     {
         const float outputRmsDb = measureRmsDb (buffer, channels, samples);
         if (inputRmsDb > -90.0f && outputRmsDb > -90.0f)

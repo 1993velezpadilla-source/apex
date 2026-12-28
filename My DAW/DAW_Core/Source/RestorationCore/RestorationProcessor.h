@@ -1,5 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
+#include <cstdint>
+#include <memory>
 #include "RestorationDsp.h"
 
 namespace APEX::Restoration {
@@ -43,7 +45,11 @@ class Processor final : public juce::AudioPluginInstance {
 public:
     explicit Processor(const Design& d):AudioPluginInstance(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)),
-        design(d),state(*this,nullptr,juce::String(d.id).removeCharacters(":"),layout(d)),spectral(d.mode) {}
+        design(d),state(*this,nullptr,juce::String(d.id).removeCharacters(":"),layout(d)) {
+        // Keep FFT workspaces off the crest-only processor. Construction
+        // is on the host control thread, never on a playback callback.
+        if (d.mode!=Mode::Peak) spectral=std::make_unique<SpectralRepair>(d.mode);
+    }
     const Design design;
     AP state;
     std::atomic<float> change{0},peak{0};
@@ -56,7 +62,7 @@ public:
     }
     void prepareToPlay(double rate,int) override {
         if(design.mode==Mode::Peak) for(auto& c:crest) c.prepare(rate);
-        else spectral.prepare(rate);
+        else spectral->prepare(rate);
         setLatencySamples(design.mode==Mode::Peak?crest[0].latency():SpectralRepair::size);
         for(auto* ramp:{&amount,&trim,&difference,&enabled}) ramp->reset(rate,.012);
         amount.setCurrentAndTargetValue(amountRaw->load()*.01f);
@@ -65,8 +71,9 @@ public:
         prepared=true; reset();
     }
     void reset() override {
-        for(auto& c:crest) c.reset();
-        spectral.reset(); change=0;peak=0;
+        if (spectral) spectral->reset();
+        else for(auto& c:crest) c.reset();
+        change=0; peak=0;
     }
     void releaseResources() override { prepared=false; }
     void processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer&) override { process(b,false); }
@@ -105,6 +112,12 @@ private:
     static void publishPeak(std::atomic<float>& meter,float value) {
         if(value>meter.load(std::memory_order_relaxed)) meter.store(value,std::memory_order_relaxed);
     }
+   #if defined(APEX_LITE) && APEX_LITE
+    static bool overlap(const float* a, const float* b, int n) noexcept {
+        const auto x=reinterpret_cast<std::uintptr_t>(a), y=reinterpret_cast<std::uintptr_t>(b);
+        return (x<y?y-x:x-y)<std::size_t(n)*sizeof(float);
+    }
+   #endif
     void process(juce::AudioBuffer<float>& b,bool hostBypass) {
         if(!prepared || !b.getNumSamples() || !b.getNumChannels()) return;
         juce::ScopedNoDenormals guard;
@@ -116,10 +129,32 @@ private:
         difference.setTargetValue(diffRaw->load());
         enabled.setTargetValue(1-bypassRaw->load());
         auto samples=b.getArrayOfWritePointers();
+       #if defined(APEX_LITE) && APEX_LITE
+        if (design.mode==Mode::Peak && !amount.isSmoothing() && !trim.isSmoothing()
+            && !difference.isSmoothing() && !enabled.isSmoothing()
+            && (channels==1 || !overlap(samples[0],samples[1],b.getNumSamples()))) {
+            // Independent crest histories. Keep the exact wet/dry operation
+            // order even at unity, and continue repair during host bypass.
+            const float mix=amount.getCurrentValue(), gain=trim.getCurrentValue();
+            const float listen=difference.getCurrentValue(), on=enabled.getCurrentValue();
+            for(int c=0;c<channels;++c) {
+                float* data=samples[c];
+                for(int i=0;i<b.getNumSamples();++i) {
+                    float dry,wet;
+                    crest[c].tick(data[i],dry,wet);
+                    const float delta=mix*(wet-dry), normal=dry+delta;
+                    const float out=hostBypass?dry:dry+on*(gain*(normal+listen*(delta-normal))-dry);
+                    data[i]=out;
+                    maxDelta=std::max(maxDelta,std::abs(delta)*(hostBypass?0.f:on));
+                    maxOut=std::max(maxOut,std::abs(out));
+                }
+            }
+        } else
+       #endif
         for(int i=0;i<b.getNumSamples();++i) {
             float dry[2]{},wet[2]{},in[2]{samples[0][i],channels==2?samples[1][i]:0.f};
             if(design.mode==Mode::Peak) for(int c=0;c<channels;++c) crest[c].tick(in[c],dry[c],wet[c]);
-            else spectral.tick(in,dry,wet,channels,.5f);
+            else spectral->tick(in,dry,wet,channels,.5f);
             const float mix=amount.getNextValue(),gain=trim.getNextValue(),listen=difference.getNextValue(),on=enabled.getNextValue();
             for(int c=0;c<channels;++c) {
                 const float delta=mix*(wet[c]-dry[c]);
@@ -139,7 +174,7 @@ private:
     juce::SmoothedValue<float> amount,trim,difference,enabled;
     bool prepared=false;
     std::array<PeakRepair,2> crest;
-    SpectralRepair spectral;
+    std::unique_ptr<SpectralRepair> spectral;
 };
 }
 #include "RestorationEditor.h"

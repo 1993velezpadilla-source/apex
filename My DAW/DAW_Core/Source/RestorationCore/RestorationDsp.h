@@ -85,14 +85,42 @@ public:
 private:
     void analyze(int channels,float detail) {
         std::array<float,bins> power{};
+       #if defined(APEX_LITE) && APEX_LITE
+        // Matching only the latest hop could collapse stereo history.
+        // A preceding stereo tail still belongs to its own overlap ring.
+        const bool shared = channels==2 && std::memcmp(input[0].data(),input[1].data(),size*sizeof(float))==0;
+        const int spectra = shared?1:channels;
+        static constexpr std::array<float,size> silence {};
+        bool active[2] {};
+        for(int c=0;c<spectra;++c) {
+            if(std::memcmp(input[c].data(),silence.data(),size*sizeof(float))==0) continue;
+            active[c]=true;
+            for(int i=0;i<size-pos;++i) time[i]=input[c][pos+i]*window[i];
+            for(int i=size-pos;i<size;++i) time[i]=input[c][i-(size-pos)]*window[i];
+            auto& real=re[c]; auto& imag=im[c];
+            fft.fft(time.data(),real.data(),imag.data());
+            const float weight=channels==2?.5f:1.f;
+            for(int k=0;k<bins;++k) {
+                const float p=(real[k]*real[k]+imag[k]*imag[k])*weight;
+                power[k]=shared?p+p:power[k]+p;
+            }
+        }
+       #else
         for(int c=0;c<channels;++c) {
             for(int i=0;i<size;++i) time[i]=input[c][(pos+i)%size]*window[i];
             fft.fft(time.data(),spec[c].data());
             for(int k=0;k<bins;++k) power[k]+=std::norm(spec[c][k])/channels;
         }
+       #endif
         // Broadband flatness steers adaptation away from pitched foreground.
         // Room Lift tracks decaying peaks, so only Still Voice needs spectral flatness.
         float speed=0;
+       #if defined(APEX_LITE) && APEX_LITE
+        // The flatness of an all-zero spectrum is unity. Advance the
+        // estimate and gain history as usual, without 254 log calls.
+        if(mode==Mode::Noise && !active[0] && !active[1]) speed=learn;
+        else
+       #endif
         if(mode==Mode::Noise) {
             double sum=0,logSum=0;
             for(int k=2;k<bins;++k) {sum+=power[k];logSum+=std::log(power[k]+1.e-12f);}
@@ -119,16 +147,34 @@ private:
             }
             smooth[k]+=(gain-smooth[k])*(gain>smooth[k]?.73f:.32f);
         }
+       #if defined(APEX_LITE) && APEX_LITE
+        for(int c=0;c<spectra;++c) {
+            if(!active[c]) continue;
+            for(int k=0;k<bins;++k) { re[c][k]*=smooth[k]; im[c][k]*=smooth[k]; }
+            fft.ifft(re[c].data(),im[c].data(),time.data());
+            auto add=[this](std::array<float,size>& dst) {
+                for(int i=0;i<size-pos;++i) dst[pos+i]+=time[i]*window[i]*(.5f/size);
+                for(int i=size-pos;i<size;++i) dst[i-(size-pos)]+=time[i]*window[i]*(.5f/size);
+            };
+            add(overlap[c]);
+            if(shared) add(overlap[1]);
+        }
+       #else
         for(int c=0;c<channels;++c) {
             for(int k=0;k<bins;++k) spec[c][k]*=smooth[k];
             fft.ifft(spec[c].data(),time.data());
             for(int i=0;i<size;++i) overlap[c][(pos+i)%size]+=time[i]*window[i]*(.5f/size);
         }
+       #endif
     }
     Mode mode;
     signalsmith::linear::SimpleRealFFT<float> fft;
     std::array<std::array<float,size>,2> input{},overlap{};
+   #if defined(APEX_LITE) && APEX_LITE
+    std::array<std::array<float,bins>,2> re{},im{};
+   #else
     std::array<std::array<std::complex<float>,bins>,2> spec{};
+   #endif
     std::array<float,size> window{},time{};
     std::array<float,bins> noise{},tail{},smooth{};
     int pos=0;

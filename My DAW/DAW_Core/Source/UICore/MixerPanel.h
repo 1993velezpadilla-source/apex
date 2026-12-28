@@ -3807,7 +3807,7 @@ public:
     void layoutNormalStripBounds(int masterX)
     {
         const bool trimBank = viewport_ != nullptr && !stripsInArranger
-            && graphics::quality() == graphics::Quality::Low;
+            && graphics::trimImages();
         const int bankLeft = trimBank ? viewport_->getViewPositionX() : 0;
         const int bankWidth = trimBank ? viewport_->getMaximumVisibleWidth() : 0;
         int x = 0;
@@ -3837,7 +3837,7 @@ public:
                              childTopInset,
                              visibleW,
                              getHeight() - childTopInset - childBottomLift);
-            if (trimBank && !graphics::nearVisibleBank(actualX, fullW, bankLeft, bankWidth))
+            if (trimBank && !graphics::retainPixels(actualX, fullW, bankLeft, bankWidth))
                 strip->releaseStripImage();
             // The clipped component may keep its bounds as preferred width changes.
             strip->layoutWidthGrip();
@@ -4845,7 +4845,7 @@ private:
 
     void visibilityChanged() override
     {
-        if (!isShowing() && !stripsInArranger && graphics::quality() == graphics::Quality::Low)
+        if (!isShowing() && !stripsInArranger && graphics::trimImages())
             for (auto* strip : stripPtrs_)
                 if (strip && strip->getParentComponent() == this) strip->releaseStripImage();
         updatePresentationDemand();

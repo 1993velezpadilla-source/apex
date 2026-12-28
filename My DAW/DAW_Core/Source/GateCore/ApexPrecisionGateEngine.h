@@ -6,6 +6,12 @@ struct Settings { float threshold=-40, range=80, ratio=10, attack=1, hold=50, re
 class Engine {
  Settings s; double sr=48000; float env=0,gain=1,low[2]{},high[2]{}; int remaining=0; bool open=false;
  float coeff(float ms) const { return std::exp(-1.0f/(float(sr)*std::max(ms,0.01f)*0.001f)); }
+#if defined(APEX_LITE) && APEX_LITE
+ // Conservative guard strictly above the opening threshold. Around
+ // either decision boundary the original dB computation still runs.
+ float openGuard=0,guardThreshold=0;
+ bool guardValid=false;
+#endif
 public:
  // Audio-thread observations only; the processor publishes these through atomics.
  float detectorLevel() const noexcept { return env; }
@@ -21,12 +27,28 @@ public:
  const int hold=int(sr*s.hold*.001);
  // Open gate and fully closed gate are the common plateaus. The variable
  // part of the expander still uses the original dB curve for every sample.
+#if defined(APEX_LITE) && APEX_LITE
+ if(!guardValid || s.threshold!=guardThreshold){
+    guardThreshold=s.threshold;
+    openGuard=1.125f*std::pow(10.f,guardThreshold*.05f);
+    guardValid=true;
+ }
+#endif
  const float closedGain=std::pow(10.f,-s.range*.05f);
  for(int i=0;i<n;++i){
+#if defined(APEX_LITE) && APEX_LITE
+ // A single invalid upstream sample must not poison the key filters.
+ if(!std::isfinite(l[i]))l[i]=0.0f;
+ if(!std::isfinite(r[i]))r[i]=0.0f;
+#endif
  float x[2]={l[i],r[i]}, peak=0;
  for(int c=0;c<2;++c){low[c]+=h*(x[c]-low[c]);high[c]+=p*(x[c]-low[c]-high[c]);peak=std::max(peak,std::abs(high[c]));}
  env=std::max(peak,env*detector);
+#if defined(APEX_LITE) && APEX_LITE
+ const float db=env>openGuard?s.threshold:20*std::log10(std::max(env,1e-12f));
+#else
  const float db=20*std::log10(std::max(env,1e-12f));
+#endif
  if(db>=s.threshold){open=true;remaining=hold;}
  else if(open && db<s.threshold-s.hysteresis){if(remaining>0)--remaining;else open=false;}
  else if(open)remaining=hold;

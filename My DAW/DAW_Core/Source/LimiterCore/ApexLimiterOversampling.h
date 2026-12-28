@@ -15,6 +15,12 @@
 #include <cstdint>
 #include <vector>
 
+#if defined(APEX_LITE) && APEX_LITE && !defined(APEX_LIMITER_OS_REFERENCE_FIR) && !defined(APEX_LIMITER_OS_REFERENCE_PAIR_DECIMATE)
+ #define APEX_LIMITER_TILED_FIR 1
+#else
+ #define APEX_LIMITER_TILED_FIR 0
+#endif
+
 namespace APEX { namespace Limiter {
 
 class AudioRateConverter final
@@ -43,7 +49,13 @@ public:
         for(int index=0;index<=kMaxStages;++index)
         {
             // Each 2x stage writes to its own preallocated float buffers.
+#if defined(APEX_LITE) && APEX_LITE
+            // Skip unused conversion levels. A change to the audio rate
+            // factor always requires another prepare(), outside process().
+            const int levelFrames=index<=stages_ && stages_>0 ? baseChunk_*(1<<index):0;
+#else
             const int levelFrames=baseChunk_*(1<<index);
+#endif
             for(auto& channel:work_[static_cast<size_t>(index)])
                 channel.assign(static_cast<size_t>(levelFrames),0.0f);
         }
@@ -60,7 +72,7 @@ public:
     // Measured/derived group delay. At each 2x stage, interpolation adds
     // (kTaps-1)/2=47 HIGH samples and the downsampler's odd output phase
     // advances the cascade by ONE high sample. Therefore a stage roundtrip
-    // is 93 high frames, or 30.5 host frames at the first 2x level.
+    // is 93 high frames, or 46.5 host frames at the first 2x level.
     // The downsampler's odd output phase must be accounted for exactly.
     double nominalFilterDelayFrames() const noexcept
     {
@@ -140,8 +152,13 @@ private:
     struct DownHistory
     {
         std::array<double,kHistory> samples{};
+#if APEX_LIMITER_TILED_FIR
+        std::array<double,kHistory> centre{};
+        void reset() noexcept {samples.fill(0.0);centre.fill(0.0);}
+#else
         int cursor=0,phase=0;
         void reset() noexcept {samples.fill(0.0);cursor=0;phase=0;}
+#endif
     };
     struct HighRateDelay
     {
@@ -199,8 +216,61 @@ private:
             }
         }
     }
+#if APEX_LIMITER_TILED_FIR
+    // Keep one contiguous halfband history per phase. Each independent
+    // output lane accumulates exactly 24 mirrored terms, in scalar order.
+    // For downsampling, the odd input stream feeds the even FIR taps and
+    // the even input stream supplies the 47-high-frame centre tap.
+    template<bool up,typename History>
+    void halfband(History& state,const float* src,float* dst,int count) noexcept
+    {
+        constexpr int tail=kPhaseTaps-1;
+        constexpr int tile=64;
+        static_assert(tail+tile<=kHistory);
+        auto* history=state.samples.data();
+        for(int start=0;start<count;start+=tile)
+        {
+            const int n=std::min(tile,count-start);
+            for(int i=0;i<n;++i)
+            {
+                if constexpr(up)
+                    history[tail+i]=src[start+i];
+                else
+                {
+                    history[tail+i]=src[2*(start+i)+1];
+                    state.centre[kOddCentreTap+i]=src[2*(start+i)];
+                }
+            }
+            double output[tile]{};
+            for(int tap=0;tap<kPhaseTaps/2;++tap)
+            {
+                const double weight=up?polyphase_[0][static_cast<size_t>(tap)]
+                                      :lowpass_[static_cast<size_t>(2*tap)];
+                for(int i=0;i<n;++i)
+                    output[i]+=(history[i+tail-tap]+history[i+tap])*weight;
+            }
+            for(int i=0;i<n;++i)
+            {
+                if constexpr(up)
+                {
+                    dst[2*(start+i)]=static_cast<float>(output[i]);
+                    dst[2*(start+i)+1]=static_cast<float>(history[i+tail-kOddCentreTap]);
+                }
+                else
+                    dst[start+i]=static_cast<float>(output[i]
+                        +state.centre[static_cast<size_t>(i)]*lowpass_[kCentreTap]);
+            }
+            std::copy_n(history+n,tail,history);
+            if constexpr(!up)
+                std::copy_n(state.centre.data()+n,kOddCentreTap,state.centre.data());
+        }
+    }
+#endif
     void interpolate(UpHistory& state,const float* src,float* dst,int count) noexcept
     {
+#if APEX_LIMITER_TILED_FIR
+        halfband<true>(state,src,dst,count);
+#else
         for(int i=0;i<count;++i)
         {
             state.samples[static_cast<size_t>(state.cursor)]=src[i];
@@ -236,6 +306,7 @@ private:
                     (state.cursor+kHistory-kOddCentreTap)%kHistory)]);
             state.cursor=(state.cursor+1)%kHistory;
         }
+#endif
     }
     void delayHighRate(HighRateDelay& state,float* samples,int frames) noexcept
     {
@@ -251,6 +322,9 @@ private:
     }
     void decimate(DownHistory& state,const float* src,float* dst,int outputCount) noexcept
     {
+#if APEX_LIMITER_TILED_FIR
+        halfband<false>(state,src,dst,outputCount);
+#else
         int output=0;
 #if !defined(APEX_LIMITER_OS_REFERENCE_PAIR_DECIMATE)
         // Decimation always begins at phase zero: reset() sets zero and
@@ -303,6 +377,7 @@ private:
 #endif
             state.cursor=(state.cursor+1)%kHistory;
         }
+#endif
     }
     int factor_=1,stages_=0,baseChunk_=128,extraHighRateDelay_=0;
     std::array<HighRateDelay,2> alignmentDelay_{};
@@ -313,3 +388,5 @@ private:
 };
 
 }} // namespace APEX::Limiter
+
+#undef APEX_LIMITER_TILED_FIR

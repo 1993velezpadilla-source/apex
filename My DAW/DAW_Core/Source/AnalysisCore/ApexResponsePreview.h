@@ -3,6 +3,8 @@
 #include <array>
 #include <functional>
 #include <mutex>
+#include <atomic>
+#include "../UICore/GraphicsQuality.h"
 
 // Editor-owned probe. Only a private DSP instance processes the test burst.
 // Keep the latest pending settings while an active response finishes.
@@ -18,7 +20,7 @@ public:
     ResponsePreview() : Thread("APEX effect response") {}
     ~ResponsePreview() override { signalThreadShouldExit(); notify(); stopThread(-1); }
     void request(Render render) {
-        { std::lock_guard<std::mutex> lock(mutex); pending=std::move(render); }
+        { std::lock_guard<std::mutex> lock(mutex); pending=std::move(render); ++revision; }
         if (!isThreadRunning()) startThread(juce::Thread::Priority::low);
         notify();
     }
@@ -86,15 +88,24 @@ private:
     void run() override {
         while (!threadShouldExit()) {
             Render job;
-            { std::lock_guard<std::mutex> lock(mutex); job=std::move(pending); }
+            unsigned current;
+            { std::lock_guard<std::mutex> lock(mutex); job=std::move(pending); current=revision.load(); }
             if (!job) { wait(-1); continue; }
             Frame result;
-            job(result,[this]{return threadShouldExit();});
+            // In Boost, stop obsolete preview probes between blocks. Never
+            // publish a partial frame, even when Boost is toggled during a job.
+            bool cancelled=false;
+            job(result,[&]{
+                if (threadShouldExit() || (DAW::graphics::boost() && revision.load()!=current))
+                    cancelled=true;
+                return cancelled;
+            });
             std::lock_guard<std::mutex> lock(mutex);
-            if (!threadShouldExit()) {completed=result;ready=true;}
+            if (!cancelled && !threadShouldExit()) {completed=result;ready=true;}
         }
     }
     std::mutex mutex;
+    std::atomic<unsigned> revision {0};
     Render pending;
     Frame completed;
     bool ready=false;

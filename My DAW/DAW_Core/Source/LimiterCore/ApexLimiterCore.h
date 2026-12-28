@@ -136,7 +136,7 @@ public:
         // host-reported latency; the 20ms user lookahead remains available.
         delaySamples_ = std::max(4, static_cast<int>(std::ceil(rate_ * 0.020))
                             + kFirHalf + 4);
-        const int capacity = delaySamples_ + 8;
+        const int capacity = delaySamples_ + kGroup;
         for (auto& c : channel_)
         {
             c.input.assign(static_cast<size_t>(capacity), 0.0f);
@@ -222,6 +222,11 @@ public:
                 settings_.releaseMs * 0.004 * rate_ * releaseScale[style]))
             : releaseCoeff;
         const double link = settings_.channelLink;
+#if defined(APEX_LITE) && APEX_LITE
+        constexpr bool cachePeak=true;
+#else
+        const bool cachePeak=useHighRateGainTable_;
+#endif
         const double desiredBlend = settings_.bypass ? 0.0 : 1.0;
         // High-rate JUCE hosting has its OWN phase-aligned dry bypass lane.
         // With the internal bypass blend already exactly WET, reading the
@@ -238,9 +243,34 @@ public:
         peakInput_ = 0.0;
         peakOutput_.fill(0.0);
         blockReductionMaxDb_ = 0.0;
+#if defined(APEX_LITE) && APEX_LITE
+        // The extra eight ring slots let us stage exactly eight input
+        // frames without overwriting any unread delayed audio. Leave
+        // overlapping channel views and a short remainder on the scalar path.
+        const auto laddr=reinterpret_cast<std::uintptr_t>(left);
+        const auto raddr=reinterpret_cast<std::uintptr_t>(right);
+        const bool grouped=settings_.truePeak && settings_.detectorQuality>0
+            && (!stereo || (laddr<raddr?raddr-laddr:laddr-raddr)
+                >=static_cast<size_t>(frames)*sizeof(float));
+        double gains[kGroup]{};
+        int remaining=0;
+#endif
         for (int i=0; i<frames; ++i, ++index_)
         {
-            runningGain_ = smooth * runningGain_ + (1.0-smooth) * targetGain;
+#if defined(APEX_LITE) && APEX_LITE
+            if (grouped && remaining==0 && index_>=kFirTaps-1 && frames-i>=kGroup)
+            {
+                double gain=runningGain_;
+                for(auto& g:gains)
+                    g=gain=smooth*gain+(1.0-smooth)*targetGain;
+                stageDetector(channel_[0],left+i,gains,count,dcPole);
+                if(stereo)stageDetector(channel_[1],right+i,gains,count,dcPole);
+                remaining=kGroup;
+            }
+            if (remaining>0)runningGain_=gains[kGroup-remaining];
+            else
+#endif
+                runningGain_ = smooth * runningGain_ + (1.0-smooth) * targetGain;
             if(!skipHighRateDryBlend)
                 bypassBlend_ = bypassSmooth * bypassBlend_ + (1.0-bypassSmooth) * desiredBlend;
             // The audio ring writes sequentially. Avoid a 64-bit integer
@@ -257,52 +287,42 @@ public:
             for (int ch=0; ch<active; ++ch)
             {
                 auto& c = channel_[static_cast<size_t>(ch)];
-                double x = raw[ch] * runningGain_;
-                if (settings_.dcFilter)
+#if defined(APEX_LITE) && APEX_LITE
+                if (remaining==0)
+#endif
                 {
-                    const double high = x - c.dcX + dcPole * c.dcY;
-                    c.dcX = x; c.dcY = high;
-                    x = high;
-                }
-                else { c.dcX = x; c.dcY = 0.0; }
-                c.input[static_cast<size_t>(w)] = static_cast<float>(x);
-                if(!externalDryBypass_)
-                    c.dry[static_cast<size_t>(w)] = static_cast<float>(raw[ch]);
-                // Always retain the observed sample peak. With ISP enabled,
-                // reconstruct fractional intersample peaks using windowed-
-                // sinc FIR (64 taps, 2x/4x/8x). This is NOT an ITU-certified
-                // true-peak or full audio-oversampling implementation.
-                c.peak[static_cast<size_t>(w)] = static_cast<float>(std::abs(x));
-                if (settings_.truePeak && settings_.detectorQuality > 0
-                    && index_ >= 2*kFirHalf-1)
-                {
-                    // Reconstruction of the interval [n-32,n-31) requires
-                    // inputs through n. Its peak is stored 32 samples back.
-                    // Fixed latency reserves this full FIR lookahead so that
-                    // the peak deque only reads completed measurements.
-                    int peakSlot=w-kFirHalf;
-                    if (peakSlot < 0) peakSlot += count;
-                    double reconstructionPeak=c.peak[static_cast<size_t>(peakSlot)];
-                    const int quality=settings_.detectorQuality;
-                    const int factor=1 << quality;
-                    for(int phase=1;phase<factor;++phase)
+                    writeInput(c,w,raw[ch],runningGain_,dcPole);
+                    if (settings_.truePeak && settings_.detectorQuality > 0
+                        && index_ >= 2*kFirHalf-1)
                     {
-                        const auto& taps=firCoefficients_[static_cast<size_t>(quality)]
-                                                         [static_cast<size_t>(phase)];
-                        double sample=0.0;
-                        for(int tap=0;tap<kFirTaps;++tap)
+                        // Reconstruction of the interval [n-32,n-31) requires
+                        // inputs through n. Its peak is stored 32 samples back.
+                        // Fixed latency reserves this full FIR lookahead so that
+                        // the peak deque only reads completed measurements.
+                        int peakSlot=w-kFirHalf;
+                        if (peakSlot < 0) peakSlot += count;
+                        double reconstructionPeak=c.peak[static_cast<size_t>(peakSlot)];
+                        const int quality=settings_.detectorQuality;
+                        const int factor=1 << quality;
+                        for(int phase=1;phase<factor;++phase)
                         {
-                            // source=index_+tap-(2*kFirHalf-1).
-                            // With fixed lookahead capacity, wrap at most once.
-                            int slot=w+tap-(2*kFirHalf-1);
-                            if (slot < 0) slot += count;
-                            sample+=taps[static_cast<size_t>(tap)]
-                                   *c.input[static_cast<size_t>(slot)];
+                            const auto& taps=firCoefficients_[static_cast<size_t>(quality)]
+                                                             [static_cast<size_t>(phase)];
+                            double sample=0.0;
+                            for(int tap=0;tap<kFirTaps;++tap)
+                            {
+                                // source=index_+tap-(2*kFirHalf-1).
+                                // With fixed lookahead capacity, wrap at most once.
+                                int slot=w+tap-(2*kFirHalf-1);
+                                if (slot < 0) slot += count;
+                                sample+=taps[static_cast<size_t>(tap)]
+                                       *c.input[static_cast<size_t>(slot)];
+                            }
+                            reconstructionPeak=std::max(reconstructionPeak,std::abs(sample));
                         }
-                        reconstructionPeak=std::max(reconstructionPeak,std::abs(sample));
+                        c.peak[static_cast<size_t>(peakSlot)]
+                            =static_cast<float>(reconstructionPeak);
                     }
-                    c.peak[static_cast<size_t>(peakSlot)]
-                        =static_cast<float>(reconstructionPeak);
                 }
                 if (keyIndex >= 0)
                 {
@@ -313,12 +333,11 @@ public:
                 }
                 const double future = c.maximum.maximum();
                 // The SlidingPeak queue returns the identical maximum
-                // across many oversampled frames. Reuse only an EXACT peak
-                // and ceiling match: no approximation, no tolerance and no
-                // change in the one-times legacy processing path.
+                // across many frames. Reuse only an EXACT peak and ceiling
+                // match. Lite also enables this at native sample rate.
                 // A new user ceiling automatically invalidates this cache.
 #if !defined(APEX_LIMITER_REFERENCE_PEAK_LOG)
-                if(useHighRateGainTable_ && c.cachedPeak==future
+                if(cachePeak && c.cachedPeak==future
                    && c.cachedCeiling==ceiling)
                 {
                     required[ch]=c.cachedRequiredDb;
@@ -333,7 +352,7 @@ public:
                     static constexpr double kNeperToDb=8.68588963806503655;
                     required[ch]=over>1.0 ? kNeperToDb*std::log(over) : 0.0;
 #endif
-                    if(useHighRateGainTable_)
+                    if(cachePeak)
                     {
                         c.cachedPeak=future;
                         c.cachedCeiling=ceiling;
@@ -350,6 +369,9 @@ public:
                 }
                 peakInput_ = std::max(peakInput_,std::abs(raw[ch]));
             }
+#if defined(APEX_LITE) && APEX_LITE
+            if (remaining>0)--remaining;
+#endif
             const double linked = std::max(required[0],required[1]);
             for (int ch=0; ch<active; ++ch)
             {
@@ -440,6 +462,7 @@ private:
         return a+(reductionGainTable_[index+1]-a)*fraction;
     }
     static constexpr int kFirHalf=32;
+    static constexpr int kGroup=8;
     static constexpr int kFirTaps=2*kFirHalf;
 
     // All FIR coefficients are calculated at prepare(), never from process().
@@ -487,6 +510,71 @@ private:
         double cachedPeak=-1.0, cachedCeiling=-1.0, cachedRequiredDb=0.0;
         uint32_t rng=0x12345678u;
     };
+    // Always retain observed sample peaks. The optional 64-tap FIR
+    // estimates fractional peaks, without claiming ITU certification.
+    void writeInput(Channel& c,int w,double raw,double gain,double dcPole) noexcept
+    {
+        double x = raw * gain;
+        if (settings_.dcFilter)
+        {
+            const double high = x - c.dcX + dcPole * c.dcY;
+            c.dcX = x; c.dcY = high;
+            x = high;
+        }
+        else { c.dcX = x; c.dcY = 0.0; }
+        c.input[static_cast<size_t>(w)] = static_cast<float>(x);
+        if(!externalDryBypass_)
+            c.dry[static_cast<size_t>(w)] = static_cast<float>(raw);
+        c.peak[static_cast<size_t>(w)] = static_cast<float>(std::abs(x));
+    }
+#if defined(APEX_LITE) && APEX_LITE
+    // Keep the 64 multiplications/additions of EACH fractional phase in
+    // the original order. Adjacent reconstructions are independent lanes.
+    // No tap-level wrap checks or reductions across a vector of taps.
+    void stageDetector(Channel& c,const float* source,const double* gains,
+                       int capacity,double dcPole) noexcept
+    {
+        int pos=writeSlot_;
+        for(int i=0;i<kGroup;++i)
+        {
+            writeInput(c,pos,safe(source[i]),gains[i],dcPole);
+            if(++pos==capacity)pos=0;
+        }
+        int first=writeSlot_-(kFirTaps-1);
+        if(first<0)first+=capacity;
+        const float* input=c.input.data()+first;
+        constexpr int span=kFirTaps+kGroup-1;
+        float wrapped[span];
+        if(first+span>capacity)
+        {
+            const int tail=capacity-first;
+            std::copy_n(input,tail,wrapped);
+            std::copy_n(c.input.data(),span-tail,wrapped+tail);
+            input=wrapped;
+        }
+        int start=writeSlot_-kFirHalf;
+        if(start<0)start+=capacity;
+        double peak[kGroup]{};
+        const int quality=settings_.detectorQuality;
+        for(int p=1;p<(1<<quality);++p)
+        {
+            double sum[kGroup]{};
+            const auto& taps=firCoefficients_[static_cast<size_t>(quality)]
+                                             [static_cast<size_t>(p)];
+            for(int tap=0;tap<kFirTaps;++tap)
+                for(int lane=0;lane<kGroup;++lane)
+                    sum[lane]+=taps[static_cast<size_t>(tap)]*input[tap+lane];
+            for(int lane=0;lane<kGroup;++lane)
+                peak[lane]=std::max(peak[lane],std::abs(sum[lane]));
+        }
+        for(int i=0;i<kGroup;++i)
+        {
+            auto& stored=c.peak[static_cast<size_t>(start)];
+            stored=static_cast<float>(std::max(static_cast<double>(stored),peak[i]));
+            if(++start==capacity)start=0;
+        }
+    }
+#endif
     std::array<Channel,2> channel_;
     bool useHighRateGainTable_=false;
     bool externalDryBypass_=false;

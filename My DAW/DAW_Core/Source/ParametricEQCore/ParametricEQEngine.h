@@ -133,6 +133,16 @@ public:
             switch (band.settings.placement)
             {
                 case ChannelPlacement::Stereo:
+                   #if defined(APEX_LITE) && APEX_LITE
+                    // Interleave two independent recurrences without changing
+                    // coefficient precision, anti-denormal or reset behaviour.
+                    if (channelCount == 2 && channels[0] && channels[1] && channels[0] != channels[1]
+                        && band.morph <= 0.0 && band.lower.count == 1 && band.lower.outputGain == 1.0)
+                    {
+                        processStereoSection (band, channels[0], channels[1], numberOfSamples);
+                        break;
+                    }
+                   #endif
                     for (int channel = 0; channel < channelCount; ++channel)
                         processPhysicalChannel (band, channels[channel], channel,
                                                 numberOfSamples);
@@ -276,6 +286,30 @@ private:
              ? static_cast<float> (output)
              : (std::isfinite (input) ? input : 0.0f);
     }
+
+   #if defined(APEX_LITE) && APEX_LITE
+    static void processStereoSection (BandRuntime& band, float* left, float* right, int n) noexcept
+    {
+        const auto c = band.lower.sections[0];
+        auto a = band.lowerState[0].sections[0];
+        auto b = band.lowerState[1].sections[0];
+        const auto checked = [&] (BiquadState& state, float input, int lane) noexcept
+        {
+            const auto value = state.process (input, c);
+            if (std::isfinite (value)) return value;
+            band.lowerState[static_cast<std::size_t> (lane)].reset();
+            state.reset();
+            return std::isfinite (input) ? input : 0.f;
+        };
+        for (int i = 0; i < n; ++i)
+        {
+            left[i] = checked (a, left[i], 0);
+            right[i] = checked (b, right[i], 1);
+        }
+        band.lowerState[0].sections[0] = a;
+        band.lowerState[1].sections[0] = b;
+    }
+   #endif
 
     static void processPhysicalChannel (BandRuntime& band, float* data,
                                         int stateLane,

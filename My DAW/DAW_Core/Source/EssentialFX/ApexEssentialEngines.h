@@ -44,9 +44,14 @@ struct Delay {
         const float u = delay-float(whole);
         const auto n = data.size();
         const auto i = write >= whole ? write-whole : write+n-whole;
-        const float a=data[i+1==n ? 0 : i+1], b=data[i];
-        const float c=data[i==0 ? n-1 : i-1], d=data[i<2 ? i+n-2 : i-2];
-        return b + .5f*u*((c-a) + u*((2*a-5*b+4*c-d) + u*(3*(b-c)+d-a)));
+        const auto cubic = [u](float a,float b,float c,float d) noexcept {
+            return b + .5f*u*((c-a) + u*((2*a-5*b+4*c-d) + u*(3*(b-c)+d-a)));
+        };
+       #if defined(APEX_LITE) && APEX_LITE
+        if(i>=2 && i+1<n)
+            return cubic(data[i+1],data[i],data[i-1],data[i-2]);
+       #endif
+        return cubic(data[i+1==n ? 0 : i+1],data[i],data[i==0 ? n-1 : i-1],data[i<2 ? i+n-2 : i-2]);
     }
     void push(float x) noexcept { data[write] = x; if (++write == data.size()) write = 0; }
 };
@@ -64,7 +69,14 @@ public:
     void tick(float& left, float& right, float width, float lowHz, bool mono) noexcept {
         float decorrelated = (left + right) * .5f;
         for (auto& d : lines) {
+           #if defined(APEX_LITE) && APEX_LITE
+            // Fixed integral allpass tap. Delay::prepare leaves two spare
+            // positions, so write+2 wraps to exactly write-(size-2).
+            const size_t at=d.write+2;
+            const float delayed=d.data[at<d.data.size()?at:at-d.data.size()];
+           #else
             const float delayed = d.read(float(d.data.size() - 2));
+           #endif
             const float y = delayed - .63f * decorrelated;
             d.push(decorrelated + .63f * y); decorrelated = y;
         }
@@ -159,8 +171,20 @@ public:
         return std::max(.05f, delayMs*(1.f + depth*.0095f*shape));
     }
 
+   #if defined(APEX_LITE) && APEX_LITE
     void tick(float& left, float& right, bool chorus, float hz, float depth,
               float delayMs, float spreadOrFeedback, float mix) noexcept {
+        if(chorus) render<true>(left,right,hz,depth,delayMs,spreadOrFeedback,mix);
+        else render<false>(left,right,hz,depth,delayMs,spreadOrFeedback,mix);
+    }
+    // The two native inserts select their topology once at compile time.
+    template<bool chorus>
+    void render(float& left, float& right, float hz, float depth,
+                float delayMs, float spreadOrFeedback, float mix) noexcept {
+   #else
+    void tick(float& left, float& right, bool chorus, float hz, float depth,
+              float delayMs, float spreadOrFeedback, float mix) noexcept {
+   #endif
         const float dry[] = {left, right};
         float wet[2]{};
         const float feedback = chorus ? 0.f : spreadOrFeedback*.01f;
@@ -242,16 +266,31 @@ private:
 class DeClick {
     struct Channel {
         std::vector<float> raw;
+        size_t wrap(int64_t index) const noexcept {
+           #if defined(APEX_LITE) && APEX_LITE
+            return size_t(index) & (raw.size()-1);
+           #else
+            return size_t(index) % raw.size();
+           #endif
+        }
         int64_t time = 0;
         float previous = 0, previous2 = 0, slopeEnvelope = .001f;
         int repairLength = 0, repairPosition = 0;
         float begin = 0, end = 0, beginSlope = 0, endSlope = 0;
-        float at(int64_t index) const noexcept { return index < 0 ? 0 : raw[size_t(index) % raw.size()]; }
+        float at(int64_t index) const noexcept { return index < 0 ? 0 : raw[wrap(index)]; }
     };
 public:
     void prepare(double sr) {
         rate = sr; warmup = std::max(32, int(std::ceil(sr / 1500))); slopeAlpha = float(1.0-std::pow(.975,48000.0/sr)); lookahead = int(std::ceil(sr * .001)) + 4;
-        for (auto& c : channels) c.raw.assign(size_t(lookahead * 2 + 32), 0);
+       #if defined(APEX_LITE) && APEX_LITE
+        // Only samples t through t+lookahead are read. A power-of-two
+        // ring avoids integer division for every sample and candidate.
+        size_t capacity = 1;
+        while (capacity <= size_t(lookahead)) capacity *= 2;
+       #else
+        const auto capacity = size_t(lookahead * 2 + 32);
+       #endif
+        for (auto& c : channels) c.raw.assign(capacity, 0);
         reset();
     }
     int latency() const noexcept { return lookahead; }
@@ -269,7 +308,7 @@ public:
 private:
     static float median(float a, float b, float c) noexcept { return std::max(std::min(a,b), std::min(std::max(a,b),c)); }
     float channel(Channel& c, float& sample, float sensitivity, float widthMs, float strength, bool countRepairs) noexcept {
-        c.raw[size_t(c.time) % c.raw.size()] = sample;
+        c.raw[c.wrap(c.time)] = sample;
         const int64_t t = c.time++ - lookahead;
         if (t < 0) { sample = 0; return 0; }
         const float original = c.at(t);

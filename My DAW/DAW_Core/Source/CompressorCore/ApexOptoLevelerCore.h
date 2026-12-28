@@ -74,6 +74,9 @@ public:
         fastReduction_ = slowReduction_ = compressionMemory_ = 0.0;
         releaseDriver_ = 0.0;
         releaseState_.fill (0.0);
+#if defined(APEX_LITE) && APEX_LITE
+        releaseAtRest_=true;
+#endif
         scLowL_ = scLowR_ = 0.0;
         scHighCutL_ = scHighCutR_ = 0.0;
         scBandLoL_ = scBandLoR_ = scBandHiL_ = scBandHiR_ = 0.0;
@@ -99,8 +102,24 @@ public:
     {
         // Call only at a safe control boundary; parent processor owns the
         // atomic parameter snapshot and automation handoff.
+#if defined(APEX_LITE) && APEX_LITE
+        const auto prior=parameters_;
+        parameters_ = OptoParameters::sanitise(requested);
+        if(!hasProcessed_ || prior.peakReduction!=parameters_.peakReduction
+            || prior.limit!=parameters_.limit || prior.voicing!=parameters_.voicing)
+            updateBallistics();
+        else
+        {
+            // Retain the original host-boundary adaptive refresh schedule.
+            // Base coefficients are unchanged until the tuple above,
+            // sample rate or latency mode changes.
+            adaptiveSamplesUntilRefresh_=0;
+            detectorLookahead_=calibratedLookahead_;
+        }
+#else
         parameters_ = OptoParameters::sanitise(requested);
         updateBallistics();
+#endif
         // Initial state restore before the first audio block should not
         // manufacture an audible ramp from the factory preset.
         if (!hasProcessed_)
@@ -209,9 +228,18 @@ public:
             scEnvR_ = (rectR > scEnvR_ ? scEnvAttackCoeff_ : scEnvReleaseCoeff_) * scEnvR_
                     + (rectR > scEnvR_ ? (1.0 - scEnvAttackCoeff_)
                                        : (1.0 - scEnvReleaseCoeff_)) * rectR;
+#if defined(APEX_LITE) && APEX_LITE
+            // Both curves in the first row pair remain zero through
+            // -20 dB. Every curve extrapolates to zero below -60 dB.
+            const auto envelope=std::max(scEnvL_,scEnvR_);
+            const double zeroRegion=pr<=0.25?0.099:pr<=0.5?0.055:0.00099;
+            double targetReduction=envelope<zeroRegion?0.0:staticReductionDb(
+                20.0*std::log10(std::max(epsilon,envelope)),pr,parameters_.limit);
+#else
             const double levelDb = 20.0 * std::log10(
                 std::max(epsilon, std::max(scEnvL_, scEnvR_)));
             double targetReduction = staticReductionDb(levelDb, pr, parameters_.limit);
+#endif
             targetReduction = std::clamp(targetReduction, 0.0, 90.0);
             if (--adaptiveSamplesUntilRefresh_ <= 0)
             {
@@ -219,6 +247,14 @@ public:
                 adaptiveSamplesUntilRefresh_ = 256;
             }
             const double reduction = fastReduction_ + slowReduction_;
+#if defined(APEX_LITE) && APEX_LITE
+            if (releaseAtRest_ && targetReduction==0.0)
+            {
+                // All five release states remain zero until the first
+                // positive reduction. The sidechain and timing stay live.
+            }
+            else
+#endif
             if (targetReduction > reduction)
             {
                 fastReduction_ = attackFastCoeff_ * fastReduction_
@@ -227,6 +263,9 @@ public:
                                + (1.0 - attackSlowCoeff_) * (targetReduction * attackSlowWeight_);
                 gainReductionDb_ = std::clamp(fastReduction_ + slowReduction_, 0.0, 90.0);
                 releaseState_.fill (gainReductionDb_);
+#if defined(APEX_LITE) && APEX_LITE
+                releaseAtRest_=false;
+#endif
             }
             else
             {
@@ -245,7 +284,11 @@ public:
                                                               : memoryReleaseCoeff_;
             compressionMemory_ = mc * compressionMemory_ + (1.0 - mc) * memTarget;
 
+#if defined(APEX_LITE) && APEX_LITE
+            const double appliedGain = gainReductionDb_==0.0 ? 1.0 : dbToGain(-gainReductionDb_);
+#else
             const double appliedGain = dbToGain(-gainReductionDb_);
+#endif
             double wetL = dryL * appliedGain;
             double wetR = dryR * appliedGain;
             if (currentColorBlend_ > 1.0e-12)
@@ -253,7 +296,14 @@ public:
                 const double drive = currentColorDrive_ * colorDriveScale_;
                 const double slope = 0.5 + 2.2 * std::max (0.0, drive - 0.375);
                 const double coloredL = color(wetL, slope, biasBase, baseTanh, 0.020);
+#if defined(APEX_LITE) && APEX_LITE
+                // The transfer is memoryless. Centered vocals often
+                // arrive as equal samples, even on a stereo bus.
+                const double coloredR = wetR==wetL ? coloredL
+                    : color(wetR, slope, biasBase, baseTanh, 0.020);
+#else
                 const double coloredR = stereo ? color(wetR, slope, biasBase, baseTanh, 0.020) : coloredL;
+#endif
                 wetL += (coloredL - wetL) * currentColorBlend_;
                 wetR += (coloredR - wetR) * currentColorBlend_;
                 const double colorMakeup = currentColorBlend_ == 1.0
@@ -381,6 +431,9 @@ private:
         const double lookaheadSamples = (86.0 - 36.0 * prRaw) * sampleRate_ / 48000.0;
         detectorLookahead_ = std::clamp ((int) std::lround (lookaheadSamples), 0,
                                          std::max (0, latencySamples_ - 1));
+#if defined(APEX_LITE) && APEX_LITE
+        calibratedLookahead_=detectorLookahead_;
+#endif
         const double longWeight = parameters_.limit
             ? (releaseLongWeightLimit[i0] * (1.0 - f) + releaseLongWeightLimit[i0 + 1] * f)
             : 0.0;
@@ -464,6 +517,26 @@ private:
             {4.40, 15.60, 21.20, 26.83, 31.30, 35.83, 41.37}
         };
 
+#if defined(APEX_LITE) && APEX_LITE
+        // Both adjacent rows address the same input interval. Search
+        // once and share its exact interpolation coordinate.
+        const double prp = std::clamp(pr,0.0,1.0)*4.0;
+        const int r0 = std::min(3,static_cast<int>(prp));
+        const double rf = prp-r0;
+        const auto& table = limit?lim:comp;
+        const bool low=inputDb<levels[0], high=inputDb>=levels[6];
+        int segment=0;
+        if(!low && !high)while(segment<5 && inputDb>levels[segment+1])++segment;
+        const double t=(inputDb-levels[segment])/(levels[segment+1]-levels[segment]);
+        const auto row = [&](int r)
+        {
+            const auto* v=table[r];
+            if(low)return std::max(0.0,v[0]+((v[1]-v[0])/10.0)*(inputDb-levels[0]));
+            if(high)return v[6]+((v[6]-v[5])/6.0)*(inputDb-levels[6]);
+            return v[segment]*(1.0-t)+v[segment+1]*t;
+        };
+        const double base=rf==0.0 ? row(r0) : row(r0)*(1.0-rf)+row(r0+1)*rf;
+#else
         const auto rowValue = [&] (int row, double x)
         {
             if (x < levels[0])
@@ -517,6 +590,7 @@ private:
 
         const double base = value (r0, inputDb) * (1.0 - rf)
                           + value (r0 + 1, inputDb) * rf;
+#endif
         if (base <= 0.0) return 0.0;
         const double trim = (limit ? 0.65 : 0.60) * std::min (1.0, base / 10.0);
         return std::clamp (base + trim, 0.0, 90.0);
@@ -526,6 +600,9 @@ private:
     {
         // A simple level-dependent asymmetric saturation, not a validated
         // transformer/tube circuit clone. DC-free at zero input.
+#if defined(APEX_LITE) && APEX_LITE
+        if(input==0.0)return 0.0;
+#endif
         const double asym = std::clamp ((std::abs (input) - 1.15) / 0.20, 0.0, 1.0);
         const double bias = biasBase + 0.35 * asym;
         const double biasTanh = asym == 0.0 ? baseTanh : std::tanh(bias);
@@ -548,6 +625,10 @@ private:
         };
         return shape (input + bias) - shape (bias);
     }
+#if defined(APEX_LITE) && APEX_LITE
+    int calibratedLookahead_=0;
+    bool releaseAtRest_=true;
+#endif
     OptoParameters parameters_ {};
     double sampleRate_ = 48000.0;
     double attackFastBaseCoeff_ = 0.0, attackSlowBaseCoeff_ = 0.0;

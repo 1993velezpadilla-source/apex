@@ -1,6 +1,9 @@
 #pragma once
 
 #include <JuceHeader.h>
+#if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+ #include "DeviceCore/AndroidLiteBoost.h"
+#endif
 #include <unordered_map>
 #include <unordered_set>
 #include "AppCore/ApplicationCore.h"
@@ -233,6 +236,10 @@ private:
     friend struct ApexMobileDisplayTest;
    #endif
     DAW::ApplicationCore appCore_;
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    DAW::lite::AndroidLiteBoost boostHints_;
+    void syncLiteBoost();
+   #endif
 
     // Panels
     std::unique_ptr<DAW::DAWMenuBar>       menuBar_;
@@ -735,7 +742,14 @@ private:
     struct PinnedValueTimer : public juce::Timer
     {
         explicit PinnedValueTimer(MainComponent& o) : owner(o) {}
-        void timerCallback() override { owner.refreshPinnedValueHint(); }
+        void timerCallback() override
+        {
+            owner.refreshPinnedValueHint();
+           #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+            // Plugin-originated RT transport requests do not notify UI listeners.
+            owner.syncLiteBoost();
+           #endif
+        }
         MainComponent& owner;
     } pinnedValueTimer_ { *this };
     int  inputWatchdogRepairAttempts_ = 0;

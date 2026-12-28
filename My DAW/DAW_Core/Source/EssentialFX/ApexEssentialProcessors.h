@@ -162,7 +162,12 @@ private:
     void process(juce::AudioBuffer<float>& b,bool hostBypass) noexcept {
         juce::ScopedNoDenormals guard;
         if(!prepared || b.getNumChannels()<1 || b.getNumSamples()==0)return;
+       #if defined(APEX_LITE) && APEX_LITE
+        constexpr int count=K==Kind::Wide?3:K==Kind::DeClick?4:6;
+        jassert(count==profile(K).controls);
+       #else
         const int count=profile(K).controls;
+       #endif
         for(int i=0;i<count;++i)ramps[size_t(i)].set(read(i));
         enabled.set(hostBypass || bypassRaw->load(std::memory_order_relaxed)>=.5f?0.f:1.f);
         option.set(optionRaw&&optionRaw->load(std::memory_order_relaxed)>=.5f?1.f:0.f);
@@ -170,10 +175,25 @@ private:
         const bool monoInput=getTotalNumInputChannels()==1;
         float inPeak=0,outPeak=0;double ll=0,rr=0,lr=0,ss=0;
         float previousDb=0.f, gain=1.f;
+       #if defined(APEX_LITE) && APEX_LITE
+        // Keep exact sample ramps while a control moves. Once settled,
+        // use the same values throughout this block.
+        std::array<float,6> v{};
+        bool moving=false;
+        for(int i=0;i<count;++i){
+            const auto& ramp=ramps[size_t(i)];
+            v[size_t(i)]=ramp.value;
+            moving=moving||ramp.remaining!=0;
+        }
+       #endif
         for(int n=0;n<b.getNumSamples();++n) {
             const float dryL=finite(l[n]),dryR=monoInput||!r?dryL:finite(r[n]);
             float left=dryL,right=dryR,refL=dryL,refR=dryR;
+           #if defined(APEX_LITE) && APEX_LITE
+            if(moving)for(int i=0;i<count;++i)v[size_t(i)]=ramps[size_t(i)].next();
+           #else
             std::array<float,6> v{};for(int i=0;i<count;++i)v[size_t(i)]=ramps[size_t(i)].next();
+           #endif
             const float active=enabled.next(),opt=option.next();
             if constexpr(K==Kind::Wide) {
                 wide.tick(left,right,v[0],v[1],false);
@@ -181,7 +201,11 @@ private:
             } else if constexpr(K==Kind::DeClick) {
                 click.tick(left,right,v[0],v[1],v[2],refL,refR,active>.0001f);
                 left+=opt*((refL-left)-left);right+=opt*((refR-right)-right);
+           #if defined(APEX_LITE) && APEX_LITE
+            } else modulation.render<K==Kind::Chorus>(left,right,v[0],v[1],v[2],v[3],v[4]);
+           #else
             } else modulation.tick(left,right,K==Kind::Chorus,v[0],v[1],v[2],v[3],v[4]);
+           #endif
             // Preserve the exact dry path at nominal 0 dB across compilers.
             const float db=v[size_t(count-1)];
             if(db!=previousDb) {

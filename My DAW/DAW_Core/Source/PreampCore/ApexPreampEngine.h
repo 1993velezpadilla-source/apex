@@ -70,8 +70,17 @@ public:
         if(mirror)right=nullptr;
        #endif
         inputPeak_=outputPeak_=0;
-        const bool smoothing=current_!=target_;
        #if defined(APEX_LITE) && APEX_LITE
+        // A one-pole can settle a few ULPs short of target, especially
+        // for large gain values. Test the exact next step, including the
+        // existing endpoint rule. Never snap a stalled ramp to its target.
+        bool smoothing=false;
+        for(size_t k=0;k<current_.size();++k){
+            if(current_[k]!=target_[k] && advance(current_[k],target_[k])!=current_[k]){
+                smoothing=true;
+                break;
+            }
+        }
         // The vocal bus often runs unchanged for the entire song. Each
         // channel is independent until the peak reduction. Respect aliased
         // views and moving controls by retaining their per-sample ordering.
@@ -84,12 +93,12 @@ public:
             }
             return;
         }
+       #else
+        const bool smoothing=current_!=target_;
        #endif
         for(int i=0;i<samples;++i){
-            if(smoothing)for(size_t k=0;k<current_.size();++k){
-                current_[k]+=(target_[k]-current_[k])*smoothing_;
-                if(std::abs(target_[k]-current_[k])<1.0e-7f)current_[k]=target_[k];
-            }
+            if(smoothing)for(size_t k=0;k<current_.size();++k)
+                current_[k]=advance(current_[k],target_[k]);
             const float drive=current_[Drive];
             const float compensation=1+current_[Link]*(1/drive-1);
             for(int ch=0;ch<(right?2:1);++ch){
@@ -131,6 +140,10 @@ private:
     static float edge(float x) noexcept {return x>=1.5f?1.0f:x<=-1.5f?-1.0f:x-(4.0f/27)*x*x*x;}
     enum {Input,Drive,Low,High,HpK,HpMix,Output,Mix,Warm,Edge,Link,Phase,Bypass,Count};
     struct Channel {APEX::G10::G10ButterworthAA up,down;float hp1=0,hp2=0,tone=0,dc=0;};
+    float advance(float value,float target) const noexcept {
+        value+=(target-value)*smoothing_;
+        return std::abs(target-value)<1.0e-7f?target:value;
+    }
     float applyTone(Channel& c,float raw) const noexcept {
         float x=raw*current_[Input];
         c.hp1+=current_[HpK]*(x-c.hp1);const float high=x-c.hp1;

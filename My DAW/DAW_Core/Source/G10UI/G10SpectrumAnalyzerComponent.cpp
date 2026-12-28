@@ -25,7 +25,9 @@ G10SpectrumAnalyzerComponent::G10SpectrumAnalyzerComponent()
     // bug). (true, true) lets this component AND its children intercept.
     setInterceptsMouseClicks (true, true);
 
-    DAW::ApexPresentationClock::instance().addReceiver (this);
+    // Lite joins the shared presentation clock on visibility, not construction.
+    if (! G10Colors::lite)
+        DAW::ApexPresentationClock::instance().addReceiver (this);
 
     window_.resize (kWindowSize);
     accumL_.resize (kWindowSize);
@@ -74,7 +76,12 @@ void G10SpectrumAnalyzerComponent::setPresentationActive (bool active) noexcept
 
     auto& clock = DAW::ApexPresentationClock::instance();
     if (active)
+    {
+        if (G10Colors::lite) clock.addReceiver (this);
         clock.requestContinuousUpdate (this);
+    }
+    else if (G10Colors::lite)
+        clock.removeReceiver (this);
     else
         clock.releaseContinuousUpdate (this);
 }

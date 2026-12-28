@@ -170,6 +170,10 @@ public:
         const bool requestedMonitoring = params_[Monitoring]->getUnits() > 0.5f;
         bool knownTransport = false;
         bool playing = false;
+#if defined(APEX_LITE) && APEX_LITE
+        // Only latency mode changes need the transport state.
+        if(requestedMonitoring!=monitoringActive_)
+#endif
         if (auto* playHead = getPlayHead())
         {
             if (const auto position = playHead->getPosition())

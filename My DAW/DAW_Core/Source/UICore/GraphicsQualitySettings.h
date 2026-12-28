@@ -73,6 +73,9 @@ namespace DAW::graphics
     inline void restoreQuality()
     {
         juce::PropertiesFile settings (settingsOptions());
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        boostEnabled.store (settings.getBoolValue ("audioBoost", false), std::memory_order_relaxed);
+       #endif
         const auto saved = settings.getValue ("graphicsQuality").toStdString();
        #if JUCE_ANDROID
         select (preferenceId (saved, true), deviceDefault());
@@ -83,8 +86,16 @@ namespace DAW::graphics
 
     inline bool applyPreference (int id)
     {
-        select (id, deviceDefault());
         juce::PropertiesFile settings (settingsOptions());
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        if (id == boostId)
+        {
+            boostEnabled.store (!boost(), std::memory_order_relaxed);
+            settings.setValue ("audioBoost", boost());
+            return settings.saveIfNeeded();
+        }
+       #endif
+        select (id, deviceDefault());
         settings.setValue ("graphicsQuality", juce::String (followsDevice ? "Auto" : name (quality())));
         return settings.saveIfNeeded();
     }

@@ -54,6 +54,20 @@ namespace DAW::graphics
         setQuality (followsDevice ? deviceDefault : fromId (id));
     }
 
+    // Boost is independent of the selected quality, meters and DSP quality.
+    // A worker may read this to cancel obsolete preview work.
+    inline constexpr int boostId = 5;
+    inline std::atomic<bool> boostEnabled {false};
+    inline bool boost() noexcept
+    {
+       #if defined(APEX_LITE) && APEX_LITE
+        return boostEnabled.load (std::memory_order_relaxed);
+       #else
+        return false;
+       #endif
+    }
+    inline bool trimImages() noexcept { return boost() || quality() == Quality::Low; }
+
     // Keep a small scroll margin so alternating direction at a screen edge
     // does not constantly destroy and rebuild the same software image.
     constexpr bool nearVisibleBank (int start, int size, int origin, int extent) noexcept
@@ -71,6 +85,19 @@ namespace DAW::graphics
         if (q == Quality::Low && originalHz > 15) return 15;
         if (q == Quality::Medium && originalHz > 30) return 30;
         return originalHz;
+    }
+
+    inline int decorationHz (int hz) noexcept
+    {
+        // Only cable and orb motion. Do not use for meters or parameter input.
+        return boost() && hz > 10 ? 10 : visualHz (hz);
+    }
+
+    inline bool retainPixels (int start, int size, int origin, int extent) noexcept
+    {
+        if (!boost()) return nearVisibleBank (start, size, origin, extent);
+        const auto offset = static_cast<long long> (start) - origin;
+        return extent <= 0 || (size > 0 && offset < extent && offset + size > 0);
     }
 
     // Sample only the latest display state. Never queue catch-up frames

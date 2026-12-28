@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -50,6 +51,19 @@ public:
             return false;
         }
 
+       #if defined(APEX_LITE) && APEX_LITE
+        // At most two contiguous copies per channel. Publish both channels together.
+        const auto offset = static_cast<int> (write & (kCapacity - 1));
+        const auto first = std::min (numberOfSamples, kCapacity - offset);
+        if (!right) right = left;
+        std::copy_n (left, first, left_.data() + offset);
+        std::copy_n (right, first, right_.data() + offset);
+        if (first < numberOfSamples)
+        {
+            std::copy_n (left + first, numberOfSamples - first, left_.data());
+            std::copy_n (right + first, numberOfSamples - first, right_.data());
+        }
+       #else
         for (int sample = 0; sample < numberOfSamples; ++sample)
         {
             const auto slot = (write + static_cast<std::uint32_t> (sample))
@@ -57,6 +71,7 @@ public:
             left_[slot] = left[sample];
             right_[slot] = right != nullptr ? right[sample] : left[sample];
         }
+       #endif
         write_.store (write + static_cast<std::uint32_t> (numberOfSamples),
                       std::memory_order_release);
         pushes_.fetch_add (1, std::memory_order_relaxed);
@@ -83,6 +98,17 @@ public:
         const auto count = static_cast<int> (std::min (
             available, static_cast<std::uint32_t> (maximumSamples)));
         const auto start = write - static_cast<std::uint32_t> (count);
+       #if defined(APEX_LITE) && APEX_LITE
+        const auto offset = static_cast<int> (start & (kCapacity - 1));
+        const auto first = std::min (count, kCapacity - offset);
+        std::copy_n (left_.data() + offset, first, destinationLeft);
+        std::copy_n (right_.data() + offset, first, destinationRight);
+        if (first < count)
+        {
+            std::copy_n (left_.data(), count - first, destinationLeft + first);
+            std::copy_n (right_.data(), count - first, destinationRight + first);
+        }
+       #else
         for (int sample = 0; sample < count; ++sample)
         {
             const auto slot = (start + static_cast<std::uint32_t> (sample))
@@ -90,6 +116,7 @@ public:
             destinationLeft[sample] = left_[slot];
             destinationRight[sample] = right_[slot];
         }
+       #endif
         read_.store (write, std::memory_order_release);
         return count;
     }

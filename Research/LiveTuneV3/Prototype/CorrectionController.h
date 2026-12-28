@@ -48,6 +48,9 @@ class CorrectionController {
     int length = 0, hop = 0, write = 0, count = 0, since = 0;
     int note = -1, held = 0;
     double coeff = 0;
+#if defined(APEX_LITE) && APEX_LITE
+    double lastTimeScale = -1;
+#endif
     void advanceRatio() noexcept {
         // A compiler can otherwise contract only one of the live and
         // silent loops, changing the smoothing state by one ulp.
@@ -62,7 +65,14 @@ class CorrectionController {
         // A 1 ms minimum is a safety floor, not a latency claim.
         const double sustain = held >= int(sr * 0.12) ? controls.humanize : 0;
         const double tau = std::max(1.0, controls.retuneMs + 120.0 * sustain);
+#if defined(APEX_LITE) && APEX_LITE
+        const double timeScale = sr * tau;
+        if (timeScale == lastTimeScale) return;
+        lastTimeScale = timeScale;
+        coeff = -std::expm1(-1000.0 / timeScale);
+#else
         coeff = -std::expm1(-1000.0 / (sr * tau));
+#endif
     }
     bool useRecentVoicing() const noexcept {
         return acquisition==AcquisitionProfile::ExperimentalRecentVoicing||acquisition==AcquisitionProfile::ExperimentalRecent10ms;
@@ -190,7 +200,11 @@ public:
                 analyze(window); analyzed=true; since=0;
             }
             advanceRatio();
+#if defined(APEX_LITE) && APEX_LITE
+            ratio[i]=logRatio == 0. ? 1. : std::exp2(logRatio);
+#else
             ratio[i]=std::exp2(logRatio);
+#endif
             if(estimatedHz) estimatedHz[i]=fundamental;
         }
     }

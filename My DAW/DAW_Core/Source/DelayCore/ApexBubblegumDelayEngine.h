@@ -70,13 +70,25 @@ public:
         smoothCoeff_=std::exp(-1.0/(rate_*0.008));
         timeCoeff_=std::exp(-1.0/(rate_*0.018));
         reset();
+       #if defined(APEX_LITE) && APEX_LITE
+        wrapped_=true; // prepare just cleared both channels
+       #endif
     }
     void reset() noexcept
     {
+       #if defined(APEX_LITE) && APEX_LITE
+        // The whole 16 second history is logically silent until rewritten.
+        // Clearing both rings here would touch 6.15 MB at 48 kHz on a seek.
+        wrapped_=false;
+       #else
         for(auto& c:ring_) std::fill(c.begin(),c.end(),0.0f);
+       #endif
         highpassState_.fill(0.0);
         lowpassState_.fill(0.0);
         lofiHold_.fill(0.0f);
+       #if defined(APEX_LITE) && APEX_LITE
+        heldColour_.fill(-1);
+       #endif
         write_=0;
         sampleCounter_=0;
         phase_=0.0;
@@ -124,31 +136,64 @@ public:
         const bool highEnabled=settings_.highpassHz>20.01f;
         const bool lowEnabled=settings_.lowpassHz<19999.0f;
         const std::size_t length=ring_[0].size();
+       #if defined(APEX_LITE) && APEX_LITE
+        // Check the actual double recurrence, not a tolerance. Only a
+        // fixed point can skip updates for the rest of this snapshot.
+        const auto stationary=[](double now,double goal,double c) noexcept {
+            return c*now+(1.0-c)*goal==now;
+        };
+        const bool steady=stationary(currentTime_,desiredTime,timeCoeff_)
+            && stationary(currentFeedback_,desiredFeedback,smoothCoeff_)
+            && stationary(currentMix_,desiredMix,smoothCoeff_)
+            && stationary(currentOutput_,desiredOutput,smoothCoeff_)
+            && stationary(bypassBlend_,settings_.bypass?0.0:1.0,smoothCoeff_);
+        const bool clean=!highEnabled && !lowEnabled && !settings_.lofi && settings_.analog==0;
+        if(clean)
+        {
+            highpassState_[0]=lowpassState_[0]=0.0;
+            if(stereo) highpassState_[1]=lowpassState_[1]=0.0;
+        }
+       #else
+        constexpr bool steady=false, clean=false;
+       #endif
         for(int i=0;i<frames;++i)
         {
             const float inputL=finite(left[i]);
             const float inputR=stereo?finite(right[i]):inputL;
-            currentTime_=timeCoeff_*currentTime_+(1.0-timeCoeff_)*desiredTime;
-            currentFeedback_=smoothCoeff_*currentFeedback_+(1.0-smoothCoeff_)*desiredFeedback;
-            currentMix_=smoothCoeff_*currentMix_+(1.0-smoothCoeff_)*desiredMix;
-            currentOutput_=smoothCoeff_*currentOutput_+(1.0-smoothCoeff_)*desiredOutput;
-            const double desiredBypass=settings_.bypass?0.0:1.0;
-            bypassBlend_=smoothCoeff_*bypassBlend_+(1.0-smoothCoeff_)*desiredBypass;
+            if(!steady)
+            {
+                currentTime_=timeCoeff_*currentTime_+(1.0-timeCoeff_)*desiredTime;
+                currentFeedback_=smoothCoeff_*currentFeedback_+(1.0-smoothCoeff_)*desiredFeedback;
+                currentMix_=smoothCoeff_*currentMix_+(1.0-smoothCoeff_)*desiredMix;
+                currentOutput_=smoothCoeff_*currentOutput_+(1.0-smoothCoeff_)*desiredOutput;
+                const double desiredBypass=settings_.bypass?0.0:1.0;
+                bypassBlend_=smoothCoeff_*bypassBlend_+(1.0-smoothCoeff_)*desiredBypass;
+            }
             phase_+=phaseStep;
             if(phase_>=twoPi) phase_-=twoPi;
             const double mod=settings_.modulationDepth==0 ? 0.0 : std::sin(phase_)*settings_.modulationDepth*rate_*0.008;
             const double offset=std::clamp(currentTime_+mod,1.0,
                                         static_cast<double>(length-3));
             double pos=static_cast<double>(write_)-offset;
-            if(pos<0.0) pos+=static_cast<double>(length);
+            if(pos<0.0)
+            {
+                pos+=static_cast<double>(length);
+                if(pos>=static_cast<double>(length)) pos=0.0;
+            }
             const std::size_t a=static_cast<std::size_t>(pos);
             const std::size_t b=a+1==length ? 0 : a+1;
             const float fraction=static_cast<float>(pos-static_cast<double>(a));
-            const float delayedL=ring_[0][a]+(ring_[0][b]-ring_[0][a])*fraction;
-            const float delayedR=stereo
-                ?ring_[1][a]+(ring_[1][b]-ring_[1][a])*fraction:delayedL;
-            const float wetL=colourAndFilter(delayedL,0,hpCoeff,lowCoeff,highEnabled,lowEnabled,drive,normalizer);
-            const float wetR=stereo
+            const auto read=[&](int ch,std::size_t index) noexcept {
+               #if defined(APEX_LITE) && APEX_LITE
+                if(!wrapped_ && index>=write_) return 0.0f;
+               #endif
+                return ring_[ch][index];
+            };
+            const float firstL=read(0,a),firstR=stereo?read(1,a):firstL;
+            const float delayedL=firstL+(read(0,b)-firstL)*fraction;
+            const float delayedR=stereo?firstR+(read(1,b)-firstR)*fraction:delayedL;
+            const float wetL=clean?delayedL:colourAndFilter(delayedL,0,hpCoeff,lowCoeff,highEnabled,lowEnabled,drive,normalizer);
+            const float wetR=clean?delayedR:stereo
                 ?colourAndFilter(delayedR,1,hpCoeff,lowCoeff,highEnabled,lowEnabled,drive,normalizer):wetL;
             float feedL=0.0f,feedR=0.0f;
             if (settings_.pingPong && stereo)
@@ -163,8 +208,17 @@ public:
             }
             ring_[0][write_]=boundFeedback(feedL);
             if(stereo) ring_[1][write_]=boundFeedback(feedR);
+           #if defined(APEX_LITE) && APEX_LITE
+            else if(!wrapped_) ring_[1][write_]=0.0f; // mono since reset
+           #endif
             ++write_;
-            if(write_==length) write_=0;
+            if(write_==length)
+            {
+                write_=0;
+               #if defined(APEX_LITE) && APEX_LITE
+                wrapped_=true;
+               #endif
+            }
             const float markedL=settings_.phaseLeft?-wetL:wetL;
             const float markedR=settings_.phaseRight?-wetR:wetR;
             const float gain=static_cast<float>(currentOutput_);
@@ -210,8 +264,18 @@ private:
         else lowpassState_[ch]=0.0;
         if(settings_.lofi)
         {
-            if((sampleCounter_&3u)==0) lofiHold_[ch]=static_cast<float>(
-                std::round(x*2048.0)/2048.0);
+            if((sampleCounter_&3u)==0)
+            {
+                lofiHold_[ch]=static_cast<float>(std::round(x*2048.0)/2048.0);
+               #if defined(APEX_LITE) && APEX_LITE
+                heldColour_[ch]=-1;
+               #endif
+            }
+           #if defined(APEX_LITE) && APEX_LITE
+            // LoFi holds for four samples. The filters above still advance,
+            // but only the analog setting can change the held output.
+            if(heldColour_[ch]==settings_.analog) return heldValue_[ch];
+           #endif
             x=lofiHold_[ch];
         }
         if(settings_.analog>0)
@@ -219,7 +283,11 @@ private:
             // Four APEX-original curves, no attempt at vendor circuit modeling.
             x=std::tanh(x*drive)/normalizer;
         }
-        return finite(static_cast<float>(x));
+        const float out=finite(static_cast<float>(x));
+       #if defined(APEX_LITE) && APEX_LITE
+        if(settings_.lofi) { heldColour_[ch]=settings_.analog; heldValue_[ch]=out; }
+       #endif
+        return out;
     }
     double targetSamples() const noexcept
     {
@@ -239,6 +307,11 @@ private:
     double bypassBlend_=1.0,phase_=0.0;
     std::size_t write_=0;
     std::uint64_t sampleCounter_=0;
+   #if defined(APEX_LITE) && APEX_LITE
+    bool wrapped_=false;
+    std::array<int,2> heldColour_ {};
+    std::array<float,2> heldValue_ {};
+   #endif
     bool processed_=false;
 };
 } // namespace APEX::Delay

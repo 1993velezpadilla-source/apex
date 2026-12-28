@@ -3281,7 +3281,11 @@ public:
     void graphicsQualityChanged()
     {
         for (auto* row : trackRows_)
-            if (row) row->graphicsQualityChanged();
+            if (row)
+            {
+                row->graphicsQualityChanged();
+                if (graphics::boost()) trimDistantRow (*row);
+            }
         updatePresentationDemand();
     }
 
@@ -3905,9 +3909,9 @@ private:
 
     void trimDistantRow(TrackRow& row) const
     {
-        if (graphics::quality() != graphics::Quality::Low) return;
+        if (!graphics::trimImages()) return;
         const int header = arrangementHeaderHeight();
-        if (!graphics::nearVisibleBank(row.getY(), row.getPrimaryHeight(), header, getHeight() - header))
+        if (!graphics::retainPixels(row.getY(), row.getPrimaryHeight(), header, getHeight() - header))
             row.releaseOffscreenImages();
     }
 

@@ -8,6 +8,13 @@
 #include "G10Types.h"
 #include "G10CurveEngineCore.h"
 
+#if defined(APEX_LITE) && APEX_LITE && (defined(__aarch64__) || defined(__SSE2__)) \
+    && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12 && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
+ #define APEX_G10_PACKED_AA 1
+#else
+ #define APEX_G10_PACKED_AA 0
+#endif
+
 namespace APEX {
 namespace G10 {
 
@@ -138,6 +145,62 @@ private:
         return x;
     }
 
+   #if APEX_G10_PACKED_AA
+    // Lane j holds section j at sample t-j, so feedback stays in its own
+    // lane. Prime and drain three samples within this call. The 4x filter's
+    // fifth section runs after the first four and sees every sample in order.
+    template <int Factor, bool Up>
+    void resamplePacked (const float* src, float* dst, int n) noexcept
+    {
+        const auto input = [src] (int i) noexcept
+        {
+            if constexpr (Up) return (i % Factor == 0) ? src[i / Factor] : 0.f;
+            else return src[i];
+        };
+        const auto output = [this, dst] (float v, int i) noexcept
+        {
+            if constexpr (Factor == 4) v = sections_[4].process (v);
+            if constexpr (Up) dst[i] = v * (float) Factor;
+            else if (i % Factor == Factor - 1) dst[i / Factor] = v;
+        };
+
+        using Quad = float __attribute__((vector_size(16)));
+        const float first = tick<3> (input (0));
+        const float second = tick<2> (input (1));
+        const float third = tick<1> (input (2));
+        Quad x{ 0.f, third, second, first };
+        Quad b0{}, b1{}, b2{}, a1{}, a2{}, s1{}, s2{};
+        for (int j = 0; j < 4; ++j)
+        {
+            const auto& q = sections_[j];
+            b0[j] = q.b0_; b1[j] = q.b1_; b2[j] = q.b2_;
+            a1[j] = q.a1_; a2[j] = q.a2_;
+            s1[j] = q.s1_; s2[j] = q.s2_;
+        }
+        const auto flush = [] (Quad v) noexcept
+        {
+            return ((v < 1.0e-30f) & (v > -1.0e-30f)) ? Quad{} : v;
+        };
+        for (int i = 3; i < n * Factor; ++i)
+        {
+            x[0] = input (i);
+            const Quad y = b0 * x + s1;
+            s1 = flush (b1 * x - a1 * y + s2);
+            s2 = flush (b2 * x - a2 * y);
+            output (y[3], i - 3);
+            x = __builtin_shufflevector (y, y, 3, 0, 1, 2);
+        }
+        for (int j = 0; j < 4; ++j)
+        {
+            sections_[j].s1_ = s1[j];
+            sections_[j].s2_ = s2[j];
+        }
+        output (sections_[3].process (x[3]), n * Factor - 3);
+        output (sections_[3].process (sections_[2].process (x[2])), n * Factor - 2);
+        output (sections_[3].process (sections_[2].process (sections_[1].process (x[1]))), n * Factor - 1);
+    }
+   #endif
+
 public:
     // n is the length at the base rate. Source and destination are
     // disjoint, with Factor * n samples on the oversampled side.
@@ -147,6 +210,10 @@ public:
         static_assert (Factor == 2 || Factor == 4);
         constexpr int sections = Factor == 2 ? 4 : 5;
         jassert (numSections_ == sections);
+       #if APEX_G10_PACKED_AA
+        if (n >= 32)
+            return resamplePacked<Factor, true> (src, dst, n);
+       #endif
         for (int i = 0; i < n; ++i)
         {
             *dst++ = tick<sections> (src[i]) * (float) Factor;
@@ -161,6 +228,10 @@ public:
         static_assert (Factor == 2 || Factor == 4);
         constexpr int sections = Factor == 2 ? 4 : 5;
         jassert (numSections_ == sections);
+       #if APEX_G10_PACKED_AA
+        if (n >= 32)
+            return resamplePacked<Factor, false> (src, dst, n);
+       #endif
         for (int i = 0; i < n; ++i)
         {
             float y = 0.0f;
@@ -214,6 +285,8 @@ private:
     Section sections_[kMaxSections];
     int numSections_ = 4;
 };
+
+#undef APEX_G10_PACKED_AA
 
 // ---------------------------------------------------------------------------
 // G10OversamplerCore — fixed-factor (2x or 4x) up/down sampler.

@@ -45,7 +45,7 @@ public:
 
     void visibilityChanged() override
     {
-        if (isVisible()) startTimerHz(graphics::visualHz(60));
+        if (isVisible()) startTimerHz(graphics::decorationHz(60));
         else             stopTimer();
     }
 
@@ -177,7 +177,7 @@ private:
     void timerCallback() override
     {
         if (!isShowing()) return;
-        const auto hz = graphics::visualHz(60);
+        const auto hz = graphics::decorationHz(60);
         if (getTimerInterval() != 1000 / hz) startTimerHz(hz);
         const bool active = bgV2_ && bgV2_->isActive();
         if (graphics::quality() == graphics::Quality::Low)

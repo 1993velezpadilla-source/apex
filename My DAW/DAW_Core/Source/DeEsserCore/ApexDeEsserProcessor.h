@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <array>
 #include <cmath>
+#include <type_traits>
 
 namespace APEX::DeEsser
 {
@@ -98,6 +99,42 @@ public:
         coefficientsValid = true;
         float minimumGain = 1;
         auto samples = audio.getArrayOfWritePointers();
+#if defined(APEX_LITE) && APEX_LITE
+        // Resolve stereo width once and keep each pole in a register.
+        // Both channels feed the same peak envelope, including dry spans.
+        auto process = [&](auto width)
+        {
+            constexpr bool stereo = decltype(width)::value;
+            auto* left = samples[0];
+            auto* right = stereo ? samples[1] : nullptr;
+            float l = low[0], r = low[1], env = envelope;
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+            {
+                if (!std::isfinite(left[i])) left[i] = 0.0f;
+                l = left[i] + pole * (l - left[i]);
+                const float hl = left[i] - l;
+                float hr = 0.0f;
+                if constexpr (stereo)
+                {
+                    if (!std::isfinite(right[i])) right[i] = 0.0f;
+                    r = right[i] + pole * (r - right[i]);
+                    hr = right[i] - r;
+                }
+                const float peak = std::max(std::abs(hl), std::abs(hr));
+                env = peak + (peak > env ? attack : release) * (env - peak);
+                if (env <= onset) continue;
+                const float gain = std::max(floorGain, onset / env);
+                minimumGain = std::min(minimumGain, gain);
+                left[i] += (gain - 1.f) * hl;
+                if constexpr (stereo) right[i] += (gain - 1.f) * hr;
+            }
+            low[0] = l;
+            low[1] = r;
+            envelope = env;
+        };
+        if (channels == 2) process(std::true_type{});
+        else if (channels == 1) process(std::false_type{});
+#else
         for (int i = 0; i < audio.getNumSamples(); ++i)
         {
             std::array<float, 2> high{};
@@ -115,6 +152,7 @@ public:
             for (int ch = 0; ch < channels; ++ch)
                 samples[ch][i] += (gain - 1.f) * high[ch];
         }
+#endif
         const float db = -juce::Decibels::gainToDecibels(minimumGain);
         float previous = reductionPeak.load(std::memory_order_relaxed);
         // Single bounded CAS. Failure can only be the UI consuming/resetting

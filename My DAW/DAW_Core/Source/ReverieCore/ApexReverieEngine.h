@@ -34,7 +34,13 @@ class Engine final
             if(n<2) return 0.0f;
             const float d=std::max(0.0f,std::min(delay,static_cast<float>(n-1)));
             float p=static_cast<float>(write-1)-d;
-            if(p<0.0f) p+=static_cast<float>(n);
+            if(p<0.0f)
+            {
+                p+=static_cast<float>(n);
+                // At -epsilon, rounding can give exactly n. Wrap the
+                // position itself so the interpolator cannot read past n.
+                if(p>=static_cast<float>(n)) p=0.0f;
+            }
             const int a=static_cast<int>(p);
             const int b=(a+1==n)?0:a+1;
             const float f=p-static_cast<float>(a);
@@ -52,7 +58,13 @@ class Engine final
         Delay line;
         float process(float input,float feedback) noexcept
         {
+           #if defined(APEX_LITE) && APEX_LITE
+            // This diffuser always taps exactly one full ring before
+            // writing. No fractional offset or interpolation is involved.
+            const float old=line.samples[static_cast<size_t>(line.write)];
+           #else
             const float old=line.tap(static_cast<float>(static_cast<int>(line.samples.size())-1));
+           #endif
             const float output=old-feedback*input;
             line.push(input+feedback*output);
             return output;
@@ -140,6 +152,7 @@ public:
     void process(float& left,float& right) noexcept
     {
         // No allocation, locks, JUCE access, or branches on GUI state.
+        if(pre_[0].samples.empty()) return;
         const float dryL=std::isfinite(left)?left:0.0f;
         const float dryR=std::isfinite(right)?right:0.0f;
         const float feedL=std::max(-8.0f,std::min(8.0f,dryL));
@@ -171,13 +184,28 @@ public:
         {
             smoothedDelay_[i]+=smoothAlpha_*(delayTargets_[i]-smoothedDelay_[i]);
             phase_[i]+=phaseSteps_[i];
+           #if defined(APEX_LITE) && APEX_LITE
+            phase_[i]-=phase_[i]>=1.0f?1.0f:0.0f;
+        }
+        for(int i=0;i<8;++i)
+        {
+           #else
             if(phase_[i]>=1.0f) phase_[i]-=1.0f;
+           #endif
             // Smooth sub-Hz modulation of fractionally interpolated FDN taps.
             const float wobble=settings_.modulation==0.f ? 0.f : std::sin(6.283185307179586f*phase_[i])
                 *settings_.modulation*static_cast<float>(sampleRate_)
                 *0.00022f*(settings_.era==2?0.75f:1.0f);
             float sampled=fdn_[i].tap(smoothedDelay_[i]+wobble);
+           #if defined(APEX_LITE) && APEX_LITE
+            taps[i]=sampled;
+        }
+        for(int i=0;i<8;++i)
+        {
+            dampState_[i]+=dampAlpha_*(taps[i]-dampState_[i]);
+           #else
             dampState_[i]+=dampAlpha_*(sampled-dampState_[i]);
+           #endif
             taps[i]=dampState_[i];
         }
 

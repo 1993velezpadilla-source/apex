@@ -157,7 +157,11 @@ public:
         const int dryCapacity=getLatencySamples()
                             +juce::jlimit(64,8192,juce::roundToInt(rate/100.0))+8;
         for(auto& ch:hostDry_)
+#if defined(APEX_LITE) && APEX_LITE
+            ch.assign(factor>1?static_cast<size_t>(dryCapacity):0,0.0f);
+#else
             ch.assign(static_cast<size_t>(dryCapacity),0.0f);
+#endif
         hostDryFrames_=0;
         hostBypassBlend_=readSettings().bypass?1.0:0.0;
         hostBypassCoeff_=std::exp(-1.0/(0.003*rate));
@@ -269,8 +273,8 @@ public:
         integratedLufs_.store(std::isfinite(integrated)?integrated:-120.0f,
                               std::memory_order_relaxed);
         loudnessRange_.store(summary_.loudnessRange(),std::memory_order_relaxed);
-        // Reuse the APEX K-weighting meter, bounded to its preallocated 8192
-        // sample scratch: NO resizing, allocation or locks in the callback.
+        // Use the APEX K-weighting coefficients. Retain the 8192 sample
+        // bound for builds using the shared meter's preallocated scratch.
         for(int base=0;base<buffer.getNumSamples();base+=8192)
         {
             const int count=juce::jmin(8192,buffer.getNumSamples()-base);
@@ -449,6 +453,9 @@ private:
     {
         const auto capacity=static_cast<int64_t>(hostDry_[0].size());
         if(capacity<=0)return;
+#if defined(APEX_LITE) && APEX_LITE
+        if(!bypass && hostBypassBlend_==0.0)return;
+#endif
         const int delay=getLatencySamples();
         const double target=bypass?1.0:0.0;
         for(int i=0;i<frames;++i)
@@ -558,7 +565,81 @@ private:
     int64_t hostDryFrames_=0;
     double hostBypassBlend_=0.0,hostBypassCoeff_=0.0;
     LoudnessSummary summary_;
+#if defined(APEX_LITE) && APEX_LITE
+    // LoudnessSummary owns the stereo integrated and LRA gates. Only
+    // momentary and short-term readings are requested from each channel.
+    // Match LufsMeterCore's float boundary between K stages and the exact
+    // subtract-then-add window arithmetic. One ring of weighted samples
+    // supplies both windows, without scratch or two unused gate histograms.
+    class ChannelWindows final
+    {
+        struct Stage
+        {
+            double b0{},b1{},b2{},a1{},a2{},z1{},z2{};
+            void init(double rate,bool shelf) noexcept
+            {
+                DAW::LufsMeterCore::computeKWeightingCoefficients(
+                    rate,shelf,b0,b1,b2,a1,a2);
+                z1=z2=0.0;
+            }
+            float process(float x) noexcept
+            {
+                const double y=b0*x+z1;
+                z1=b1*x-a1*y+z2;
+                z2=b2*x-a2*y;
+                return static_cast<float>(y);
+            }
+        };
+        static double square(float y) noexcept { return static_cast<double>(y)*y; }
+        float lufs(double sum,int window) const noexcept
+        {
+            const auto n=std::min(window,filled_);
+            const double mean=n>0 ? sum/n : 0.0;
+            return mean>0.0 ? static_cast<float>(-0.691+10.0*std::log10(mean))
+                            : -std::numeric_limits<float>::infinity();
+        }
+    public:
+        void prepare(double rate)
+        {
+            rate=juce::jmax(1.0,rate);
+            shelf_.init(rate,true);
+            rlb_.init(rate,false);
+            shortSize_=std::max(1,static_cast<int>(std::round(rate*3.0)));
+            momentSize_=std::max(1,static_cast<int>(std::round(rate*0.400)));
+            history_.assign(static_cast<size_t>(shortSize_),0.0f);
+            write_=filled_=0;
+            shortSum_=momentSum_=0.0;
+        }
+        void process(const float* audio,int n) noexcept
+        {
+            if(history_.empty())return;
+            for(int i=0;i<n;++i)
+            {
+                const auto value=rlb_.process(shelf_.process(audio[i]));
+                const double energy=square(value);
+                int outgoing=write_-momentSize_;
+                if(outgoing<0)outgoing+=shortSize_;
+                momentSum_-=square(history_[static_cast<size_t>(outgoing)]);
+                shortSum_-=square(history_[static_cast<size_t>(write_)]);
+                history_[static_cast<size_t>(write_)]=value;
+                momentSum_+=energy;
+                shortSum_+=energy;
+                if(++write_==shortSize_)write_=0;
+                if(filled_<shortSize_)++filled_;
+            }
+        }
+        float getMomentaryLufs() const noexcept { return lufs(momentSum_,momentSize_); }
+        float getShortTermLufs() const noexcept { return lufs(shortSum_,shortSize_); }
+    private:
+        Stage shelf_,rlb_;
+        std::vector<float> history_;
+        double shortSum_=0.0,momentSum_=0.0;
+        int filled_=0,write_=0,shortSize_=0,momentSize_=0;
+    };
+    ChannelWindows lufsLeft_,lufsRight_;
+#else
     DAW::LufsMeterCore lufsLeft_,lufsRight_;
+#endif
     std::atomic<float> momentaryLufs_{-120},shortTermLufs_{-120};
     std::atomic<float> integratedLufs_{-120},loudnessRange_{0};
     std::atomic<float> gainReduction_{0},peakInput_{0};

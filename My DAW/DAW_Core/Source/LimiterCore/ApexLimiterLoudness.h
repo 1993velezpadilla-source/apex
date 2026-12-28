@@ -42,6 +42,10 @@ public:
         shortBins_.fill(0);
         write_=0;
         samples_=0;
+#if defined(APEX_LITE) && APEX_LITE
+        nextBlock_=static_cast<uint64_t>(window400_);
+        nextRange_=static_cast<uint64_t>(window3s_);
+#endif
         sum400_=sum3s_=0.0;
         totalEnergy_=0.0;
         totalCount_=0;
@@ -65,20 +69,37 @@ public:
                 e+=y*y;
             }
             if(!std::isfinite(e))e=0.0;
+#if defined(APEX_LITE) && APEX_LITE
+            // The 400 ms window is shorter than the 3 second ring. Every
+            // sample index needs at most one wrap, no integer division.
+            const auto w=static_cast<size_t>(window400_);
+            const auto old400=write_>=w ? write_-w : write_+ring_.size()-w;
+#else
             const size_t old400=(write_+ring_.size()
                                  -static_cast<size_t>(window400_))%ring_.size();
+#endif
             const double outgoing400=ring_[old400];
             const double outgoing3s=ring_[write_];
             sum400_=std::max(0.0,sum400_+e-outgoing400);
             sum3s_=std::max(0.0,sum3s_+e-outgoing3s);
             ring_[write_]=e;
+#if defined(APEX_LITE) && APEX_LITE
+            if(++write_==ring_.size())write_=0;
+#else
             write_=(write_+1)%ring_.size();
+#endif
             ++samples_;
 
+#if defined(APEX_LITE) && APEX_LITE
+            if(samples_==nextBlock_)
+            {
+                nextBlock_+=static_cast<uint64_t>(hop_);
+#else
             if(samples_>=static_cast<uint64_t>(window400_)
                && (samples_-static_cast<uint64_t>(window400_))%
                    static_cast<uint64_t>(hop_)==0)
             {
+#endif
                 const double mean=sum400_/window400_;
                 const double loudness=toLufs(mean);
                 if(loudness>kMinimumLufs)
@@ -91,10 +112,16 @@ public:
                 }
                 updateIntegrated();
             }
+#if defined(APEX_LITE) && APEX_LITE
+            if(samples_==nextRange_)
+            {
+                nextRange_+=static_cast<uint64_t>(shortHop_);
+#else
             if(samples_>=static_cast<uint64_t>(window3s_)
                && (samples_-static_cast<uint64_t>(window3s_))%
                    static_cast<uint64_t>(shortHop_)==0)
             {
+#endif
                 const double shortLufs=toLufs(sum3s_/window3s_);
                 if(shortLufs>kMinimumLufs)
                     ++shortBins_[static_cast<size_t>(binFor(shortLufs))];
@@ -229,6 +256,9 @@ private:
     std::array<std::array<Biquad,2>,2> filter_{};
     std::vector<double> ring_;
     size_t write_=0;
+#if defined(APEX_LITE) && APEX_LITE
+    uint64_t nextBlock_=0,nextRange_=0;
+#endif
     uint64_t samples_=0,totalCount_=0;
     double sum400_=0.0,sum3s_=0.0,totalEnergy_=0.0;
     std::array<Bin,kBins> blocks_{};

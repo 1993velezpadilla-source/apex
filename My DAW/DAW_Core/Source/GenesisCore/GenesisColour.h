@@ -34,6 +34,33 @@ class Colour
     template<int N>
     struct HalfBand
     {
+       #if defined(APEX_LITE) && APEX_LITE && (defined(__clang__) || defined(__GNUC__)) && (defined(__aarch64__) || defined(__SSE2__))
+        // The return FIR uses the previous transform. Interleave both
+        // independent stereo histories in one mirrored ring. Each lane
+        // preserves the original tap order.
+        using Quad = float __attribute__((vector_size(16)));
+        Quad history[4*N] {};
+        Frame previous;
+        int cursor = 0;
+        Delay<N> even;
+
+        template<typename Transform>
+        Frame process (Frame x, const float (&coeffs)[N], Transform transform) noexcept
+        {
+            if (--cursor < 0) cursor = 2*N-1;
+            history[cursor] = history[cursor+2*N] = Quad {x.l,x.r,previous.l,previous.r};
+            const auto* head = history + cursor;
+            Quad sum {};
+            for (int k = 0; k < N; ++k)
+            {
+                const Quad pair = (head[k] + head[2*N-1-k]) * coeffs[k];
+                sum = sum + pair;
+            }
+            const auto first = transform(Frame{head[N][0],head[N][1]});
+            previous = transform(Frame{sum[0]*2.0f,sum[1]*2.0f});
+            return even.tick(first)*0.5f + Frame{sum[2],sum[3]};
+        }
+       #else
         struct History
         {
             Frame data[4 * N] {};
@@ -65,6 +92,7 @@ class Colour
             down.push(second);
             return y;
         }
+       #endif
     };
 
     // Linear-phase minimax half-band prototypes, with odd-tap sums

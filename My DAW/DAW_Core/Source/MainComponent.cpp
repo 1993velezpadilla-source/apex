@@ -1596,12 +1596,34 @@ MainComponent::MainComponent()
         choices.push_back({1, "Low", "Simple visuals, minimal animation", false, true, current == 1});
         choices.push_back({2, "Medium", "Reduced animation", false, true, current == 2});
         choices.push_back({3, "High", "Full detail", false, true, current == 3});
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        const bool boosted = DAW::graphics::boost();
+        choices.push_back({ DAW::graphics::boostId, "Boost",
+            !boosted ? "Off  /  Prioritize audio and trim visual caches"
+                     : boostHints_.hasSession() ? "On  /  Android audio hints active"
+                                                 : "On  /  Lighter graphics and background work",
+            true, true, boosted });
+       #endif
         juce::Component::SafePointer<MainComponent> safe(this);
         Sheet::show(*this, "Graphics Quality", std::move(choices),
             [safe](int id)
             {
-                if (!safe || id < 1 || id > DAW::graphics::autoId) return;
+                if (!safe || id < 1) return;
+               #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+                if (id > DAW::graphics::boostId) return;
+               #else
+                if (id > DAW::graphics::autoId) return;
+               #endif
                 const bool saved = DAW::graphics::applyPreference(id);
+               #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+                if (id == DAW::graphics::boostId)
+                {
+                    if (DAW::graphics::boost()) juce::ImageCache::releaseUnusedImages();
+                    safe->syncLiteBoost();
+                    __android_log_print (ANDROID_LOG_INFO, "APEX_BOOST", "enabled=%d quality=%d decorHz=%d",
+                        int(DAW::graphics::boost()), DAW::graphics::selectedId(), DAW::graphics::decorationHz(30));
+                }
+               #endif
                 if (safe->trackList_) safe->trackList_->graphicsQualityChanged();
                 if (safe->mixerPanel_) safe->mixerPanel_->graphicsQualityChanged();
                 safe->repaint();
@@ -10361,6 +10383,9 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
         && *context.apexIdleFrames >= 0 && validInputChannels > 0 && idleForInput();
    #endif
 
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    const double boostStart = boostHints_.begin();
+   #endif
     DAW::AudioDeviceBlockAdapterCore::forEachPreparedChunk(
         numSamples, maximumPreparedSamples,
         [this, inputChannelData, numInputChannels, validInputChannels, &outputBuffer]
@@ -10411,6 +10436,10 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
                 validInputChannels);
         });
 
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    if (boostStart > 0.0)
+        boostHints_.end (boostStart, numSamples, appCore_.getCurrentSampleRate());
+   #endif
    #if JUCE_ANDROID && defined(APEX_OBOE_IDLE_RECOVERY)
     if (idleBefore && idleForInput())
         *context.apexIdleFrames += numSamples;
@@ -11923,8 +11952,20 @@ void MainComponent::positionChanged(DAW::SamplePosition newPosition)
         updateTimelineViewportContentBounds();
 }
 
+#if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+void MainComponent::syncLiteBoost()
+{
+    auto& transport = appCore_.getTransport();
+    boostHints_.setActive (DAW::graphics::boost()
+                           && (transport.isPlaying() || transport.isRecording()));
+}
+#endif
+
 void MainComponent::transportStateChanged()
 {
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    syncLiteBoost();
+   #endif
     if (mixerPanel_ != nullptr)
     {
         auto& transport = appCore_.getTransport();

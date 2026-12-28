@@ -269,14 +269,14 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
     // repaint immediately. High retains the existing mobile / desktop cadence.
     const auto quality = graphics::quality();
    #if JUCE_ANDROID || JUCE_IOS
-    const int intervalMs = 1000 / graphics::visualHz(30);
+    const int intervalMs = 1000 / graphics::decorationHz(30);
    #else
     const int intervalMs = quality == graphics::Quality::High ? 0 : 1000 / graphics::visualHz(60);
    #endif
     const double elapsedMs = timerStart - lastCablePresentationMs_;
     if (lastCablePresentationMs_ > 0.0 && elapsedMs < intervalMs)
         return;
-    if (quality != graphics::Quality::High && lastCablePresentationMs_ > 0.0)
+    if ((graphics::boost() || quality != graphics::Quality::High) && lastCablePresentationMs_ > 0.0)
         deltaSeconds = elapsedMs * 0.001;
     lastCablePresentationMs_ = timerStart;
 

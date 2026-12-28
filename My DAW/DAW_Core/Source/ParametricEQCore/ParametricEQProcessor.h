@@ -355,7 +355,7 @@ private:
                                int channels, int samples) noexcept;
     void applyOutputStage (juce::AudioBuffer<float>& buffer,
                            int channels, int samples,
-                           float inputRmsDb, double bypassMix,
+                           float inputRmsDb, bool useAutoGain, double bypassMix,
                            bool bypassTarget) noexcept;
     void readBandPlacementParameters (
         std::array<BandSettings, kMaxBands>& settings) const noexcept;

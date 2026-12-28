@@ -1,0 +1,74 @@
+// Run with the same Signalsmith checkout as APEX. Exercise FFT sharing
+// across the history boundary. Sign inversion on the right channel keeps
+// linked power unchanged while forcing an independent stereo transform.
+#include "../../Source/RestorationCore/RestorationDsp.h"
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+
+using namespace APEX::Restoration;
+static unsigned checked = 0;
+
+static void check(bool ok) {
+    if (!ok) {
+        std::fprintf(stderr, "restoration history mismatch at %u\n", checked);
+        std::exit(1);
+    }
+    ++checked;
+}
+
+int main() {
+    std::mt19937 rng(83);
+    for (int rate : {32000, 44100, 48000, 96000, 192000}) {
+        for (auto mode : {Mode::Noise, Mode::Room}) {
+            SpectralRepair first(mode), second(mode);
+            first.prepare(rate);
+            second.prepare(rate);
+            for (int i=0; i<32768; ++i) {
+                if (i==13177) { first.reset(); second.reset(); }
+                auto signal = [&] { return (int(rng()%131071)-65535)/131072.f; };
+                float a=signal(), b=signal();
+                // Left-only, unrelated stereo, centred, silent, resume.
+                // The overlapping synthesis histories can differ even
+                // when all 512 samples in the analysis windows agree.
+                switch ((i/1091)%5) {
+                    case 0: b=0; break;
+                    case 2: b=a; break;
+                    case 3: a=b=0; break;
+                    default: break;
+                }
+                const float input[] {a,b}, reversed[] {a,-b};
+                float dry[2], wet[2], altDry[2], altWet[2];
+                const float detail=float(i%997)/996;
+                first.tick(input,dry,wet,2,detail);
+                second.tick(reversed,altDry,altWet,2,detail);
+                check(dry[0]==altDry[0] && dry[1]==-altDry[1]);
+                check(std::isfinite(wet[0]) && std::isfinite(wet[1]));
+                check(wet[0]==altWet[0] && wet[1]==-altWet[1]);
+            }
+        }
+        PeakRepair repair;
+        repair.prepare(rate);
+        const int latency=int(std::ceil(rate*.004));
+        check(repair.latency()==latency);
+        bool repaired=false;
+        for (int i=0; i<latency+8; ++i) {
+            constexpr float crest[] {0,.15f,.35f,.4f,.4f,.4f,.33f,.1f};
+            const float x=i<8?crest[i]:0;
+            float dry,wet;
+            repair.tick(x,dry,wet);
+            check(dry==(i>=latency?crest[i-latency]:0));
+            if(i>=latency+3 && i<latency+6) {
+                check(wet>=dry && wet<=1.f);
+                repaired|=wet>dry;
+            } else check(wet==dry);
+        }
+        check(repaired);
+        repair.reset();
+        float dry,wet;
+        repair.tick(0,dry,wet);
+        check(dry==0 && wet==0);
+    }
+    std::printf("Restoration history and latency PASS (%u checks)\n", checked);
+}

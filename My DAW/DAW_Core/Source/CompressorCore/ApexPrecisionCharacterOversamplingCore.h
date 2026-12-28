@@ -96,6 +96,37 @@ private:
     {
         if (!std::isfinite(input)) input = 0.0;
         input = std::clamp(input,-32.0,32.0);
+#if defined(APEX_LITE) && APEX_LITE
+        // The upsampler inserts an exact zero at every odd phase.
+        // Evaluate both non-zero polyphase sums in ascending tap order.
+        // Mirrored history keeps both FIR windows contiguous at wrap.
+        constexpr std::size_t half=(kTaps+1)/2;
+        if(upWrite_==0)upWrite_=half;
+        --upWrite_;
+        upHistory_[upWrite_]=upHistory_[upWrite_+half]=input;
+        const auto* x=upHistory_.data()+upWrite_;
+        double even=0.0,odd=0.0;
+        for(std::size_t i=0;i<half-1;++i)
+        {
+            even+=x[i]*coeff_[2*i];
+            odd+=x[i]*coeff_[2*i+1];
+        }
+        even+=x[half-1]*coeff_[kTaps-1];
+        const auto write=[this](double value) noexcept
+        {
+            if(downWrite_==0)downWrite_=kTaps;
+            --downWrite_;
+            downHistory_[downWrite_]=downHistory_[downWrite_+kTaps]=value;
+        };
+        write(shape(2.0*even));
+        const auto* y=downHistory_.data()+downWrite_;
+        double selected=0.0;
+        for(int tap=0;tap<kTaps;++tap)
+            selected+=y[tap]*coeff_[static_cast<std::size_t>(tap)];
+        // Store the odd phase for subsequent frames. Its filtered output
+        // is discarded by the even-phase decimator, so never compute it.
+        write(shape(2.0*odd));
+#else
         double selected = 0.0;
         for (int phase = 0; phase < 2; ++phase)
         {
@@ -108,6 +139,7 @@ private:
             // exactly 48 original-rate samples (including empty startup).
             if (phase == 0) selected = lowpassed;
         }
+#endif
         return std::isfinite(selected)
             ? std::clamp(selected,-32.0,32.0) : 0.0;
     }
@@ -145,8 +177,13 @@ private:
     }
 
     std::array<double,kTaps> coeff_ {};
+#if defined(APEX_LITE) && APEX_LITE
+    std::array<double,kTaps+1> upHistory_ {};
+    std::array<double,2*kTaps> downHistory_ {};
+#else
     std::array<double,kTaps> upHistory_ {};
     std::array<double,kTaps> downHistory_ {};
+#endif
     std::size_t upWrite_ = 0, downWrite_ = 0;
 };
 } // namespace APEX::PrecisionC3

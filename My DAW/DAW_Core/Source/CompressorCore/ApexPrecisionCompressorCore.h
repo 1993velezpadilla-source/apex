@@ -109,6 +109,16 @@ static constexpr std::array<const char*, 14> kStyleNames {{
     "Bus", "Pumping"
 }};
 
+// Shared by the pure transfer calculation and the prepared Lite path.
+inline double precisionKnee(double over,double amount,double knee) noexcept
+{
+    if(knee<=0.0) return amount*std::max(0.0,over);
+    if(over<=-knee*0.5) return 0.0;
+    if(over>=knee*0.5) return amount*over;
+    const double x=over+knee*0.5;
+    return amount*x*x/(2.0*knee);
+}
+
 // Pure static gain-computer curve. DSP and the GUI's transfer overlay
 // MUST use this same function. Envelope timing, Auto Threshold tracking and
 // makeup gain are time-varying and intentionally not represented here.
@@ -138,11 +148,7 @@ inline double precisionStaticReductionDb(double levelDb, double threshold,
     const double above=levelDb-threshold;
     const auto transfer=[amount,knee](double over) noexcept
     {
-        if(knee<=0.0) return amount*std::max(0.0,over);
-        if(over<=-knee*0.5) return 0.0;
-        if(over>=knee*0.5) return amount*over;
-        const double x=over+knee*0.5;
-        return amount*x*x/(2.0*knee);
+        return precisionKnee(over,amount,knee);
     };
     if(style==4) return -std::min(range,transfer(-above));
     if(style==5) return std::clamp(transfer(above)-0.35*transfer(-above),
@@ -313,16 +319,39 @@ public:
         const auto activeTarget = parameters_.bypass ? 0.0 : 1.0;
         const double link = parameters_.stereoLinkPercent * 0.01;
         double inputPeak = 0.0, outputPeak = 0.0;
+#if defined(APEX_LITE) && APEX_LITE
+        // The first four styles have the same static knee transfer.
+        // Parameters have already been sanitized in setParameters().
+        const bool basic=parameters_.style<4;
+        const double amount=1.0-1.0/parameters_.ratio;
+        // Test the next exact smoothing step, including fixed points a
+        // fraction away from the target. Never skip a moving ramp.
+        const bool moving=smooth(smoothedInput_,inputTarget)!=smoothedInput_
+            || smooth(smoothedWet_,wetTarget)!=smoothedWet_
+            || smooth(smoothedDry_,dryTarget)!=smoothedDry_
+            || smooth(smoothedOutput_,outputTarget)!=smoothedOutput_
+            || smooth(smoothedBypass_,activeTarget)!=smoothedBypass_
+            || smooth(smoothedThreshold_,parameters_.thresholdDb)!=smoothedThreshold_
+            || smooth(smoothedDrive_,parameters_.drive)!=smoothedDrive_;
+        std::size_t bands[4],count=0;
+        for(std::size_t k=0;k<bellCoefficients_.size();++k)
+            if(bellCoefficients_[k].enabled)bands[count++]=k;
+#endif
 
         for (int i = 0; i < samples; ++i)
         {
-            smoothedInput_ = smooth(smoothedInput_, inputTarget);
-            smoothedWet_ = smooth(smoothedWet_, wetTarget);
-            smoothedDry_ = smooth(smoothedDry_, dryTarget);
-            smoothedOutput_ = smooth(smoothedOutput_, outputTarget);
-            smoothedBypass_ = smooth(smoothedBypass_, activeTarget);
-            smoothedThreshold_ = smooth(smoothedThreshold_, parameters_.thresholdDb);
-            smoothedDrive_ = smooth(smoothedDrive_, parameters_.drive);
+#if defined(APEX_LITE) && APEX_LITE
+            if(moving)
+#endif
+            {
+                smoothedInput_ = smooth(smoothedInput_, inputTarget);
+                smoothedWet_ = smooth(smoothedWet_, wetTarget);
+                smoothedDry_ = smooth(smoothedDry_, dryTarget);
+                smoothedOutput_ = smooth(smoothedOutput_, outputTarget);
+                smoothedBypass_ = smooth(smoothedBypass_, activeTarget);
+                smoothedThreshold_ = smooth(smoothedThreshold_, parameters_.thresholdDb);
+                smoothedDrive_ = smooth(smoothedDrive_, parameters_.drive);
+            }
 
             const double inputL = safe(left[i]);
             const double inputR = stereo ? safe(right[i]) : inputL;
@@ -413,6 +442,9 @@ public:
                 sideRight ? safe(sideRight[i]) : (sideLeft ? safe(sideLeft[i]) : triggerR)
             };
             double detectorDb[2] {};
+#if defined(APEX_LITE) && APEX_LITE
+            double firstLevel=0.0;
+#endif
             for (int c = 0; c < (stereo ? 2 : 1); ++c)
             {
                 auto& state = channels_[static_cast<std::size_t>(c)];
@@ -424,10 +456,17 @@ public:
                     filtered = state.lpLow;
                 // Four true parametric bells operate ONLY on the detector
                 // path, never the vocal/track audio. No block allocations.
+#if defined(APEX_LITE) && APEX_LITE
+                for(std::size_t k=0;k<count;++k)
+                {
+                    const auto band=bands[k];
+                    const auto& coeff=bellCoefficients_[band];
+#else
                 for(std::size_t band=0;band<bellCoefficients_.size();++band)
                 {
                     const auto& coeff=bellCoefficients_[band];
                     if(!coeff.enabled) continue;
+#endif
                     auto& filter=state.bellState[band];
                     const double out=coeff.b0*filtered+filter.z1;
                     filter.z1=coeff.b1*filtered-coeff.a1*out+filter.z2;
@@ -446,7 +485,15 @@ public:
                                          : std::abs(filtered);
                 const double feedback = (parameters_.style == 7 || parameters_.style == 8)
                     ? state.lastGain : 1.0;
+#if defined(APEX_LITE) && APEX_LITE
+                const double effective=level*feedback;
+                if(c==0)firstLevel=effective;
+                detectorDb[c] = c==1 && effective==firstLevel
+                    ? detectorDb[0] : effective<=1.0e-9 ? amplitudeDb(1.0e-9)
+                                                       : amplitudeDb(effective);
+#else
                 detectorDb[c] = amplitudeDb(level * feedback);
+#endif
             }
             if (!stereo) detectorDb[1] = detectorDb[0];
             const auto louder = std::max(detectorDb[0], detectorDb[1]);
@@ -459,6 +506,11 @@ public:
             const double threshold = std::clamp(smoothedThreshold_ + smoothedAutoCorrection_, -72.0, 18.0);
             double gr[2] {};
             double firstLinkedDb = 0.0, firstTargetDb = 0.0;
+#if defined(APEX_LITE) && APEX_LITE
+            const bool sameEnvelope=stereo
+                && channels_[0].reductionDb==channels_[1].reductionDb
+                && holdRemaining_[0]==holdRemaining_[1];
+#endif
             for (int c = 0; c < (stereo ? 2 : 1); ++c)
             {
                 auto& state = channels_[static_cast<std::size_t>(c)];
@@ -466,8 +518,25 @@ public:
                 // Reuse the transfer curve only for identical detector
                 // values. Keep independent attack, hold and release states.
                 const double targetDb = c == 1 && linkedDb == firstLinkedDb
-                    ? firstTargetDb : desiredReduction(linkedDb, threshold);
+                    ? firstTargetDb
+#if defined(APEX_LITE) && APEX_LITE
+                    : basic ? std::min(parameters_.rangeDb,
+                        precisionKnee(linkedDb-threshold,amount,parameters_.kneeDb))
+#endif
+                    : desiredReduction(linkedDb, threshold);
                 if (c == 0) { firstLinkedDb = linkedDb; firstTargetDb = targetDb; }
+#if defined(APEX_LITE) && APEX_LITE
+                else if(sameEnvelope && targetDb==firstTargetDb)
+                {
+                    // The envelope recurrence depends on reduction, hold
+                    // and its target only. Never copy detector histories.
+                    state.reductionDb=channels_[0].reductionDb;
+                    holdRemaining_[1]=holdRemaining_[0];
+                    gr[1]=gr[0];
+                    state.lastGain=channels_[0].lastGain;
+                    continue;
+                }
+#endif
                 if (std::abs(targetDb) > std::abs(state.reductionDb))
                 {
                     state.reductionDb = attackCoeff * state.reductionDb

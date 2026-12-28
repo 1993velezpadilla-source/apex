@@ -569,8 +569,63 @@ static void testAdaptiveAutoRelease()
         && "AUTO release must perform real audio gain shaping");
 }
 
+#if defined(APEX_LITE) && APEX_LITE
+static void testGroupedDetector()
+{
+    // Groups of eight use the tiled detector. One-frame calls force
+    // the original scalar order, including wrap, ramp and reset points.
+    for(int rate : {8000,44100,48000,96000,192000})
+    {
+        Core batched,scalar;
+        batched.prepare(rate);
+        scalar.prepare(rate);
+        unsigned seed=59;
+        const auto next=[&]()
+        {
+            seed=1664525u*seed+1013904223u;
+            return static_cast<float>(seed>>8)*0x1p-23f-1.0f;
+        };
+        for(int step=0;step<192;++step)
+        {
+            if(step==96){batched.reset();scalar.reset();}
+            Settings p;
+            p.detectorQuality=1+step%3;
+            p.gainDb=(step*7)%23;
+            p.ceilingDb=-(step%12)-0.5;
+            p.lookaheadMs=step%3==0?20.0:0.1;
+            p.dcFilter=(step%8)<3;
+            p.bypass=(step%13)<4;
+            p.ditherMode=step%3;
+            p.autoRelease=step%2!=0;
+            p.unityGain=step%7==4;
+            batched.setSettings(p);
+            scalar.setSettings(p);
+            const int size[]={1,7,8,9,63,64,127,512,721};
+            const int n=size[step%9];
+            const bool stereo=(step%7)!=0;
+            std::array<float,721> l{},r{};
+            for(int i=0;i<n;++i){l[i]=next();r[i]=next();}
+            auto a=l,b=r;
+            batched.process(l.data(),stereo?r.data():nullptr,n);
+            double peak=0.0;
+            for(int i=0;i<n;++i)
+            {
+                scalar.process(a.data()+i,stereo?b.data()+i:nullptr,1);
+                peak=std::max(peak,scalar.blockReductionMaxDb());
+            }
+            assert(l==a && r==b);
+            assert(batched.blockReductionMaxDb()==peak);
+            assert(batched.reductionDb()==scalar.reductionDb());
+        }
+    }
+}
+#endif
+
 int main()
 {
+#if defined(APEX_LITE) && APEX_LITE
+    testGroupedDetector();
+#endif
     testAdaptiveAutoRelease();
     testParameterSanitisation();
     testSilenceAndCorruptInputs();
