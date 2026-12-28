@@ -1,0 +1,80 @@
+name: APEX Lite ARM64 1073 final meter and recovery tests
+on:
+  push:
+    branches: [qa/lite-1073-final]
+    paths: ['.github/workflows/apex-lite-g10-check.yml']
+permissions:
+  contents: read
+jobs:
+  dsp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Export tested parent
+        run: git cat-file commit HEAD^ > revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Parent-revision
+          path: revision.txt
+          retention-days: 1
+      - name: Install the matching Android NDK
+        run: |
+          if [[ ! -d "$ANDROID_HOME/ndk/26.3.11579264" ]]; then
+            timeout 110 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" || echo "Trying the runner NDK for this additional diagnostic."
+          fi
+      - name: Prepare ARM emulation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y qemu-user
+          cxx="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+          if [[ ! -x "$cxx" ]]; then
+            cxx="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+          fi
+          "$cxx" --version
+          echo "CXX=$cxx" >> "$GITHUB_ENV"
+          # Bionic executables run statically under QEMU and require TLS alignment.
+          echo 'extern "C" { alignas(64) thread_local volatile unsigned char nativeTlsPad[64] = {1}; }' > tls.cpp
+
+
+      - name: Check Lite and reference paths on ARM64
+        run: |
+          src='My DAW/DAW_Core/Source/InputMonitorCore'
+          git show 'HEAD^^:My DAW/DAW_Core/Source/InputMonitorCore/InputMeterCore.h' | sed 's/InputMeterCore/InputMeterRef/g' > ref.h
+          test -s ref.h
+          # Only stub the JUCE helpers used by this standalone detector.
+          cat > JuceHeader.h <<'END'
+          #pragma once
+          #include <algorithm>
+          #include <cstdint>
+          namespace juce {
+          using String = const char*;
+          template <class T> T jmax(T a,T b){ return a<b?b:a; }
+          template <class T> T jlimit(T a,T b,T c){return std::clamp(c,a,b);}
+          inline bool flush=true;
+          class ScopedNoDenormals {
+              uint64_t f;
+          public:
+              ScopedNoDenormals(){
+                  asm volatile ("mrs %0, fpcr" : "=r"(f));
+                  if(flush){auto d=f|(1ull<<24); asm volatile ("msr fpcr, %0"::"r"(d));}
+              }
+              ~ScopedNoDenormals(){asm volatile ("msr fpcr, %0"::"r"(f));}
+          };
+          }
+          END
+          rc=0
+          for t in Android/Tests/LitePlaybackRecoveryTests.cpp Android/Tests/LiteMeterParity.cpp; do
+            echo "::group::$t"
+            if "$CXX" -std=c++17 -I. -I"$src" -O3 -UNDEBUG -DAPEX_LITE=1 -static -Wl,--undefined=nativeTlsPad tls.cpp "$t" -o check && qemu-aarch64 -cpu max ./check; then
+              echo "PASS $t"
+            else
+              echo "::error::$t failed"
+              rc=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$rc"
