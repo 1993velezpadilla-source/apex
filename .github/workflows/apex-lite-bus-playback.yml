@@ -1,7 +1,7 @@
-name: APEX Lite 21 inserts controlled crossover
+name: APEX Lite 21 FX crossover after emulator boot
 on:
   push:
-    branches: [qa/lite-boost-paired27]
+    branches: [qa/lite-boost-repeat27]
     paths: ['.github/workflows/apex-lite-bus-playback.yml']
 permissions:
   contents: read
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layers: [baseline, fresh, boosted]
+        layers: [boosted]
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     steps:

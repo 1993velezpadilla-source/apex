@@ -133,7 +133,7 @@ def await_picker(path):
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
             return []
         if any("pixel launcher isn" in n.get("text","").lower() for n in row):
-            assert tap_node(row,"Wait") or tap_node(row,"Close app")
+            assert tap_node(row,"Close app") or tap_node(row,"Wait")
             time.sleep(4)
             return []
         return row
@@ -149,7 +149,7 @@ def await_picker(path):
         assert pic.size == (720,1500)
         if any("launcher" in v.lower() and ("Not Responding" in v or "ANR" in v) for v in current):
             if min(pic.getpixel((530,760))) > 190:
-                shell("input","tap","202","860")
+                shell("input","tap","230","770")
                 time.sleep(4)
                 return False
         # A modal white warning covers the two action targets.
@@ -298,7 +298,7 @@ if __name__=="__main__":
     wait(stage,90,"shared Download folder")
     shell("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/"+TEST)
     shell("settings","put","system","screen_off_timeout","600000")
-    time.sleep(22)
+    time.sleep(42)
     # Every emulator gets all three 21-FX cases. Rotate the order to
     # spread the cost of system startup evenly across all treatments.
     sequence={'baseline':['oldall','all','allboost'], 'fresh':['all','allboost','oldall'], 'boosted':['allboost','oldall','all']}[CASE]
