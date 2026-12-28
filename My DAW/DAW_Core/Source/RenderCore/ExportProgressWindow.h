@@ -23,16 +23,18 @@ public:
                          juce::Component* parent)
         : core_(&core), outputFile_(outputFile)
     {
-        setSize(480, 180);
+        freezing_ = core.isFreeze();
+        const int width = freezing_ && parent ? juce::jlimit(240,480,parent->getWidth()-24) : 480;
+        setSize(width, freezing_ ? 196 : 180);
 
         addAndMakeVisible(titleLabel_);
-        titleLabel_.setText("Exporting Audio", juce::dontSendNotification);
+        titleLabel_.setText(freezing_ ? "Freezing Track" : "Exporting Audio", juce::dontSendNotification);
         titleLabel_.setFont(juce::FontOptions(17.0f, juce::Font::bold));
         titleLabel_.setColour(juce::Label::textColourId, juce::Colours::white);
         titleLabel_.setJustificationType(juce::Justification::centredLeft);
 
         addAndMakeVisible(fileLabel_);
-        fileLabel_.setText(outputFile_.getFileName(), juce::dontSendNotification);
+        fileLabel_.setText(freezing_ ? core.freezeName() : outputFile_.getFileName(), juce::dontSendNotification);
         fileLabel_.setFont(juce::FontOptions(12.0f));
         fileLabel_.setColour(juce::Label::textColourId, juce::Colour(0xffaaaaaa));
         fileLabel_.setJustificationType(juce::Justification::centredLeft);
@@ -60,7 +62,7 @@ public:
         // Show inside a DialogWindow owned by the parent
         juce::DialogWindow::LaunchOptions opts;
         opts.content.setNonOwned(this);
-        opts.dialogTitle = "Exporting...";
+        opts.dialogTitle = freezing_ ? "Freeze Track" : "Exporting...";
         opts.dialogBackgroundColour = juce::Colour(0xff1e1e1e);
         opts.escapeKeyTriggersCloseButton = false;
         opts.useNativeTitleBar = false;
@@ -130,12 +132,12 @@ public:
         if (dialogWindow_ != nullptr)
             dialogWindow_->exitModalState(0);
 
-        if (!result.cancelled)
+        if (!result.cancelled && (!freezing_ || !result.success))
         {
             juce::AlertWindow::showMessageBoxAsync(
                 result.success ? juce::MessageBoxIconType::InfoIcon
                                : juce::MessageBoxIconType::WarningIcon,
-                result.success ? "Export Complete" : "Export Failed",
+                freezing_ ? "Freeze Track" : (result.success ? "Export Complete" : "Export Failed"),
                 result.success
                     ? "Saved to:\n" + outputFile_.getFullPathName()
                     : result.message);
@@ -206,6 +208,7 @@ private:
     juce::ProgressBar            progressBar_ { progress_ };
     juce::TextButton             cancelButton_;
     juce::Time                   startTime_;
+    bool                         freezing_ = false;
     double                       progress_ = 0.0;
     bool                         finished_ = false;
     juce::Component::SafePointer<juce::DialogWindow> dialogWindow_;

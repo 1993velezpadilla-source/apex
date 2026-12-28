@@ -1,4 +1,5 @@
 #pragma once
+#include "../AudioEngineCore/TrackFreezeEdits.h"
 #include <JuceHeader.h>
 #include "../UtilityCore/Types.h"
 #include "../UICore/ForensicAuditWindow.h"
@@ -124,7 +125,8 @@ public:
     }
     void setPlaylistAudible(bool visible) noexcept
     {
-        playlistAudible_.store(visible, std::memory_order_release);
+        if (playlistAudible_.exchange(visible, std::memory_order_acq_rel) != visible)
+            TrackFreezeEdits::touch(trackID_);
     }
 
     // Serialization
@@ -245,7 +247,8 @@ public:
     void setPitchTargetFromUI(float semitones) noexcept
     {
         const float clamped = juce::jlimit(-36.f, 36.f, semitones);
-        pitchTargetSemitones_.store(clamped, std::memory_order_relaxed);
+        if (pitchTargetSemitones_.exchange(clamped, std::memory_order_relaxed) != clamped)
+            TrackFreezeEdits::touch(getTrackID());
         DBG("[PITCH UI TARGET] " << clamped);
     }
 

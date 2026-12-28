@@ -441,6 +441,8 @@ void ApplicationCore::initialize()
     autosaveManager_->prepare(*projectManager_, recoverySession_.get());
     projectManager_->onProjectEdited = [this](const juce::String& reason)
     {
+        if (reason.startsWith("vocal_tune") || reason == "live_tune_auto_key")
+            audioEngine_.freezes().clear();
         if (autosaveManager_) autosaveManager_->markDirty(reason);
     };
     appendStartupTrace("initialize.autosave.ready");
@@ -1505,6 +1507,7 @@ void ApplicationCore::faderRangeChanged()
 
 void ApplicationCore::trackRemoved(const TrackID& trackID)
 {
+    TrackFreezeEdits::touch(trackID);
     if (!routingGraph_) return;
 
     if (trackManager_ != nullptr && trackManager_->isRestoringState())
@@ -1779,6 +1782,7 @@ bool ApplicationCore::beginProjectStateRestore(uint32_t timeoutMs) noexcept
 
 void ApplicationCore::endProjectStateRestore(bool restoreSucceeded) noexcept
 {
+    audioEngine_.freezes().clear();
     jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
     if (restoreSucceeded)
     {
@@ -2158,7 +2162,7 @@ bool ApplicationCore::getNextAudioBlock(const juce::AudioSourceChannelInfo& buff
     return true;
 }
 
-bool ApplicationCore::beginOfflineRender(int blockSize)
+bool ApplicationCore::beginOfflineRender(int blockSize, bool forFreeze)
 {
     lastOfflineRenderError_.clear();
 
@@ -2183,8 +2187,14 @@ bool ApplicationCore::beginOfflineRender(int blockSize)
         }
     }
 
+    bool expected = false;
+    if (isProjectStateRestoreSuspended() ||
+        !isOfflineRendering_.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
+    {
+        lastOfflineRenderError_ = "Another render or project load is still active.";
+        return false;
+    }
     offlineRenderReady_.store(false, std::memory_order_release);
-    isOfflineRendering_.store(true, std::memory_order_release);
 
     constexpr uint32_t callbackDrainTimeoutMs = 2000;
     if (!waitForRealtimeDeviceCallbacksToDrain(callbackDrainTimeoutMs))
@@ -2204,7 +2214,10 @@ bool ApplicationCore::beginOfflineRender(int blockSize)
         routingGraph_->publishSnapshotOnly();
 
     prepareRenderGraph(currentSampleRate_, blockSize);
-    preparePluginChainsForOffline(currentSampleRate_, blockSize);
+    // Freeze replaces the audible device chain. Keep its block size and
+    // realtime quality mode (G10, for example, changes DSP on offline export).
+    if (!forFreeze)
+        preparePluginChainsForOffline(currentSampleRate_, blockSize);
     logOfflinePluginChains(currentSampleRate_, blockSize);
     audioEngine_.resetOfflineRenderBuffers(blockSize);
     offlineRenderReady_.store(true, std::memory_order_release);
@@ -2214,8 +2227,9 @@ bool ApplicationCore::beginOfflineRender(int blockSize)
     // were live at some non-zero gain state when the user hit Export.
     // resetOfflineRenderBuffers() resets pitch/DSP cores but does NOT settle
     // the gain smoothers — they need real block calls to ramp to their targets.
-    // Run two silent blocks through the engine so every smoother converges
-    // before sample 0 is written to the output file.
+    // The export pre-roll below feeds actual timeline audio at zero.
+    // A freeze must consume the opening samples just once, including PDC.
+    if (!forFreeze)
     {
         juce::AudioBuffer<float> silentBuf(2, blockSize);
         silentBuf.clear();

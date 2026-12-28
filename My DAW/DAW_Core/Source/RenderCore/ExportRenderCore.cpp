@@ -128,6 +128,8 @@ ExportRenderCore::Result ExportRenderCore::render()
         return result;
     }
 
+    if (isFreeze()) return renderTrackFreeze();
+
     const double requestedSampleRate = settings_.sampleRate > 0.0 ? settings_.sampleRate : engineSampleRate;
     if (std::abs(requestedSampleRate - engineSampleRate) > 0.001)
     {
@@ -194,6 +196,82 @@ namespace
         bool committed = false;
         ~TempDirectoryGuard() { if (!committed) directory.deleteRecursively(); }
     };
+}
+
+ExportRenderCore::Result ExportRenderCore::renderTrackFreeze()
+{
+    Result result;
+    const int block = appCore_.getCurrentBlockSize();
+    if (block <= 0 || appCore_.getTransport().isPlaying() || appCore_.getTransport().isRecording()
+        || appCore_.getRecordingEngine().isRecording() || appCore_.isProjectStateRestoreSuspended())
+    {
+        result.message = "Stop playback and recording before freezing.";
+        return result;
+    }
+    const auto end = detectProjectEndSample(appCore_.getCurrentSampleRate());
+    if (end <= 0) { result.message = "No audio to freeze."; return result; }
+    setProgressDetail("Preparing " + settings_.freezeName);
+    OfflineRenderGuard offline { appCore_ };
+    if (!appCore_.beginOfflineRender(block, true))
+    {
+        result.message = appCore_.getLastOfflineRenderError();
+        return result;
+    }
+    offline.active = true;
+    auto& engine = appCore_.getAudioEngine();
+    auto take = engine.prepareTrackFreeze(settings_.freezeTrack, end, result.message, settings_.freezeBudget);
+    if (!take) return result;
+    juce::AudioBuffer<float> scratch(2, block);
+    setProgressDetail("Freezing " + settings_.freezeName + "  /  32-bit float");
+    {
+        const juce::ScopedNoDenormals noDenormals;
+        struct Detach { AudioEngine& engine; ~Detach() { engine.setFreezeCapture(nullptr); } } detach {engine};
+        engine.setFreezeCapture(take.get());
+        for (int64_t position=0; position<take->frames; )
+        {
+            if (shutdownState_.isCancellationRequested() || threadShouldExit())
+            {
+                result.cancelled = true;
+                return result;
+            }
+            const int count = static_cast<int>(std::min<int64_t>(block, take->frames - position));
+            if (!appCore_.renderOfflineBlock(scratch, count, position, false) ||
+                !take->valid.load() || take->written != position + count)
+            {
+                result.message = "Audio or routing changed during freeze. Wait for the sources to load and try again.";
+                return result;
+            }
+            position += count;
+            progress_.store(static_cast<float>(double(position) / double(take->frames)), std::memory_order_release);
+        }
+    }
+    offline.endNow();
+    if (shutdownState_.isCancellationRequested()) { result.cancelled = true; return result; }
+    if (!take->complete() || !take->currentEdits())
+    {
+        result.message = "An input changed during freeze. Try again.";
+        return result;
+    }
+    completedFreeze_ = std::move(take);
+    result.success = true;
+    return result;
+}
+
+void ExportRenderCore::publishFreezeOnMessageThread(Result& result)
+{
+    if (!isFreeze() || !result.success) return;
+    if (shutdownState_.isCancellationRequested() || !completedFreeze_)
+    {
+        result.cancelled = true;
+        result.success = false;
+        completedFreeze_.reset();
+        return;
+    }
+    if (!appCore_.getAudioEngine().freezes().publish(std::move(completedFreeze_)))
+    {
+        result.success = false;
+        result.message = "The track changed or the freeze cache is full. Live effects are still active.";
+    }
 }
 
 ExportRenderCore::Result ExportRenderCore::renderFullMix(double sampleRate, int blockSize,

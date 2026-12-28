@@ -41,6 +41,7 @@ Clip::Clip(const ClipID& id, const juce::String& name, ClipType type)
 
 Clip::~Clip()
 {
+    TrackFreezeEdits::touch(trackID_);
 }
 
 void Clip::setName(const juce::String& newName)
@@ -73,6 +74,7 @@ void Clip::setTrackID(const TrackID& id)
     if (trackID_ == id)
         return;
 
+    TrackFreezeEdits::touch(trackID_);
     trackID_ = id;
     notifyPropertyChanged();
 }
@@ -86,7 +88,7 @@ void Clip::setColor(const juce::Colour& newColor)
 void Clip::setSelected(bool shouldBeSelected)
 {
     selected_ = shouldBeSelected;
-    notifyPropertyChanged();
+    listeners_.call([this](Listener& l) { l.clipPropertyChanged(this); });
 }
 
 void Clip::setMuted(bool shouldBeMuted)
@@ -153,6 +155,7 @@ void Clip::removeListener(Listener* listener)
 
 void Clip::notifyPropertyChanged()
 {
+    TrackFreezeEdits::touch(trackID_);
     listeners_.call([this](Listener& l) { l.clipPropertyChanged(this); });
 }
 

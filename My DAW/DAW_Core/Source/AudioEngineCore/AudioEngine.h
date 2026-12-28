@@ -13,6 +13,7 @@
 #include <array>
 #include "AudioFileManager.h"
 #include "VolumeRampCore.h"
+#include "TrackFreezeCore.h"
 #include "ConnectionGainRampCore.h"
 #include "MuteFadeCore.h"
 #if JUCE_ANDROID
@@ -136,6 +137,117 @@ public:
                                         bool captureThisBlock) noexcept;
 
     AudioEngine() = default;
+    TrackFreezeStore& freezes() noexcept { return freezes_; }
+
+    // Called only by the offline worker, with the device callback drained.
+    void setFreezeCapture(TrackFreezeAudio* capture) noexcept { freezeCapture_ = capture; }
+
+    std::unique_ptr<TrackFreezeAudio> prepareTrackFreeze(const TrackID& target,
+        int64_t projectFrames, juce::String& error, size_t budget = TrackFreezeStore::byteLimit)
+    {
+        const auto fail = [&](const juce::String& message) -> std::unique_ptr<TrackFreezeAudio>
+        {
+            error = message;
+            return {};
+        };
+        if (!tracks_ || !routing_ || !std::isfinite(sampleRate_) || sampleRate_ <= 0 || projectFrames <= 0)
+            return fail("Load a project with audio before freezing.");
+        auto result = std::make_unique<TrackFreezeAudio>();
+        result->graph = routing_->getSnapshotPublisher().get();
+        const auto chains = getPluginChainsSnapshotRT();
+        if (!result->graph || !chains || target.isEmpty())
+            return fail("The track is not available.");
+        auto targetChain = chains->find(target);
+        if (targetChain == chains->end() || !targetChain->second || !targetChain->second->getNumActiveSlots())
+            return fail("Add effects to the track or bus first.");
+        const auto& graph = *result->graph;
+        std::vector<juce::String> sources;
+        for (const auto& node : graph.nodes)
+            if (node.trackId == target && node.active) { sources.push_back(node.id); break; }
+        if (sources.empty()) return fail("The selected track is not routed.");
+        // Follow the graph backwards. Include sends, shared inputs and sidechains
+        // regardless of whether a source is also routed to the master.
+        for (size_t i=0; i<sources.size(); ++i)
+            for (const auto& edge : graph.edges)
+            {
+                if (edge.destNodeId != sources[i] || !edge.active || edge.bypassed) continue;
+                if (edge.retiring) return fail("Let the routing change finish, then try again.");
+                if (std::find(sources.begin(), sources.end(), edge.sourceNodeId) == sources.end())
+                    sources.push_back(edge.sourceNodeId);
+            }
+        result->target = target;
+        result->rate = sampleRate_;
+        result->tempo = transport_ ? transport_->getTempo() : getCurrentTempo();
+        result->media = audioFiles_ ? audioFiles_->getChangeGeneration() : 0;
+        result->lanes = apex::automation::AutomationLaneStore::getInstance().getChangeGeneration();
+        if (automationManager_)
+            if (const auto snap = automationManager_->getSnapshotPublisher().get())
+                result->automation = snap->version;
+        for (int i=0; i<tracks_->getNumTracks(); ++i)
+            if (auto* track = tracks_->getTrack(i); track && track->isSoloed())
+                return fail("Turn off Solo before freezing to include the whole input mix.");
+        double tail = 0.0;
+        for (const auto& id : sources)
+        {
+            auto node = std::find_if(graph.nodes.begin(),graph.nodes.end(),
+                [&](const auto& value) { return value.id == id; });
+            if (node == graph.nodes.end() || !node->active || node->type == RoutingNodeType::Master
+                || node->type == RoutingNodeType::Hardware)
+                return fail("Freeze needs a recorded source. Check hardware and master routing.");
+            auto* t = tracks_->getTrack(node->trackId);
+            if (!t || t->isMaster() || t->getRole() == TrackRole::MIDI || t->getRole() == TrackRole::Instrument)
+                return fail("Freeze is available for audio tracks and buses with recorded inputs.");
+            if (t->isArmed() || t->getMonitoringState().getMode() == InputMonitorMode::On)
+                return fail("Disarm " + t->getName() + " and turn off live monitoring before freezing.");
+            TrackFreezeAudio::Input in;
+            in.track = node->trackId;
+            in.node = id;
+            in.bucket = TrackFreezeEdits::index(in.track);
+            in.revision = TrackFreezeEdits::revision(in.bucket);
+            in.trim = t->getInputTrim().getTargetGainDb();
+            in.role = static_cast<int>(t->getRole());
+            in.automationMuted = t->isAutomationMuted();
+            in.volume = t->getVolume();
+            in.pan = t->getPan();
+            in.muted = t->isMuted();
+            in.inverted = t->isPolarityInverted();
+            result->inputs.push_back(in);
+            auto chain = chains->find(in.track);
+            if (chain == chains->end() || !chain->second) continue;
+            tail += chain->second->totalLatencySamples() / sampleRate_;
+            for (int index=0; index<chain->second->getNumSlots(); ++index)
+                if (auto* slot = chain->second->getSlot(index); slot && !slot->isEffectBypassed())
+                    if (auto* processor = slot->getProcessor())
+                    {
+                        const double seconds = processor->getTailLengthSeconds();
+                        if (!std::isfinite(seconds) || seconds < 0.)
+                            return fail("This effect does not report a finite tail.");
+                        tail += seconds;
+                    }
+        }
+        if (clips_)
+        {
+            juce::ScopedLock guard(clips_->getLock());
+            bool hasSource = false;
+            for (auto* clip : clips_->getAllClips())
+                if (clip && !clip->isMuted() && clip->isPlaylistAudible() &&
+                    result->dependsOn(clip->getTrackID()))
+                {
+                    if (clip->getType() != ClipType::Audio)
+                        return fail("Render MIDI or patterns to audio before freezing.");
+                    hasSource = true;
+                }
+            if (!hasSource) return fail("No active audio clips feed this track or bus.");
+        }
+        const double extra = std::ceil(sampleRate_ * std::max(2.0, tail));
+        const auto limit = std::min(budget, TrackFreezeStore::byteLimit) / (sizeof(float)*2);
+        if (!(extra <= static_cast<double>(limit)) || static_cast<uint64_t>(projectFrames) > limit
+            || !result->allocate(projectFrames + static_cast<int64_t>(extra), limit * sizeof(float)*2))
+            return fail("Not enough freeze memory for this duration and effects tail. Unfreeze another track first.");
+        return result;
+    }
+
+
    #if JUCE_ANDROID
     int getClipRecoveryCount() const noexcept { return clipRecoveries_.load(std::memory_order_relaxed); }
    #endif
@@ -2129,6 +2241,80 @@ private:
     uint64_t                         processCounter_ = 0;
     int64_t                          pluginPlayheadDebugSampleCounter_ = 0;
     bool                             masterWasProcessed_ = false;
+    TrackFreezeStore freezes_;
+    TrackFreezeAudio* freezeCapture_ = nullptr;
+
+    bool freezeMatches(const TrackFreezeAudio& asset, const RoutingSnapshot& graph,
+                       const AutomationSnapshot* automation) const noexcept
+    {
+        if (asset.rate != sampleRate_ || asset.tempo != (transport_ ? transport_->getTempo() : getCurrentTempo())
+            || asset.media != (audioFiles_ ? audioFiles_->getChangeGeneration() : 0)
+            || asset.automation != (automation ? automation->version : 0)
+            || asset.lanes != apex::automation::AutomationLaneStore::getInstance().getChangeGeneration())
+            return false;
+        // A second freeze or export republishes even an unchanged graph.
+        // Compare immutable routing data, never live routes or version alone.
+        if (asset.graph.get() != &graph)
+        {
+            const auto& original = *asset.graph;
+            if (original.nodes.size() != graph.nodes.size() || original.edges.size() != graph.edges.size()
+                || original.processingOrder != graph.processingOrder) return false;
+            for (size_t i=0; i<graph.nodes.size(); ++i)
+            {
+                const auto& a = original.nodes[i];
+                const auto& b = graph.nodes[i];
+                if (a.id != b.id || a.trackId != b.trackId || a.type != b.type || a.active != b.active)
+                    return false;
+            }
+            for (size_t i=0; i<graph.edges.size(); ++i)
+            {
+                const auto& a = original.edges[i];
+                const auto& b = graph.edges[i];
+                if (a.id != b.id || a.sourceNodeId != b.sourceNodeId || a.destNodeId != b.destNodeId ||
+                    a.type != b.type || a.active != b.active || a.bypassed != b.bypassed ||
+                    a.tapPoint != b.tapPoint || a.destinationPluginId != b.destinationPluginId ||
+                    a.destinationBusIndex != b.destinationBusIndex || a.retiring != b.retiring) return false;
+                if (a.gain != b.gain)
+                    for (const auto& input : asset.inputs)
+                        if (input.node == b.destNodeId) return false;
+            }
+        }
+        for (const auto& input : asset.inputs)
+        {
+            auto* t = tracks_->getTrack(input.track);
+            if (!t || t->isArmed() || t->getMonitoringState().getMode() == InputMonitorMode::On
+                || t->getInputTrim().getTargetGainDb() != input.trim || t->isAutomationMuted() != input.automationMuted
+                || static_cast<int>(t->getRole()) != input.role)
+                return false;
+            // The target's fader, mute, pan and polarity remain live.
+            if (input.track != asset.target &&
+                (t->getVolume() != input.volume || t->getPan() != input.pan ||
+                 t->isMuted() != input.muted || t->isPolarityInverted() != input.inverted))
+                return false;
+        }
+        if (asset.inputs.size() > 1)
+            for (int i=0; i<tracks_->getNumTracks(); ++i)
+                if (auto* t = tracks_->getTrack(i); t && t->isSoloed()) return false;
+        return true;
+    }
+
+    template<class Process>
+    void processOrReplay(const TrackID& id, const RoutingSnapshot& graph,
+                         const AutomationSnapshot* automation, juce::AudioBuffer<float>& buffer,
+                         int count, int64_t position, bool rolling, Process&& process)
+    {
+        if (!inOfflineVocalRender_ && freezes_.replace(id, buffer, position, count, rolling,
+            [&](const TrackFreezeAudio& asset) { return freezeMatches(asset, graph, automation); }))
+            return;
+        process();
+        if (inOfflineVocalRender_ && freezeCapture_ && id == freezeCapture_->target)
+        {
+            if (!freezeMatches(*freezeCapture_, graph, automation))
+                freezeCapture_->valid.store(false);
+            freezeCapture_->append(buffer, position, count);
+        }
+    }
+
     bool                             inOfflineVocalRender_ = false;
     int                              offlineRouteDebugBlocksRemaining_ = 0;
 
@@ -3582,7 +3768,7 @@ private:
                     break;
                 case RoutingNodeType::Bus:
                 case RoutingNodeType::FolderBus:
-                    processBusNode(nodeMeta, snap, numSamples, position, effectiveAnySolo, fbSnap, automationSnap, logRoutesThisBlock, soloState);
+                    processBusNode(nodeMeta, snap, numSamples, isPlaying, position, effectiveAnySolo, fbSnap, automationSnap, logRoutesThisBlock, soloState);
                     break;
                 case RoutingNodeType::Master:
                     processMasterNode(nodeId, numSamples, output);
@@ -3727,6 +3913,7 @@ private:
             }
             else
             {
+                if (freezeCapture_ && freezeCapture_->dependsOn(trackKey)) freezeCapture_->valid.store(false);
                 DBG("[AudioEngine] Skipped clip render for track " + trackKey
                     + ": clip manager locked by message thread");
             }
@@ -3952,13 +4139,16 @@ private:
                 }
                 const apex::VocalPlaybackScope voiceScope(canReplayVoice ? std::int64_t(position) : -1,loopFrames);
                 auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
-                chain.processBlockWithAutomation(
-                    trackBuf,
-                    hasMidiInput ? &trackMidi : nullptr,
-                    hasMidiInput ? nullptr : sc,
-                    trackKey, automationSnap, (int64_t)position,
-                    sampleRate_, transport_ ? transport_->getTempo() : 120.0,
-                    numSamples);
+                processOrReplay(trackKey, *snap, automationSnap, trackBuf, numSamples, position, isPlaying, [&]
+                {
+                    chain.processBlockWithAutomation(
+                        trackBuf,
+                        hasMidiInput ? &trackMidi : nullptr,
+                        hasMidiInput ? nullptr : sc,
+                        trackKey, automationSnap, (int64_t)position,
+                        sampleRate_, transport_ ? transport_->getTempo() : 120.0,
+                        numSamples);
+                });
 
 #if APEX_AUDIO_DEBUG_LOGS
                 emitMonitorFxDiagIfNeeded(*track, liveInputWasAdded, &chain);
@@ -4230,7 +4420,7 @@ private:
     /** Process a Bus node: incoming signals already summed, apply bus FX/fader, route out. */
     void processBusNode(const RoutingSnapshot::NodeSnapshot* nodeMeta,
                         const RoutingSnapshot* snap,
-                        int numSamples, SamplePosition position, bool anySolo,
+                        int numSamples, bool isPlaying, SamplePosition position, bool anySolo,
                         const FolderBusSnapshot* fbSnap,
                         const AutomationSnapshot* automationSnap,
                         bool logRoutesThisBlock,
@@ -4284,10 +4474,13 @@ private:
                 }
 
                 auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
-                it->second->processBlockWithAutomation(
-                    nodeBuf, nullptr, sc, busTrack->getID(), automationSnap,
-                    (int64_t)position, sampleRate_,
-                    transport_ ? transport_->getTempo() : 120.0, numSamples);
+                processOrReplay(nodeMeta->trackId, *snap, automationSnap, nodeBuf, numSamples, position, isPlaying, [&]
+                {
+                    it->second->processBlockWithAutomation(
+                        nodeBuf, nullptr, sc, busTrack->getID(), automationSnap,
+                        (int64_t)position, sampleRate_,
+                        transport_ ? transport_->getTempo() : 120.0, numSamples);
+                });
             }
         }
 
@@ -4721,6 +4914,9 @@ private:
 
             // Edits without a committed render are pending. A dry fallback
             // would play the original voice while the user expects the tune.
+            if (freezeCapture_ && !useTunedAudio &&
+                (tuned.renderRequired || !srcBuf || srcBuf->getNumSamples() <= 0)
+                && freezeCapture_->dependsOn(clip->getTrackID())) freezeCapture_->valid.store(false);
             if (tuned.renderRequired && !useTunedAudio) return;
 
             if (useTunedAudio || (srcBuf != nullptr && srcBuf->getNumSamples() > 0))

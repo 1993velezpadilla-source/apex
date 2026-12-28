@@ -19,6 +19,10 @@ bool check(double sr, int count, int& checked) {
     std::uint32_t seed=49;
     auto random=[&](){seed=1664525u*seed+1013904223u;return float(seed>>8)*0x1p-24f;};
     double t=0;
+   #if defined(APEX_LITE) && APEX_LITE
+    Modulation::TapFrame frames[Modulation::tileSize];
+    int next=0, prepared=0;
+   #endif
     for(int n=0;n<count;++n) {
         const bool sweep=n<50000;
         const float hz=sweep?.02f+(chorus?5.98f:9.98f)*random():(chorus?6.f:10.f);
@@ -28,7 +32,19 @@ bool check(double sr, int count, int& checked) {
         const float mix=sweep?100*random():77.f;
         const float dry[2]{random()-.5f,random()-.5f};
         float actual[2]{dry[0],dry[1]};
-        engine.tick(actual[0],actual[1],chorus,hz,depth,delay,spread,mix);
+       #if defined(APEX_LITE) && APEX_LITE
+        if (Modulation::canTile && !sweep) {
+            if (next==prepared) {
+                next=0;
+                // Alternate short partial blocks and full tiles at phase wrap.
+                prepared=std::min(count-n,1+(n/17)%Modulation::tileSize);
+                engine.prepareTaps<chorus>(frames,prepared,hz,depth,delay,spread);
+            }
+            engine.render<chorus>(actual[0],actual[1],hz,depth,delay,spread,mix,&frames[next++]);
+        }
+        else
+       #endif
+            engine.tick(actual[0],actual[1],chorus,hz,depth,delay,spread,mix);
         for (int c=0;c<2;++c) {
             auto& line=lines[c];
             const float intensity=depth*.01f, feedback=chorus?0.f:spread*.01f;
