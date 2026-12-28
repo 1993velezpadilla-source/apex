@@ -25,7 +25,7 @@ void checkBusInsert(int frames, int polarity)
     juce::AudioBuffer<float> audio(2, frames), silentKey(2, frames);
     silentKey.clear();
     int64_t position = 0;
-    auto render = [&](bool bypass)
+    auto render = [&](bool bypass, float amplitude = 0.1f)
     {
         chain.setSlotBypassed(slot, bypass);
         double energy = 0;
@@ -35,7 +35,7 @@ void checkBusInsert(int frames, int polarity)
         {
             for (int i = 0; i < frames; ++i)
             {
-                const auto x = 0.1f * float(std::sin(juce::MathConstants<double>::twoPi
+                const auto x = amplitude * float(std::sin(juce::MathConstants<double>::twoPi
                     * 7000.0 * ((position + i) % 48) / rate));
                 audio.setSample(0, i, x);
                 audio.setSample(1, i, polarity * x);
@@ -62,11 +62,23 @@ void checkBusInsert(int frames, int polarity)
     processor->consumeMeter();
     const double wet = render(false);
     const auto meter = processor->consumeMeter();
+    if (!(meter.detectorGain > 0.06f && meter.detectorGain < 0.1f))
+        throw std::runtime_error("Detector does not see the main bus");
     const double reduction = 10.0 * std::log10(dry / wet);
     std::printf("De-Esser bus insert / frames=%d / R=%+d L / meter=%.2f dB / output=%.2f dB\n",
                 frames, polarity, meter.reductionDb, reduction);
     if (!(reduction > 1.0 && reduction <= 8.001 && meter.reductionDb > 1.f && meter.reductionDb <= 8.001f))
         throw std::runtime_error("De-Esser bus insert failed to tame the -20 dBFS peak 7 kHz tone");
+
+    processor->reset();
+    const double quiet = render(false, 0.01f);
+    const auto low = processor->consumeMeter();
+    if (std::abs(quiet - 0.00005) > 1.e-9 || low.reductionDb != 0.f
+        || !(low.detectorGain > 0.006f && low.detectorGain < 0.01f))
+        throw std::runtime_error("Below-threshold detector must work without changing the bus");
+    processor->reset();
+    if (processor->consumeMeter().detectorGain != 0.f)
+        throw std::runtime_error("De-Esser detector survived reset");
 }
 }
 
