@@ -1,0 +1,92 @@
+name: APEX Lite ARM64 Boost and DSP checks
+on:
+  push:
+    branches: [qa/lite-boost-arm27]
+    paths: ['.github/workflows/apex-lite-g10-check.yml']
+permissions:
+  contents: read
+jobs:
+  dsp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare both DSP revisions and pinned FFT dependencies
+        run: |
+          git worktree add ../original e48c3829ec1ef0c2eaf78c727d325319da7c8bfe
+          dependency='My DAW/DAW_Core/Source/ThirdParty/signalsmith-linear'
+          git submodule update --init -- "$dependency"
+          # Check the two revisions use the same pinned FFT before sharing it.
+          test "$(git rev-parse "HEAD:$dependency")" = "$(git -C ../original rev-parse "HEAD:$dependency")"
+          if [[ -d "../original/$dependency" ]]; then rmdir "../original/$dependency"; fi
+          ln -s "$PWD/$dependency" "../original/$dependency"
+          test -s "../original/$dependency/fft.h"
+      - name: Install the matching Android NDK
+        run: |
+          if [[ ! -d "$ANDROID_HOME/ndk/26.3.11579264" ]]; then
+            timeout 110 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" || echo "Trying the runner NDK for this additional diagnostic."
+          fi
+      - name: Prepare ARM emulation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y qemu-user
+          cxx="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+          if [[ ! -x "$cxx" ]]; then
+            cxx="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+          fi
+          "$cxx" --version
+          echo "CXX=$cxx" >> "$GITHUB_ENV"
+          # Bionic executables run statically under QEMU and require TLS alignment.
+          echo 'extern "C" { alignas(64) thread_local volatile unsigned char nativeTlsPad[64] = {1}; }' > tls.cpp
+      - name: Compare the 1071 and candidate ARM64 restoration and Genesis engines
+        id: compare
+        run: |
+          src='My DAW/DAW_Core/Source'
+          for revision in original candidate; do
+            dir="$src"
+            if [[ "$revision" == original ]]; then dir="../original/$src"; fi
+            "$CXX" -I"$dir" -std=c++17 -O3 -UNDEBUG -DAPEX_LITE=1 -static -Wl,--undefined=nativeTlsPad tls.cpp probes/arm.cpp -o check
+            qemu-aarch64 -cpu max ./check "$revision.raw"
+          done
+          sha256sum original.raw candidate.raw
+          python3 - <<'PY'
+          import array, math
+          def read(path):
+              values = array.array('f')
+              with open(path, 'rb') as f:
+                  values.frombytes(f.read())
+              assert len(values) == 4 * 24576 * 14
+              assert all(map(math.isfinite, values))
+              return values
+          before, after = read('original.raw'), read('candidate.raw')
+          for name, first, last in [('Still Voice',0,4),('Room Lift',4,8),('Crest Repair',8,10),('Genesis',10,14)]:
+              pairs = [(before[i],after[i]) for i in range(len(after)) if first <= i%14 < last]
+              changes = sum(a!=b for a,b in pairs)
+              peak = max(abs(a-b) for a,b in pairs)
+              print(f"{name}: values={len(pairs)} different={changes} peak_absolute_error={peak:.9g}")
+          PY
+          cmp original.raw candidate.raw
+      - name: Check G10, Boost, Bubblegum Limiter, Restoration, and Genesis
+        if: success() || (failure() && steps.compare.outcome == 'failure')
+        run: |
+          root='My DAW/DAW_Core'
+          tests="$root/Tests/Standalone"
+          rc=0
+          for t in "$tests/G10MovingBandsTests.cpp" Android/Tests/LiteG10PackedTests.cpp \
+                   Android/Tests/LiteG10AAExactTests.cpp Android/Tests/LiteBoostTests.cpp \
+                   "$tests/ApexBubblegumLimiterTests.cpp" "$tests/RestorationHistoryTests.cpp" \
+                   "$tests/Genesis/ColourTests.cpp" "$tests/Genesis/LimiterTests.cpp"; do
+            echo "::group::$t"
+            if "$CXX" -Iprobes -I"$root/Source/GenesisCore" -std=c++17 -O3 -UNDEBUG -DAPEX_LITE=1 -static -Wl,--undefined=nativeTlsPad tls.cpp "$t" -o check &&
+               qemu-aarch64 -cpu max ./check; then
+              echo "PASS $t"
+            else
+              echo "::error::$t failed"
+              rc=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$rc"
