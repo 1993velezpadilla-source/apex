@@ -1618,15 +1618,24 @@ MainComponent::MainComponent()
                #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
                 if (id == DAW::graphics::boostId)
                 {
-                    if (DAW::graphics::boost()) juce::ImageCache::releaseUnusedImages();
+                    // A Boost toggle does not change graphic quality. Preserve
+                    // the visible strip caches and the live meter cadence.
+                    if (DAW::graphics::boost())
+                    {
+                        if (safe->trackList_) safe->trackList_->trimBoostCaches();
+                        if (safe->mixerPanel_) safe->mixerPanel_->trimBoostCaches();
+                    }
                     safe->syncLiteBoost();
                     __android_log_print (ANDROID_LOG_INFO, "APEX_BOOST", "enabled=%d quality=%d decorHz=%d",
                         int(DAW::graphics::boost()), DAW::graphics::selectedId(), DAW::graphics::decorationHz(30));
                 }
+                else
                #endif
-                if (safe->trackList_) safe->trackList_->graphicsQualityChanged();
-                if (safe->mixerPanel_) safe->mixerPanel_->graphicsQualityChanged();
-                safe->repaint();
+                {
+                    if (safe->trackList_) safe->trackList_->graphicsQualityChanged();
+                    if (safe->mixerPanel_) safe->mixerPanel_->graphicsQualityChanged();
+                    safe->repaint();
+                }
                 if (!saved)
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                         "Graphics Quality", "Applied for this session only. Could not save the preference.");
@@ -10390,9 +10399,6 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
         && *context.apexIdleFrames >= 0 && validInputChannels > 0 && idleForInput();
    #endif
 
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-    const double boostStart = boostHints_.begin();
-   #endif
     DAW::AudioDeviceBlockAdapterCore::forEachPreparedChunk(
         numSamples, maximumPreparedSamples,
         [this, inputChannelData, numInputChannels, validInputChannels, &outputBuffer]
@@ -10443,9 +10449,9 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
                 validInputChannels);
         });
 
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-    if (boostStart > 0.0)
-        boostHints_.end (boostStart, numSamples, appCore_.getCurrentSampleRate());
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE && defined(APEX_OBOE_BOOST_DELIVERY)
+    if (DAW::lite::finishDelivery (context.apexFramesRemaining, numSamples, context.apexDeliveryFrames))
+        boostHints_.completed (context.apexDeliveryStart, context.apexDeliveryFrames, appCore_.getCurrentSampleRate());
    #endif
    #if JUCE_ANDROID && defined(APEX_OBOE_IDLE_RECOVERY)
     if (idleBefore && idleForInput())

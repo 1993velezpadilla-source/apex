@@ -50,14 +50,28 @@ public:
         low.fill(0); envelope = 0;
         reductionPeak.store(0, std::memory_order_relaxed);
         blockReduction.store(0, std::memory_order_relaxed);
+       #if defined(APEX_LITE) && APEX_LITE
+        detectorGain.store(0, std::memory_order_relaxed);
+       #endif
     }
-    struct Meter { float reductionDb, blockDb; uint32_t sequence; };
+    struct Meter
+    {
+        float reductionDb, blockDb;
+        uint32_t sequence;
+       #if defined(APEX_LITE) && APEX_LITE
+        float detectorGain;
+       #endif
+    };
     // One audio writer, one UI reader. Preserve transients between UI frames.
     Meter consumeMeter() noexcept
     {
         const auto n = sequence.load(std::memory_order_acquire);
         return { reductionPeak.exchange(0, std::memory_order_relaxed),
-                 blockReduction.load(std::memory_order_relaxed), n };
+                 blockReduction.load(std::memory_order_relaxed), n
+                #if defined(APEX_LITE) && APEX_LITE
+                 , detectorGain.load(std::memory_order_relaxed)
+                #endif
+               };
     }
     juce::AudioProcessorValueTreeState& parameters() noexcept { return state; }
     inline static constexpr const char* ids[] = {"frequency", "threshold", "range"};
@@ -181,6 +195,11 @@ public:
         if (db > previous && !reductionPeak.compare_exchange_strong(
                 previous, db, std::memory_order_relaxed))
             reductionPeak.store(db, std::memory_order_relaxed);
+       #if defined(APEX_LITE) && APEX_LITE
+        // Snapshot the envelope already computed by the linked detector.
+        // The editor converts it to dB. No extra filtering or sample scan.
+        detectorGain.store(envelope, std::memory_order_relaxed);
+       #endif
         blockReduction.store(db, std::memory_order_relaxed);
         sequence.fetch_add(1, std::memory_order_release);
     }
@@ -247,6 +266,7 @@ private:
     bool coefficientsValid = false;
     float lastCrossover = 0, lastThreshold = 0, lastRange = 0;
    #if defined(APEX_LITE) && APEX_LITE
+    std::atomic<float> detectorGain {0};
     float highScale = 0, stateStep = 0;
    #else
     float pole = 0;

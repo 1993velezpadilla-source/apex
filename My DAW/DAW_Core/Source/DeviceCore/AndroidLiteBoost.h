@@ -33,9 +33,20 @@ public:
         }
         return get && create && release && set && submit;
     }
+    bool ready()
+    {
+        if (!available()) return false;
+        if (!checkedManager)
+        {
+            checkedManager = true;
+            manager = get();
+            if (!manager)
+                __android_log_print (ANDROID_LOG_INFO, "APEX_BOOST", "App optimizations only, no Android hint manager");
+        }
+        return manager != nullptr;
+    }
     bool open (std::int32_t tid, std::int64_t target)
     {
-        auto* manager = get();
         if (manager == nullptr) return false;
         session = create (manager, &tid, 1, target);
         if (session) __android_log_print (ANDROID_LOG_INFO, "APEX_BOOST", "Android audio hint session opened");
@@ -49,7 +60,8 @@ public:
         session = nullptr;
     }
 private:
-    bool probed = false;
+    bool probed = false, checkedManager = false;
+    APerformanceHintManager* manager = nullptr;
     void* lib = nullptr;
     APerformanceHintSession* session = nullptr;
     APerformanceHintManager* (*get)() = nullptr;
@@ -67,45 +79,48 @@ public:
     {
         if (active == playing) return;
         active = playing;
-        collect.store (false, std::memory_order_release);
+        gate.stop();
         stopTimer();
         reporter.reset();
         queue.discard();
-        if (active && hints.available())
+        if (active && hints.ready())
         {
-            collect.store (true, std::memory_order_release);
+            gate.arm();
             startTimer (16);
         }
     }
     bool hasSession() const noexcept { return reporter.connected(); }
-    double begin() const noexcept
+    void completed (std::int64_t startTicks, int frames, double rate) noexcept
     {
-        return collect.load (std::memory_order_acquire) ? juce::Time::getMillisecondCounterHiRes() : 0.0;
-    }
-    void end (double startMs, int frames, double rate) noexcept
-    {
-        if (startMs <= 0.0 || frames < 1 || !(rate >= 8000 && rate <= 768000)) return;
-        const double now = juce::Time::getMillisecondCounterHiRes();
-        if (now <= startMs || now - startMs > 500.0) return;
-        // Use the delivered quantum, not graph capacity or queue length.
-        // Allow 25% of the period for backend conversion and scheduling.
+        if (!gate.take() || startTicks <= 0 || frames < 1 || !(rate >= 8000 && rate <= 768000)) return;
+        const auto endTicks = juce::Time::getHighResolutionTicks();
+        if (endTicks <= startTicks) return;
+        const double msPerTick = 1000.0 / juce::Time::getHighResolutionTicksPerSecond();
+        const double elapsed = double (endTicks - startTicks) * msPerTick;
+        if (!(elapsed > 0.0 && elapsed <= 500.0)) return;
+        // Use the complete delivered period, not the final JUCE slice.
+        // Reserve 25% for output conversion and scheduling.
         queue.push ({::gettid(), static_cast<std::int64_t> (750000000.0 * frames / rate),
-                     static_cast<std::int64_t> ((now - startMs) * 1000000.0), now});
+                     static_cast<std::int64_t> (elapsed * 1000000.0), double (endTicks) * msPerTick});
     }
 private:
     void timerCallback() override
     {
-        if (!reporter.drain (queue, juce::Time::getMillisecondCounterHiRes()))
+        const double now = double (juce::Time::getHighResolutionTicks())
+                         * (1000.0 / juce::Time::getHighResolutionTicksPerSecond());
+        if (!reporter.drain (queue, now))
         {
-            collect.store (false, std::memory_order_release);
+            gate.stop();
             stopTimer();
             __android_log_print (ANDROID_LOG_INFO, "APEX_BOOST", "App optimizations only, audio hints unavailable");
         }
+        else
+            gate.arm();
     }
     AndroidHints hints;
     CycleReporter<AndroidHints> reporter {hints};
     CycleQueue queue;
-    std::atomic<bool> collect {false};
+    SampleGate gate;
     bool active = false;
 };
 }

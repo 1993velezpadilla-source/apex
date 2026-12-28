@@ -68,7 +68,11 @@ public:
         juce::Path trace;
         for(size_t i=0;i<history.size();++i) {
             const float x=a.getX()+a.getWidth()*float(i)/(history.size()-1);
+           #if defined(APEX_LITE) && APEX_LITE
+            const float activity=history[(write+i)%history.size()];
+           #else
             const float activity=juce::jlimit(0.f,1.f,(juce::Decibels::gainToDecibels(history[(write+i)%history.size()],-72.f)+72)/72);
+           #endif
             const float y=a.getBottom()-1-activity*(a.getHeight()-2);
             if(i==0) trace.startNewSubPath(x,y);else trace.lineTo(x,y);
         }
@@ -89,7 +93,14 @@ private:
     void timerCallback() override { if(isShowing()) sampleMeters(); }
 public:
     void sampleMeters() {
-        history[write]=proc.change.exchange(0.f);write=(write+1)%history.size();
+        const float value=proc.change.exchange(0.f);
+       #if defined(APEX_LITE) && APEX_LITE
+        // Convert once on insertion. Zero-initialised history is the floor.
+        history[write]=juce::jlimit(0.f,1.f,(juce::Decibels::gainToDecibels(value,-72.f)+72)/72);
+       #else
+        history[write]=value;
+       #endif
+        write=(write+1)%history.size();
         level=std::max(proc.peak.exchange(0.f),level*.80f);
         if(paintClock.due())repaint(screen);
     }

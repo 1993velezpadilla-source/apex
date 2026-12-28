@@ -151,7 +151,13 @@ void G10SpectrumAnalyzerComponent::tick()
     // Separate transforms: the stereo combination happens AFTER the FFT by
     // power, so phase relationships can never cancel the measurement.
     fft_.fft (fftInL_.data(), fftOutL_.data());
-    fft_.fft (fftInR_.data(), fftOutR_.data());
+   #if defined(APEX_LITE) && APEX_LITE
+    // Compare the entire window including retained stereo history.
+    if (std::memcmp (fftInL_.data(), fftInR_.data(), kWindowSize * sizeof (float)) == 0)
+        std::copy (fftOutL_.begin(), fftOutL_.end(), fftOutR_.begin());
+    else
+   #endif
+        fft_.fft (fftInR_.data(), fftOutR_.data());
     if (timingProbe_ != nullptr)
         timingProbe_->recordFftComplete();
 

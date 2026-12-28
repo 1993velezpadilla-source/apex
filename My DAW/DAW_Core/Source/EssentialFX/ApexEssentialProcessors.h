@@ -99,6 +99,9 @@ public:
             && (out==in || (in==juce::AudioChannelSet::mono() && out==juce::AudioChannelSet::stereo()));
     }
     void prepareToPlay(double sr,int) override {
+       #if defined(APEX_LITE) && APEX_LITE
+        previousDb=0.f; gain=1.f;
+       #endif
         const double rate = std::isfinite(sr) && sr>0 ? sr : 48000;
         if constexpr(K==Kind::Wide) wide.prepare(rate);
         else if constexpr(K==Kind::DeClick) { click.prepare(rate); setLatencySamples(click.latency()); }
@@ -154,6 +157,10 @@ public:
     struct Meter { float input, output, correlation, side; uint64_t repairs; uint32_t sequence; };
     Meter meter() const noexcept { return {inputPeak.load(),outputPeak.load(),correlation.load(),sideLevel.load(),repairCount.load(),sequence.load()}; }
 private:
+   #if defined(APEX_LITE) && APEX_LITE
+    // Audio thread only. Reuse the identical converted gain across calls.
+    float previousDb=0.f, gain=1.f;
+   #endif
     float read(int i) const noexcept {
         const auto& c=profile(K).control[size_t(i)];const float v=raw[size_t(i)]->load(std::memory_order_relaxed);
         return std::isfinite(v)?std::clamp(v,c.lo,c.hi):c.initial;
@@ -174,7 +181,9 @@ private:
         auto* l=b.getWritePointer(0);auto* r=b.getNumChannels()>1?b.getWritePointer(1):nullptr;
         const bool monoInput=getTotalNumInputChannels()==1;
         float inPeak=0,outPeak=0;double ll=0,rr=0,lr=0,ss=0;
+       #if !defined(APEX_LITE) || !APEX_LITE
         float previousDb=0.f, gain=1.f;
+       #endif
        #if defined(APEX_LITE) && APEX_LITE
         // Keep exact sample ramps while a control moves. Once settled,
         // use the same values throughout this block.

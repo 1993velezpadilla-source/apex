@@ -136,6 +136,10 @@ public:
         s.ducking=clamp(s.ducking,0.0f,1.0f);
         // The audio host supplies a full snapshot every callback. Mixing,
         // ducking, width and modulation do not change the filter poles or FDN.
+       #if defined(APEX_LITE) && APEX_LITE
+        const bool reuseNetwork=coefficientsReady_ && settings_.mode==s.mode
+            && settings_.size==s.size && settings_.decaySeconds==s.decaySeconds;
+       #endif
         const bool reuse=coefficientsReady_ && settings_.mode==s.mode && settings_.era==s.era
             && settings_.size==s.size && settings_.decaySeconds==s.decaySeconds
             && settings_.dampingHz==s.dampingHz && settings_.lowCutHz==s.lowCutHz
@@ -144,19 +148,25 @@ public:
         if(reuse) return;
         coefficientsReady_=true;
 
-        // Modes are independently voiced: higher diffusion for plates,
-        // longer separated reflections for halls, compact timing for rooms.
-        static constexpr float modeScale[6]={0.82f,0.92f,1.48f,1.12f,0.59f,1.70f};
-        static constexpr float baseMs[8]={29.7f,37.1f,43.7f,53.3f,
-                                          61.9f,71.3f,83.1f,97.9f};
-        const float scale=modeScale[s.mode]*(0.60f+0.68f*s.size);
-        for(int i=0;i<8;++i)
+       #if defined(APEX_LITE) && APEX_LITE
+        // prepare() invalidates coefficients on every sample rate change.
+        if (!reuseNetwork)
+       #endif
         {
-            const float delay=static_cast<float>(sampleRate_)*baseMs[i]*0.001f*scale;
-            delayTargets_[i]=delay;
-            phaseSteps_[i]=(0.16f+0.047f*static_cast<float>(i))/static_cast<float>(sampleRate_);
-            feedback_[i]=std::pow(0.001f,delay/
-                (static_cast<float>(sampleRate_)*s.decaySeconds));
+            // Modes are independently voiced: higher diffusion for plates,
+            // longer separated reflections for halls, compact timing for rooms.
+            static constexpr float modeScale[6]={0.82f,0.92f,1.48f,1.12f,0.59f,1.70f};
+            static constexpr float baseMs[8]={29.7f,37.1f,43.7f,53.3f,
+                                              61.9f,71.3f,83.1f,97.9f};
+            const float scale=modeScale[s.mode]*(0.60f+0.68f*s.size);
+            for(int i=0;i<8;++i)
+            {
+                const float delay=static_cast<float>(sampleRate_)*baseMs[i]*0.001f*scale;
+                delayTargets_[i]=delay;
+                phaseSteps_[i]=(0.16f+0.047f*static_cast<float>(i))/static_cast<float>(sampleRate_);
+                feedback_[i]=std::pow(0.001f,delay/
+                    (static_cast<float>(sampleRate_)*s.decaySeconds));
+            }
         }
         const float nyquist=static_cast<float>(sampleRate_)*0.46f;
         float eraLimit=s.era==0?9000.0f:(s.era==1?14500.0f:22000.0f);

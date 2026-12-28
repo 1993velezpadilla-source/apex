@@ -572,12 +572,18 @@ private:
         if(isPortrait())
         {
             repaint(faceRect(15,51,290,159));
-            repaint(faceRect(285,235,25,30));
+           #if defined(APEX_LITE) && APEX_LITE
+            if (powerChanged)
+           #endif
+                repaint(faceRect(285,235,25,30));
         }
         else
         {
             repaint(faceRect(392,31,258,181));
-            repaint(faceRect(948,192,34,40));
+           #if defined(APEX_LITE) && APEX_LITE
+            if (powerChanged)
+           #endif
+                repaint(faceRect(948,192,34,40));
         }
     }
 

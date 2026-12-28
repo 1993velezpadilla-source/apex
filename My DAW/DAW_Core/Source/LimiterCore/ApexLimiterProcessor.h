@@ -441,11 +441,19 @@ private:
     {
         const auto capacity=static_cast<int64_t>(hostDry_[0].size());
         if(capacity<=0)return;
+       #if defined(APEX_LITE) && APEX_LITE
+        size_t slot=static_cast<size_t>(hostDryFrames_%capacity);
+       #endif
         for(int i=0;i<frames;++i,++hostDryFrames_)
         {
+           #if !defined(APEX_LITE) || !APEX_LITE
             const size_t slot=static_cast<size_t>(hostDryFrames_%capacity);
+           #endif
             hostDry_[0][slot]=std::isfinite(left[i])?left[i]:0.0f;
             if(right)hostDry_[1][slot]=std::isfinite(right[i])?right[i]:0.0f;
+           #if defined(APEX_LITE) && APEX_LITE
+            if(++slot==static_cast<size_t>(capacity))slot=0;
+           #endif
         }
     }
     void blendDelayedDry(float* left,float* right,int frames,

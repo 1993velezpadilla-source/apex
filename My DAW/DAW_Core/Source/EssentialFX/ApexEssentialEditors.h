@@ -285,7 +285,13 @@ private:
         if(clockActive)clock.requestContinuousUpdate(this);else clock.releaseContinuousUpdate(this);
     }
     DAW::graphics::VisualRepaint paintClock;
-    void onPresentationTick(double delta) override { advance(delta); }
+    void onPresentationTick(double delta) override {
+       #if defined(APEX_LITE) && APEX_LITE
+        // A different receiver may be keeping the shared clock active.
+        if(!isShowing()) return;
+       #endif
+        advance(delta);
+    }
     void paintWide(juce::Graphics& g,juce::Rectangle<float> a) {
         using namespace APEX::SpaceUI;
         const auto centre=a.getCentre();
@@ -313,7 +319,8 @@ private:
         // Zoom around the base delay so a 2 ms chorus excursion is legible.
         const double halfRange=chorus ? 7.0 : std::max(.35,delay);
         const double bottomMs=std::max(0.,delay-halfRange), topMs=delay+halfRange;
-        const double visibleSeconds=std::clamp(1.5/dials[0].getValue(),.5,4.);
+        const double rate=dials[0].getValue(), spread=dials[3].getValue();
+        const double visibleSeconds=std::clamp(1.5/rate,.5,4.);
         for(int i=1;i<4;++i) {
             g.setColour(skin.paper.withAlpha(.12f));
             g.drawHorizontalLine(int(a.getY()+a.getHeight()*i/4),a.getX(),a.getRight());
@@ -322,9 +329,9 @@ private:
             juce::Path path;
             for(int i=0;i<=144;++i) {
                 const float u=i/144.f;
-                const double t=phase+u*visibleSeconds*dials[0].getValue();
-                const double ms=Modulation::tapMs(chorus,t,v,channel,float(dials[0].getValue()),
-                                                  float(depth),float(delay),float(dials[3].getValue()));
+                const double t=phase+u*visibleSeconds*rate;
+                const double ms=Modulation::tapMs(chorus,t,v,channel,float(rate),
+                                                  float(depth),float(delay),float(spread));
                 const float x=a.getX()+u*a.getWidth(), y=a.getBottom()-float((ms-bottomMs)/(topMs-bottomMs))*a.getHeight();
                 if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
             }
@@ -334,7 +341,7 @@ private:
                 g.setColour(colour.withAlpha(.07f));g.strokePath(path,juce::PathStrokeType(7));
             }
 #endif
-            const float thickness=chorus?1.4f:1.2f+float(std::abs(dials[3].getValue())*.018);
+            const float thickness=chorus?1.4f:1.2f+float(std::abs(spread)*.018);
             g.setColour(colour.withAlpha(float(.2+.75*mix)));g.strokePath(path,juce::PathStrokeType(thickness));
         }
         auto legend=a.toNearestInt().withHeight(15);

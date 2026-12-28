@@ -26,6 +26,33 @@ struct Hints
 
 int main()
 {
+    SampleGate g;
+    assert(!g.take());
+    g.arm(); g.arm();
+    assert(g.take() && !g.take());
+    g.arm(); g.stop();
+    assert(!g.take());
+    int left=192;
+    assert(!finishDelivery(nullptr,192,192));
+    assert(!finishDelivery(&left,128,192) && left==64);
+    assert(finishDelivery(&left,64,192) && !finishDelivery(&left,64,192));
+    left=960;
+    assert(!finishDelivery(&left,512,960) && finishDelivery(&left,448,960));
+    left=128;
+    assert(!finishDelivery(&left,0,128) && !finishDelivery(&left,128,128));
+    left=64;
+    assert(!finishDelivery(&left,128,192) && left<0);
+    left=256;
+    assert(!finishDelivery(&left,128,192) && left<0);
+    int reports=0;
+    for (int ms=0; ms<1000; ms+=4)
+    {
+        if (ms%16==0) g.arm();
+        left=192;
+        for (int n : {128,64})
+            if (finishDelivery(&left,n,192) && g.take()) ++reports;
+    }
+    assert(reports==63);
     CycleQueue q;
     Hints h;
     CycleReporter<Hints> r(h);
@@ -67,6 +94,8 @@ int main()
         boostEnabled.store(true);
         assert(boost() && selectedId()==id && visualHz(60)==normal);
         assert(trimImages() && !retainPixels(-19, 10, 0, 100) && retainPixels(-9, 10, 0, 100));
+        assert(retainPixels(-17,10,0,100) && !retainPixels(-18,10,0,100));
+        assert(retainPixels(107,1,0,100) && !retainPixels(108,1,0,100));
         assert(decorationHz(60)==10 && decorationHz(5)==5);
         boostEnabled.store(false);
         assert(selectedId()==id && decorationHz(60)==normal);

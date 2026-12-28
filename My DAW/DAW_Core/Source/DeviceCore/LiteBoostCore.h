@@ -5,6 +5,37 @@
 
 namespace DAW::lite
 {
+// Called with the same stack-local counter for all slices of one native
+// delivery. A missing or rejected slice must never become a deadline.
+inline bool finishDelivery (int* remaining, int slice, int total) noexcept
+{
+    if (!remaining || *remaining <= 0) return false;
+    if (slice <= 0 || slice > *remaining || *remaining > total)
+    {
+        *remaining = -1;
+        return false;
+    }
+    *remaining -= slice;
+    return *remaining == 0;
+}
+
+// The message thread permits one observation at a time. A stalled UI
+// cannot build up a backlog of dozens of driver calls.
+class SampleGate
+{
+public:
+    void arm() noexcept { ready.store (true, std::memory_order_release); }
+    void stop() noexcept { ready.store (false, std::memory_order_release); }
+    bool take() noexcept
+    {
+        return ready.load (std::memory_order_acquire)
+            && ready.exchange (false, std::memory_order_acq_rel);
+    }
+private:
+    static_assert (std::atomic<bool>::is_always_lock_free);
+    std::atomic<bool> ready {false};
+};
+
 // Single admitted device callback and a single message-thread consumer.
 // Dropping telemetry never changes the audio delivered or stalls a callback.
 struct Cycle

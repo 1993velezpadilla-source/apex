@@ -97,7 +97,11 @@ namespace DAW::graphics
     {
         if (!boost()) return nearVisibleBank (start, size, origin, extent);
         const auto offset = static_cast<long long> (start) - origin;
-        return extent <= 0 || (size > 0 && offset < extent && offset + size > 0);
+        // Leave a small margin to avoid releasing and recreating the same
+        // image on every tiny direction reversal near a viewport edge.
+        const auto margin = extent / 12;
+        return extent <= 0 || (size > 0 && offset < static_cast<long long> (extent) + margin
+                             && offset + size > -margin);
     }
 
     // Sample only the latest display state. Never queue catch-up frames

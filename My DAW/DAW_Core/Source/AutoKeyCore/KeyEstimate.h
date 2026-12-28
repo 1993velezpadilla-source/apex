@@ -61,11 +61,16 @@ public:
         for (int mode = 0; mode < 2; ++mode) {
             double average = 0;
             for (double p : profiles[mode]) average += p / 12;
+            double yy = 0;
+            for (double value : profiles[mode]) {
+                const double y = value - average;
+                yy += y*y;
+            }
             for (int root = 0; root < 12; ++root) {
-                double xy = 0, xx = 0, yy = 0;
+                double xy = 0, xx = 0;
                 for (int i = 0; i < 12; ++i) {
                     const double x = energy[size_t((root+i)%12)] - mean, y = profiles[mode][i] - average;
-                    xy += x*y; xx += x*x; yy += y*y;
+                    xy += x*y; xx += x*x;
                 }
                 const double score = xy / std::sqrt(std::max(1.e-12,xx*yy));
                 if (score > best) { next = best; best = score; winner = root + 12*mode; }

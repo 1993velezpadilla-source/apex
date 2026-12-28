@@ -213,9 +213,16 @@ private:
                 os[i]=applyColour(c,os[i],drive,compensation);
             }
             c.down.decimate<4>(os,d,count);
+            // Keep colour, DC and both filters current even in bypass.
+            if(current_[Bypass]==1.0f){
+                std::memcpy(d,dry,static_cast<size_t>(count)*sizeof(float));
+                outputPeak_=inputPeak_;
+                pos+=count;
+                continue;
+            }
             for(int i=0;i<count;++i){
                 const float processed=d[i]*(current_[Output]*current_[Phase]);
-                d[i]=current_[Bypass]==1?dry[i]:processed+(dry[i]-processed)*current_[Bypass];
+                d[i]=processed+(dry[i]-processed)*current_[Bypass];
                 outputPeak_=juce::jmax(outputPeak_,std::abs(d[i]));
             }
             pos+=count;

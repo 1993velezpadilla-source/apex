@@ -61,13 +61,16 @@ GapPeriod measureGap(const float* source, int size, int centre, double rate)
     const int first = std::max(2, (int)(hz / 1200)), last = std::min(138, (int)std::ceil(hz / 50));
     std::array<double, 141> corr{};
     double strongest = 0;
+    // The reference window is identical at each candidate lag.
+    double a = 0;
+    for (int j = 0; j < window; ++j) a += low[j] * low[j];
     for (int lag = first - 1; lag <= last + 1; ++lag)
     {
-        double cross = 0, a = 0, b = 0;
+        double cross = 0, b = 0;
         for (int j = 0; j < window; ++j)
         {
             const double x = low[j], y = low[j + lag];
-            cross += x * y; a += x * x; b += y * y;
+            cross += x * y; b += y * y;
         }
         corr[(size_t)lag] = cross / (std::sqrt(a * b) + 1.e-18);
     }

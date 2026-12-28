@@ -1495,6 +1495,30 @@ revise(OBOE_EDITS, 'struct LatencyProbe final',
                            #endif
                             const int target = guard.observe (outErrors, sink->getBufferSizeInFrames(),''')
 
+# Keep one timing window for the whole Oboe delivery. The synchronous
+# JUCE splitter forwards this context to all slices and never owns it.
+revise(DEVICE_EDITS, 'int* apexIdleFrames', '    int* apexPlainFrames = nullptr;',
+       '''    int* apexPlainFrames = nullptr;
+   #if defined(APEX_LITE) && APEX_LITE
+    #define APEX_OBOE_BOOST_DELIVERY 1
+    int* apexFramesRemaining = nullptr;
+    int apexDeliveryFrames = 0;
+    int64_t apexDeliveryStart = 0;
+   #endif''')
+revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
+       '                int plainFrames = 0;',
+       '''                int deliveryRemaining = numFrames;
+                apexContext.apexFramesRemaining = &deliveryRemaining;
+                apexContext.apexDeliveryFrames = numFrames;
+                apexContext.apexDeliveryStart = nativeStart;
+                int plainFrames = 0;''')
+revise(MANAGER_EDITS, '*context.apexIdleFrames = -1;', '            *context.apexPlainFrames = -1;',
+       '''            *context.apexPlainFrames = -1;
+       #if defined(APEX_LITE) && APEX_LITE
+        if (context.apexFramesRemaining != nullptr && (callbacks.size() != 1 || testSound != nullptr))
+            *context.apexFramesRemaining = -1;
+       #endif''')
+
 # Materialize the planar I/O pages while constructing the session, before
 # the Oboe stream starts. Reopening or changing a running queue must not clear
 # live audio. Keep the regular short-read and per-callback clears in place.

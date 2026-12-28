@@ -974,14 +974,17 @@ void ApexTunePitchTraceComponent::paintNotes(juce::Graphics& g)
             g.strokePath (transition, juce::PathStrokeType (1.0f));
         }
 
+        const auto leftSample = xToSample(0), rightSample = xToSample(w);
+        const auto firstSample = std::min(leftSample,rightSample);
+        const auto lastSample = std::max(leftSample,rightSample);
         for (size_t i = 0; i < state_->notes.size(); ++i)
         {
             const auto& n = state_->notes[i];
-            if (!n.voiced || n.endSample <= std::min(xToSample(0),xToSample(w))
-                || n.startSample >= std::max(xToSample(0),xToSample(w))) continue;
+            if (!n.voiced || n.endSample <= firstSample || n.startSample >= lastSample) continue;
 
-            const float x1 = std::min(sampleToX(n.startSample),sampleToX(n.endSample));
-            const float x2 = std::max(sampleToX(n.startSample),sampleToX(n.endSample));
+            const float startX = sampleToX(n.startSample), endX = sampleToX(n.endSample);
+            const float x1 = std::min(startX,endX);
+            const float x2 = std::max(startX,endX);
             const float ytop = midiToY ((float) n.targetMidi + 0.5f);
             const float ybot = midiToY ((float) n.targetMidi - 0.5f);
             const juce::Rectangle<float> rect (x1, ytop,

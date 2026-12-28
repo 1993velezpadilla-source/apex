@@ -552,7 +552,11 @@ public:
                     // all host block sizes (the state advances per sample).
                     const double adaptive = parameters_.autoRelease
                         ? (1.0 + std::clamp(state.reductionDb / 12.0, 0.0, 3.0)) : 1.0;
+                   #if defined(APEX_LITE) && APEX_LITE
+                    const double release = adaptive != 1.0
+                   #else
                     const double release = parameters_.autoRelease
+                   #endif
                         ? coefficient(baseRelease * adaptive) : fixedReleaseCoeff;
                     state.reductionDb = release * state.reductionDb
                                       + (1.0 - release) * targetDb;

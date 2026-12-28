@@ -11,6 +11,22 @@ class Engine {
  // either decision boundary the original dB computation still runs.
  float openGuard=0,guardThreshold=0;
  bool guardValid=false;
+ // Audio-thread cache. Hold and threshold automation are independent.
+ Settings last{};
+ double lastRate=0;
+ float attackPole=0,releasePole=0,detectorPole=0,hpPole=0,lpPole=0,rangeGain=0;
+ void updatePoles(){
+    if(lastRate==sr && last.attack==s.attack && last.release==s.release
+       && last.hp==s.hp && last.lp==s.lp && last.range==s.range) return;
+    lastRate=sr;
+    last=s;
+    attackPole=coeff(s.attack);
+    releasePole=coeff(s.release);
+    detectorPole=coeff(5);
+    hpPole=1-std::exp(-6.2831853f*std::clamp(s.hp,1.f,float(sr*.45))/float(sr));
+    lpPole=1-std::exp(-6.2831853f*std::clamp(s.lp,1.f,float(sr*.45))/float(sr));
+    rangeGain=std::pow(10.f,-s.range*.05f);
+ }
 #endif
 public:
  // Audio-thread observations only; the processor publishes these through atomics.
@@ -21,9 +37,16 @@ public:
  void prepare(double rate){sr=std::max(1.0,rate);reset();}
  void reset(){env=0;gain=1;remaining=0;open=false;low[0]=low[1]=high[0]=high[1]=0;}
  void process(float* l,float* r,int n){
+#if defined(APEX_LITE) && APEX_LITE
+ updatePoles();
+ const float a=attackPole, rel=releasePole, detector=detectorPole;
+ const float h=hpPole, p=lpPole, closedGain=rangeGain;
+#else
  const float a=coeff(s.attack), rel=coeff(s.release), detector=coeff(5);
  const float h=1-std::exp(-6.2831853f*std::clamp(s.hp,1.f,float(sr*.45))/float(sr));
  const float p=1-std::exp(-6.2831853f*std::clamp(s.lp,1.f,float(sr*.45))/float(sr));
+ const float closedGain=std::pow(10.f,-s.range*.05f);
+#endif
  const int hold=int(sr*s.hold*.001);
  // Open gate and fully closed gate are the common plateaus. The variable
  // part of the expander still uses the original dB curve for every sample.
@@ -34,7 +57,6 @@ public:
     guardValid=true;
  }
 #endif
- const float closedGain=std::pow(10.f,-s.range*.05f);
  for(int i=0;i<n;++i){
 #if defined(APEX_LITE) && APEX_LITE
  // A single invalid upstream sample must not poison the key filters.

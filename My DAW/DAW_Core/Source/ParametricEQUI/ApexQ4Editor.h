@@ -3361,7 +3361,8 @@ private:
                 if (std::isfinite (bins[i]) && (! heldPeakReady_[mode] || bins[i] > held[i]))
                 {
                     held[i] = std::max (held[i], bins[i]);
-                    peakPower_[mode][i] = std::pow (10.0f, held[i] * 0.1f);
+                    peakPower_[mode][i] = lite && held[i] == bins[i]
+                        ? spectrumPower_[mode][i] : std::pow (10.0f, held[i] * 0.1f);
                 }
             heldPeakReady_[static_cast<std::size_t> (mode)] = true;
         }

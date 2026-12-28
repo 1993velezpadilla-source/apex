@@ -416,6 +416,9 @@ private:
     {
         auto r = bars[i];
         if (r.isEmpty()) return;
+       #if defined(APEX_LITE) && APEX_LITE
+        if (!g.clipRegionIntersects(r.expanded(4))) return;
+       #endif
         constexpr const char* full[] = { "Low GR", "Mid GR", "High GR", "In Peak", "Limit GR", "Out Peak" };
         constexpr const char* compact[] = { "Lo", "Mid", "Hi", "In", "Lim", "Out" };
         const bool wide = r.getWidth() >= 205;

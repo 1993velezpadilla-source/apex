@@ -2077,7 +2077,7 @@ void Processor::computeDynamicGains (int numberOfChannels,
             // The common/manual path executes the exact legacy law;
             // do not copy a DynamicBandParameters struct every sample when
             // AUTO is OFF (the default, including all old sessions).
-            double target = dynamicGainDbForLevel (levelDb, parameters);
+            double target;
             if (dynamicAutoThresholdEnabled_[static_cast<std::size_t> (band)])
             {
                 auto effective = parameters;
@@ -2098,6 +2098,8 @@ void Processor::computeDynamicGains (int numberOfChannels,
                     -60.0, 0.0);
                 target = dynamicGainDbForLevel (levelDb, effective);
             }
+            else
+                target = dynamicGainDbForLevel (levelDb, parameters);
             auto state = dynamicSmoothedGainDb_[static_cast<std::size_t> (band)];
             const bool engaging = std::abs (target) > std::abs (state);
             const auto coefficient = engaging ? envelope.attackCoefficient()

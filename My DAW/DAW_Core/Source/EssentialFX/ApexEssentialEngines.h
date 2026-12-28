@@ -386,11 +386,18 @@ private:
             const int maximum = std::clamp(int(std::ceil(widthMs * rate / 1000)), 1, lookahead - 4);
             for (int n = 1; n <= maximum; ++n) {
                 const float r = c.at(t+n), last = c.at(t+n-1);
-                const float s1 = c.at(t+n+1)-r, s2 = c.at(t+n+2)-c.at(t+n+1), s3 = c.at(t+n+3)-c.at(t+n+2);
+                const float s1 = c.at(t+n+1)-r;
+                const float exit = r - last - s1;
+               #if defined(APEX_LITE) && APEX_LITE
+                if (edge * exit >= 0) continue;
+               #endif
+                const float s2 = c.at(t+n+2)-c.at(t+n+1), s3 = c.at(t+n+3)-c.at(t+n+2);
                 const float after = median(std::abs(s1), std::abs(s2), std::abs(s3));
                 const float local = std::max(baseline, after);
-                const float exit = r - last - s1;
-                if (edge * exit >= 0 || std::abs(exit) < local * ratio || std::abs(edge) < local * ratio) continue;
+               #if !defined(APEX_LITE) || !APEX_LITE
+                if (edge * exit >= 0) continue;
+               #endif
+                if (std::abs(exit) < local * ratio || std::abs(edge) < local * ratio) continue;
                 // Both sides must support a plausible short bridge. A sustained
                 // step, high-frequency tone or long clipped plateau is rejected.
                 const float bridge = (r - c.previous) / float(n+1);

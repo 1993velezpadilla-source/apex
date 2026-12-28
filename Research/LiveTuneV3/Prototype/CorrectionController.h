@@ -114,17 +114,29 @@ class CorrectionController {
         // length or shorter. Older voiced samples still need to reach the
         // shifter, so skip only the detector, never the audio or its clock.
         static constexpr std::array<float,1152> silence{}; // 12 ms at 96 kHz
-        if(frame[window-1]!=0.f)return false;
+        if(ring[write ? write-1 : length-1]!=0.f)return false;
         const int n=int(std::round(sr*.012));
-        return n>0 && n<=window && n<=int(silence.size()) &&
-               std::memcmp(frame.data()+window-n,silence.data(),n*sizeof(float))==0;
+        if(n<=0 || n>window || n>int(silence.size()))return false;
+        const int start=(write+length-n)%length;
+        const int first=std::min(n,length-start);
+        return std::memcmp(ring.data()+start,silence.data(),first*sizeof(float))==0 &&
+               (first==n || std::memcmp(ring.data(),silence.data(),(n-first)*sizeof(float))==0);
     }
 #endif
     void analyze(int window) noexcept {
         const int begin=(write+length-window)%length;
         const int first=std::min(window,length-begin);
-        std::copy_n(ring.data()+begin,first,frame.data());
-        std::copy_n(ring.data(),window-first,frame.data()+first);
+#if defined(APEX_LITE) && APEX_LITE
+        // This profile uses the unfiltered frame. A rejected silent suffix
+        // needs no linear copy; the unvoiced state update still runs below.
+        const bool skip=detector.liteSchedule() && acquisition==AcquisitionProfile::ExperimentalRecent10ms &&
+                        silentRecentWindow(window);
+        if(!skip)
+#endif
+        {
+            std::copy_n(ring.data()+begin,first,frame.data());
+            std::copy_n(ring.data(),window-first,frame.data()+first);
+        }
         const auto range=rangeLimits(controls.vocalRange);
         const float* analysis=frame.data();
         if(acquisition!=AcquisitionProfile::Standard40ms&&acquisition!=AcquisitionProfile::ExperimentalRangeAware&&!useRecentVoicing()&&!fastClock()){
@@ -145,8 +157,6 @@ class CorrectionController {
         const bool conservative=acquisition==AcquisitionProfile::ExperimentalConservativeOctave||acquisition==AcquisitionProfile::ExperimentalStrictVoicing;
         PitchEstimate p{false,0,0};
 #if defined(APEX_LITE) && APEX_LITE
-        const bool skip=detector.liteSchedule() && acquisition==AcquisitionProfile::ExperimentalRecent10ms &&
-                        silentRecentWindow(window);
 #if defined(APEX_VOCAL_REST_TEST)
         if(skip)++skippedRecentAnalyses;
 #endif

@@ -586,35 +586,41 @@ private:
         }
         {
             juce::Graphics::ScopedSaveState clip(g);
+           #if defined(APEX_LITE) && APEX_LITE
+            if (g.reduceClipRegion(trace.toNearestInt().expanded(1)))
+           #else
             g.reduceClipRegion(trace.toNearestInt().expanded(1));
-            juce::Path input,output,reduction;
-            input.startNewSubPath(trace.getBottomLeft());
-            output.startNewSubPath(trace.getBottomLeft());
-            constexpr int count = (int)Processor::kDisplayHistory;
-            for (int i=0;i<count;++i)
+           #endif
             {
-                const auto frame = processor_.displayFrame(count-i-1,end);
-                const float x = trace.getX()+i*trace.getWidth()/(count-1);
-                input.lineTo(x,levelY(trace,toDb(frame.input)));
-                output.lineTo(x,levelY(trace,toDb(frame.output)));
-                const float y = levelY(trace,-frame.reduction);
-                if (i==0) reduction.startNewSubPath(x,y);
-                else reduction.lineTo(x,y);
+                juce::Path input,output,reduction;
+                input.startNewSubPath(trace.getBottomLeft());
+                output.startNewSubPath(trace.getBottomLeft());
+                constexpr int count = (int)Processor::kDisplayHistory;
+                for (int i=0;i<count;++i)
+                {
+                    const auto frame = processor_.displayFrame(count-i-1,end);
+                    const float x = trace.getX()+i*trace.getWidth()/(count-1);
+                    input.lineTo(x,levelY(trace,toDb(frame.input)));
+                    output.lineTo(x,levelY(trace,toDb(frame.output)));
+                    const float y = levelY(trace,-frame.reduction);
+                    if (i==0) reduction.startNewSubPath(x,y);
+                    else reduction.lineTo(x,y);
+                }
+                for (auto* path : {&input,&output})
+                {
+                    path->lineTo(trace.getBottomRight());
+                    path->closeSubPath();
+                    const bool wet = path==&output;
+                    g.setGradientFill(juce::ColourGradient(juce::Colour(wet ? blue : inputBlue),0,trace.getY(),
+                        juce::Colour(wet ? 0xff214372 : 0xff1e2a48).withAlpha(0.55f),0,trace.getBottom(),false));
+                    g.fillPath(*path);
+                }
+                const float ceiling = levelY(trace,(float)ceiling_.getValue());
+                g.setColour(juce::Colour(yellow));
+                g.drawLine(trace.getX(),ceiling,trace.getRight(),ceiling,1.2f);
+                g.setColour(juce::Colour(0xfff567dc));
+                g.strokePath(reduction,juce::PathStrokeType(1.15f));
             }
-            for (auto* path : {&input,&output})
-            {
-                path->lineTo(trace.getBottomRight());
-                path->closeSubPath();
-                const bool wet = path==&output;
-                g.setGradientFill(juce::ColourGradient(juce::Colour(wet ? blue : inputBlue),0,trace.getY(),
-                    juce::Colour(wet ? 0xff214372 : 0xff1e2a48).withAlpha(0.55f),0,trace.getBottom(),false));
-                g.fillPath(*path);
-            }
-            const float ceiling = levelY(trace,(float)ceiling_.getValue());
-            g.setColour(juce::Colour(yellow));
-            g.drawLine(trace.getX(),ceiling,trace.getRight(),ceiling,1.2f);
-            g.setColour(juce::Colour(0xfff567dc));
-            g.strokePath(reduction,juce::PathStrokeType(1.15f));
         }
 
         auto bar = plot_.toFloat().reduced(7,0).withHeight(trace.getY()-plot_.getY());

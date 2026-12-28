@@ -81,6 +81,63 @@ void liteDsp()
                   << bus.meterDb << " / " << bus.rmsDb << '\n';
     }
 }
+void litePresentation()
+{
+    auto& clock = DAW::ApexPresentationClock::instance();
+    const int baseline = clock.getActiveReceiverCountForTesting();
+    Processor p; p.prepareToPlay(48000, 800);
+    juce::Component desktop, window, surface;
+    desktop.setSize(760, 460);
+    desktop.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+    desktop.setVisible(true);
+    require(desktop.getPeer() != nullptr && desktop.isShowing(), "JUCE desktop peer is not showing");
+
+    // PluginInstanceCore installs the editor on a visible surface before
+    // showing its embedded window. Only the lightweight ancestor changes.
+    desktop.addChildComponent(window);
+    window.setBounds(desktop.getLocalBounds());
+    window.addAndMakeVisible(surface);
+    surface.setBounds(window.getLocalBounds());
+    std::unique_ptr<juce::AudioProcessorEditor> base(p.createEditor());
+    auto* editor = dynamic_cast<Editor*>(base.get());
+    require(editor != nullptr, "Missing Lite De-Esser editor");
+    surface.addAndMakeVisible(*editor);
+    require(editor->isVisible() && !editor->isShowing() && clock.getActiveReceiverCountForTesting() == baseline,
+            "Hidden host activated editor updates");
+    window.setVisible(true);
+    require(editor->isShowing() && clock.getActiveReceiverCountForTesting() == baseline + 1,
+            "Showing embedded host did not start editor updates");
+    window.setVisible(false);
+    require(!editor->isShowing() && clock.getActiveReceiverCountForTesting() == baseline,
+            "Hiding embedded host did not stop editor updates");
+    window.setVisible(true);
+    require(editor->isShowing() && clock.getActiveReceiverCountForTesting() == baseline + 1,
+            "Restoring embedded host did not restart editor updates");
+
+    // 800 samples at 48 kHz per 60 Hz presentation tick. Leave meter
+    // consumption to the editor until its display has settled.
+    juce::AudioBuffer<float> audio(2, 800);
+    juce::MidiBuffer midi;
+    require(editor->visual().displayedDetectorDb() <= -72.f, "Detector did not start at its floor");
+    for (int frame = 0; frame < 30; ++frame)
+    {
+        tone(audio, 48000, 7000, .01f, frame * 800);
+        p.processBlock(audio, midi);
+        clock.executePresentationTickForTesting();
+    }
+    const float shown = editor->visual().displayedDetectorDb();
+    tone(audio, 48000, 7000, .01f, 30 * 800);
+    p.processBlock(audio, midi);
+    const auto meter = p.consumeMeter();
+    const float detected = juce::Decibels::gainToDecibels(meter.detectorGain);
+    require(detected > -46.f && detected < -39.f, "Detector missed the quiet high band");
+    require(std::abs(shown - detected) < 1.f, "Presentation ticks did not display below-threshold signal");
+    require(meter.reductionDb == 0 && editor->visual().displayedReduction() == 0,
+            "Below-threshold signal produced false reduction");
+    base.reset();
+    require(clock.getActiveReceiverCountForTesting() == baseline, "Closing visible editor leaked updates");
+    std::cout << "Lite embedded show / hide / restore, detector " << shown << " dBFS, zero reduction: PASS\n";
+}
 #endif
 void dsp()
 {
@@ -223,6 +280,7 @@ int main(int argc, char** argv)
         output.createDirectory(); dsp(); persistence();
        #if defined(APEX_LITE) && APEX_LITE
         runLiteDeEsserBusTests();
+        litePresentation();
        #endif
         gui(output);
         std::cout << checks << " assertions; zero failures\n"; return 0;

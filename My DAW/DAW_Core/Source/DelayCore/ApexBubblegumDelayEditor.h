@@ -332,7 +332,14 @@ private:
         const double bpm=processor_.getHostTempoForDisplay();
         std::array<float,ParameterCount> values{};
         for(int i=0;i<ParameterCount;++i) values[i]=processor_.getParameterAt(i).getValue();
-        if(values!=lastValues || bpm!=lastBpm) {
+       #if defined(APEX_LITE) && APEX_LITE
+        // Host tempo does not drive millisecond or manual-BPM delays.
+        // A sync change is also captured in values, even at constant BPM.
+        const bool tempoChanged=bpm!=lastBpm && processor_.getParameterAt(SyncMode).getUnits()==1.0f;
+       #else
+        const bool tempoChanged=bpm!=lastBpm;
+       #endif
+        if(values!=lastValues || tempoChanged) {
             lastValues=values; lastBpm=bpm;
             const auto settings=processor_.readSettings();
             const double ms=processor_.getEffectiveDelayMsForDisplay();
