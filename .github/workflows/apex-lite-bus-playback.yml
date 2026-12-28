@@ -1,4 +1,4 @@
-name: APEX Lite vocal bus plugins vs 1081 on 4 GB Android
+name: APEX Lite eight-insert replication vs 1081 on 4 GB Android
 on:
   push:
     branches: [qa/lite-final-1081-20261228]
@@ -11,7 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layers: [warm7-ab, warm7-ba, warm8-ab, warm8-ba, warm9-ab, warm9-ba, warm21-ab, warm21-ba]
+        layers: [warm8-ab, warm8-ba]
+        trial: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 33
     steps:
@@ -37,7 +38,7 @@ jobs:
           python3 -m pip install pillow
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Play matched 100 second trials with 7, 8, 9 and 21 active inserts
+      - name: Play matched 100 second trials with eight active inserts
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
@@ -55,7 +56,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: APEX-Lite-Sustained-${{ matrix.layers }}
+          name: APEX-Lite-Sustained-${{ matrix.layers }}-${{ matrix.trial }}
           path: results/
           if-no-files-found: error
           retention-days: 5
