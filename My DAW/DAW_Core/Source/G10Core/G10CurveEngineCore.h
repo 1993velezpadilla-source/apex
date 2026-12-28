@@ -2,6 +2,15 @@
 #include <JuceHeader.h>
 #include "G10Types.h"
 
+// Clang vectors lower to NEON on ARM64 and SSE on the emulator. GCC with
+// FP contraction can select a different fused product in the scalar SVF.
+#if defined(APEX_LITE) && APEX_LITE && (defined(__aarch64__) || defined(__SSE2__)) \
+    && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12 && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
+ #define APEX_G10_PACKED_SVF 1
+#else
+ #define APEX_G10_PACKED_SVF 0
+#endif
+
 namespace APEX {
 namespace G10 {
 
@@ -50,6 +59,11 @@ public:
     {
         const float w = juce::MathConstants<float>::pi * juce::jmax (1.0f, f0Hz) / juce::jmax (1.0f, sampleRate);
         g_ = std::tan (juce::jmin (w, juce::MathConstants<float>::pi * 0.4999f));
+        retuneQ (q);
+    }
+
+    void retuneQ (float q) noexcept
+    {
         k_ = 1.0f / juce::jmax (0.05f, q);
         const float den = 1.0f + g_ * (g_ + k_);
         a1_ = 1.0f / den;
@@ -93,6 +107,9 @@ public:
     }
 
 private:
+   #if APEX_G10_PACKED_SVF
+    friend class G10CurveEngineCore;
+   #endif
     float g_ = 0.0f, k_ = 0.0f, a1_ = 0.0f, a2_ = 0.0f, a3_ = 0.0f;
     float ic1eq_ = 0.0f, ic2eq_ = 0.0f;
 };
@@ -186,7 +203,7 @@ public:
         }
         smoothedDb_ = targetDb_;
         lastCoeffDb_ = smoothedDb_;
-        recomputeCoefficients();
+        recomputeCoefficients (true);
         updateMixGains();
     }
 
@@ -311,6 +328,7 @@ public:
 private:
    #if defined(APEX_LITE) && APEX_LITE
     friend class G10AnalogChainCore;
+    friend class G10CurveEngineCore;
    #endif
     G10CurveFamily family_ = G10CurveFamily::Focus1k;
     double sampleRate_ = 44100.0;
@@ -437,7 +455,7 @@ private:
     // and compound/support structure — ten intentionally different designs.
     // -----------------------------------------------------------------------
 
-    void recomputeCoefficients() noexcept
+    void recomputeCoefficients ([[maybe_unused]] bool preparing = false) noexcept
     {
         const float db = smoothedDb_;
         q_ = qLaw (family_, db);
@@ -506,6 +524,26 @@ private:
                 break;
             }
         }
+
+       #if defined(APEX_LITE) && APEX_LITE
+        // During a ramp only section A's Q or the AIR shelf can change.
+        // All SVF frequencies, SHINE's Q, secondary and support tunings are
+        // fixed for this family and rate. prepare() always designs them all.
+        if (! preparing)
+        {
+            if (family_ == G10CurveFamily::Air16k)
+            {
+                shelf_[0].setCoefficients (f0A_, q_, (float) sampleRate_, db);
+                shelf_[1].copyCoefficientsFrom (shelf_[0]);
+            }
+            else if (family_ != G10CurveFamily::Shine8k)
+            {
+                secA_[0].retuneQ (q_);
+                secA_[1].copyCoefficientsFrom (secA_[0]);
+            }
+            return;
+        }
+       #endif
 
         // Design once for both channels. Copy coefficients only, never delay
         // state. AIR uses the shelf instead of the first SVF.
@@ -642,13 +680,20 @@ public:
             {
                 for (int ch = 0; ch < chans; ++ch)
                     if (auto* d = channelData[ch])
+                    {
+                        int first = 0;
+                       #if APEX_G10_PACKED_SVF
+                        if (numSamples >= 128 && count >= 5)
+                            first = processPackedPrefix (active, count, d, ch, numSamples);
+                       #endif
                         for (int s = 0; s < numSamples; ++s)
                         {
                             float x = d[s];
-                            for (int i = 0; i < count; ++i)
+                            for (int i = first; i < count; ++i)
                                 x = bands_[active[i]].applyShaping (x, ch);
                             d[s] = std::abs (x) < 1.0e-30f ? 0.0f : x;
                         }
+                    }
                 return;
             }
             // Same per-sample trajectory as the general path, shared across
@@ -749,6 +794,119 @@ public:
     G10BandEngine& getBand (int bandIndex) noexcept { return bands_[bandIndex]; }
 
 private:
+   #if APEX_G10_PACKED_SVF
+    // Each lane is one *section*, never another channel or another sample
+    // of the same feedback loop. At tick t, lane j processes sample t-j.
+    // Prime and drain within the same call so there is no added latency,
+    // no padding, and exactly n state updates even on a partial block.
+    struct Section
+    {
+        G10SvfSection* filter;
+        float gain;
+        bool low;
+
+        float process (float x) const noexcept
+        {
+            float l, b, h;
+            filter->process (x, l, b, h);
+            return x + gain * (low ? l : b);
+        }
+    };
+
+    using Quad = float __attribute__((vector_size(16)));
+    struct FourSections
+    {
+        Quad a1{}, a2{}, a3{}, k{}, z1{}, z2{}, gain{};
+        using Mask = int __attribute__((vector_size(16)));
+        Mask low{};
+
+        explicit FourSections (const Section* stages) noexcept
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto& state = *stages[i].filter;
+                a1[i] = state.a1_; a2[i] = state.a2_; a3[i] = state.a3_;
+                k[i] = state.k_; z1[i] = state.ic1eq_; z2[i] = state.ic2eq_;
+                gain[i] = stages[i].gain;
+                low[i] = stages[i].low ? -1 : 0;
+            }
+        }
+
+        Quad process (Quad x) noexcept
+        {
+            // Keep the exact SVF operation order and the per-state
+            // denormal floor from G10SvfSection::process.
+            const auto flush = [] (Quad v) noexcept
+            {
+                return ((v < 1.0e-30f) & (v > -1.0e-30f)) ? Quad{} : v;
+            };
+            const Quad v3 = x - z2;
+            const Quad v1 = a1 * z1 + a2 * v3;
+            const Quad v2 = z2 + a2 * z1 + a3 * v3;
+            z1 = flush (2.0f * v1 - z1);
+            z2 = flush (2.0f * v2 - z2);
+            const Quad band = v1 * k;
+            return x + gain * (low ? v2 : band);
+        }
+
+        void store (const Section* stages) const noexcept
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                stages[i].filter->ic1eq_ = z1[i];
+                stages[i].filter->ic2eq_ = z2[i];
+            }
+        }
+    };
+
+    int processPackedPrefix (const int* active, int count, float* d, int ch, int n) noexcept
+    {
+        // Build eight settled sections from whole bands only. SHINE and
+        // AIR keep their original high-shelf and biquad paths. Inactive
+        // filters retain their old histories, just as in applyShaping().
+        Section stages[8];
+        int used = 0, first = 0;
+        while (used < 8)
+        {
+            if (first >= count || active[first] >= (int) G10CurveFamily::Shine8k)
+                return 0;
+            auto& b = bands_[active[first++]];
+            const bool low = b.gainWeightB_ > 0.0f;
+            const bool support = b.supportWeight_ > 0.0f;
+            if (used + 1 + (int) low + (int) support > 8) return 0;
+            stages[used++] = { &b.secA_[ch], b.gainA_, false };
+            if (low)     stages[used++] = { &b.secB_[ch], b.gainB_, true };
+            if (support) stages[used++] = { &b.support_[ch], b.supportGain_, false };
+        }
+
+        for (int i = 0; i < 7; ++i)
+            for (int j = 0; j < 7 - i; ++j)
+                d[i] = stages[j].process (d[i]);
+
+        FourSections a (stages), b (stages + 4);
+        Quad x { 0.0f, d[6], d[5], d[4] }, y { d[3], d[2], d[1], d[0] };
+        for (int i = 7; i < n; ++i)
+        {
+            x[0] = d[i];
+            const Quad u = a.process (x);
+            const Quad v = b.process (y);
+            d[i - 7] = v[3];
+            x = __builtin_shufflevector (u, u, 3, 0, 1, 2);
+            y = __builtin_shufflevector (u, v, 3, 4, 5, 6);
+        }
+        a.store (stages);
+        b.store (stages + 4);
+        for (int i = 7; i >= 1; --i)
+        {
+            float v = i < 4 ? x[i] : y[i - 4];
+            for (int j = i; j < 8; ++j)
+                v = stages[j].process (v);
+            d[n - i] = v;
+        }
+        return first;
+    }
+   #endif
+
     double sampleRate_ = 44100.0;
     int maxBlockSize_ = 512;
     int numChannels_ = 2;
@@ -769,3 +927,5 @@ private:
 
 } // namespace G10
 } // namespace APEX
+
+#undef APEX_G10_PACKED_SVF

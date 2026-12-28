@@ -153,12 +153,170 @@ bool checkDualMono (double rate, int factor)
     }
     return true;
 }
+
+// Force the long-block settled path, then alternate tiny and large blocks.
+// A delayed section or missing state write-back will corrupt the next call.
+bool checkSettledCascade (double rate)
+{
+    G10CurveEngineCore a, b;
+    constexpr int blocks[] { 127, 128, 129, 1, 192, 256, 448, 512, 1023, 2048 };
+    constexpr float db[] { -9.f, .6f, 1.f, 0.f, 0.f, 0.f, 3.f, 8.f, 6.f, 9.f };
+    float x[2][capacity], y[2][capacity];
+    float* both[] { x[0], x[1] };
+    for (auto* eq : { &a, &b })
+    {
+        eq->prepare (rate * 2, capacity, 2);
+        for (int i = 0; i < kNumBands; ++i)
+            eq->setBandTargetGainDb (i, db[i]);
+        eq->reset();
+    }
+    for (int pass = 0; pass < 4; ++pass)
+    {
+        if (pass == 1 || pass == 3)
+            for (auto* eq : { &a, &b })
+                eq->setBandTargetGainDb (pass == 1 ? 1 : 6, pass == 1 ? -4.f : 0.f);
+        if (pass == 2)
+            for (auto* eq : { &a, &b }) eq->reset();
+        for (const auto n : blocks)
+        {
+            for (int i = 0; i < n; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    x[ch][i] = y[ch][i] = (float) ((i * (ch + 13)) % 91 - 45) * .004f;
+            a.processBlock (both, 2, n);
+            for (int at = 0; at < n; at += 31)
+            {
+                float* slice[] { y[0] + at, y[1] + at };
+                b.processBlock (slice, 2, juce::jmin (31, n - at));
+            }
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < n; ++i)
+                {
+                    if (! std::isfinite (x[ch][i]) || x[ch][i] != y[ch][i]) return false;
+                    ++checks;
+                }
+        }
+    }
+    return true;
+}
+
+// An incoming mono view can be narrower than the prepared stereo bus. Keep
+// the missing right history intact, including after a control move.
+bool checkNarrowView (double rate)
+{
+    G10MiniEqCore stereo, left, right;
+    stereo.prepare (rate, 2);
+    left.prepare (rate, 1);
+    right.prepare (rate, 1);
+    G10MiniEqCore::Targets shape;
+    shape.hpfNorm = .19f;
+    shape.bell[0].enabled = true;
+    shape.bell[0].gainDb = 7.5f;
+    shape.bell[0].freqNorm = .71f;
+    shape.bell[0].qNorm = .4f;
+    constexpr int n = 512;
+    float x[2][n], y[2][n];
+    for (int block = 0; block < 120; ++block)
+    {
+        const bool mono = block == 62 || block == 64;
+        if (block == 62) shape.bell[0].gainDb = -3.f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float input = .1f * std::sin (.05f * i);
+            x[0][i] = y[0][i] = input;
+            x[1][i] = y[1][i] = block == 60 && i == n - 1 ? -.37f : input;
+        }
+        float* channels[] { x[0], mono ? nullptr : x[1] };
+        stereo.processBlock (channels, n, shape, mono ? 1 : 2);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            // The mono reference follows the shared ramps only for the left channel
+            // after the layout change. An absent right buffer must be untouched.
+            float* d = y[ch];
+            auto& engine = ch == 0 ? left : right;
+            if (ch == 0 || ! mono)
+                engine.processBlock (&d, n, shape);
+            if (ch == 0 || block < 62 || mono)
+            {
+                if (std::memcmp (d, x[ch], sizeof (y[ch])) != 0) return false;
+                checks += n;
+            }
+            else
+                for (float sample : x[ch]) if (! std::isfinite (sample)) return false;
+        }
+    }
+    return true;
+}
+
+#if defined(APEX_LITE) && APEX_LITE
+// Reopening after all stages leave must start at the same point regardless
+// of how many samples remained in the block at the end of the fade.
+bool checkReentry (double rate)
+{
+    G10MiniEqCore whole, split;
+    whole.prepare (rate, 1);
+    split.prepare (rate, 1);
+    G10MiniEqCore::Targets t;
+    constexpr int n = 1024;
+    float a[n], b[n];
+    const int span = (int) (rate / (n * 5)) + 2;
+    for (int k = 0; k < 3 * span; ++k)
+    {
+        t.hpfNorm = k < span ? .21f : k < 2 * span ? 0.f : .3f;
+        for (int i = 0; i < n; ++i)
+            a[i] = b[i] = .2f * std::sin (.027f * (i + k * n));
+        float* p = a;
+        whole.processBlock (&p, n, t);
+        for (int i = 0; i < n; ++i)
+        {
+            float* q = b + i;
+            split.processBlock (&q, 1, t);
+            if (! std::isfinite (a[i]) || a[i] != b[i]) return false;
+            ++checks;
+        }
+    }
+    return true;
+}
+
+// Enabling the low-pass must not temporarily bypass the earlier high-pass.
+// Drive the high-pass to rest with DC, then perform both LPF transitions.
+bool checkLowPassRamp (double rate)
+{
+    G10MiniEqCore mini;
+    mini.prepare (rate, 1);
+    G10MiniEqCore::Targets setting;
+    setting.hpfNorm = G10MiniEqCore::hpfNormFromHz (175.f);
+    float data[256];
+    float* mono = data;
+    const int halfSecond = (int) (rate / 512.0) + 1;
+    float peak = 0.0f;
+    for (int i = 0; i < 3 * halfSecond; ++i)
+    {
+        if (i == halfSecond) setting.lpfNorm = G10MiniEqCore::lpfNormFromHz (9000.f);
+        if (i == 2 * halfSecond) setting.lpfNorm = G10MiniEqCore::kLpfOffNorm;
+        for (auto& sample : data) sample = .25f;
+        mini.processBlock (&mono, 256, setting);
+        if (i < halfSecond) continue;
+        for (float sample : data)
+        {
+            if (! std::isfinite (sample)) return false;
+            peak = juce::jmax (peak, std::abs (sample));
+            ++checks;
+        }
+    }
+    std::printf ("Mini LPF transition at %.0f Hz, peak %.8g\n", rate, peak);
+    return peak < .001f;
+}
+#endif
 }
 
 int main()
 {
     for (double rate : { 44100., 48000., 96000., 192000. })
-        if (! checkBands (rate) || ! checkChannels (rate, 2) || ! checkChannels (rate, 4)
+        if (! checkSettledCascade (rate) || ! checkNarrowView (rate)
+           #if defined(APEX_LITE) && APEX_LITE
+            || ! checkLowPassRamp (rate) || ! checkReentry (rate)
+           #endif
+            || ! checkBands (rate) || ! checkChannels (rate, 2) || ! checkChannels (rate, 4)
             || ! checkDualMono (rate, 2) || ! checkDualMono (rate, 4))
         {
             std::fprintf (stderr, "G10 mismatch at %.0f Hz after %u checks\n", rate, checks);

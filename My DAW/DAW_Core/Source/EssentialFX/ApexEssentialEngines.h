@@ -126,25 +126,32 @@ public:
         return x*(1.+z*(-1./6.+z*(1./120.+z*(-1./5040.
                      +z*(1./362880.-z/39916800.)))));
     }
+private:
+    static constexpr double phaseOffset[] = {.083, .419, .758};
+    static double chorusDrift(double t, int voice) noexcept {
+        constexpr double driftRate[] = {.113, .157, .097};
+        return waveAt(t*driftRate[voice]+phaseOffset[voice]);
+    }
+    static float chorusTapMs(double t, int voice, double side, double drift,
+                             float hz, float depth, float delayMs, float width) noexcept {
+        // The middle singer stays closer to the centre. The two outside
+        // singers lean in different directions and drift independently.
+        constexpr double ratio[] = {.773, 1., 1.197};
+        constexpr double spread[] = {.34, -.106, .281};
+        constexpr float position[] = {-1.75f, .16f, 1.85f};
+        constexpr float travel[] = {4.5f, 3.2f, 3.9f};
+        const double angle = t*ratio[voice] + phaseOffset[voice]
+                           + side*.01*width*spread[voice] + .049*drift;
+        // Reduce excursion at high rates to avoid large pitch dives.
+        const float motion = float(waveAt(angle)) / std::max(1.f, hz*.92f);
+        return delayMs + depth*.01f*(position[voice]+travel[voice]*motion);
+    }
+public:
     static float tapMs(bool chorus, double t, int voice, int channel,
                        float hz, float depth, float delayMs, float width) noexcept {
         const double side = channel == 0 ? -.5 : .5;
-        if (chorus) {
-            // The middle singer stays closer to the centre. The two outside
-            // singers lean in different directions and drift independently.
-            constexpr double ratio[] = {.773, 1., 1.197};
-            constexpr double phaseOffset[] = {.083, .419, .758};
-            constexpr double spread[] = {.34, -.106, .281};
-            constexpr double driftRate[] = {.113, .157, .097};
-            constexpr float position[] = {-1.75f, .16f, 1.85f};
-            constexpr float travel[] = {4.5f, 3.2f, 3.9f};
-            const double drift = waveAt(t*driftRate[voice]+phaseOffset[voice]);
-            const double angle = t*ratio[voice] + phaseOffset[voice]
-                               + side*.01*width*spread[voice] + .049*drift;
-            // Reduce excursion at high rates to avoid large pitch dives.
-            const float motion = float(waveAt(angle)) / std::max(1.f, hz*.92f);
-            return delayMs + depth*.01f*(position[voice]+travel[voice]*motion);
-        }
+        if (chorus)
+            return chorusTapMs(t,voice,side,chorusDrift(t,voice),hz,depth,delayMs,width);
         // A curved sweep spends more time at the short end, opening the
         // notches across the upper mids. Keep the two sides phase related.
         const float wave = float(waveAt(t + side*.18));
@@ -160,6 +167,14 @@ public:
         const float intensity = depth*.01f;
         const float colour = chorus ? 1.f : std::min(1.f, intensity + std::abs(feedback));
         const float samplesPerMs = float(rate*.001);
+       #if defined(APEX_LITE) && APEX_LITE
+        // Each singer has its own drift, common to the two sides at this
+        // sample. Keep the stereo offsets and the delay lines independent.
+        double drift[3]{};
+        if (chorus)
+            for (int v=0; v<3; ++v)
+                drift[v] = chorusDrift(phase,v);
+       #endif
         for (int c=0; c<2; ++c) {
             auto& line = lines[size_t(c)];
             auto& state = tone[size_t(c)];
@@ -167,7 +182,12 @@ public:
             if (chorus) {
                 constexpr float weight[] = {.34f, .38f, .28f};
                 for (int v=0; v<3; ++v) {
+                   #if defined(APEX_LITE) && APEX_LITE
+                    const float ms = chorusTapMs(phase,v,c == 0 ? -.5 : .5,drift[v],
+                                                 hz,depth,delayMs,spreadOrFeedback);
+                   #else
                     const float ms = tapMs(true,phase,v,c,hz,depth,delayMs,spreadOrFeedback);
+                   #endif
                     delayed += weight[v]*line.readModulated(ms*samplesPerMs);
                 }
                 line.push(dry[c]);

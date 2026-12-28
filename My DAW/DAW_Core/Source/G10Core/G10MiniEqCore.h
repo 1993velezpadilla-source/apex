@@ -1,6 +1,11 @@
 #pragma once
 #include <JuceHeader.h>
 #include <complex>
+#if defined(APEX_LITE) && APEX_LITE
+ #include <cstdint>
+ #include <cstring>
+ #include <type_traits>
+#endif
 #include "G10CurveEngineCore.h" // frozen G10SvfSection (TPT SVF) reused for the clean filters
 
 namespace APEX {
@@ -42,7 +47,7 @@ namespace G10 {
 //     tuning (they are snapped on re-activation, never stepped).
 //   - Bypass:  the whole Mini EQ stage crossfades out when the processor's
 //     bypass engages.
-// Every stage uses a realtime-safe 10 ms mix/gain ramp, so entering/leaving
+// Every stage uses a realtime-safe 5 ms mix/gain ramp, so entering/leaving
 // OFF cannot click, and when everything is settled OFF the stage is skipped
 // entirely (block-level, zero cost, bit-identical to the frozen G10).
 //
@@ -261,8 +266,17 @@ public:
     */
     void processBlock (float* const* data, int numSamples, const Targets& targets) noexcept
     {
-        const int channels = numChannels_;
-        if (channels <= 0 || numSamples <= 0)
+        processBlock (data, numSamples, targets, numChannels_);
+    }
+
+    // An incoming host view can have fewer channels than preparation.
+    // Bound audio accesses to that view, but keep tuning synchronized on
+    // every prepared channel so a later stereo block uses the same keys.
+    void processBlock (float* const* data, int numSamples, const Targets& targets,
+                       int availableChannels) noexcept
+    {
+        const int channels = juce::jmin (availableChannels, numChannels_);
+        if (channels <= 0 || numSamples <= 0 || data == nullptr)
             return;
 
         // --- Settled-OFF skip (zero cost, bit-identical pass-through) -------
@@ -292,9 +306,77 @@ public:
         const float c = smoothCoeff_;
         const float butterQ = 0.70710678f;
 
+        const auto render = [this, data] (int sample, int count) noexcept
+        {
+            for (int ch = 0; ch < count; ++ch)
+            {
+                float x = data[ch][sample];
+                const float dry = x;
+
+                // HPF (2nd-order Butterworth, true OFF via mix ramp).
+                if (hpfMix_ != 0.0f)
+                {
+                    auto& svf = hpfSvf_[ch];
+                    float low, band, high;
+                    svf.process (x, low, band, high);
+                    x = dry * (1.0f - hpfMix_) + high * hpfMix_;
+                }
+
+                // Bells 1..3 (clean RBJ peaking; skipped at 0 dB / disabled).
+                for (int i = 0; i < kMaxBells; ++i)
+                {
+                    if (bellMix_[i] == 0.0f)
+                        continue;
+                    const float gainDb = bellSmoothedGainDb_[i];
+                    if (gainDb == 0.0f)
+                        continue; // enabled at exactly 0 dB: no sample difference
+
+                    auto& bq = bellBiquads_[i][ch];
+                    const float dryBell = x;
+                    const float wetBell = bq.process (x);
+                    x = dryBell * (1.0f - bellMix_[i]) + wetBell * bellMix_[i];
+                }
+
+                // LPF (2nd-order Butterworth, true OFF via mix ramp).
+                if (lpfMix_ != 0.0f)
+                {
+                    auto& svf = lpfSvf_[ch];
+                    float low, band, high;
+                    svf.process (x, low, band, high);
+                   #if defined(APEX_LITE) && APEX_LITE
+                    // Only fade this stage. Returning to the original input
+                    // would bypass the HPF and bells until the ramp completes.
+                    x = x * (1.0f - lpfMix_) + low * lpfMix_;
+                   #else
+                    x = dry * (1.0f - lpfMix_) + low * lpfMix_;
+                   #endif
+                }
+
+                // Final bypass crossfade (whole Mini EQ out of circuit).
+                data[ch][sample] = dry * (1.0f - bypassMix_) + x * bypassMix_;
+            }
+        };
+
+       #if defined(APEX_LITE) && APEX_LITE
+        if (controlsStationary (targets))
+        {
+            const auto bytes = static_cast<std::size_t> (numSamples) * sizeof (float);
+            const bool share = channels == 2 && canShareProcessing (data, bytes);
+            const int count = share ? 1 : channels;
+            for (int sample = 0; sample < numSamples; ++sample)
+                render (sample, count);
+            if (share)
+            {
+                visitChannelPairs ([] (auto& pair) noexcept { pair[1] = pair[0]; return true; });
+                std::memcpy (data[1], data[0], bytes);
+            }
+            return;
+        }
+       #endif
+
         for (int sample = 0; sample < numSamples; ++sample)
         {
-            // Per-sample smoothed ramps (the 10 ms time constant is per
+            // Per-sample smoothed ramps (the 5 ms time constant is per
             // SAMPLE — advancing per block would stretch it to ~5 s).
             // OFF-transition rule: while a stage is crossfading OUT its
             // parameters stay FROZEN at the last active tuning (only the mix
@@ -354,7 +436,7 @@ public:
                 hpfCoeffNorm_ = hpfSmoothedNorm_;
                 const float fc = hpfHzFromNorm (hpfCoeffNorm_);
                 hpfSvf_[0].setCoefficients (fc, butterQ, (float) sampleRate_);
-                for (int ch = 1; ch < channels; ++ch)
+                for (int ch = 1; ch < numChannels_; ++ch)
                     hpfSvf_[ch].copyCoefficientsFrom (hpfSvf_[0]);
             }
             if (lpfMix_ != 0.0f && lpfCoeffNorm_ != lpfSmoothedNorm_)
@@ -362,7 +444,7 @@ public:
                 lpfCoeffNorm_ = lpfSmoothedNorm_;
                 const float fc = lpfHzFromNorm (lpfCoeffNorm_);
                 lpfSvf_[0].setCoefficients (fc, butterQ, (float) sampleRate_);
-                for (int ch = 1; ch < channels; ++ch)
+                for (int ch = 1; ch < numChannels_; ++ch)
                     lpfSvf_[ch].copyCoefficientsFrom (lpfSvf_[0]);
             }
             for (int i = 0; i < kMaxBells; ++i)
@@ -375,51 +457,21 @@ public:
                 const float fc = bellHzFromNorm (key.freq);
                 const float q = bellQFromNorm (key.q);
                 bellBiquads_[i][0].setCoefficients (fc, q, (float) sampleRate_, key.gain);
-                for (int ch = 1; ch < channels; ++ch)
+                for (int ch = 1; ch < numChannels_; ++ch)
                     bellBiquads_[i][ch].copyCoefficientsFrom (bellBiquads_[i][0]);
             }
 
-            for (int ch = 0; ch < channels; ++ch)
+            render (sample, channels);
+           #if defined(APEX_LITE) && APEX_LITE
+            // Freeze at the first fully dry sample. Advancing the cutoff
+            // for the remainder of this block makes the next activation
+            // depend on which callback size happened to finish the fade.
+            if (targetsAllOff && isSettledOff())
             {
-                float x = data[ch][sample];
-                const float dry = x;
-
-                // HPF (2nd-order Butterworth, true OFF via mix ramp).
-                if (hpfMix_ != 0.0f)
-                {
-                    auto& svf = hpfSvf_[ch];
-                    float low, band, high;
-                    svf.process (x, low, band, high);
-                    x = dry * (1.0f - hpfMix_) + high * hpfMix_;
-                }
-
-                // Bells 1..3 (clean RBJ peaking; skipped at 0 dB / disabled).
-                for (int i = 0; i < kMaxBells; ++i)
-                {
-                    if (bellMix_[i] == 0.0f)
-                        continue;
-                    const float gainDb = bellSmoothedGainDb_[i];
-                    if (gainDb == 0.0f)
-                        continue; // enabled at exactly 0 dB: no sample difference
-
-                    auto& bq = bellBiquads_[i][ch];
-                    const float dryBell = x;
-                    const float wetBell = bq.process (x);
-                    x = dryBell * (1.0f - bellMix_[i]) + wetBell * bellMix_[i];
-                }
-
-                // LPF (2nd-order Butterworth, true OFF via mix ramp).
-                if (lpfMix_ != 0.0f)
-                {
-                    auto& svf = lpfSvf_[ch];
-                    float low, band, high;
-                    svf.process (x, low, band, high);
-                    x = dry * (1.0f - lpfMix_) + low * lpfMix_;
-                }
-
-                // Final bypass crossfade (whole Mini EQ out of circuit).
-                data[ch][sample] = dry * (1.0f - bypassMix_) + x * bypassMix_;
+                resetFilterStates();
+                return;
             }
+           #endif
         }
     }
 
@@ -533,6 +585,68 @@ private:
         return std::abs (next - target) < 1.0e-7f ? target : next;
     }
 
+   #if defined(APEX_LITE) && APEX_LITE
+    // The stereo bus often carries identical centered vocals. A return
+    // to identical input may still have stereo tails, so compare every
+    // delay line as well as the current samples. Never fold an aliased view.
+    bool canShareProcessing (float* const* data, std::size_t bytes) noexcept
+    {
+        const auto l = reinterpret_cast<std::uintptr_t> (data[0]);
+        const auto r = reinterpret_cast<std::uintptr_t> (data[1]);
+        if ((l < r ? r - l : l - r) < bytes || std::memcmp (data[0], data[1], bytes) != 0)
+            return false;
+        static_assert (sizeof (G10SvfSection) == 7 * sizeof (float)
+                       && sizeof (CleanBellBiquad) == 7 * sizeof (float));
+        return visitChannelPairs ([] (const auto& pair) noexcept
+        {
+            static_assert (std::is_trivially_copyable_v<std::decay_t<decltype (pair[0])>>);
+            return std::memcmp (&pair[0], &pair[1], sizeof (pair[0])) == 0;
+        });
+    }
+
+    template <typename Visit>
+    bool visitChannelPairs (Visit visit) noexcept
+    {
+        if (! visit (hpfSvf_) || ! visit (lpfSvf_)) return false;
+        for (auto& bell : bellBiquads_)
+            if (! visit (bell)) return false;
+        return true;
+    }
+
+    // A one-pole may reach a fixed point one or more ULPs short of its
+    // target. Test the same update on copies, never approximate a ramp.
+    // If one parameter can move, the normal sample loop owns all updates.
+    bool controlsStationary (const Targets& t) const noexcept
+    {
+        const auto settled = [this] (float mix, bool enabled) noexcept
+        {
+            const float previous = mix;
+            advanceMix (mix, enabled ? 1.0f : 0.0f, smoothCoeff_);
+            return mix == previous;
+        };
+        if (! settled (bypassMix_, ! t.bypass)
+            || ! settled (hpfMix_, t.hpfNorm > 0.0f)
+            || ! settled (lpfMix_, t.lpfNorm < 1.0f)
+            || smooth (hpfSmoothedNorm_, t.hpfNorm, smoothCoeff_) != hpfSmoothedNorm_
+            || smooth (lpfSmoothedNorm_, t.lpfNorm, smoothCoeff_) != lpfSmoothedNorm_)
+            return false;
+
+        for (int i = 0; i < kMaxBells; ++i)
+        {
+            const auto& b = t.bell[i];
+            const bool active = b.enabled && ! b.bypassed;
+            if (! settled (bellMix_[i], active))
+                return false;
+            if (active && (bellMix_[i] == 0.0f
+                || smooth (bellSmoothedFreqNorm_[i], b.freqNorm, smoothCoeff_) != bellSmoothedFreqNorm_[i]
+                || smooth (bellSmoothedGainDb_[i], b.gainDb, smoothCoeff_) != bellSmoothedGainDb_[i]
+                || smooth (bellSmoothedQNorm_[i], b.qNorm, smoothCoeff_) != bellSmoothedQNorm_[i]))
+                return false;
+        }
+        return true;
+    }
+
+   #endif
     void resetFilterStates() noexcept
     {
         for (auto& s : hpfSvf_) s.reset();
