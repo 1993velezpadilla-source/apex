@@ -1,7 +1,7 @@
-name: APEX Lite ARM64 Boost and DSP checks
+name: APEX Lite ARM64 EQ, dynamics and echo checks
 on:
   push:
-    branches: [qa/lite-boost-arm27]
+    branches: [qa/lite-boost-more27]
     paths: ['.github/workflows/apex-lite-g10-check.yml']
 permissions:
   contents: read
@@ -13,17 +13,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Prepare both DSP revisions and pinned FFT dependencies
-        run: |
-          git worktree add ../original e48c3829ec1ef0c2eaf78c727d325319da7c8bfe
-          dependency='My DAW/DAW_Core/Source/ThirdParty/signalsmith-linear'
-          git submodule update --init -- "$dependency"
-          # Check the two revisions use the same pinned FFT before sharing it.
-          test "$(git rev-parse "HEAD:$dependency")" = "$(git -C ../original rev-parse "HEAD:$dependency")"
-          if [[ -d "../original/$dependency" ]]; then rmdir "../original/$dependency"; fi
-          ln -s "$PWD/$dependency" "../original/$dependency"
-          test -s "../original/$dependency/fft.h"
       - name: Install the matching Android NDK
         run: |
           if [[ ! -d "$ANDROID_HOME/ndk/26.3.11579264" ]]; then
@@ -41,52 +30,45 @@ jobs:
           echo "CXX=$cxx" >> "$GITHUB_ENV"
           # Bionic executables run statically under QEMU and require TLS alignment.
           echo 'extern "C" { alignas(64) thread_local volatile unsigned char nativeTlsPad[64] = {1}; }' > tls.cpp
-      - name: Compare the 1071 and candidate ARM64 restoration and Genesis engines
-        id: compare
+
+      - name: Check analytic EQ and delay paths with Clang and Android ARM64
         run: |
           src='My DAW/DAW_Core/Source'
-          for revision in original candidate; do
-            dir="$src"
-            if [[ "$revision" == original ]]; then dir="../original/$src"; fi
-            "$CXX" -I"$dir" -std=c++17 -O3 -UNDEBUG -DAPEX_LITE=1 -static -Wl,--undefined=nativeTlsPad tls.cpp probes/arm.cpp -o check
-            qemu-aarch64 -cpu max ./check "$revision.raw"
+          for variant in 0 1; do
+            opts=(-std=c++17 -O3 -UNDEBUG -DAPEX_LITE=$variant -static -Wl,--undefined=nativeTlsPad tls.cpp)
+            "$CXX" "${opts[@]}" -I"$src/ParametricEQCore" probes/prism.cpp -o peq
+            qemu-aarch64 -cpu max ./peq > "prism-$variant.raw"
+            "$CXX" "${opts[@]}" -I"$src/DelayCore" -I"$src/ReverieCore" probes/echo.cpp -o echoCheck
+            qemu-aarch64 -cpu max ./echoCheck "echo-$variant.raw"
           done
-          sha256sum original.raw candidate.raw
-          python3 - <<'PY'
-          import array, math
-          def read(path):
-              values = array.array('f')
-              with open(path, 'rb') as f:
-                  values.frombytes(f.read())
-              assert len(values) == 4 * 24576 * 14
-              assert all(map(math.isfinite, values))
-              return values
-          before, after = read('original.raw'), read('candidate.raw')
-          for name, first, last in [('Still Voice',0,4),('Room Lift',4,8),('Crest Repair',8,10),('Genesis',10,14)]:
-              pairs = [(before[i],after[i]) for i in range(len(after)) if first <= i%14 < last]
-              changes = sum(a!=b for a,b in pairs)
-              peak = max(abs(a-b) for a,b in pairs)
-              print(f"{name}: values={len(pairs)} different={changes} peak_absolute_error={peak:.9g}")
-          PY
-          cmp original.raw candidate.raw
-      - name: Check G10, Boost, Bubblegum Limiter, Restoration, and Genesis
-        if: success() || (failure() && steps.compare.outcome == 'failure')
+          sha256sum *.raw
+          wc -c *.raw
+          python3 - <<'CHECK'
+          import array,math
+          def blocks(f):
+              while data:=f.read(65536):
+                  v=array.array('f')
+                  v.frombytes(data)
+                  yield v
+          for name in ['prism','echo']:
+              changed,peak=0,0.
+              with open(name+'-0.raw','rb') as a,open(name+'-1.raw','rb') as b:
+                  for first,second in zip(blocks(a),blocks(b)):
+                      if first.tobytes()==second.tobytes(): continue
+                      for x,y in zip(first,second):
+                          if x==y or (math.isnan(x) and math.isnan(y)): continue
+                          changed+=1
+                          peak=max(peak,abs(x-y))
+              print(name,'changed',changed,'peak',peak)
+          CHECK
+          cmp prism-0.raw prism-1.raw
+          cmp echo-0.raw echo-1.raw
+      - name: Check Opto, Precision C and delay
+        if: always()
         run: |
-          root='My DAW/DAW_Core'
-          tests="$root/Tests/Standalone"
-          rc=0
-          for t in "$tests/G10MovingBandsTests.cpp" Android/Tests/LiteG10PackedTests.cpp \
-                   Android/Tests/LiteG10AAExactTests.cpp Android/Tests/LiteBoostTests.cpp \
-                   "$tests/ApexBubblegumLimiterTests.cpp" "$tests/RestorationHistoryTests.cpp" \
-                   "$tests/Genesis/ColourTests.cpp" "$tests/Genesis/LimiterTests.cpp"; do
-            echo "::group::$t"
-            if "$CXX" -Iprobes -I"$root/Source/GenesisCore" -std=c++17 -O3 -UNDEBUG -DAPEX_LITE=1 -static -Wl,--undefined=nativeTlsPad tls.cpp "$t" -o check &&
-               qemu-aarch64 -cpu max ./check; then
-              echo "PASS $t"
-            else
-              echo "::error::$t failed"
-              rc=1
-            fi
-            echo "::endgroup::"
+          tests='My DAW/DAW_Core/Tests/Standalone'
+          for t in ApexBubblegumDelayTests ApexPrecisionCharacterOversamplingTests ApexPrecisionC3CoreTests ApexOptoLevelerCoreTests; do
+            "$CXX" -std=c++17 -O3 -UNDEBUG -DAPEX_LITE=1 -static -Wl,--undefined=nativeTlsPad tls.cpp "$tests/$t.cpp" -o check
+            qemu-aarch64 -cpu max ./check
+            echo "PASS $t"
           done
-          exit "$rc"
