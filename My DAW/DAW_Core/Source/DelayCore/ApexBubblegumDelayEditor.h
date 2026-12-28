@@ -339,7 +339,8 @@ private:
        #else
         const bool tempoChanged=bpm!=lastBpm;
        #endif
-        if(values!=lastValues || tempoChanged) {
+        // All 17 normalised values can be zero on the first tick.
+        if(lastBpm<0 || values!=lastValues || tempoChanged) {
             lastValues=values; lastBpm=bpm;
             const auto settings=processor_.readSettings();
             const double ms=processor_.getEffectiveDelayMsForDisplay();
