@@ -1,7 +1,7 @@
 name: APEX Lite 1079 vs 1077 on 4 GB Android
 on:
   push:
-    branches: [qa/lite-1079-play]
+    branches: [qa/lite-1079-repeat2]
     paths: ['.github/workflows/apex-lite-bus-playback.yml']
 permissions:
   contents: read
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layers: [offon, onoff, warmoffon, warmonoff, oldoffon, oldonoff, warmoldoffon, warmoldonoff, vocal, vocalreverse, normal, reverse, stress, stressreverse, perf, perfreverse, scope]
+        layers: [warmoldonoff, perf]
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     steps:
@@ -49,7 +49,9 @@ jobs:
           cores: 2
           ram-size: 4096M
           emulator-options: -no-window -gpu off -no-snapshot -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
-          script: python3 Android/scripts/lite_bus_playback.py ${{ matrix.layers }}
+          script: |
+            sleep 36
+            python3 Android/scripts/lite_bus_playback.py ${{ matrix.layers }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
