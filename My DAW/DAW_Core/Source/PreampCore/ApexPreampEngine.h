@@ -71,6 +71,20 @@ public:
        #endif
         inputPeak_=outputPeak_=0;
         const bool smoothing=current_!=target_;
+       #if defined(APEX_LITE) && APEX_LITE
+        // The vocal bus often runs unchanged for the entire song. Each
+        // channel is independent until the peak reduction. Respect aliased
+        // views and moving controls by retaining their per-sample ordering.
+        if(!smoothing && (!right || (l<r?r-l:l-r)>=bytes)){
+            processSteady(channels_[0],left,samples);
+            if(right)processSteady(channels_[1],right,samples);
+            if(duplicate){
+                std::memcpy(duplicate,left,bytes);
+                channels_[1]=channels_[0];
+            }
+            return;
+        }
+       #endif
         for(int i=0;i<samples;++i){
             if(smoothing)for(size_t k=0;k<current_.size();++k){
                 current_[k]+=(target_[k]-current_[k])*smoothing_;
@@ -83,23 +97,11 @@ public:
                 const float raw=std::isfinite(sample)?juce::jlimit(-1.0e6f,1.0e6f,sample):0.0f;
                 inputPeak_=juce::jmax(inputPeak_,std::abs(raw));
                 auto& c=channels_[(size_t)ch];
-                float x=raw*current_[Input];
-                c.hp1+=current_[HpK]*(x-c.hp1);const float high=x-c.hp1;
-                c.hp2+=current_[HpK]*(high-c.hp2);
-                x+=(high-c.hp2-x)*current_[HpMix];
-                c.tone+=toneCoefficient_*(x-c.tone);
-                x=c.tone*current_[Low]+(x-c.tone)*current_[High];
+                const float x=applyTone(c,raw);
                 float processed=0;
                 for(int sub=0;sub<4;++sub){
                     const float interpolated=c.up.process(sub==0?x:0)*4;
-                    const float z=interpolated*drive;
-                    float coloured=z;
-                    if(current_[Warm]>1.0e-7f)coloured+=(warm(z,bias_,normalise_)-z)*current_[Warm];
-                    if(current_[Edge]>1.0e-7f)coloured+=(edge(z)-z)*current_[Edge];
-                    const float residual=coloured-z;
-                    c.dc+=(residual-c.dc)*dcCoefficient_;
-                    const float wet=(coloured-c.dc)*compensation;
-                    const float blend=interpolated+(wet-interpolated)*current_[Mix];
+                    const float blend=applyColour(c,interpolated,drive,compensation);
                     processed=c.down.process(blend);
                 }
                 processed*=current_[Output]*current_[Phase];
@@ -129,7 +131,55 @@ private:
     static float edge(float x) noexcept {return x>=1.5f?1.0f:x<=-1.5f?-1.0f:x-(4.0f/27)*x*x*x;}
     enum {Input,Drive,Low,High,HpK,HpMix,Output,Mix,Warm,Edge,Link,Phase,Bypass,Count};
     struct Channel {APEX::G10::G10ButterworthAA up,down;float hp1=0,hp2=0,tone=0,dc=0;};
+    float applyTone(Channel& c,float raw) const noexcept {
+        float x=raw*current_[Input];
+        c.hp1+=current_[HpK]*(x-c.hp1);const float high=x-c.hp1;
+        c.hp2+=current_[HpK]*(high-c.hp2);
+        x+=(high-c.hp2-x)*current_[HpMix];
+        c.tone+=toneCoefficient_*(x-c.tone);
+        return c.tone*current_[Low]+(x-c.tone)*current_[High];
+    }
+    float applyColour(Channel& c,float interpolated,float drive,float compensation) const noexcept {
+        const float z=interpolated*drive;
+        float coloured=z;
+        if(current_[Warm]>1.0e-7f)coloured+=(warm(z,bias_,normalise_)-z)*current_[Warm];
+        if(current_[Edge]>1.0e-7f)coloured+=(edge(z)-z)*current_[Edge];
+        const float residual=coloured-z;
+        c.dc+=(residual-c.dc)*dcCoefficient_;
+        const float wet=(coloured-c.dc)*compensation;
+        return interpolated+(wet-interpolated)*current_[Mix];
+    }
    #if defined(APEX_LITE) && APEX_LITE
+    // Same 4x Butterworth stages and final phase as the sample loop.
+    // Separate the up and down passes so the five-section IIRs can keep
+    // their state in registers. No look-ahead or additional audio latency.
+    void processSteady(Channel& c,float* data,int n) noexcept {
+        constexpr int span=64;
+        float dry[span],os[span*4];
+        const float drive=current_[Drive];
+        const float compensation=1+current_[Link]*(1/drive-1);
+        for(int pos=0;pos<n;){
+            const int count=juce::jmin(span,n-pos);
+            auto* d=data+pos;
+            for(int i=0;i<count;++i){
+                const float raw=std::isfinite(d[i])?juce::jlimit(-1.0e6f,1.0e6f,d[i]):0.0f;
+                dry[i]=raw;
+                inputPeak_=juce::jmax(inputPeak_,std::abs(raw));
+                d[i]=applyTone(c,raw);
+            }
+            c.up.interpolate<4>(d,os,count);
+            for(int i=0;i<count*4;++i){
+                os[i]=applyColour(c,os[i],drive,compensation);
+            }
+            c.down.decimate<4>(os,d,count);
+            for(int i=0;i<count;++i){
+                const float processed=d[i]*(current_[Output]*current_[Phase]);
+                d[i]=current_[Bypass]==1?dry[i]:processed+(dry[i]-processed)*current_[Bypass];
+                outputPeak_=juce::jmax(outputPeak_,std::abs(d[i]));
+            }
+            pos+=count;
+        }
+    }
     // Two filters of five fully initialised seven-float biquads and a
     // section count each, plus four scalars. Do not compare padding.
     static_assert(std::is_trivially_copyable_v<Channel>

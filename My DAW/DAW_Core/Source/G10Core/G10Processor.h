@@ -450,7 +450,9 @@ public:
             analogHq_.setBandTargetGainDb (b, db);
         }
 
-        const int numChannels = juce::jmin (buffer.getNumChannels(),
+        // A temporarily narrower host view must not expose an absent
+        // channel to the Mini EQ. Also bound a wider view to prepared storage.
+        const int numChannels = juce::jmin (buffer.getNumChannels(), scratchA_.getNumChannels(),
                                             G10CurveEngineCore::kMaxChannels);
         const int numSamples = buffer.getNumSamples();
         if (numChannels <= 0 || numSamples <= 0)
@@ -489,7 +491,7 @@ public:
             for (int ch = 0; ch < numChannels; ++ch)
                 channelData[ch] = buffer.getWritePointer (ch);
             engine_.processBlock (channelData, numChannels, numSamples);
-            miniEq_.processBlock (channelData, numSamples, miniEqTargets);
+            miniEq_.processBlock (channelData, numSamples, miniEqTargets, numChannels);
             pushAnalyzerSamples (buffer, numChannels, numSamples);
             outputMeterDb_.store (blockPeakDb (buffer, numChannels, numSamples),
                                   std::memory_order_relaxed);
@@ -536,10 +538,17 @@ public:
         juce::AudioBuffer<float> chunk (buffer.getArrayOfWritePointers(),
                                         numChannels, offset, numSamples);
 
-        // scratchA_ holds the clean engine's input copy (and later its
-        // output) for the analog crossfade.
-        for (int ch = 0; ch < numChannels; ++ch)
-            scratchA_.copyFrom (ch, 0, chunk, ch, 0, numSamples);
+       #if defined(APEX_LITE) && APEX_LITE
+        // Internal Color is fully wet in normal operation. At the exact
+        // endpoint the clean signal has zero weight for the entire chunk.
+        // A quality change still needs its own dry copy and both chains.
+        const bool needsCleanMix = ! analogTarget || analogMix_ != 1.0f;
+       #else
+        constexpr bool needsCleanMix = true;
+       #endif
+        if (needsCleanMix)
+            for (int ch = 0; ch < numChannels; ++ch)
+                scratchA_.copyFrom (ch, 0, chunk, ch, 0, numSamples);
 
         if (analogMix_ < 0.999f)
         {
@@ -586,25 +595,26 @@ public:
         }
 
         // Analog crossfade: out = clean * (1-analogMix) + chain * analogMix.
-        // The mix advances per sample; the settled-OFF early return above
-        // guarantees this loop is only reached while the state must move.
-        for (int s = 0; s < numSamples; ++s)
+        if (needsCleanMix)
         {
-            for (int ch = 0; ch < numChannels; ++ch)
+            for (int s = 0; s < numSamples; ++s)
             {
-                float* dst = chunk.getWritePointer (ch);
-                const float* c = scratchA_.getReadPointer (ch);
-                dst[s] = c[s] * (1.0f - analogMix_) + dst[s] * analogMix_;
+                for (int ch = 0; ch < numChannels; ++ch)
+                {
+                    float* dst = chunk.getWritePointer (ch);
+                    const float* c = scratchA_.getReadPointer (ch);
+                    dst[s] = c[s] * (1.0f - analogMix_) + dst[s] * analogMix_;
+                }
+                analogMix_ = analogTarget ? juce::jmin (1.0f, analogMix_ + analogStep_)
+                                          : juce::jmax (0.0f, analogMix_ - analogStep_);
             }
-            analogMix_ = analogTarget ? juce::jmin (1.0f, analogMix_ + analogStep_)
-                                      : juce::jmax (0.0f, analogMix_ - analogStep_);
         }
 
         // Clean Mini EQ: AFTER the complete musical/color path, at base rate,
         // BEFORE the analyzer tap so the measured spectrum is the true output.
         // When everything is settled OFF the stage is skipped entirely
         // (bit-identical to the frozen G10).
-        miniEq_.processBlock (chunk.getArrayOfWritePointers(), numSamples, miniEqTargets);
+        miniEq_.processBlock (chunk.getArrayOfWritePointers(), numSamples, miniEqTargets, numChannels);
 
         pushAnalyzerSamples (chunk, numChannels, numSamples);
     }

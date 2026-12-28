@@ -126,6 +126,51 @@ public:
             sections_[i].reset();
     }
 
+   #if defined(APEX_LITE) && APEX_LITE
+private:
+    // Use compile-time section counts for the two designs. State and
+    // operation order are unchanged, including zero-stuffed samples.
+    template <int Sections>
+    float tick (float x) noexcept
+    {
+        for (int i = 0; i < Sections; ++i)
+            x = sections_[i].process (x);
+        return x;
+    }
+
+public:
+    // n is the length at the base rate. Source and destination are
+    // disjoint, with Factor * n samples on the oversampled side.
+    template <int Factor>
+    void interpolate (const float* src, float* dst, int n) noexcept
+    {
+        static_assert (Factor == 2 || Factor == 4);
+        constexpr int sections = Factor == 2 ? 4 : 5;
+        jassert (numSections_ == sections);
+        for (int i = 0; i < n; ++i)
+        {
+            *dst++ = tick<sections> (src[i]) * (float) Factor;
+            for (int k = 1; k < Factor; ++k)
+                *dst++ = tick<sections> (0.0f) * (float) Factor;
+        }
+    }
+
+    template <int Factor>
+    void decimate (const float* src, float* dst, int n) noexcept
+    {
+        static_assert (Factor == 2 || Factor == 4);
+        constexpr int sections = Factor == 2 ? 4 : 5;
+        jassert (numSections_ == sections);
+        for (int i = 0; i < n; ++i)
+        {
+            float y = 0.0f;
+            for (int k = 0; k < Factor; ++k)
+                y = tick<sections> (*src++);
+            dst[i] = y;
+        }
+    }
+
+   #endif
     // Diagnostic accessor used by the permanent AA-coefficient contract test
     // (G10.Analog.OsDiag / AA coefficients).
     struct AaCoeffs { float b0, b1, b2, a1, a2; };
@@ -238,6 +283,12 @@ public:
         {
             const float* src = in.getReadPointer (ch);
             float* dst = out.getWritePointer (ch);
+           #if defined(APEX_LITE) && APEX_LITE
+            if (factor_ == 2)
+                aa_[ch].interpolate<2> (src, dst, numSamples);
+            else
+                aa_[ch].interpolate<4> (src, dst, numSamples);
+           #else
             for (int s = 0; s < numSamples; ++s)
             {
                 dst[s * factor_] = src[s];
@@ -247,6 +298,7 @@ public:
             const int total = numSamples * factor_;
             for (int i = 0; i < total; ++i)
                 dst[i] = aa_[ch].process (dst[i]) * (float) factor_;
+           #endif
         }
     }
 
@@ -260,6 +312,12 @@ public:
         {
             const float* src = in.getReadPointer (ch);
             float* dst = out.getWritePointer (ch);
+           #if defined(APEX_LITE) && APEX_LITE
+            if (factor_ == 2)
+                aa_[ch].decimate<2> (src, dst, numSamples);
+            else
+                aa_[ch].decimate<4> (src, dst, numSamples);
+           #else
             for (int i = 0; i < numSamples; ++i)
             {
                 float y = 0.0f;
@@ -267,6 +325,7 @@ public:
                     y = aa_[ch].process (src[i * factor_ + k]);
                 dst[i] = y;
             }
+           #endif
         }
     }
 
@@ -541,7 +600,7 @@ public:
 
     void processBlock (juce::AudioBuffer<float>& buffer, int numChannels, int numSamples) noexcept
     {
-        const int chans = juce::jmin (numChannels, kMaxChannels);
+        const int chans = juce::jmin (numChannels, numChannels_);
         if (chans <= 0 || numSamples <= 0)
             return;
 
@@ -564,6 +623,28 @@ public:
                 dryScratch_.copyFrom (ch, 0, buffer, ch, 0, numSamples);
 
         // 2. Input trim (base rate, smoothed once per sample, shared).
+       #if defined(APEX_LITE) && APEX_LITE
+        // The one-pole can converge to a nearby float instead of the
+        // target. Reuse the gain only at a true fixed point of this block's
+        // recurrence, without changing its residual or snapping the ramp.
+        const auto trimIsStatic = [this] (float current, float target) noexcept
+        {
+            float next = current + (target - current) * trimSmoothCoeff_;
+            if (std::abs (next) < 1.0e-5f) next = 0.0f;
+            return next == current;
+        };
+        if (inputSmoothDb_ != 0.0f && trimIsStatic (inputSmoothDb_, inputTargetDb_))
+        {
+            const float g = dbToGain (inputSmoothDb_);
+            for (int ch = 0; ch < chans; ++ch)
+            {
+                auto* d = buffer.getWritePointer (ch);
+                for (int s = 0; s < numSamples; ++s)
+                    d[s] *= g;
+            }
+        }
+        else
+       #endif
         if (inputTargetDb_ != 0.0f || inputSmoothDb_ != 0.0f)
         {
             for (int s = 0; s < numSamples; ++s)
@@ -614,6 +695,22 @@ public:
        #endif
 
         // 8. Output trim + bypass crossfade (per-sample, shared).
+       #if defined(APEX_LITE) && APEX_LITE
+        if (! unityWetOutput && ! bypassTarget_ && bypassMix_ == 0.0f
+            && trimIsStatic (outputSmoothDb_, outputTargetDb_))
+        {
+            const float g = dbToGain (outputSmoothDb_);
+            for (int ch = 0; ch < chans; ++ch)
+            {
+                auto* d = buffer.getWritePointer (ch);
+                // Keep the signed zero of the dry crossfade term.
+                const auto* dry = dryScratch_.getReadPointer (ch);
+                for (int s = 0; s < numSamples; ++s)
+                    d[s] = dry[s] * 0.0f + (d[s] * g);
+            }
+            return;
+        }
+       #endif
         if (unityWetOutput) return;
         for (int s = 0; s < numSamples; ++s)
         {

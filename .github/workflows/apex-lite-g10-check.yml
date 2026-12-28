@@ -1,0 +1,59 @@
+name: APEX Lite ARM64 signal and continuity checks
+on:
+  push:
+    branches: [qa/lite-g10-arm-first27]
+    paths: ['.github/workflows/apex-lite-g10-check.yml']
+permissions:
+  contents: read
+jobs:
+  dsp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [android]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: fe9fadd6e8607a8164c42f005f82f31b14529d0f
+          path: prior
+      - name: Install the matching Android NDK
+        if: matrix.target == 'android'
+        run: |
+          if [[ ! -d "$ANDROID_HOME/ndk/26.3.11579264" ]]; then
+            timeout 110 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" || echo "Trying the runner NDK for this additional diagnostic."
+          fi
+      - name: Prepare ARM emulation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y qemu-user g++-aarch64-linux-gnu
+      - name: Run ARM64 DSP regression tests under emulation
+        run: |
+          cxx=aarch64-linux-gnu-g++
+          if [[ "${{ matrix.target }}" == android ]]; then
+            cxx="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+            if [[ ! -x "$cxx" ]]; then
+              cxx="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+            fi
+            echo "$cxx"
+          fi
+          # Standalone static Bionic executables require 64-byte TLS
+          # alignment. The actual APK is a shared library and uses ART.
+          echo 'extern "C" { alignas(64) thread_local volatile unsigned char nativeTlsPad[64] = {1}; }' > tls.cpp
+          "$cxx" --version
+          rc=0
+          for test in curve signal prebench bloom; do
+            for k in 0 1; do
+              src="My DAW/DAW_Core/Source"
+              if [[ $k == 0 ]]; then src="prior/$src"; fi
+              "$cxx" -Iprobes -I"$src" -I"$src/G10Core" -std=c++17 -O3 -UNDEBUG -DAPEX_LITE=1 -static -Wl,--undefined=nativeTlsPad tls.cpp "probes/$test.cpp" -o "$test-$k"
+              qemu-aarch64 -cpu max "./$test-$k" "$test-$k.bin"
+            done
+            python3 probes/delta.py "$test" || rc=1
+          done
+          exit "$rc"
