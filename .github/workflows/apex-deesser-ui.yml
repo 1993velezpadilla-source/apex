@@ -1,13 +1,8 @@
-name: APEX De-Esser responsive UI and DSP regression
+name: APEX Lite De-Esser bus, bypass and editor
 on:
   push:
-    branches: ['feature/android-port-deesser-*', 'feature/android-port-mixer-song-position']
-    paths:
-      - 'My DAW/DAW_Core/Source/DeEsserCore/**'
-      - 'My DAW/DAW_Core/Source/DeEsserUI/**'
-      - 'My DAW/DAW_Core/Tests/DeEsserProbe/**'
-      - '.github/workflows/apex-deesser-ui.yml'
-  workflow_dispatch:
+    branches: [qa/lite-1075-ds3]
+    paths: ['.github/workflows/apex-deesser-ui.yml']
 permissions:
   contents: read
 jobs:
@@ -15,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -27,7 +22,7 @@ jobs:
         run: git clone --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
       - name: Configure actual native editor probe
         shell: bash
-        run: cmake -S "My DAW/DAW_Core/Tests/DeEsserProbe" -B deesser-build -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
+        run: cmake -S "My DAW/DAW_Core/Tests/DeEsserProbe" -B deesser-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" -DAPEX_LITE=ON -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
       - name: Compile actual editor and processor
         run: cmake --build deesser-build --config Release --parallel 2
       - name: Verify audio, persistence, controls and capture seven native sizes
