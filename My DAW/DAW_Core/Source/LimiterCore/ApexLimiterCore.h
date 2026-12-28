@@ -591,8 +591,8 @@ private:
             storePeaks(channel_[1],peak,capacity);
         }
     }
-    // Keep all 64 taps of each fractional phase in the same order. The
-    // only shared work is the input conversion, never a tap reduction.
+    // Keep each fractional phase in tap order. Independent sums may
+    // share an input load, never a reduction across taps.
     void detect(const float* input,double* peak) const noexcept
     {
         static constexpr float silence[kDetectorSpan]{};
@@ -602,6 +602,15 @@ private:
         double widened[kDetectorSpan];
         std::copy_n(input,kDetectorSpan,widened);
         const int quality=settings_.detectorQuality;
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__aarch64__) || defined(__SSE2__))
+        // The 4x detector has one triplet of fractional phases. The 8x
+        // detector has two triplets plus the same single-phase kernel as 2x.
+        int p=1;
+        for(;p+2<(1<<quality);p+=3)
+            detectPhases<3>(widened,peak,quality,p);
+        if(p<(1<<quality))
+            detectPhases<1>(widened,peak,quality,p);
+#else
         for(int p=1;p<(1<<quality);++p)
         {
             double sum[kGroup]{};
@@ -613,7 +622,30 @@ private:
             for(int lane=0;lane<kGroup;++lane)
                 peak[lane]=std::max(peak[lane],std::abs(sum[lane]));
         }
+#endif
     }
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__aarch64__) || defined(__SSE2__))
+    // Reuse an input pair across independent phases. Each vector lane
+    // advances a different output through all 64 taps in original order.
+    template<int N>
+    void detectPhases(const double* input,double* peak,int quality,int first) const noexcept
+    {
+        using Pair=double __attribute__((vector_size(16)));
+        const auto& phases=firCoefficients_[static_cast<size_t>(quality)];
+        Pair sum[N][kGroup/2]{};
+        for(int tap=0;tap<kFirTaps;++tap)
+            for(int lane=0;lane<kGroup;lane+=2)
+            {
+                Pair x;
+                std::memcpy(&x,input+tap+lane,sizeof(x));
+                for(int p=0;p<N;++p)
+                    sum[p][lane/2]+=phases[static_cast<size_t>(first+p)][static_cast<size_t>(tap)]*x;
+            }
+        for(int p=0;p<N;++p)
+            for(int lane=0;lane<kGroup;++lane)
+                peak[lane]=std::max(peak[lane],std::abs(sum[p][lane/2][lane%2]));
+    }
+#endif
     void storePeaks(Channel& c,const double* peak,int capacity) noexcept
     {
         int start=writeSlot_-kFirHalf;

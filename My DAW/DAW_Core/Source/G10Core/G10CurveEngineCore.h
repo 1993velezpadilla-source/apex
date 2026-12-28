@@ -248,34 +248,9 @@ public:
             return x; // exact transparency
 
         if (family_ == G10CurveFamily::Shine8k)
-        {
-            // Continuous broad bell <-> high-shelf morph.
-            float low, band, high;
-            secA_[channel].process (x, low, band, high);
-            x += gainA_ * band;
-            if (std::abs (gainB_) > 1.0e-5f)
-            {
-                float l2, b2, h2;
-                secB_[channel].process (x, l2, b2, h2);
-                x += gainB_ * h2;
-            }
-            return x;
-        }
-
+            return applyShine (x, secA_[channel], secB_[channel]);
         if (family_ == G10CurveFamily::Air16k)
-        {
-            // Exact RBJ high shelf (TDF2 biquad — the SVF highpass-mix is
-            // NOT an exact shelf: up to ~1.0 dB error at 8 kHz, ~1.2 dB
-            // spurious scoop at 4 kHz) plus a subtle broad support contour.
-            float y = shelf_[channel].process (x);
-            if (supportWeight_ > 0.0f)
-            {
-                float l2, b2, h2;
-                support_[channel].process (y, l2, b2, h2);
-                y += supportGain_ * b2;
-            }
-            return y;
-        }
+            return applyAir (x, shelf_[channel], support_[channel]);
 
         // Generic path: section A (bell) + optional section B (low shelf) +
         // optional support contour.
@@ -330,6 +305,36 @@ private:
     friend class G10AnalogChainCore;
     friend class G10CurveEngineCore;
    #endif
+    float applyShine (float x, G10SvfSection& a, G10SvfSection& b) const noexcept
+    {
+        // Continuous broad bell <-> high-shelf morph.
+        float low, band, high;
+        a.process (x, low, band, high);
+        x += gainA_ * band;
+        if (std::abs (gainB_) > 1.0e-5f)
+        {
+            float l2, b2, h2;
+            b.process (x, l2, b2, h2);
+            x += gainB_ * h2;
+        }
+        return x;
+    }
+
+    float applyAir (float x, G10ShelfBiquad& shelf, G10SvfSection& support) const noexcept
+    {
+        // Exact RBJ high shelf (TDF2 biquad — the SVF highpass-mix is
+        // NOT an exact shelf: up to ~1.0 dB error at 8 kHz, ~1.2 dB
+        // spurious scoop at 4 kHz) plus a subtle broad support contour.
+        float y = shelf.process (x);
+        if (supportWeight_ > 0.0f)
+        {
+            float l2, b2, h2;
+            support.process (y, l2, b2, h2);
+            y += supportGain_ * b2;
+        }
+        return y;
+    }
+
     G10CurveFamily family_ = G10CurveFamily::Focus1k;
     double sampleRate_ = 44100.0;
 
@@ -685,6 +690,16 @@ public:
                        #if APEX_G10_PACKED_SVF
                         if (numSamples >= 128 && count >= 5)
                             first = processPackedPrefix (active, count, d, ch, numSamples);
+                        // A settled SHINE + AIR suffix has a fixed topology.
+                        // Dispatch once after the last packed section. During
+                        // ramps use the ordinary sample-accurate path below.
+                        if (numSamples >= 128 && count - first == 2
+                            && active[first] == (int) G10CurveFamily::Shine8k
+                            && active[first + 1] == (int) G10CurveFamily::Air16k)
+                        {
+                            processHighPair (d, ch, numSamples);
+                            continue;
+                        }
                        #endif
                         for (int s = 0; s < numSamples; ++s)
                         {
@@ -795,6 +810,28 @@ public:
 
 private:
    #if APEX_G10_PACKED_SVF
+    void processHighPair (float* d, int ch, int n) noexcept
+    {
+        auto& shine = bands_[(int) G10CurveFamily::Shine8k];
+        auto& air = bands_[(int) G10CurveFamily::Air16k];
+        // Only copy the four active histories. The ordinary and packed paths
+        // use the same transfer functions, in the same order, for each sample.
+        auto a = shine.secA_[ch];
+        auto b = shine.secB_[ch];
+        auto shelf = air.shelf_[ch];
+        auto support = air.support_[ch];
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = shine.applyShine (d[i], a, b);
+            const float x = air.applyAir (v, shelf, support);
+            d[i] = std::abs (x) < 1.0e-30f ? 0.0f : x;
+        }
+        shine.secA_[ch] = a;
+        shine.secB_[ch] = b;
+        air.shelf_[ch] = shelf;
+        air.support_[ch] = support;
+    }
+
     // Each lane is one *section*, never another channel or another sample
     // of the same feedback loop. At tick t, lane j processes sample t-j.
     // Prime and drain within the same call so there is no added latency,
@@ -838,7 +875,8 @@ private:
             // denormal floor from G10SvfSection::process.
             const auto flush = [] (Quad v) noexcept
             {
-                return ((v < 1.0e-30f) & (v > -1.0e-30f)) ? Quad{} : v;
+                const Quad a { std::abs (v[0]), std::abs (v[1]), std::abs (v[2]), std::abs (v[3]) };
+                return a < 1.0e-30f ? Quad{} : v;
             };
             const Quad v3 = x - z2;
             const Quad v1 = a1 * z1 + a2 * v3;

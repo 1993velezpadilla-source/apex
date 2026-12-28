@@ -168,6 +168,19 @@ public:
         const double emphasis = std::clamp((parameters_.emphasis - 0.5) * 2.0, 0.0, 1.0);
         const double highPass = 1.0 - emphasis;
         const double pr = parameters_.peakReduction * 0.01;
+#if defined(APEX_LITE) && APEX_LITE
+        // Check the actual one-pole update. A fixed point may differ
+        // from its target by several ULPs after an automation ramp.
+        const auto settled = [this] (double current, double target) noexcept
+        {
+            const double next = controlCoeff_ * current + (1.0 - controlCoeff_) * target;
+            return current == next && std::signbit(current) == std::signbit(next);
+        };
+        const bool controlsMoving = activeMix_ != (parameters_.bypass ? 0.0 : 1.0)
+            || !settled(currentMix_, targetMix) || !settled(currentGain_, targetGain)
+            || !settled(currentColorBlend_, targetColorBlend)
+            || !settled(currentColorDrive_, targetColorDrive);
+#endif
         for (int n = 0; n < frames; ++n)
         {
             const double inL = sanitiseInput(left[n]);
@@ -201,16 +214,21 @@ public:
             detL += scBandGain_ * (scBandHiL_ - scBandLoL_);
             detR += scBandGain_ * (scBandHiR_ - scBandLoR_);
 
-            currentMix_ = controlCoeff_ * currentMix_ + (1.0 - controlCoeff_) * targetMix;
-            currentGain_ = controlCoeff_ * currentGain_ + (1.0 - controlCoeff_) * targetGain;
-            currentColorBlend_ = controlCoeff_ * currentColorBlend_
-                               + (1.0 - controlCoeff_) * targetColorBlend;
-            currentColorDrive_ = controlCoeff_ * currentColorDrive_
-                               + (1.0 - controlCoeff_) * targetColorDrive;
-            const double targetActive = parameters_.bypass ? 0.0 : 1.0;
-            activeMix_ = controlCoeff_ * activeMix_ + (1.0 - controlCoeff_) * targetActive;
-            if (std::abs(activeMix_ - targetActive) < 1.0e-10)
-                activeMix_ = targetActive;
+#if defined(APEX_LITE) && APEX_LITE
+            if (controlsMoving)
+#endif
+            {
+                currentMix_ = controlCoeff_ * currentMix_ + (1.0 - controlCoeff_) * targetMix;
+                currentGain_ = controlCoeff_ * currentGain_ + (1.0 - controlCoeff_) * targetGain;
+                currentColorBlend_ = controlCoeff_ * currentColorBlend_
+                                   + (1.0 - controlCoeff_) * targetColorBlend;
+                currentColorDrive_ = controlCoeff_ * currentColorDrive_
+                                   + (1.0 - controlCoeff_) * targetColorDrive;
+                const double targetActive = parameters_.bypass ? 0.0 : 1.0;
+                activeMix_ = controlCoeff_ * activeMix_ + (1.0 - controlCoeff_) * targetActive;
+                if (std::abs(activeMix_ - targetActive) < 1.0e-10)
+                    activeMix_ = targetActive;
+            }
 
             scLowL_ = scLowpassCoeff_ * scLowL_ + (1.0 - scLowpassCoeff_) * detL;
             scLowR_ = scLowpassCoeff_ * scLowR_ + (1.0 - scLowpassCoeff_) * detR;
@@ -526,7 +544,12 @@ private:
         const auto& table = limit?lim:comp;
         const bool low=inputDb<levels[0], high=inputDb>=levels[6];
         int segment=0;
-        if(!low && !high)while(segment<5 && inputDb>levels[segment+1])++segment;
+        // Test the middle breakpoint first. Keep exact endpoints in
+        // the lower segment, as in the original forward search.
+        if (!low && !high)
+            segment = inputDb > levels[3]
+                ? (inputDb > levels[5] ? 5 : inputDb > levels[4] ? 4 : 3)
+                : (inputDb > levels[2] ? 2 : inputDb > levels[1] ? 1 : 0);
         const double t=(inputDb-levels[segment])/(levels[segment+1]-levels[segment]);
         const auto row = [&](int r)
         {
@@ -602,6 +625,11 @@ private:
         // transformer/tube circuit clone. DC-free at zero input.
 #if defined(APEX_LITE) && APEX_LITE
         if(input==0.0)return 0.0;
+        // Below the asymmetric knee the bias and its tanh are already
+        // known. Preserve the subtraction and division order.
+        if (std::abs(input) <= 1.15)
+            return (std::tanh(slope * input + biasBase) - baseTanh
+                    + odd2 * input * std::abs(input)) / (slope * (1.0 - baseTanh * baseTanh));
 #endif
         const double asym = std::clamp ((std::abs (input) - 1.15) / 0.20, 0.0, 1.0);
         const double bias = biasBase + 0.35 * asym;
@@ -623,7 +651,12 @@ private:
             if (a <= knee) return z;
             return std::copysign (knee + soft * std::tanh ((a - knee) / soft), z);
         };
+#if defined(APEX_LITE) && APEX_LITE
+        // postBiasNow is bounded by 0.08, well inside the linear knee.
+        return shape (input + bias) - bias;
+#else
         return shape (input + bias) - shape (bias);
+#endif
     }
 #if defined(APEX_LITE) && APEX_LITE
     int calibratedLookahead_=0;
