@@ -1,0 +1,290 @@
+// JUCE integration regression. Compile as a standalone APEX test executable
+// with APEX_ENABLE_TEST_HOOKS=1 and APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1
+// for the existing synthetic input seam. The production PDC path stays selected.
+// Drive the real offline renderer and realtime AudioEngine::process at 48 kHz.
+// An audio track passes through one 16-sample probe into nine on a vocal bus.
+// No audio files, user project, external devices or UI interactions are needed.
+#include <JuceHeader.h>
+#include "AudioEngineCore/AudioEngine.h"
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+#include <stdexcept>
+#define FREEZE_CHECK(x) do { if (!(x)) throw std::runtime_error("CHECK failed at " + std::to_string(__LINE__) + " " #x); }while(0)
+namespace {
+class FreezeDelayProbe final : public juce::AudioPluginInstance {
+public:
+    FreezeDelayProbe()
+      : AudioPluginInstance(BusesProperties()
+            .withInput("Input",juce::AudioChannelSet::stereo(),true)
+            .withOutput("Output",juce::AudioChannelSet::stereo(),true)) {}
+    const juce::String getName() const override {return "APEX Exact Latency Test";}
+    void fillInPluginDescription(juce::PluginDescription& d) const override {
+        d.name=getName();
+        d.descriptiveName=getName();
+        d.pluginFormatName="APEX Test";
+        d.manufacturerName="APEX";
+        d.version="1";
+        d.uniqueId=0x454C3332;
+        d.deprecatedUid=d.uniqueId;
+        d.numInputChannels=2;
+        d.numOutputChannels=2;
+        d.isInstrument=false;
+    }
+    bool isBusesLayoutSupported(const BusesLayout& l) const override {
+        return l.getMainInputChannelSet()==juce::AudioChannelSet::stereo()
+            && l.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
+    }
+    void prepareToPlay(double sr,int block) override {
+        setRateAndBufferSizeDetails(sr,block);
+        reset();
+        setLatencySamples(latency_);
+    }
+    void releaseResources() override {}
+    void reset() override {for(auto& v:delay_)v.fill(0.f);index_=0;}
+    void processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer&) override {
+        if(b.getNumChannels()<2)return;
+        ++processCalls;
+        float* l=b.getWritePointer(0);
+        float* r=b.getWritePointer(1);
+        for(int n=0;n<b.getNumSamples();++n) {
+            const float oldL=delay_[0][index_],oldR=delay_[1][index_];
+            delay_[0][index_]=l[n];delay_[1][index_]=r[n];
+            l[n]=oldL;r[n]=oldR;
+            index_=(index_+1)%static_cast<std::size_t>(latency_);
+        }
+    }
+    bool acceptsMidi() const override {return false;}
+    bool producesMidi() const override {return false;}
+    double getTailLengthSeconds() const override {return 0.0;}
+    bool hasEditor() const override {return false;}
+    juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+    int getNumPrograms() override {return 1;}
+    int getCurrentProgram() override {return 0;}
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override {return "Default";}
+    void changeProgramName(int,const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override {}
+    void setStateInformation(const void*,int) override {}
+    int processCalls=0;
+private:
+    std::array<std::array<float,16>,2> delay_{};
+    std::size_t index_=0;
+    static constexpr int latency_=16;
+};
+
+constexpr int projectFrames=8197;
+struct Graph {
+    DAW::ApplicationState state;
+    DAW::TransportController transport{state};
+    DAW::TrackManager tracks;
+    DAW::RoutingGraph routing;
+    DAW::Track *source,*bus;
+    DAW::AudioEngine engine;
+    int bs;
+    int64_t pos=0;
+    std::shared_ptr<DAW::PluginChainCore> sourceChain, busChain;
+    std::vector<FreezeDelayProbe*> probes;
+    explicit Graph(int block):bs(block) {
+        source=tracks.createTrack("An input");
+        bus=tracks.createTrack("Vocal bus");
+        bus->setRole(DAW::TrackRole::Bus);
+        for(auto t:{source,bus}){
+            t->setArmed(false);t->setMonitoring(false);
+            t->getInputTrim().prepare(48000,bs);t->getInputMeter().prepare(48000);
+            t->getInputFxChain().prepare(48000,bs);
+        }
+        auto *a=routing.addNode("input",DAW::RoutingNodeType::Track,source->getID());
+        auto *b=routing.addNode("bus",DAW::RoutingNodeType::Bus,bus->getID());
+        FREEZE_CHECK(routing.disconnect(a->id,"master",DAW::ConnectionType::Direct));
+        FREEZE_CHECK(routing.connect(a->id,b->id,DAW::ConnectionType::Direct)!=nullptr);
+        auto chains=std::make_shared<DAW::AudioEngine::PluginChainSnapshotMap>();
+        auto lat=std::make_shared<DAW::AudioEngine::ChainLatencyMap>();
+        for(auto t:{source,bus}){
+            auto& c=t==source?sourceChain:busChain;
+            c=std::make_shared<DAW::PluginChainCore>();c->prepare(48000,bs);
+            const int slots=t==source?1:9;
+            for(int i=0;i<slots;++i) {
+                auto p=std::make_unique<FreezeDelayProbe>();
+                probes.push_back(p.get());FREEZE_CHECK(c->appendPluginInstanceForTesting(std::move(p))==i);
+            }
+            c->setAutomationContext(t->getID(),nullptr,nullptr);
+            FREEZE_CHECK(c->totalLatencySamples()==16*slots);
+            (*chains)[t->getID()]=c;(*lat)[t->getID()]=c->totalLatencySamples();
+        }
+        engine.setSubsystems(&tracks,nullptr,&transport,&routing);
+        engine.prepare(48000,bs);
+        engine.publishPluginChainsSnapshot(chains);
+        engine.publishChainLatencies(lat);
+        engine.setGraphPdcTrackInputForTests(this,[](void* user,const DAW::TrackID&,
+                                                juce::AudioBuffer<float>& out,int n) noexcept {
+            auto& g=*static_cast<Graph*>(user);
+            for(int i=0;i<n;++i,++g.pos) {
+                const float v=g.pos==1024 ? 0.33f
+                    : g.pos>=2048 && g.pos<projectFrames ? float(g.pos%41-20)/128.0f
+                    : 0.0f;
+                out.setSample(0,i,v);
+                out.setSample(1,i,-0.5f*v);
+            }
+        });
+    }
+
+    void renderCache(const DAW::TrackID& id) {
+        juce::String error;
+        auto take=engine.prepareTrackFreeze(id,projectFrames,error);
+        if (!take) throw std::runtime_error(error.toStdString());
+        FREEZE_CHECK(!take->complete());
+        sourceChain->prepare(48000,bs);
+        busChain->prepare(48000,bs);
+        engine.resetOfflineRenderBuffers(bs);
+        engine.setFreezeCapture(take.get());
+        juce::AudioBuffer<float> buf(2,bs);
+        for (int64_t start=0;start<take->frames;start+=bs) {
+            const int length=int(std::min<int64_t>(bs,take->frames-start));
+            FREEZE_CHECK(engine.renderOfflineBlock(buf,length,start));
+        }
+        engine.setFreezeCapture(nullptr);
+        FREEZE_CHECK(take->complete());
+        for (auto& chain:{sourceChain,busChain}) chain->reset();
+        engine.prepare(48000,bs);
+        for (auto& chain:{sourceChain,busChain}) chain->prepare(48000,bs);
+        FREEZE_CHECK(engine.freezes().publish(std::move(take)));
+        FREEZE_CHECK(engine.freezes().isFrozen(id));
+        pos=0;
+        for(auto* probe:probes) probe->processCalls=0;
+    }
+};
+
+void checkBoundary(int block,bool onBus) {
+    auto reference=std::make_unique<Graph>(block);
+    auto test=std::make_unique<Graph>(block);
+    const auto target=onBus?test->bus:test->source;
+    const auto id=target->getID();
+    test->renderCache(id);
+    // An export or a second freeze republishes the same routing metadata.
+    // This must not silently thaw the first track.
+    test->routing.publishSnapshotOnly();
+    FREEZE_CHECK(test->sourceChain->totalLatencySamples()==16);
+    FREEZE_CHECK(test->busChain->totalLatencySamples()==144);
+    juce::AudioBuffer<float> expected(2,block),actual(2,block);
+    for(auto* g:{test.get(),reference.get()}) g->transport.applyPlayRT(0);
+    bool altered=false,impulse=false;
+    int blocks=0;
+    const int renderEnd=projectFrames+160; // include the last delayed source frame
+    for(int i=0;i<renderEnd;) {
+        // Alternate short and full live callbacks, ending with a partial block.
+        const int n=std::min(renderEnd-i,blocks++%2?block:block-7);
+        if(!altered && i>=4096) {
+            altered=true;
+            for(auto* g:{test.get(),reference.get()}) {
+                auto* t=onBus?g->bus:g->source;
+                t->setVolume(0.41f);
+                t->setPan(-0.37f);
+                t->setPolarityInverted(true);
+            }
+        }
+        reference->engine.process(juce::AudioSourceChannelInfo(&expected,0,n));
+        test->engine.process(juce::AudioSourceChannelInfo(&actual,0,n));
+        FREEZE_CHECK(test->engine.freezes().isFrozen(id));
+        for(int ch=0;ch<2;++ch)
+            FREEZE_CHECK(!std::memcmp(actual.getReadPointer(ch),expected.getReadPointer(ch),size_t(n)*sizeof(float)));
+        FREEZE_CHECK(test->bus->getPeakLevelLeft()==reference->bus->getPeakLevelLeft());
+        FREEZE_CHECK(test->bus->getPeakLevelRight()==reference->bus->getPeakLevelRight());
+        for(int j=0;j<n && i+j<2048;++j) {
+            if(i+j==1184) {
+                impulse=true;
+                FREEZE_CHECK(actual.getSample(0,j)>0.1f && actual.getSample(1,j)<-0.05f);
+            } else FREEZE_CHECK(actual.getSample(0,j)==0.f && actual.getSample(1,j)==0.f);
+        }
+        i+=n;
+    }
+    FREEZE_CHECK(impulse && altered);
+    for(size_t i=0;i<test->probes.size();++i) {
+        const bool frozenProcessor=(i>0)==onBus;
+        FREEZE_CHECK(reference->probes[i]->processCalls>0);
+        FREEZE_CHECK(test->probes[i]->processCalls==(frozenProcessor ? 0 : reference->probes[i]->processCalls));
+    }
+    // An idle callback must not replay the cache at a stopped cursor.
+    test->transport.applyPauseRT();
+    test->engine.process(juce::AudioSourceChannelInfo(&actual,0,block)); // stop fade
+    test->transport.setPositionFromAudioThread(3072);
+    for (int k=0;k<6;++k)
+        test->engine.process(juce::AudioSourceChannelInfo(&actual,0,block));
+    FREEZE_CHECK(actual.getMagnitude(0,block)==0.0f);
+    FREEZE_CHECK(test->engine.freezes().isFrozen(id));
+    test->engine.freezes().remove(id);
+    FREEZE_CHECK(!test->engine.freezes().isFrozen(id));
+    test->engine.process(juce::AudioSourceChannelInfo(&actual,0,block));
+    for(auto* p:test->probes) FREEZE_CHECK(p->processCalls>0);
+    std::printf("PASS %s block=%d stereoFrames=%d meterPairs=%d latency=160\n",
+                onBus?"bus":"track",block,renderEnd,blocks);
+}
+
+void checkInvalidation() {
+    auto g=std::make_unique<Graph>(256);
+    const auto id=g->bus->getID();
+    juce::String error;
+    FREEZE_CHECK(!g->engine.prepareTrackFreeze("nonexistent",projectFrames,error));
+    FREEZE_CHECK(!g->engine.prepareTrackFreeze(id,projectFrames,error,8));
+    auto partial=g->engine.prepareTrackFreeze(id,projectFrames,error);
+    FREEZE_CHECK(partial && !g->engine.freezes().publish(std::move(partial)));
+    g->source->setArmed(true);
+    FREEZE_CHECK(!g->engine.prepareTrackFreeze(id,projectFrames,error));
+    g->source->setArmed(false);
+    g->renderCache(id);
+    g->source->setVolume(0.22f);
+    g->transport.applyPlayRT(0);
+    juce::AudioBuffer<float> buf(2,256);
+    g->engine.process(juce::AudioSourceChannelInfo(&buf,0,256));
+    for(auto* p:g->probes) FREEZE_CHECK(p->processCalls>0);
+    FREEZE_CHECK(!g->engine.freezes().isFrozen(id));
+    std::puts("PASS missing target, memory budget, partial cache, record arm, upstream edit");
+    for(int edit=0;edit<5;++edit) {
+        auto sub=std::make_unique<Graph>(256);
+        auto& e=sub->engine;
+        const auto fx=sub->bus->getID();
+        sub->renderCache(fx);
+        if(edit==0) sub->busChain->setSlotBypassed(1,true);
+        if(edit==1) sub->sourceChain->setChainOutputMix(0.5f);
+        if(edit==2) sub->source->setMonitoring(true);
+        if(edit==3) sub->transport.setTempo(125.0);
+        if(edit==4) {
+            // A routing gain-only update can leave graphVersion unchanged.
+            const auto* from=sub->routing.getNodeByTrackId(sub->source->getID());
+            const auto* to=sub->routing.getNodeByTrackId(fx);
+            bool updated=false;
+            for(auto* route:sub->routing.getAllConnections())
+                if(route->sourceNodeId==from->id && route->destNodeId==to->id) {
+                    route->gain.store(0.1f);
+                    updated=true;
+                }
+            FREEZE_CHECK(updated);
+            sub->routing.publishSnapshotOnly();
+        }
+        sub->transport.applyPlayRT(0);
+        e.process(juce::AudioSourceChannelInfo(&buf,0,256));
+        FREEZE_CHECK(!e.freezes().isFrozen(fx));
+        FREEZE_CHECK(sub->probes.back()->processCalls>0);
+    }
+    std::puts("PASS slot bypass, upstream mix, monitoring, tempo, route gain");
+}
+} // namespace
+
+int main() {
+    juce::ScopedJuceInitialiser_GUI init;
+    try {
+        for (int block:{64,128,256,512}) {
+            checkBoundary(block,true);
+            checkBoundary(block,false);
+        }
+        checkInvalidation();
+    } catch(const std::exception& e) {
+        std::fprintf(stderr,"FAIL %s\n",e.what());
+        return 1;
+    }
+}

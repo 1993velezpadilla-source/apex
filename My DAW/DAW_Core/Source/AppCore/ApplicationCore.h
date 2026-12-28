@@ -379,6 +379,7 @@ public:
     /** Clear all plugin chains (for new project). */
     void clearAllPluginChains()
     {
+        audioEngine_.freezes().clear();
         // Null out the master bus pointer BEFORE destroying chains so the
         // audio thread never dereferences a freed PluginChainCore.
         masterBus_.setPluginChain(nullptr);
@@ -454,7 +455,7 @@ public:
                            const juce::AudioBuffer<float>* hardwareInputBuffer = nullptr,
                            int hardwareInputNumSamples = 0,
                            int validInputChannels = 0);
-    bool beginOfflineRender(int blockSize);
+    bool beginOfflineRender(int blockSize, bool forFreeze = false);
     juce::String getLastOfflineRenderError() const { return lastOfflineRenderError_; }
     bool beginOfflineStemPass(std::shared_ptr<const AudioEngine::OfflineStemRenderMask> mask,
                               int blockSize,

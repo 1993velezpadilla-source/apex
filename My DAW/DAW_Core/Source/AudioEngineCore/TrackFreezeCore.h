@@ -1,0 +1,197 @@
+#pragma once
+#include "TrackFreezeEdits.h"
+#include "../RoutingCore/RoutingSnapshot.h"
+#include <cmath>
+#include <memory>
+#include <new>
+
+namespace DAW {
+
+// A session-only, post-insert / pre-polarity snapshot. The original clips,
+// parameter state and routing stay in the project. No files are read on RT.
+struct TrackFreezeAudio
+{
+    struct Input
+    {
+        TrackID track;
+        juce::String node;
+        size_t bucket = 0;
+        uint64_t revision = 0;
+        float trim = 0.f, volume = 0.f, pan = 0.f;
+        bool muted = false, inverted = false, automationMuted = false;
+        int role = 0;
+    };
+    TrackID target;
+    std::vector<Input> inputs;
+    std::shared_ptr<const RoutingSnapshot> graph;
+    double rate = 0., tempo = 0.;
+    uint64_t media = 0, automation = 0, lanes = 0;
+    int64_t frames = 0, written = 0;
+    mutable std::atomic<uint64_t> replayed { 0 };
+    std::atomic<bool> valid { true };
+
+    bool allocate(int64_t length, size_t budget)
+    {
+        if (length <= 0 || static_cast<uint64_t>(length) > budget / (sizeof(float) * 2))
+            return false;
+        samples.reset(new (std::nothrow) float[static_cast<size_t>(length) * 2]);
+        if (!samples) return false;
+        frames = length;
+        return true;
+    }
+    size_t bytes() const noexcept { return static_cast<size_t>(frames) * 2 * sizeof(float); }
+    bool complete() const noexcept { return frames > 0 && written == frames && valid.load(); }
+    bool currentEdits() const noexcept
+    {
+        for (const auto& input : inputs)
+            if (TrackFreezeEdits::revision(input.bucket) != input.revision)
+                return false;
+        return true;
+    }
+    bool dependsOn(const TrackID& id) const noexcept
+    {
+        for (const auto& input : inputs) if (id == input.track) return true;
+        return false;
+    }
+    // Offline only. Never publish a partially captured, missing or non-finite pass.
+    void append(const juce::AudioBuffer<float>& buffer, int64_t position, int count) noexcept
+    {
+        if (!valid.load() || position != written || count <= 0 ||
+            count > frames - written || buffer.getNumChannels() < 2 || buffer.getNumSamples() < count)
+        {
+            valid.store(false);
+            return;
+        }
+        for (int ch=0; ch<2; ++ch)
+        {
+            const auto* from = buffer.getReadPointer(ch);
+            for (int i=0; i<count; ++i)
+                if (!std::isfinite(from[i])) { valid.store(false); return; }
+            juce::FloatVectorOperations::copy(samples.get()+ch*frames+written, from, count);
+        }
+        written += count;
+    }
+    bool copyTo(juce::AudioBuffer<float>& out, int64_t position, int count, bool rolling) const noexcept
+    {
+        if (count <= 0 || count > out.getNumSamples() || out.getNumChannels() < 2 || position < 0)
+            return false;
+        const int available = rolling && position < frames
+            ? static_cast<int>(std::min<int64_t>(frames - position, count)) : 0;
+        for (int ch=0; ch<2; ++ch)
+        {
+            if (available) out.copyFrom(ch, 0, samples.get()+ch*frames+position, available);
+            if (available < count) out.clear(ch, available, count-available);
+        }
+        if (available > 0) replayed.fetch_add(static_cast<uint64_t>(available), std::memory_order_relaxed);
+        return true;
+    }
+private:
+    std::unique_ptr<float[]> samples;
+};
+
+// Only the message thread publishes/removes. Readers pin the entire bank
+// with one counter around lookup + copy. Retired buffers are reclaimed on
+// the control thread after the last reader leaves, never by the callback.
+class TrackFreezeStore
+{
+public:
+    static constexpr size_t capacity = 32;
+    static constexpr size_t byteLimit = size_t(
+       #if JUCE_ANDROID || JUCE_IOS
+        160
+       #else
+        512
+       #endif
+    ) * 1024 * 1024;
+
+    bool isFrozen(const TrackID& id) const noexcept
+    {
+        for (const auto& entry : owned)
+            if (entry && entry->target == id && entry->valid.load() && entry->currentEdits())
+                return true;
+        return false;
+    }
+    uint64_t replayedFrames(const TrackID& id) const noexcept
+    {
+        for (const auto& entry : owned)
+            if (entry && entry->target == id) return entry->replayed.load(std::memory_order_relaxed);
+        return 0;
+    }
+    void remove(const TrackID& id)
+    {
+        for (auto& entry : owned)
+            if (entry && entry->target == id) entry->valid.store(false);
+        collect();
+    }
+    void clear()
+    {
+        for (auto& entry : owned) if (entry) entry->valid.store(false);
+        collect();
+    }
+    void collect()
+    {
+        if (!any.load() && retired.empty()) return;
+        bool live = false;
+        for (size_t i=0; i<capacity; ++i)
+        {
+            auto& slot = owned[i];
+            if (!slot) continue;
+            if (slot->valid.load() && slot->currentEdits()) { live = true; continue; }
+            view[i].store(nullptr);
+            retired.push_back(std::move(slot));
+        }
+        any.store(live);
+        if (readers.load() == 0) retired.clear();
+    }
+    size_t remaining() const noexcept
+    {
+        size_t used = 0;
+        for (const auto& slot : owned) if (slot) used += slot->bytes();
+        for (const auto& slot : retired) used += slot->bytes();
+        return used < byteLimit ? byteLimit - used : 0;
+    }
+    bool publish(std::unique_ptr<TrackFreezeAudio> asset)
+    {
+        if (!asset || !asset->complete() || !asset->currentEdits() ||
+            asset->target.isEmpty() || isFrozen(asset->target)) return false;
+        collect();
+        if (asset->bytes() > remaining()) return false;
+        for (size_t i=0; i<capacity; ++i)
+            if (!owned[i])
+            {
+                owned[i] = std::move(asset);
+                view[i].store(owned[i].get());
+                any.store(true);
+                return true;
+            }
+        return false;
+    }
+    template<class Matches>
+    bool replace(const TrackID& id, juce::AudioBuffer<float>& out, int64_t pos,
+                 int count, bool rolling, Matches&& matches) noexcept
+    {
+        if (!any.load(std::memory_order_acquire)) return false;
+        readers.fetch_add(1);
+        bool hit = false;
+        for (auto& cell : view)
+        {
+            auto* asset = cell.load();
+            if (!asset || asset->target != id || !asset->valid.load()) continue;
+            if (!asset->currentEdits() || !matches(*asset))
+                asset->valid.store(false);
+            else
+                hit = asset->copyTo(out, pos, count, rolling);
+            break;
+        }
+        readers.fetch_sub(1);
+        return hit;
+    }
+    TrackFreezeStore() { for (auto& cell : view) cell.store(nullptr); }
+private:
+    std::array<std::unique_ptr<TrackFreezeAudio>,capacity> owned {};
+    std::vector<std::unique_ptr<TrackFreezeAudio>> retired;
+    std::array<std::atomic<TrackFreezeAudio*>,capacity> view {};
+    std::atomic<int> readers { 0 };
+    std::atomic<bool> any { false };
+};
+}

@@ -53,6 +53,11 @@ struct ExportSettings
     bool    includeAutomation = true;
     bool    includePlugins    = true;
     bool    applyMasterProcessingToStems = false;
+
+    // Internal, reversible playback render. No export path or file publisher.
+    TrackID freezeTrack;
+    juce::String freezeName;
+    size_t freezeBudget = 0;
 };
 
 inline juce::String exportFormatName(ExportAudioFormat format)

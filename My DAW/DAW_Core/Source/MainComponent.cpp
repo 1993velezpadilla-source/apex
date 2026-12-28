@@ -4599,6 +4599,63 @@ MainComponent::MainComponent()
     {
         return appCore_.getTransport().isRecording() || appCore_.getRecordingEngine().isRecording();
     };
+    pluginSidePanel_->freezeTrackState = [this](const DAW::TrackID& id) -> int
+    {
+        if (activeExportLifecycleGeneration_ != 0)
+            return exportRenderCore_ && exportRenderCore_->freezeTarget() == id ? 1 : 3;
+        auto* track = appCore_.getTrackManager().getTrack(id);
+        if (!track || track->isMaster() || track->getRole() == DAW::TrackRole::MIDI
+            || track->getRole() == DAW::TrackRole::Instrument) return -1;
+        auto& store = appCore_.getAudioEngine().freezes();
+        store.collect();
+        if (store.isFrozen(id)) return 2;
+        const auto chain = appCore_.findPresetChain(id).lock();
+        return chain && chain->getNumActiveSlots() > 0 ? 0 : -1;
+    };
+    pluginSidePanel_->onFreezeTrackRequested = [this](const DAW::TrackID& id)
+    {
+        if (activeExportLifecycleGeneration_ != 0)
+        {
+            if (exportRenderCore_ && exportRenderCore_->freezeTarget() == id)
+                exportRenderCore_->requestCancel();
+            return;
+        }
+        auto* track = appCore_.getTrackManager().getTrack(id);
+        auto chain = appCore_.findPresetChain(id).lock();
+        if (!track || track->isMaster() || !chain) return;
+        auto& transport = appCore_.getTransport();
+        if (transport.isRecording() || appCore_.getRecordingEngine().isRecording()
+            || appCore_.isProjectStateRestoreSuspended())
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                "Freeze Track", "Finish recording or loading the project before changing Freeze.");
+            return;
+        }
+        // Change paths only while stopped. Pause preserves the edit cursor.
+        if (transport.isPlaying()) transport.pause();
+        auto& store = appCore_.getAudioEngine().freezes();
+        store.collect();
+        if (store.isFrozen(id))
+        {
+           #if JUCE_ANDROID
+            __android_log_print(ANDROID_LOG_INFO, "APEX_FREEZE", "action=thaw replayed=%llu",
+                static_cast<unsigned long long>(store.replayedFrames(id)));
+           #endif
+            store.remove(id);
+            return;
+        }
+        if (chain->getNumActiveSlots() == 0) return;
+        DAW::ExportSettings settings;
+        settings.freezeTrack = id;
+        settings.freezeName = track->getName();
+        settings.freezeBudget = store.remaining();
+       #if JUCE_ANDROID
+        __android_log_print(ANDROID_LOG_INFO, "APEX_FREEZE", "action=render slots=%d role=%d",
+            chain->getNumActiveSlots(), static_cast<int>(track->getRole()));
+       #endif
+        chain->closeAllEditors();
+        startAudioExport(std::move(settings), {});
+    };
     pluginSidePanel_->presetChain = [this](const DAW::TrackID& id) { return appCore_.findPresetChain(id); };
     pluginSidePanel_->onChainPresetLoaded = [this](DAW::PluginChainCore& chain, const juce::ValueTree& before,
                                                    const juce::ValueTree& after)
@@ -9135,6 +9192,7 @@ bool MainComponent::copyPluginBetweenTracks(const DAW::TrackID& srcTrack,
     if (srcTrack.isEmpty() || destTrack.isEmpty() || srcTrack == destTrack || srcSlot < 0)
         return false;
 
+    if (appCore_.getAudioEngine().freezes().isFrozen(destTrack)) return false;
     auto* srcChain = appCore_.getPluginChain(srcTrack);
     auto* dstChain = appCore_.getPluginChain(destTrack);
     if (srcChain == nullptr || dstChain == nullptr)
@@ -12876,6 +12934,16 @@ void MainComponent::startAudioExport(DAW::ExportSettings settings, const juce::F
     const bool started = exportRenderCore_->startExport(
         [safeProgressWindow, safeThis, exportGeneration](DAW::ExportRenderCore::Result result) mutable
         {
+            if (auto* main = safeThis.getComponent(); main && main->exportRenderCore_
+                && main->activeExportLifecycleGeneration_ == exportGeneration)
+            {
+                main->exportRenderCore_->publishFreezeOnMessageThread(result);
+               #if JUCE_ANDROID
+                if (main->exportRenderCore_->isFreeze())
+                    __android_log_print(ANDROID_LOG_INFO, "APEX_FREEZE", "action=complete success=%d cancelled=%d",
+                        static_cast<int>(result.success), static_cast<int>(result.cancelled));
+               #endif
+            }
             if (auto* window = safeProgressWindow.getComponent()) window->exportFinished(result);
             if (auto* main = safeThis.getComponent()) main->finishExportOnMessageThread(exportGeneration);
         });

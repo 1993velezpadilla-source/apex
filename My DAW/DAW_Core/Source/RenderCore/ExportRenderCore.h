@@ -35,10 +35,16 @@ public:
     float getProgress() const noexcept;
     juce::String getProgressDetail() const;
     bool dispatchPendingCompletion();
+    bool isFreeze() const noexcept { return settings_.freezeTrack.isNotEmpty(); }
+    const TrackID& freezeTarget() const noexcept { return settings_.freezeTrack; }
+    const juce::String& freezeName() const noexcept { return settings_.freezeName; }
+    void publishFreezeOnMessageThread(Result&);
 
 private:
     void run() override;
     Result render();
+    Result renderTrackFreeze();
+    std::unique_ptr<TrackFreezeAudio> completedFreeze_;
     Result renderFullMix(double engineSampleRate, int blockSize, int64_t startSample, int64_t endSample);
     Result renderStems(double engineSampleRate, int blockSize, int64_t startSample, int64_t endSample);
     int64_t detectProjectEndSample(double sampleRate) const;

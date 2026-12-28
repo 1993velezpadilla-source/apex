@@ -234,6 +234,8 @@ private:
         const float denom = std::max(1.f,hz*.92f);
         const auto firstTwo = stereoWave(t*Stereo{driftRate[0],driftRate[1]}
                                           +Stereo{phaseOffset[0],phaseOffset[1]});
+        using Four = float __attribute__((vector_size(16)));
+        Stereo pair[3];
         for (int v=0;v<3;++v) {
            #if defined(__aarch64__)
             const double drift = v<2 ? firstTwo[v] : chorusDrift(t,2);
@@ -243,11 +245,16 @@ private:
             const double drift = v<2 ? firstTwo[v]
                 : stereoWave(Stereo{t*driftRate[2]+phaseOffset[2],0.})[0];
            #endif
-            const auto values = stereoWave(t*ratio[v]+phaseOffset[v]+sides*spread[v]+.049*drift);
-            for (int c=0;c<2;++c) {
-                const float motion = denom == 1.f ? float(values[c]) : float(values[c])/denom;
-                taps[c][v]=delayMs+depth*.01f*(position[v]+travel[v]*motion);
-            }
+            pair[v] = stereoWave(t*ratio[v]+phaseOffset[v]+sides*spread[v]+.049*drift);
+        }
+        // Keep one voice per lane and narrow to float at the same point
+        // as the scalar tap equation, before the excursion adjustment.
+        for (int c=0;c<2;++c) {
+            const Four osc{float(pair[0][c]),float(pair[1][c]),float(pair[2][c]),0.f};
+            const Four motion=denom==1.f?osc:osc/denom;
+            const Four ms=delayMs+depth*.01f*(Four{position[0],position[1],position[2],0.f}
+                                             +Four{travel[0],travel[1],travel[2],0.f}*motion);
+            for (int v=0;v<3;++v) taps[c][v]=ms[v];
         }
     }
    #endif
@@ -283,10 +290,39 @@ public:
         if(chorus) render<true>(left,right,hz,depth,delayMs,spreadOrFeedback,mix);
         else render<false>(left,right,hz,depth,delayMs,spreadOrFeedback,mix);
     }
-    // The two native inserts select their topology once at compile time.
+    // Delay positions are independent of the signal and filter state.
+    // Compute small runs ahead of the recursive feedback filters when all
+    // controls are stationary. Never predict past the end of the host block.
+    struct TapFrame { float ms[2][3]; };
+    static constexpr int tileSize=16;
+    static constexpr bool canTile=APEX_ESSENTIAL_STEREO != 0;
+    template<bool chorus>
+    void prepareTaps(TapFrame* dest, int count, float hz, float depth,
+                     float delayMs, float spreadOrFeedback) noexcept {
+       #if APEX_ESSENTIAL_STEREO
+        const double step=double(hz)/rate;
+        for (int i=0;i<count;++i) {
+            auto& taps=dest[i].ms;
+            if constexpr (chorus) {
+                stereoTaps(taps,phase,hz,depth,delayMs,spreadOrFeedback);
+            } else {
+                const auto waves=stereoWave(phase+Stereo{-.09,.09});
+                for (int c=0;c<2;++c)
+                    taps[c][0]=flangerTapMs(float(waves[c]),delayMs,depth);
+            }
+            // Repeated addition preserves phase rounding and wrap points.
+            phase+=step;
+            if (phase>=cycle) phase-=cycle;
+        }
+       #else
+        (void)dest; (void)count; (void)hz; (void)depth;
+        (void)delayMs; (void)spreadOrFeedback;
+       #endif
+    }
     template<bool chorus>
     void render(float& left, float& right, float hz, float depth,
-                float delayMs, float spreadOrFeedback, float mix) noexcept {
+                float delayMs, float spreadOrFeedback, float mix,
+                [[maybe_unused]] const TapFrame* frame=nullptr) noexcept {
    #else
     void tick(float& left, float& right, bool chorus, float hz, float depth,
               float delayMs, float spreadOrFeedback, float mix) noexcept {
@@ -301,13 +337,12 @@ public:
         using Four = float __attribute__((vector_size(16)));
         Four tones{};
         float delays[2]{};
-        float taps[2][3]{};
-        if (chorus) stereoTaps(taps,phase,hz,depth,delayMs,spreadOrFeedback);
-        else {
-            const auto waves = stereoWave(phase+Stereo{-.09,.09});
-            for(int c=0;c<2;++c)
-                taps[c][0] = flangerTapMs(float(waves[c]),delayMs,depth);
+        TapFrame immediate;
+        if (!frame) {
+            prepareTaps<chorus>(&immediate,1,hz,depth,delayMs,spreadOrFeedback);
+            frame=&immediate;
         }
+        const auto& taps=frame->ms;
        #elif defined(APEX_LITE) && APEX_LITE
         // Each singer has its own drift, common to the two sides at this
         // sample. Keep the stereo offsets and the delay lines independent.
@@ -412,8 +447,10 @@ public:
             wet[c] = delays[c] + colour*(shaped-delays[c]);
         }
        #endif
+       #if !APEX_ESSENTIAL_STEREO
         phase += double(hz)/rate;
         if (phase >= cycle) phase -= cycle;
+       #endif
         const float amount = mix*.01f;
         if (amount == 0.f) return;
         const float blend = 1.f + (chorus ? .95f : .64f)*amount*(1.f-amount);

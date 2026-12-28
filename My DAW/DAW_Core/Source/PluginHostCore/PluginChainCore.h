@@ -1068,6 +1068,7 @@ public:
                     slot->restorePluginState(edit.preset(!forward),error);
                     return false;
                 }
+                TrackFreezeEdits::touch(trackId_);
                 if (auto* processor = slot->getProcessor()) processor->updateHostDisplay();
                 return true;
             }
@@ -1425,6 +1426,7 @@ public:
 
     void setChainOutputMix(float mixNormalized) noexcept
     {
+        if (mixNormalized != getChainOutputMix()) TrackFreezeEdits::touch(trackId_);
         chainOutputMixNormalized_.store(juce::jlimit(0.0f, 1.0f, mixNormalized), std::memory_order_relaxed);
     }
 
@@ -3590,6 +3592,7 @@ public:
 
     void notifyChanged()
     {
+        TrackFreezeEdits::touch(trackId_);
         if (onChainChanged) onChainChanged(-1);
     }
 

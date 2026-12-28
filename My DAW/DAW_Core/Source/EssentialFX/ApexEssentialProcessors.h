@@ -188,6 +188,7 @@ private:
         // Keep exact sample ramps while a control moves. Once settled,
         // use the same values throughout this block.
         std::array<float,6> v{};
+        [[maybe_unused]] Modulation::TapFrame taps[Modulation::tileSize];
         bool moving=false;
         for(int i=0;i<count;++i){
             const auto& ramp=ramps[size_t(i)];
@@ -211,7 +212,19 @@ private:
                 click.tick(left,right,v[0],v[1],v[2],refL,refR,active>.0001f);
                 left+=opt*((refL-left)-left);right+=opt*((refR-right)-right);
            #if defined(APEX_LITE) && APEX_LITE
-            } else modulation.render<K==Kind::Chorus>(left,right,v[0],v[1],v[2],v[3],v[4]);
+            } else {
+                const Modulation::TapFrame* frame=nullptr;
+                if constexpr (Modulation::canTile) {
+                    if (!moving) {
+                        constexpr int size=Modulation::tileSize;
+                        if (n%size==0)
+                            modulation.prepareTaps<K==Kind::Chorus>(taps,std::min(size,b.getNumSamples()-n),
+                                                                    v[0],v[1],v[2],v[3]);
+                        frame=&taps[n%size];
+                    }
+                }
+                modulation.render<K==Kind::Chorus>(left,right,v[0],v[1],v[2],v[3],v[4],frame);
+            }
            #else
             } else modulation.tick(left,right,K==Kind::Chorus,v[0],v[1],v[2],v[3],v[4]);
            #endif

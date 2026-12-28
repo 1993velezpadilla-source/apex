@@ -1,4 +1,5 @@
 #pragma once
+#include "../AudioEngineCore/TrackFreezeEdits.h"
 #include "../UICore/GraphicsQuality.h"
 #include "ApexLitePluginPaint.h"
 #include "AndroidPluginFullscreen.h"
@@ -1486,9 +1487,19 @@ public:
         PluginEdit::record(editTarget_,trackId_,PluginEdit::Kind::Wet,"Plugin Wet",
             {{pluginInstanceId_,{},-1,before,getSlotMixNormalized()}},PluginEdit::gestureId());
     }
-    void setSlotMixNormalized(float mix) noexcept { slotMixNormalized_.store(juce::jlimit(0.0f, 1.0f, mix), std::memory_order_relaxed); }
+    void setSlotMixNormalized(float mix) noexcept
+    {
+        const auto wet = juce::jlimit(0.0f, 1.0f, mix);
+        if (getSlotMixNormalized() != wet && PluginParameterHistory::onMessageThread())
+            TrackFreezeEdits::touch(trackId_);
+        slotMixNormalized_.store(wet, std::memory_order_relaxed);
+    }
     float getSlotMixNormalized() const noexcept { return slotMixNormalized_.load(std::memory_order_relaxed); }
-    void setSlotMixBypass(bool bypass) noexcept { slotMixBypass_.store(bypass, std::memory_order_relaxed); }
+    void setSlotMixBypass(bool bypass) noexcept
+    {
+        if (getSlotMixBypass() != bypass) TrackFreezeEdits::touch(trackId_);
+        slotMixBypass_.store(bypass, std::memory_order_relaxed);
+    }
     bool getSlotMixBypass() const noexcept { return slotMixBypass_.load(std::memory_order_relaxed); }
     float getLastSlotMixAutomationValue() const noexcept
     {
@@ -3250,6 +3261,7 @@ private:
     {
         if (PluginParameterHistory::onMessageThread() && plugin_)
         {
+            TrackFreezeEdits::touch(trackId_);
             if (auto* parameter=plugin_->getParameters()[parameterIndex])
                 parameterHistory_.value(*parameter,parameterIndex,newValue,editorWindow_!=nullptr);
             if (PluginEditScope::replaying) return;
