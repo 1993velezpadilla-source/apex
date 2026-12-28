@@ -42,14 +42,51 @@ float ApexPitchDetectionCore::yinFrameHz (const float* frame,
     float runningSum = 0.0f;
     float before = 1.0f, current = 1.0f, next = 1.0f;
     int chosenTau = -1;
+    // Four independent lags reuse the same input sample. Keep each
+    // scalar reduction in the original order, including its final
+    // partial group. Test the normalized dips strictly one at a time.
+    float sums[4]{};
+    int lane = 4;
     for (int tau = 1; tau <= tauMax; ++tau)
     {
-        float sum = 0.0f;
-        for (int j = 0; j < W; ++j)
+        if (lane == 4)
         {
-            const float diff = frame[j] - frame[j + tau];
-            sum += diff * diff;
+            lane = 0;
+            if (tauMax - tau >= 3)
+            {
+                float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+                for (int j = 0; j < W; ++j)
+                {
+                    const float x = frame[j];
+                    const float d0 = x - frame[j + tau];
+                    const float d1 = x - frame[j + tau + 1];
+                    const float d2 = x - frame[j + tau + 2];
+                    const float d3 = x - frame[j + tau + 3];
+                    s0 += d0 * d0;
+                    s1 += d1 * d1;
+                    s2 += d2 * d2;
+                    s3 += d3 * d3;
+                }
+                sums[0] = s0;
+                sums[1] = s1;
+                sums[2] = s2;
+                sums[3] = s3;
+            }
+            else
+            {
+                for (int k = 0; k <= tauMax - tau; ++k)
+                {
+                    float v = 0;
+                    for (int j = 0; j < W; ++j)
+                    {
+                        const float d = frame[j] - frame[j + tau + k];
+                        v += d * d;
+                    }
+                    sums[k] = v;
+                }
+            }
         }
+        const float sum = sums[lane++];
         runningSum += sum;
         next = runningSum > 1.0e-9f ? sum * (float) tau / runningSum : 1.0f;
         if (chosenTau >= 0 && ! (next < current)) break;

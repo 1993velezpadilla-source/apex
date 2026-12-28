@@ -206,7 +206,13 @@ private:
             // Between bypass fades the delayed tap is never audible. Keep
             // the complete dry history for a change on the very next frame.
             const bool steadyWet=!bypass && bypassBlend==0;
+#if defined(APEX_LITE) && APEX_LITE
+            // Both settled states need the entire input in dry history.
+            // Keep the per-sample delay tap for transitions only.
+            if(steadyWet || (bypass && bypassBlend==fadeSamples)){
+#else
             if(steadyWet){
+#endif
                 auto* input=x+offset;
                 for(int i=0;i<count;++i){
                     if(!std::isfinite(input[i]))input[i]=0;
@@ -229,7 +235,19 @@ private:
             }
             if (bypass && bypassBlend == fadeSamples) {
                 engine->ingestBypassed(x + offset, count);
+#if defined(APEX_LITE) && APEX_LITE
+                // The 256-frame chunk plus the longest nominal tap (72
+                // samples) fits in the dry ring. Read the delayed span
+                // only after both the engine and ring consumed the input.
+                constexpr int size=int(std::tuple_size<decltype(bypassHistory)>::value);
+                static_assert(size>=256+72);
+                const int readAt=(bypassWrite+size-count-delay)%size;
+                const int first=std::min(count,size-readAt);
+                std::copy_n(bypassHistory.data()+readAt,first,x+offset);
+                if(first<count)std::copy_n(bypassHistory.data(),count-first,x+offset+first);
+#else
                 std::copy_n(delayed.data(), count, x + offset);
+#endif
                 offset += count;
                 continue;
             }

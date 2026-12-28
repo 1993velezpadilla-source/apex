@@ -165,24 +165,12 @@ private:
         c.tone+=toneCoefficient_*(x-c.tone);
         return c.tone*current_[Low]+(x-c.tone)*current_[High];
     }
-   #if APEX_PREAMP_FIXED_WARM
-    template<bool warmOnly=false>
-   #endif
     float applyColour(Channel& c,float interpolated,float drive,float compensation,
                       const std::array<float,Count>& controls) const noexcept {
         const float z=interpolated*drive;
         float coloured=z;
-       #if APEX_PREAMP_FIXED_WARM
-        if constexpr(warmOnly)
-            coloured+=warm(z,bias_,normalise_)-z;
-        else
-        {
-       #endif
-            if(controls[Warm]>1.0e-7f)coloured+=(warm(z,bias_,normalise_)-z)*controls[Warm];
-            if(controls[Edge]>1.0e-7f)coloured+=(edge(z)-z)*controls[Edge];
-       #if APEX_PREAMP_FIXED_WARM
-        }
-       #endif
+        if(controls[Warm]>1.0e-7f)coloured+=(warm(z,bias_,normalise_)-z)*controls[Warm];
+        if(controls[Edge]>1.0e-7f)coloured+=(edge(z)-z)*controls[Edge];
         const float residual=coloured-z;
         c.dc+=(residual-c.dc)*dcCoefficient_;
         const float wet=(coloured-c.dc)*compensation;
@@ -257,8 +245,24 @@ private:
             // Dispatch the settled character once per span. Preserve the
             // add/subtract blend even for unit weight, including rounding.
             if(current_[Warm]==1.0f && current_[Edge]<=1.0e-7f){
-                for(int i=0;i<count*4;++i)
-                    os[i]=applyColour<true>(c,os[i],drive,compensation,current_);
+                float saturated[span*4];
+                // Keep the original rounded drive product before the bias
+                // addition. Evaluate independent tanh calls before the
+                // recurrent DC stage, which still visits all 4x samples.
+                for(int i=0;i<count*4;++i){
+                    const float z=os[i]*drive;
+                    saturated[i]=std::tanh(z+.18f);
+                }
+                for(int i=0;i<count*4;++i){
+                    const float z=os[i]*drive;
+                    // Round the normalization before subtracting z on FMA targets.
+                    const float shaped=(saturated[i]-bias_)*normalise_;
+                    const float coloured=z+(shaped-z);
+                    const float residual=coloured-z;
+                    c.dc+=(residual-c.dc)*dcCoefficient_;
+                    const float value=(coloured-c.dc)*compensation;
+                    os[i]+=(value-os[i])*current_[Mix];
+                }
             }else
            #endif
             for(int i=0;i<count*4;++i){

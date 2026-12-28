@@ -4,8 +4,10 @@
 // This offline test writes all samples and meter readings, including signed
 // zero. It uses deterministic calibration signals only, no session data.
 #include <CompressorCore/ApexPrecisionCompressorCore.h>
+#include <CompressorCore/ApexOptoLevelerCore.h>
 #include <GateCore/ApexPrecisionGateEngine.h>
 #include <LimiterCore/ApexLimiterCore.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -44,6 +46,8 @@ bool render(int rate,Output& output)
 {
     APEX::Limiter::Core limiter;
     APEX::PrecisionC3::Core compressor;
+    APEX::Compressor::ApexOptoLevelerCore opto;
+    opto.prepare(rate);
     APEX::Gate::Engine gate;
     limiter.prepare(rate);
     compressor.prepare(rate);
@@ -64,6 +68,7 @@ bool render(int rate,Output& output)
             limiter.reset();
             compressor.reset();
             gate.reset();
+            opto.reset();
         }
         // Start linked. Change one link, then restore both with unequal
         // envelopes. Switch latency, TP resolution and bypass mid-stream.
@@ -87,7 +92,19 @@ bool render(int rate,Output& output)
             right[i]=step<8 ? left[i] : noise()*(step<32 ? 0.1f : 1.f);
         }
         if(step==42)left[0]=std::numeric_limits<float>::quiet_NaN();
-        limiter.process(left,right,n);
+        // Very quiet windows still encounter transient impulses. Move the
+        // ceiling to its lowest setting while those samples are in flight.
+        if((block/128)%2==0)
+        {
+            const double low=step<37 ? 0.0001 : step<47 ? 0.03125 :
+                             step<63 ? 0.010 : step<79 ? 0.001 : 1.0;
+            for(int i=0;i<n;++i){left[i]*=low;right[i]*=low;}
+            if(step%19==18)left[n-1]=1.f;
+            lim.ceilingDb=step%32<20?0:-30;
+            if(step<48)lim.gainDb=0;
+            limiter.setSettings(lim);
+        }
+        limiter.process(left,step==117?nullptr:right,n);
         if(!output.write(left,right,n,std::array<double,6>{
             limiter.inputPeak(),limiter.outputPeak(0),limiter.outputPeak(1),
             limiter.reductionDb(),limiter.blockReductionMaxDb(),double(limiter.latencySamples())}))
@@ -104,6 +121,29 @@ bool render(int rate,Output& output)
         comp.oversampling2x=step>=92;
         comp.character=step>=96 ? 1 : 0;
         comp.drive=30.0;
+        // Switch into and out of the clean bus specialization with live
+        // gain ramps, filter histories and dry/wet alignment state.
+        if(step<40 || (step>=70 && step<80) || step>=123)
+        {
+            comp.style=0;
+            comp.oversampling2x=false;
+            comp.character=0;
+            comp.stereoLinkPercent=100.0;
+            comp.autoThreshold=comp.autoRelease=comp.autoGain=false;
+            comp.thresholdDb=-22.0;
+            comp.inputDb=step<20?-4.5:2.5;
+            comp.lookaheadMs=0.0;
+            comp.bypass=step%10>7;
+            comp.characterPre=step%2==0;
+            comp.holdMs=step<20?0.:10.;
+        }
+        else
+        {
+            comp.autoGain=step<60;
+            comp.sidechainBells[1].gainDb=1.0;
+            comp.sidechainHighpassHz=63.;
+            comp.sidechainLowpassHz=13500.;
+        }
         compressor.setParameters(comp);
         // Exercise the sufficient exact-subtraction interval on both
         // sides of its boundary and values which cross 0 dB.
@@ -115,11 +155,38 @@ bool render(int rate,Output& output)
                 right[i]=hi*hi*(1.01f+noise()*0.03f);
                 if(i%17==0)right[i]=1.1f;
             }
-        compressor.process(left,right,n);
+        compressor.process(left,step==101?nullptr:right,n,step==39?right:nullptr);
         if(!output.write(left,right,n,std::array<double,5>{
             compressor.getInputPeakDb(),compressor.getOutputPeakDb(),
             compressor.getGainReductionDb(),compressor.getSignedGainActionDb(),
             double(compressor.latencySamples())}))return false;
+
+        // Alternate settled and moving controls, both latency modes and
+        // the mono, stereo, aliased and partially overlapping channel views.
+        APEX::Compressor::OptoParameters op;
+        op.peakReduction=step<72?41.6:double(block%101);
+        op.gainDb=step<72?16.1:double(block%30);
+        op.emphasis=step<72?1.:0.1*(block%11);
+        op.colorDrive=step<72?1.:0.1*(block%41);
+        op.mix=step<72?1.:0.1*(block%11);
+        op.limit=block>=512;
+        op.colorEnabled=step<90;
+        op.voicing=block/150%3;
+        op.bypass=step>=110;
+        if(step==5||step==70)opto.setZeroLatencyMode(step==70);
+        opto.setParameters(op);
+        const auto m=step%17;
+        for(int i=0;i<n;++i)
+        {
+            if(step<44){left[i]*=.1f;right[i]*=.1f;}
+            else if(step>60){left[i]*=5.f;right[i]*=5.f;}
+            if(step%23==5)right[i]=left[i];
+        }
+        auto* optoRight=m==5 ? nullptr : m==6 ? left : m==7 ? left+1 : right;
+        opto.process(left,optoRight,m==7 ? std::max(0,n-1) : n);
+        if(!output.write(left,right,n,std::array<double,3>{
+            opto.getGainReductionDb(),opto.getCompressionMemory(),
+            double(opto.latencySamples())}))return false;
 
         APEX::Gate::Settings settings;
         settings.threshold=step<75 ? -40.f : -60.f;

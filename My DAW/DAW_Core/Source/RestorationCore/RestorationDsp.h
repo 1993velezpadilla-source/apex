@@ -5,6 +5,13 @@
 #include <array>
 #include <cmath>
 #include <vector>
+#if defined(APEX_LITE) && APEX_LITE && (defined(__aarch64__) || defined(__SSE2__)) \
+    && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)) \
+    && !defined(SIGNALSMITH_USE_ACCELERATE) && !defined(SIGNALSMITH_USE_IPP) \
+    && !defined(SIGNALSMITH_USE_PFFFT) && !defined(SIGNALSMITH_USE_PFFFT_DOUBLE)
+ #include "LiteSpectralFFT.h"
+ #define APEX_RESTORATION_FIXED_FFT 1
+#endif
 
 namespace APEX::Restoration {
 enum class Mode { Peak, Noise, Room };
@@ -224,7 +231,11 @@ private:
     }
    #endif
     Mode mode;
+   #if defined(APEX_RESTORATION_FIXED_FFT)
+    signalsmith::linear::SimpleRealFFT<float,LiteSpectralFFT> fft;
+   #else
     signalsmith::linear::SimpleRealFFT<float> fft;
+   #endif
     std::array<std::array<float,size>,2> input{},overlap{};
    #if defined(APEX_LITE) && APEX_LITE
     std::array<std::array<float,bins>,2> re{},im{};
@@ -237,3 +248,5 @@ private:
     float tailDecay=0,learn=0,slowLearn=0;
 };
 }
+
+#undef APEX_RESTORATION_FIXED_FFT

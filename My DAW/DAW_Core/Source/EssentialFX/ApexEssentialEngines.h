@@ -72,6 +72,40 @@ struct Delay {
        #endif
         return cubic(data[i+1==n ? 0 : i+1],data[i],data[i==0 ? n-1 : i-1],data[i<2 ? i+n-2 : i-2]);
     }
+   #if APEX_ESSENTIAL_STEREO
+    // Three independent cubic reads, with the last lane duplicated.
+    // Preserve scalar tap order in the weighted sum. Use the original
+    // interpolation for sub-two-sample delays at unusual rates.
+    float readChorus(const float* tap, float samplesPerMs) const noexcept {
+        using Four = float __attribute__((vector_size(16)));
+        using Idx = int __attribute__((vector_size(16)));
+        const Four raw = Four{tap[0],tap[1],tap[2],tap[2]} * samplesPerMs;
+        if(raw[0]<2.f || raw[1]<2.f || raw[2]<2.f)
+            return ((0.f+.34f*readModulated(raw[0]))+.38f*readModulated(raw[1]))
+                     +.28f*readModulated(raw[2]);
+        const float limit=float(data.size()-3);
+        const Four delays=raw>limit?limit:raw;
+        const Idx j=__builtin_convertvector(delays,Idx);
+        const Four u=delays-__builtin_convertvector(j,Four);
+        const auto load = [&](size_t whole) noexcept {
+            const size_t n = data.size();
+            const size_t k = write >= whole ? write-whole : write+n-whole;
+            if (k >= 2 && k+1 < n) {
+                // The four neighbouring samples need not be vector aligned.
+                Four neighbors;
+                __builtin_memcpy(&neighbors, data.data()+k-2, sizeof(neighbors));
+                return neighbors;
+            }
+            return Four{data[k<2 ? k+n-2 : k-2], data[k ? k-1 : n-1],
+                        data[k], data[k+1==n ? 0 : k+1]};
+        };
+        const Four p=load(j[0]),q=load(j[1]),r=load(j[2]);
+        const Four a{p[3],q[3],r[3],r[3]},b{p[2],q[2],r[2],r[2]},
+                   c{p[1],q[1],r[1],r[1]},d{p[0],q[0],r[0],r[0]};
+        const Four z=b+.5f*u*((c-a)+u*((2.f*a-5.f*b+4.f*c-d)+u*(3.f*(b-c)+d-a)));
+        return ((0.f+.34f*z[0])+.38f*z[1])+.28f*z[2];
+    }
+   #endif
     void push(float x) noexcept { data[write] = x; if (++write == data.size()) write = 0; }
 };
 
@@ -282,16 +316,37 @@ public:
             for (int v=0; v<3; ++v)
                 drift[v] = chorusDrift(phase,v);
        #endif
+       #if APEX_ESSENTIAL_STEREO
+        // Read both combs before either write. Their histories are
+        // independent, so their nonlinear feedback can share a vector.
+        Four regen{};
+        if (!chorus) {
+            for (int c=0; c<2; ++c) {
+                auto& state=tone[c];
+                delays[c]=lines[c].readModulated(taps[c][0]*samplesPerMs);
+                state.dc += dcPole*(delays[c]-state.dc);
+                state.loop += feedbackPole*((delays[c]-state.dc)-state.loop);
+                regen[c]=state.loop;
+            }
+            const Four energy=1.f+1.6f*regen*regen;
+           #if defined(__aarch64__)
+            regen/=vsqrtq_f32(energy);
+           #else
+            regen/=_mm_sqrt_ps(energy);
+           #endif
+        }
+       #endif
         for (int c=0; c<2; ++c) {
             auto& line = lines[size_t(c)];
             auto& state = tone[size_t(c)];
             float delayed = 0;
             if (chorus) {
+               #if APEX_ESSENTIAL_STEREO
+                delayed=line.readChorus(taps[c],samplesPerMs);
+               #else
                 constexpr float weight[] = {.34f, .38f, .28f};
                 for (int v=0; v<3; ++v) {
-                   #if APEX_ESSENTIAL_STEREO
-                    const float ms = taps[c][v];
-                   #elif defined(APEX_LITE) && APEX_LITE
+                   #if defined(APEX_LITE) && APEX_LITE
                     const float ms = chorusTapMs(phase,v,c == 0 ? -.5 : .5,drift[v],
                                                  hz,depth,delayMs,spreadOrFeedback);
                    #else
@@ -299,15 +354,16 @@ public:
                    #endif
                     delayed += weight[v]*line.readModulated(ms*samplesPerMs);
                 }
+               #endif
                 line.push(dry[c]);
                 // Restore some energy lost when adding uncorrelated voices.
                 delayed *= 1.f + .39f*std::min(1.f,intensity*3.f);
             } else {
                #if APEX_ESSENTIAL_STEREO
-                const float ms = taps[c][0];
+                delayed=delays[c];
+                line.push(dry[c]+feedback*regen[c]);
                #else
                 const float ms = tapMs(false,phase,0,c,hz,depth,delayMs,0);
-               #endif
                 delayed = line.readModulated(ms*samplesPerMs);
                 // Band-limit every trip through the comb. The nonlinear
                 // return rounds resonances for both feedback polarities.
@@ -315,6 +371,7 @@ public:
                 state.loop += feedbackPole*((delayed-state.dc)-state.loop);
                 const float regen = state.loop/std::sqrt(1.f+1.6f*state.loop*state.loop);
                 line.push(dry[c]+feedback*regen);
+               #endif
                 delayed *= 1.f-.32f*feedback*feedback;
             }
 

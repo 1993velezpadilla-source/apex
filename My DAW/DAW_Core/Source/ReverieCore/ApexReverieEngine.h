@@ -293,6 +293,34 @@ public:
         // Four decorrelated early reflections per channel (no other buffers).
         constexpr float erMs[4]={8.7f,19.3f,37.9f,59.1f};
         float erL=0,erR=0;
+       #if defined(APEX_LITE) && APEX_LITE
+        // Both predelay lines advance in lockstep. Compute all eight
+        // fractional read positions before gathering their stereo samples.
+        float reflections[8];
+        const int preSize=pre_[0].ringSize();
+        const float preHead=static_cast<float>(pre_[0].write-1);
+        for(int k=0;k<4;++k) {
+            const float dt=predelayCurrent_+static_cast<float>(sampleRate_)*erMs[k]*0.001f;
+            reflections[k]=dt;
+            reflections[k+4]=dt+static_cast<float>(sampleRate_)*0.0035f;
+        }
+        for(auto& delay:reflections) {
+            float p=preHead-std::max(0.f,std::min(delay,static_cast<float>(preSize-1)));
+            if(p<0.f) p+=static_cast<float>(preSize);
+            delay=p>=static_cast<float>(preSize)?0.f:p;
+        }
+        for(int i=0;i<8;++i) {
+            const int a=static_cast<int>(reflections[i]), b=a+1==preSize?0:a+1;
+            const float f=reflections[i]-static_cast<float>(a);
+            const auto& line=pre_[(i&1)^(i>>2)].samples;
+            reflections[i]=line[a]*(1.f-f)+line[b]*f;
+        }
+        for(int k=0;k<4;++k) {
+            const float level=0.14f-0.021f*static_cast<float>(k);
+            erL+=reflections[k]*level;
+            erR+=reflections[k+4]*level;
+        }
+       #else
         for(int k=0;k<4;++k)
         {
             const float tapSamples=predelayCurrent_
@@ -301,6 +329,7 @@ public:
             erL+=pre_[k&1].tap(tapSamples)*level;
             erR+=pre_[(k+1)&1].tap(tapSamples+static_cast<float>(sampleRate_)*0.0035f)*level;
         }
+       #endif
         const float erMix=(settings_.mode==4?0.76f:(settings_.mode<=1?0.21f:0.43f));
         wetL+=erL*erMix*inputGain; wetR+=erR*erMix*inputGain;
 

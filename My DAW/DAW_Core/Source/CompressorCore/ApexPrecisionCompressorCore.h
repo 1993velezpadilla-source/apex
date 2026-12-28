@@ -301,10 +301,41 @@ public:
                   const float* sideRight = nullptr) noexcept
     {
         if (left == nullptr || samples <= 0) return;
+#if defined(APEX_LITE) && APEX_LITE \
+    && (defined(__clang__) || !defined(__GNUC__) || (!defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
+        // GCC fast FMA can choose different contractions after specialization.
+        // Keep that configuration on the original per-sample path.
+        // Specialize the native clean bus once per block. Keep writing all
+        // histories, including the aligned dry and neutral-wet delay taps,
+        // so switching topology or automating a filter stays sample exact.
+        if (right && right!=left && !sideLeft && !sideRight
+            && parameters_.style==0 && parameters_.character==0
+            && !parameters_.oversampling2x && lookaheadSamples_==0
+            && parameters_.sidechainHighpassHz==0.0
+            && parameters_.sidechainLowpassHz>=19999.0
+            && !parameters_.autoThreshold && !parameters_.autoGain
+            && !parameters_.autoRelease && parameters_.stereoLinkPercent==100.0
+            && !bellCoefficients_[0].enabled && !bellCoefficients_[1].enabled
+            && !bellCoefficients_[2].enabled && !bellCoefficients_[3].enabled)
+            return render<true>(left,right,samples,nullptr,nullptr);
+        render<false>(left,right,samples,sideLeft,sideRight);
+    }
+private:
+    template<bool clean>
+    void render(float* left, float* right, int samples, const float* sideLeft,
+                const float* sideRight) noexcept
+    {
+#else
+        constexpr bool clean=false;
+#endif
         initialised_ = true;
-        const bool stereo = right != nullptr && right != left;
-        const double attackScale = styleAttackScale(parameters_.style);
-        const double releaseScale = styleReleaseScale(parameters_.style);
+        const bool stereo = clean || (right != nullptr && right != left);
+        const bool osEnabled = !clean && parameters_.oversampling2x;
+        const bool characterPre = !clean && parameters_.characterPre;
+        const int style = clean ? 0 : parameters_.style;
+        const int lookahead = clean ? 0 : lookaheadSamples_;
+        const double attackScale = styleAttackScale(style);
+        const double releaseScale = styleReleaseScale(style);
         const double attackCoeff = coefficient(parameters_.attackMs * 0.001 * attackScale);
         const double baseRelease = parameters_.releaseMs * 0.001 * releaseScale;
         // Auto Release OFF is the ordinary path. An exp() per sample AND
@@ -317,12 +348,12 @@ public:
         const double dryTarget = parameters_.dryGainDb <= -99.5
             ? parameters_.dryPercent * 0.01 : dbGain(parameters_.dryGainDb);
         const auto activeTarget = parameters_.bypass ? 0.0 : 1.0;
-        const double link = parameters_.stereoLinkPercent * 0.01;
+        const double link = clean ? 1.0 : parameters_.stereoLinkPercent * 0.01;
         double inputPeak = 0.0, outputPeak = 0.0;
 #if defined(APEX_LITE) && APEX_LITE
         // The first four styles have the same static knee transfer.
         // Parameters have already been sanitized in setParameters().
-        const bool basic=parameters_.style<4;
+        const bool basic=style<4;
         const double amount=1.0-1.0/parameters_.ratio;
         // Test the next exact smoothing step, including fixed points a
         // fraction away from the target. Never skip a moving ramp.
@@ -334,7 +365,7 @@ public:
             || smooth(smoothedThreshold_,parameters_.thresholdDb)!=smoothedThreshold_
             || smooth(smoothedDrive_,parameters_.drive)!=smoothedDrive_;
         std::size_t bands[4],count=0;
-        for(std::size_t k=0;k<bellCoefficients_.size();++k)
+        for(std::size_t k=0;!clean && k<bellCoefficients_.size();++k)
             if(bellCoefficients_[k].enabled)bands[count++]=k;
 #endif
 
@@ -363,10 +394,10 @@ public:
             lookaheadHistory_[0][lookaheadWrite_] = static_cast<float>(inputL);
             lookaheadHistory_[1][lookaheadWrite_] = static_cast<float>(inputR);
             const auto readIndex = (lookaheadWrite_ + kLookaheadCapacity
-                 - static_cast<std::size_t>(lookaheadSamples_)) % kLookaheadCapacity;
-            const double dryL = lookaheadSamples_ == 0
+                 - static_cast<std::size_t>(lookahead)) % kLookaheadCapacity;
+            const double dryL = lookahead == 0
                 ? inputL : lookaheadHistory_[0][readIndex];
-            const double dryR = lookaheadSamples_ == 0
+            const double dryR = lookahead == 0
                 ? inputR : lookaheadHistory_[1][readIndex];
             lookaheadWrite_ = (lookaheadWrite_ + 1) % kLookaheadCapacity;
 
@@ -389,19 +420,18 @@ public:
             constexpr std::size_t extraDelay = CharacterOversampling2x::kLatencySamples;
             const auto alignedIndex=(oversamplingDryWrite_+kOversamplingDryCapacity
                 -extraDelay)%kOversamplingDryCapacity;
-            const double alignedDryL=parameters_.oversampling2x
+            const double alignedDryL=osEnabled
                 ? oversamplingDryHistory_[0][alignedIndex] : dryL;
-            const double alignedDryR=parameters_.oversampling2x
+            const double alignedDryR=osEnabled
                 ? oversamplingDryHistory_[1][alignedIndex] : dryR;
             oversamplingDryWrite_=(oversamplingDryWrite_+1)%kOversamplingDryCapacity;
 
             const double alignedX[2] = {
-                parameters_.oversampling2x
+                osEnabled
                     ? oversamplingWetInputHistory_[0][alignedIndex] : x[0],
-                parameters_.oversampling2x
+                osEnabled
                     ? oversamplingWetInputHistory_[1][alignedIndex] : x[1]
             };
-            const bool osEnabled=parameters_.oversampling2x;
             const bool colourEnabled=parameters_.character!=0
                 && smoothedDrive_>1.e-9;
             // True PRE topology: saturate the WET audio before the detector
@@ -409,7 +439,7 @@ public:
             // after compression. Host-routed external key always overrides
             // the internal detector without colour.
             const double colouredIn[2] = {
-                parameters_.characterPre
+                characterPre
                     ? (osEnabled
                         ? (colourEnabled
                             ? oversamplingPre_[0].processColour(x[0],
@@ -417,7 +447,7 @@ public:
                             : alignedX[0])
                         : colour(x[0],parameters_.character,smoothedDrive_))
                     : x[0],
-                parameters_.characterPre
+                characterPre
                     ? (osEnabled
                         ? (colourEnabled
                             ? oversamplingPre_[1].processColour(x[1],
@@ -427,14 +457,14 @@ public:
                     : x[1]
             };
             // Detector sees input at t, but the actual output below is the
-            // stored input at t-lookaheadSamples_, giving it time to react.
+            // stored input at t-lookahead, giving it time to react.
             // At lookahead=0, preserve the prior C3 detector bit for bit.
-            const double triggerL = lookaheadSamples_ == 0 && !osEnabled
-                ? colouredIn[0] : (parameters_.characterPre
+            const double triggerL = lookahead == 0 && !osEnabled
+                ? colouredIn[0] : (characterPre
                     ? colour(inputL*smoothedInput_,parameters_.character,smoothedDrive_)
                     : inputL*smoothedInput_);
-            const double triggerR = lookaheadSamples_ == 0 && !osEnabled
-                ? colouredIn[1] : (parameters_.characterPre
+            const double triggerR = lookahead == 0 && !osEnabled
+                ? colouredIn[1] : (characterPre
                     ? colour(inputR*smoothedInput_,parameters_.character,smoothedDrive_)
                     : inputR*smoothedInput_);
             const double trigger[2] = {
@@ -449,10 +479,10 @@ public:
             {
                 auto& state = channels_[static_cast<std::size_t>(c)];
                 state.hpLow = hpCoeff_ * state.hpLow + (1.0 - hpCoeff_) * trigger[c];
-                double filtered = parameters_.sidechainHighpassHz > 0.0
+                double filtered = !clean && parameters_.sidechainHighpassHz > 0.0
                                     ? trigger[c] - state.hpLow : trigger[c];
                 state.lpLow = lpCoeff_ * state.lpLow + (1.0 - lpCoeff_) * filtered;
-                if (parameters_.sidechainLowpassHz < 19999.0)
+                if (!clean && parameters_.sidechainLowpassHz < 19999.0)
                     filtered = state.lpLow;
                 // Four true parametric bells operate ONLY on the detector
                 // path, never the vocal/track audio. No block allocations.
@@ -476,14 +506,14 @@ public:
                     filtered=std::isfinite(out) ? std::clamp(out,-100.0,100.0) : 0.0;
                 }
                 // Smooth / opto-like modes use an RMS-ish detector.
-                const bool rms = parameters_.style == 2 || parameters_.style == 6
-                              || parameters_.style == 9 || parameters_.style == 11;
+                const bool rms = style == 2 || style == 6
+                              || style == 9 || style == 11;
                 const double energy = filtered * filtered;
                 state.rms = detectorCoeff_ * state.rms
                           + (1.0 - detectorCoeff_) * energy;
                 const double level = rms ? std::sqrt(std::max(0.0, state.rms))
                                          : std::abs(filtered);
-                const double feedback = (parameters_.style == 7 || parameters_.style == 8)
+                const double feedback = (style == 7 || style == 8)
                     ? state.lastGain : 1.0;
 #if defined(APEX_LITE) && APEX_LITE
                 levels[c]=std::max(1.0e-9,level*feedback);
@@ -513,7 +543,7 @@ public:
             if (louder > -70.0)
                 trackedLevelDb_ = thresholdTrackingCoeff_ * trackedLevelDb_
                                 + (1.0 - thresholdTrackingCoeff_) * louder;
-            const double correction = parameters_.autoThreshold
+            const double correction = !clean && parameters_.autoThreshold
                 ? std::clamp(trackedLevelDb_ + 18.0, -18.0, 18.0) : 0.0;
             smoothedAutoCorrection_ = smooth(smoothedAutoCorrection_, correction);
             const double threshold = std::clamp(smoothedThreshold_ + smoothedAutoCorrection_, -72.0, 18.0);
@@ -563,7 +593,7 @@ public:
                 {
                     // Longer gain reductions recover more slowly; stable at
                     // all host block sizes (the state advances per sample).
-                    const double adaptive = parameters_.autoRelease
+                    const double adaptive = !clean && parameters_.autoRelease
                         ? (1.0 + std::clamp(state.reductionDb / 12.0, 0.0, 3.0)) : 1.0;
                    #if defined(APEX_LITE) && APEX_LITE
                     const double release = adaptive != 1.0
@@ -591,7 +621,7 @@ public:
             const double dominantGr = std::abs(gr[0])>=std::abs(gr[1])
                 ? gr[0] : gr[1];
             signedGainActionDb_ = dominantGr * smoothedBypass_;
-            const double makeup = parameters_.autoGain
+            const double makeup = !clean && parameters_.autoGain
                 ? std::clamp((-threshold) * (1.0 - 1.0 / parameters_.ratio) * 0.15,
                              0.0, 12.0) : 0.0;
             smoothedMakeup_ = smooth(smoothedMakeup_, dbGain(makeup));
@@ -602,12 +632,12 @@ public:
             // modes so mode Off cannot reveal an old/empty 48-sample tail.
             const double neutralWetL=delayNeutralWet(0,compressedL);
             const double neutralWetR=delayNeutralWet(1,compressedR);
-            const double saturatedL=parameters_.characterPre ? compressedL
+            const double saturatedL=characterPre ? compressedL
                 : (osEnabled ? (colourEnabled
                     ? oversamplingPost_[0].processColour(compressedL,
                          parameters_.character,smoothedDrive_)
                     : compressedL) : colour(compressedL,parameters_.character,smoothedDrive_));
-            const double saturatedR=parameters_.characterPre ? compressedR
+            const double saturatedR=characterPre ? compressedR
                 : (osEnabled ? (colourEnabled
                     ? oversamplingPost_[1].processColour(compressedR,
                          parameters_.character,smoothedDrive_)
@@ -615,9 +645,9 @@ public:
             // For disabled character, 2x must still delay wet by 48 samples
             // while leaving it unfiltered. Preserve a separate post wet
             // history for this neutral route (including time-varying GR).
-            const double postNeutralL = osEnabled && !parameters_.characterPre
+            const double postNeutralL = osEnabled && !characterPre
                 && !colourEnabled ? neutralWetL : saturatedL;
-            const double postNeutralR = osEnabled && !parameters_.characterPre
+            const double postNeutralR = osEnabled && !characterPre
                 && !colourEnabled ? neutralWetR : saturatedR;
             double yL = postNeutralL*wetGain + alignedX[0]*smoothedDry_;
             double yR = postNeutralR*wetGain + alignedX[1]*smoothedDry_;

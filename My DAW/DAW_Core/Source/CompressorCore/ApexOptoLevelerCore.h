@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace APEX::Compressor
 {
@@ -195,8 +196,25 @@ public:
             || !settled(currentMix_, targetMix) || !settled(currentGain_, targetGain)
             || !settled(currentColorBlend_, targetColorBlend)
             || !settled(currentColorDrive_, targetColorDrive);
-#endif
+
+        // Separate the detector and colour passes. Each delay, filter and
+        // envelope still advances in order. A moving control or overlapping
+        // I/O needs the original per-sample interleaving.
+        struct Stage { double left, right, gain; };
+        constexpr int width=64;
+        Stage stage[width];
+        const auto laddr=reinterpret_cast<std::uintptr_t>(left);
+        const auto raddr=reinterpret_cast<std::uintptr_t>(right);
+        const bool overlap=stereo && (laddr<raddr ? raddr-laddr : laddr-raddr)
+            < static_cast<std::size_t>(frames)*sizeof(float);
+        const int step = controlsMoving || overlap ? 1 : width;
+        for (int base = 0; base < frames; )
+        {
+            const int end=base+std::min(frames-base,step);
+        for (int n = base; n < end; ++n)
+#else
         for (int n = 0; n < frames; ++n)
+#endif
         {
             const double inL = sanitiseInput(left[n]);
             const double inR = stereo ? sanitiseInput(right[n]) : inL;
@@ -321,6 +339,13 @@ public:
 #else
             const double appliedGain = dbToGain(-gainReductionDb_);
 #endif
+#if defined(APEX_LITE) && APEX_LITE
+            stage[n-base]={dryL,dryR,appliedGain};
+        }
+        for (int n = base; n < end; ++n)
+        {
+            const auto [dryL,dryR,appliedGain]=stage[n-base];
+#endif
             double wetL = dryL * appliedGain;
             double wetR = dryR * appliedGain;
             if (currentColorBlend_ > 1.0e-12)
@@ -356,7 +381,11 @@ public:
                     x = std::clamp (x, 0.0, 1.0);
                     return x * x * (3.0 - 2.0 * x);
                 };
-                const double postBiasNow = 0.08 * (1.0 - 0.9915 * smooth ((outputEnv_ - 0.45) / 0.55));
+                const double postBiasNow =
+#if defined(APEX_LITE) && APEX_LITE
+                    outputEnv_ <= 0.45 ? 0.08 :
+#endif
+                    0.08 * (1.0 - 0.9915 * smooth ((outputEnv_ - 0.45) / 0.55));
                 const double makeup = 1.0 + 0.15 * std::clamp (outputEnv_ - 1.0, 0.0, 1.0);
                 const double shapedL = outputColorStage (wetL, postBiasNow) * makeup;
                 const double shapedR = stereo ? outputColorStage (wetR, postBiasNow) * makeup : shapedL;
@@ -372,7 +401,11 @@ public:
             }
             if (outHfHiGain_ != 0.0)
             {
-                const double t = std::clamp ((outputEnv_ - 0.80) / 0.70, 0.0, 1.0);
+                const double t =
+#if defined(APEX_LITE) && APEX_LITE
+                    outputEnv_ <= 0.80 ? 0.0 :
+#endif
+                    std::clamp ((outputEnv_ - 0.80) / 0.70, 0.0, 1.0);
                 const double w = t * t * (3.0 - 2.0 * t);
                 const double g = outHfHiGain_ * w;
                 outHfHiL_ = outHfHiCoeff_ * outHfHiL_ + (1.0 - outHfHiCoeff_) * wetL;
@@ -385,6 +418,10 @@ public:
             if (stereo)
                 right[n] = static_cast<float>(dryR * (1.0 - effectiveMix) + wetR * effectiveMix);
         }
+#if defined(APEX_LITE) && APEX_LITE
+            base=end;
+        }
+#endif
     }
 
 private:
@@ -493,6 +530,11 @@ private:
         return y0 * l0 + y1 * l1 + y2 * l2;
     }
 
+    // Refreshes are infrequent. Keep their calls to pow and their
+    // temporaries out of the detector's steady-state loop.
+   #if defined(APEX_LITE) && APEX_LITE && (defined(__clang__) || defined(__GNUC__))
+    __attribute__((noinline))
+   #endif
     void updateAdaptiveCoefficients (double targetReduction, double currentReduction) noexcept
     {
         const double pr = std::clamp (parameters_.peakReduction * 0.01, 0.0, 1.0);

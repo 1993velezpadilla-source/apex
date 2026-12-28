@@ -36,6 +36,23 @@ struct Controls {
 };
 // Research-only acquisition profile; no change to audio transport delay.
 enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware, ExperimentalOctaveAware, ExperimentalConservativeOctave, ExperimentalStrictVoicing, ExperimentalFiltered40ms, ExperimentalRecentVoicing, ExperimentalRecent10ms, ExperimentalRaw10ms };
+#if defined(APEX_LITE) && APEX_LITE
+namespace detail {
+// Copy in contiguous spans, keeping the same finite-value policy and
+// ring position even when a host chunk crosses the end of a history.
+inline void writeVoiceHistory(float* ring,int size,int& write,const float* input,int samples) noexcept {
+    if(size<=0)return;
+    while(samples>0){
+        const int count=std::min(samples,size-write);
+        for(int i=0;i<count;++i)ring[write+i]=std::isfinite(input[i])?input[i]:0.f;
+        write+=count;
+        if(write==size)write=0;
+        samples-=count;
+        input+=count;
+    }
+}
+}
+#endif
 class CorrectionController {
     friend class VocalPlaybackCache;
     friend class VocalCorrectionPrototype;
@@ -210,10 +227,14 @@ public:
     }
     // Keep the current input window available for immediate reacquisition.
     void ingestBypassed(const float* input, int samples) noexcept {
+#if defined(APEX_LITE) && APEX_LITE
+        detail::writeVoiceHistory(ring.data(),length,write,input,samples);
+#else
         for (int i = 0; i < samples; ++i) {
             ring[write] = std::isfinite(input[i]) ? input[i] : 0.f;
             if(++write==length)write=0;
         }
+#endif
         count = std::min(length, count + samples);
         analyzed = false;
         since = held = 0;

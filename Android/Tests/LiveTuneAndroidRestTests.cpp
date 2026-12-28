@@ -52,6 +52,32 @@ static void check(int rate,int block,int onset) {
 }
 
 #if APEX_LITE
+// Check the exact write cursor and all retained samples independently of
+// the engine. The same helper is used by both active and bypassed inserts.
+static void historyWrap(){
+    std::array<float,8192> source{},actual{},reference{};
+    for(int i=0;i<int(source.size());++i){
+        source[i]=float(i-2000)*.0001f;
+        if(i%97==0)source[i]=-0.f;
+        if(i%171==0)source[i]=std::numeric_limits<float>::infinity();
+        if(i%251==0)source[i]=std::numeric_limits<float>::quiet_NaN();
+    }
+    for(int size:{320,1764,1920,3840,8192}){
+        int write=size-1,expected=write;
+        actual.fill(0.f);
+        reference.fill(0.f);
+        for(int n:{0,1,7,255,256,257,513,8192}){
+            for(int k=0;k<n;++k){
+                reference[expected]=std::isfinite(source[k])?source[k]:0.f;
+                expected=(expected+1)%size;
+            }
+            detail::writeVoiceHistory(actual.data(),size,write,source.data(),n);
+            assert(write==expected);
+            assert(!std::memcmp(actual.data(),reference.data(),sizeof(actual)));
+        }
+    }
+}
+
 // The 40 ms detector still sees older pitched samples after release.
 // Only a full positive-zero recent window may skip the detector. Compare
 // output and the retained controller/shifter state through reacquisition.
@@ -252,6 +278,7 @@ static void wholeBlocks(int sr, int prepared) {
 
 int main() {
 #if APEX_LITE
+    historyWrap();
     recentSilence();
     comparePeaks();
     stackedVoices();

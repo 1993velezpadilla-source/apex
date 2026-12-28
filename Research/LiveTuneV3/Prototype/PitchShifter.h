@@ -122,10 +122,14 @@ public:
     }
     int nominalDelaySamples() const noexcept { return nominal; }
     void ingestBypassed(const float* input, int samples) noexcept {
+#if defined(APEX_LITE) && APEX_LITE
+        detail::writeVoiceHistory(history.data(),capacity,write,input,samples);
+#else
         for (int i = 0; i < samples; ++i) {
             history[write] = std::isfinite(input[i]) ? input[i] : 0.f;
             write = (write + 1) % capacity;
         }
+#endif
         filled = std::min(capacity, filled + samples);
         delay = other = nominal;
         unvoiced=0; returning=false; livePhase=0;
@@ -220,10 +224,7 @@ class VocalCorrectionPrototype {
         const int until=c.analyzed?c.hop-c.since:c.length-c.count;
         const int count=std::min(n,until-1);
         if(count<=0)return 0;
-        const int first=std::min(count,c.length-c.write);
-        for(int i=0;i<first;++i)c.ring[c.write+i]=std::isfinite(input[i])?input[i]:0.f;
-        for(int i=first;i<count;++i)c.ring[i-first]=std::isfinite(input[i])?input[i]:0.f;
-        c.write=(c.write+count)%c.length;
+        detail::writeVoiceHistory(c.ring.data(),c.length,c.write,input,count);
         c.count=std::min(c.length,c.count+count);
         if(c.analyzed)c.since+=count;
         if(voiced){
@@ -248,8 +249,7 @@ class VocalCorrectionPrototype {
             for(int i=0;i<count;++i)c.advanceRatio();
         constexpr int size=PitchShifter::capacity;
         const int start=(s.write+size-s.nominal)%size;
-        for(int i=0;i<count;++i)s.history[(s.write+i)%size]=std::isfinite(input[i])?input[i]:0.f;
-        s.write=(s.write+count)%size;
+        detail::writeVoiceHistory(s.history.data(),size,s.write,input,count);
         s.filled=std::min(size,s.filled+count);
         s.unvoiced=std::min(int(s.sr),s.unvoiced+count);
         const int contiguous=std::min(count,size-start);
