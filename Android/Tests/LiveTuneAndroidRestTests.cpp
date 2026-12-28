@@ -52,6 +52,64 @@ static void check(int rate,int block,int onset) {
 }
 
 #if APEX_LITE
+// The 40 ms detector still sees older pitched samples after release.
+// Only a full positive-zero recent window may skip the detector. Compare
+// output and the retained controller/shifter state through reacquisition.
+static void recentSilence(){
+    auto controller=std::make_unique<CorrectionController>();
+    auto ref=std::make_unique<VocalCorrectionPrototype>();
+    auto lite=std::make_unique<VocalCorrectionPrototype>();
+    ref->useReferenceForTests();
+    std::array<float,4096> input{},expected{},actual{};
+    std::array<double,4096> ratios{};
+    for(int sr:{8000,8001,11025,16000,44100,48000,88200,96000}){
+        const int recent=int(std::round(sr*.012));
+        constexpr auto profile=AcquisitionProfile::ExperimentalRecent10ms;
+        for(int test=0;test<5;++test){
+            assert(controller->prepare(sr,profile));
+            const int window=controller->analysisWindow(),hop=controller->analysisHop();
+            assert(window<=int(input.size()) && recent>hop);
+            for(auto* e:{ref.get(),lite.get()})
+                assert(e->prepare(sr,TransportProfile::Live750us,profile));
+            const auto run=[&](int n,bool skip){
+                const auto before=controller->skippedRecentAnalyses;
+                controller->process(input.data(),ratios.data(),n);
+                assert(controller->skippedRecentAnalyses==before+unsigned(skip));
+                ref->process(input.data(),expected.data(),n);
+                lite->process(input.data(),actual.data(),n);
+                assert(!std::memcmp(actual.data(),expected.data(),n*sizeof(float)));
+                assert(VocalPlaybackCache::sameState(*ref,*lite));
+            };
+            for(int i=0;i<window;++i)input[i]=float(.4*std::sin(1382.3*i/sr));
+            run(window,false);
+            input.fill(0.f);
+            // Align the oldest sample in the 12 ms suffix with the first
+            // of two hops. A signed zero or tiny value at either edge
+            // must still use the normal detector path.
+            if(test==1)input[2*hop-recent]=-0.f;
+            if(test==2)input[2*hop-recent]=1.e-13f;
+            run(hop,false);
+            input.fill(0.f);
+            if(test==3)input[hop-1]=-0.f;
+            if(test==4)input[hop-1]=1.e-13f;
+            run(hop,test==0);
+            input.fill(0.f);
+            run(hop,test<3);
+            run(hop,true);
+            for(int i=0;i<window;++i)input[i]=float(.3*std::sin(1741.8*i/sr));
+            for(int i=0;i<6;++i)run(hop,false);
+        }
+    }
+    assert(!controller->prepare(7999,AcquisitionProfile::ExperimentalRecent10ms));
+    assert(!controller->prepare(96001,AcquisitionProfile::ExperimentalRecent10ms));
+    assert(controller->prepare(48000,AcquisitionProfile::ExperimentalRaw10ms));
+    input.fill(0.f);
+    const auto before=controller->skippedRecentAnalyses;
+    controller->process(input.data(),ratios.data(),controller->analysisWindow());
+    assert(controller->skippedRecentAnalyses==before);
+    std::puts("Live Tune Lite: exact recent silence, boundary and resumed voice cases passed.");
+}
+
 // Compare the optimized analysis to the original all-lag schedule,
 // including transform-size transitions and both sides of voiced cutoffs.
 static void comparePeaks(){
@@ -194,6 +252,7 @@ static void wholeBlocks(int sr, int prepared) {
 
 int main() {
 #if APEX_LITE
+    recentSilence();
     comparePeaks();
     stackedVoices();
     std::puts("Live Tune Lite: exact detector peaks and 16 concurrent voices passed.");

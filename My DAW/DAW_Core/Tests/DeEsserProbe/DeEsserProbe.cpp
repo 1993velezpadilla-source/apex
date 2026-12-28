@@ -23,8 +23,70 @@ void tone(juce::AudioBuffer<float>& audio, double rate, double hz, float amplitu
         for (int i = 0; i < audio.getNumSamples(); ++i)
             audio.setSample(ch, i, amplitude * float(std::sin(juce::MathConstants<double>::twoPi * hz * (i + offset) / rate)));
 }
+#if defined(APEX_LITE) && APEX_LITE
+struct Attenuation { float meterDb; double rmsDb; };
+Attenuation measureTone(int rate, int program, double hz, float peakDb, int channels, float leftScale = 1.f)
+{
+    const int block = rate / 100; // 10 ms, whole cycles for these tones.
+    Processor p;
+    p.setCurrentProgram(program);
+    p.prepareToPlay(rate, block);
+    juce::AudioBuffer<float> audio(channels, block);
+    juce::MidiBuffer midi;
+    const auto amplitude = juce::Decibels::decibelsToGain(peakDb);
+    const int reference = channels - 1;
+    double dryPower = 0, wetPower = 0;
+    for (int n = 0; n < 20; ++n)
+    {
+        tone(audio, rate, hz, amplitude, n * block);
+        if (channels == 2) audio.applyGain(0, 0, block, leftScale);
+        const double dry = audio.getRMSLevel(reference, 0, block);
+        p.processBlock(audio, midi);
+        if (channels == 2)
+            for (int i = 0; i < block; ++i)
+                require(std::abs(audio.getSample(0, i) - leftScale * audio.getSample(1, i)) < 1.e-6f,
+                        "Stereo gain unlinked or signal leaked into silent channel");
+        if (n < 10) continue; // Let the envelope settle before measuring the output.
+        const double wet = audio.getRMSLevel(reference, 0, block);
+        dryPower += dry * dry;
+        wetPower += wet * wet;
+    }
+    return {p.consumeMeter().reductionDb, 10. * std::log10(dryPower / wetPower)};
+}
+void liteDsp()
+{
+    for (int rate : {44100, 48000, 96000})
+    {
+        const auto mono = measureTone(rate, 0, 7000, -20, 1);
+        require(mono.meterDb > 2 && mono.meterDb < 3.5f, "Default detector missed moderate sibilance");
+        require(mono.rmsDb > 1.3 && mono.rmsDb < 2., "Default output missed moderate sibilance");
+        // Right only, equal antiphase, then a quiet opposite channel below threshold on its own.
+        for (float left : {0.f, -1.f, -.5f})
+        {
+            const auto stereo = measureTone(rate, 0, 7000, -20, 2, left);
+            require(std::abs(stereo.meterDb - mono.meterDb) < .01f &&
+                    std::abs(stereo.rmsDb - mono.rmsDb) < .01, "Stereo detection changed with phase or balance");
+        }
+        const auto bus = measureTone(rate, 9, 9000, -14, 2);
+        require(std::abs(bus.meterDb - 2.f) < .01f, "Gentle Bus did not reach its high-band cap");
+        // Close to the crossover, the low band still contributes to output RMS.
+        require(bus.rmsDb > .8 && bus.rmsDb < 1.1, "Gentle Bus attenuation missing or broadband");
+        const auto quietBus = measureTone(rate, 10, 7000, -33, 2);
+        require(quietBus.meterDb > 3 && quietBus.meterDb <= 4.001f
+                && quietBus.rmsDb > 1.6, "Quiet vocal bus failed to reduce low-level sibilance");
+        const auto bass = measureTone(rate, 0, 200, -1, 2);
+        require(bass.meterDb == 0 && bass.rmsDb == 0, "Bass triggered sibilance reduction");
+        std::cout << "Lite " << rate << " Hz, meter / RMS attenuation (dB): default "
+                  << mono.meterDb << " / " << mono.rmsDb << ", Gentle Bus "
+                  << bus.meterDb << " / " << bus.rmsDb << '\n';
+    }
+}
+#endif
 void dsp()
 {
+#if defined(APEX_LITE) && APEX_LITE
+    liteDsp();
+#endif
     for (double rate : {44100., 48000., 96000.})
         for (int channels : {1, 2})
             for (int block : {64, 128, 512, 2048})
@@ -52,6 +114,7 @@ void dsp()
                 p.reset(); set(p, "range", 0);
                 tone(audio, rate, 8500, .8f, 0); auto original = audio;
                 p.processBlock(audio, midi);
+                require(p.consumeMeter().reductionDb == 0, "Range zero reported reduction");
                 for (int ch = 0; ch < channels; ++ch)
                     for (int i = 0; i < block; ++i)
                         require(audio.getSample(ch, i) == original.getSample(ch, i), "Range zero changed audio");
@@ -70,7 +133,12 @@ void persistence()
     Processor p;
     require(p.getParameters().size() == 3, "Changed legacy parameter count");
     require(raw(p,"frequency") == 5200 && raw(p,"threshold") == -25 && raw(p,"range") == 8, "Changed original defaults");
+   #if defined(APEX_LITE) && APEX_LITE
+    require(p.getNumPrograms()==11 && p.getProgramName(9)=="Gentle Bus"
+            && p.getProgramName(10)=="Quiet Vocal Bus", "De-esser preset order changed");
+   #else
     require(p.getNumPrograms()==10, "De-esser bank incomplete");
+   #endif
     for (int i = 0; i < p.getNumPrograms(); ++i)
     {
         p.setCurrentProgram(i);
@@ -90,7 +158,7 @@ void persistence()
     require(restored.getCurrentProgram() == 0 && std::abs(raw(restored,"threshold") + 31.7f) < .001f, "Legacy state recall failed");
     p.setCurrentProgram(-1); p.setCurrentProgram(99);
     require(p.getCurrentProgram() == p.getNumPrograms()-1, "Invalid program changed state");
-    std::cout << "Ten presets / edited state / legacy recall: PASS\n";
+    std::cout << p.getNumPrograms() << " presets / edited state / legacy recall: PASS\n";
 }
 void gui(const juce::File& output)
 {
@@ -144,12 +212,19 @@ void gui(const juce::File& output)
     std::cout << "Parameter binding / preset selection / sparse callbacks / stopped transport: PASS\n";
 }
 }
+#if defined(APEX_LITE) && APEX_LITE
+void runLiteDeEsserBusTests();
+#endif
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
     try {
         auto output=argc>1?juce::File(argv[1]):juce::File::getCurrentWorkingDirectory().getChildFile("deesser-captures");
-        output.createDirectory(); dsp(); persistence(); gui(output);
+        output.createDirectory(); dsp(); persistence();
+       #if defined(APEX_LITE) && APEX_LITE
+        runLiteDeEsserBusTests();
+       #endif
+        gui(output);
         std::cout << checks << " assertions; zero failures\n"; return 0;
     } catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }

@@ -4081,7 +4081,10 @@ private:
 
         // ── Apply gain to trackBuffer for post-fader routing ─────────────
         applyFaderAndMeter();
-        SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(tbL, tbR, muteRamp, numSamples);
+       #if defined(APEX_LITE) && APEX_LITE
+        if (!muteFade.isUnityBlock(numSamples))
+       #endif
+            SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(tbL, tbR, muteRamp, numSamples);
 
         // Record mode taps the already-processed channel output. This is a
         // read-only copy point: no second plugin pass and no audible summing.
@@ -4347,7 +4350,11 @@ private:
                 busTrack->trackLens().publish(bufL, bufR, numSamples, float(numSamples / sampleRate_),
                                               peaks.left, peaks.right);
 
-            if (busMuteRamp != nullptr)
+            if (busMuteRamp != nullptr
+               #if defined(APEX_LITE) && APEX_LITE
+                && !busMuteFade->isUnityBlock(numSamples)
+               #endif
+                )
                 SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(bufL, bufR, busMuteRamp, numSamples);
         }
 
@@ -4378,11 +4385,18 @@ private:
                 (int)masterPdcScratchL_.size() >= numSamples &&
                 (int)masterPdcScratchR_.size() >= numSamples)
             {
-                std::memcpy(masterPdcScratchL_.data(), bufL, sizeof(float) * (size_t)numSamples);
-                std::memcpy(masterPdcScratchR_.data(), bufR, sizeof(float) * (size_t)numSamples);
-                masterPdc_.processEdge(edge.id, masterPdcScratchL_.data(), masterPdcScratchR_.data(), numSamples);
-                routeSrcL = masterPdcScratchL_.data();
-                routeSrcR = masterPdcScratchR_.data();
+               #if defined(APEX_LITE) && APEX_LITE
+                // Bus routes never override monitoring delay. At zero delay
+                // processEdge returns before touching the ring or scratch.
+                if (masterPdc_.getEdgeDelay(edge.id) > 0)
+               #endif
+                {
+                    std::memcpy(masterPdcScratchL_.data(), bufL, sizeof(float) * (size_t)numSamples);
+                    std::memcpy(masterPdcScratchR_.data(), bufR, sizeof(float) * (size_t)numSamples);
+                    masterPdc_.processEdge(edge.id, masterPdcScratchL_.data(), masterPdcScratchR_.data(), numSamples);
+                    routeSrcL = masterPdcScratchL_.data();
+                    routeSrcR = masterPdcScratchR_.data();
+                }
             }
             else if(edge.destNodeId == "master" && !researchCompensated)
             {

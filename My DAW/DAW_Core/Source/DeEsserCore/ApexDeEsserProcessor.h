@@ -63,12 +63,20 @@ public:
     inline static constexpr const char* ids[] = {"frequency", "threshold", "range"};
     inline static constexpr const char* presetNames[] = {
         "APEX Default", "Gentle Vocal", "Lead Vocal", "Strong S", "Airy Vocal",
-        "Low Shush", "Close Rap", "Soft Doubles", "Bright Condenser", "Gentle Bus"};
+        "Low Shush", "Close Rap", "Soft Doubles", "Bright Condenser", "Gentle Bus",
+       #if defined(APEX_LITE) && APEX_LITE
+        "Quiet Vocal Bus",
+       #endif
+    };
     inline static constexpr float presets[][3] = {
         {5200, -25, 8}, {6000, -22, 3}, {5200, -28, 6},
         {4500, -34, 10}, {8000, -26, 4},
         {3800, -27, 4}, {5600, -30, 7}, {6900, -32, 5},
-        {7500, -29, 6}, {8500, -20, 2}};
+        {7500, -29, 6}, {8500, -20, 2},
+       #if defined(APEX_LITE) && APEX_LITE
+        {5200, -40, 4},
+       #endif
+    };
     static_assert(std::size(presetNames)==std::size(presets));
     bool modified() const noexcept
     {
@@ -88,7 +96,18 @@ public:
         // Audio-thread cache. Automation still takes effect at this block's
         // boundary, with no change in envelope or meter processing.
         if (!coefficientsValid || crossover != lastCrossover)
+        {
+           #if defined(APEX_LITE) && APEX_LITE
+            // A trapezoidal one-pole split has unity high-band gain at
+            // Nyquist. Taking x - low *after* the old low-pass update
+            // attenuated both the detector and the correction on the bus.
+            const double g = std::tan(juce::MathConstants<double>::pi * crossover / sampleRate);
+            highScale = float(1.0 / (1.0 + g));
+            stateStep = float(2.0 * g / (1.0 + g));
+           #else
             pole = float(std::exp(-juce::MathConstants<double>::twoPi * crossover / sampleRate));
+           #endif
+        }
         if (!coefficientsValid || thresholdDb != lastThreshold)
             onset = juce::Decibels::decibelsToGain(thresholdDb);
         if (!coefficientsValid || rangeDb != lastRange)
@@ -111,14 +130,16 @@ public:
             for (int i = 0; i < audio.getNumSamples(); ++i)
             {
                 if (!std::isfinite(left[i])) left[i] = 0.0f;
-                l = left[i] + pole * (l - left[i]);
-                const float hl = left[i] - l;
+                const float deltaL = left[i] - l;
+                const float hl = highScale * deltaL;
+                l += stateStep * deltaL;
                 float hr = 0.0f;
                 if constexpr (stereo)
                 {
                     if (!std::isfinite(right[i])) right[i] = 0.0f;
-                    r = right[i] + pole * (r - right[i]);
-                    hr = right[i] - r;
+                    const float deltaR = right[i] - r;
+                    hr = highScale * deltaR;
+                    r += stateStep * deltaR;
                 }
                 const float peak = std::max(std::abs(hl), std::abs(hr));
                 env = peak + (peak > env ? attack : release) * (env - peak);
@@ -225,7 +246,12 @@ private:
     double sampleRate = 48000;
     bool coefficientsValid = false;
     float lastCrossover = 0, lastThreshold = 0, lastRange = 0;
-    float pole = 0, onset = 0, floorGain = 0;
+   #if defined(APEX_LITE) && APEX_LITE
+    float highScale = 0, stateStep = 0;
+   #else
+    float pole = 0;
+   #endif
+    float onset = 0, floorGain = 0;
     std::array<float, 2> low{};
     float attack = 0, release = 0, envelope = 0;
 };

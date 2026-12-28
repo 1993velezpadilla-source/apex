@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <cstring>
 
 namespace DAW {
 
@@ -42,6 +43,16 @@ public:
 
     // A zero needle reading alone cannot identify a finished release.
     bool atRest() const noexcept { return z1_ == 0.0 && z2_ == 0.0; }
+
+   #if defined(APEX_LITE) && APEX_LITE
+    // InputMeterCore prepares the pair together. Compare history bits,
+    // including signed zero, before sharing a dual-mono update.
+    bool hasSameHistory(const ClassicVuDetectorCore& other) const noexcept
+    {
+        return std::memcmp(&z1_, &other.z1_, sizeof z1_) == 0
+            && std::memcmp(&z2_, &other.z2_, sizeof z2_) == 0;
+    }
+   #endif
 
     void reset() noexcept { z1_ = z2_ = 0.0; }
 

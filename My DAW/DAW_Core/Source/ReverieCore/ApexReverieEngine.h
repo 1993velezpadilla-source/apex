@@ -26,11 +26,31 @@ class Engine final
     {
         std::vector<float> samples;
         int write = 0;
-        void prepare(int capacity) { samples.assign(static_cast<size_t>(capacity),0.0f); write=0; }
+       #if defined(APEX_LITE) && APEX_LITE
+        // Rings never resize between prepare calls. Reuse their length for
+        // fractional tap bounds and write wrap without dropping either guard.
+        int length = 0;
+       #endif
+        void prepare(int capacity)
+        {
+            samples.assign(static_cast<size_t>(capacity),0.0f);
+            write=0;
+           #if defined(APEX_LITE) && APEX_LITE
+            length=capacity;
+           #endif
+        }
+        int ringSize() const noexcept
+        {
+           #if defined(APEX_LITE) && APEX_LITE
+            return length;
+           #else
+            return static_cast<int>(samples.size());
+           #endif
+        }
         void reset() noexcept { std::fill(samples.begin(),samples.end(),0.0f); write=0; }
         float tap(float delay) const noexcept
         {
-            const int n=static_cast<int>(samples.size());
+            const int n=ringSize();
             if(n<2) return 0.0f;
             const float d=std::max(0.0f,std::min(delay,static_cast<float>(n-1)));
             float p=static_cast<float>(write-1)-d;
@@ -50,7 +70,7 @@ class Engine final
         void push(float input) noexcept
         {
             samples[static_cast<size_t>(write)]=input;
-            if(++write==static_cast<int>(samples.size())) write=0;
+            if(++write==ringSize()) write=0;
         }
     };
     struct Diffuser
@@ -211,6 +231,17 @@ public:
 
         // Normalized 8x8 Hadamard feedback mixing (orthogonal, bounded).
         std::array<float,8> mixed=taps;
+       #if defined(APEX_LITE) && APEX_LITE
+        // Fixed eight-line butterfly. Keep the three sum/difference stages in order.
+        const auto butterfly=[&mixed](int a,int b) noexcept
+        {
+            const float x=mixed[a],y=mixed[b];
+            mixed[a]=x+y; mixed[b]=x-y;
+        };
+        butterfly(0,1); butterfly(2,3); butterfly(4,5); butterfly(6,7);
+        butterfly(0,2); butterfly(1,3); butterfly(4,6); butterfly(5,7);
+        butterfly(0,4); butterfly(1,5); butterfly(2,6); butterfly(3,7);
+       #else
         for(int step=1;step<8;step*=2)
             for(int base=0;base<8;base+=step*2)
                 for(int k=0;k<step;++k)
@@ -218,6 +249,7 @@ public:
                     const float a=mixed[base+k],b=mixed[base+k+step];
                     mixed[base+k]=a+b; mixed[base+k+step]=a-b;
                 }
+       #endif
         constexpr float invSqrt8=0.35355339059327376f;
         for(int i=0;i<8;++i)
         {

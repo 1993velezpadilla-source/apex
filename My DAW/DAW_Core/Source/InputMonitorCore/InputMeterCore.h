@@ -68,6 +68,32 @@ public:
                 ++first;
         }
 
+       #if defined(APEX_LITE) && APEX_LITE
+        // A mono recording is often presented as two identical planes.
+        // After any stereo material keep both releases independent until
+        // their states match exactly, even if the current block is silent.
+        if (L && R && numSamples - first >= 32 && vuL_.hasSameHistory(vuR_)
+            && (L == R || std::memcmp(L + first, R + first,
+                static_cast<size_t>(numSamples - first) * sizeof(float)) == 0))
+        {
+            for (int s = first; s < numSamples; ++s)
+            {
+                const float l = std::isfinite(L[s]) ? std::abs(L[s]) : 0.0f;
+                if (l > newPeakL) newPeakL = l;
+                sumSqL += (double) l * l;
+                vuL = vuL_.process(l);
+                maxL = juce::jmax(maxL, vuL);
+            }
+            newPeakR = newPeakL;
+            sumSqR = sumSqL;
+            vuR_ = vuL_;
+            vuR = vuL;
+            maxR = maxL;
+            maxSum = maxL + maxL;
+            first = numSamples;
+        }
+       #endif
+
         for (int s = first; s < numSamples; ++s)
         {
             const float l = L && std::isfinite(L[s]) ? std::abs(L[s]) : 0.0f;

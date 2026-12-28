@@ -108,6 +108,18 @@ class CorrectionController {
         const double minimumCorrelation = .65 + (50.0 - controls.tracking) * .003;
         return balance >= .08 && corr >= minimumCorrelation;
     }
+#if defined(APEX_LITE) && APEX_LITE
+    bool silentRecentWindow(int window) const noexcept {
+        // recentVoicing() always rejects a zero-variance suffix of this
+        // length or shorter. Older voiced samples still need to reach the
+        // shifter, so skip only the detector, never the audio or its clock.
+        static constexpr std::array<float,1152> silence{}; // 12 ms at 96 kHz
+        if(frame[window-1]!=0.f)return false;
+        const int n=int(std::round(sr*.012));
+        return n>0 && n<=window && n<=int(silence.size()) &&
+               std::memcmp(frame.data()+window-n,silence.data(),n*sizeof(float))==0;
+    }
+#endif
     void analyze(int window) noexcept {
         const int begin=(write+length-window)%length;
         const int first=std::min(window,length-begin);
@@ -131,8 +143,17 @@ class CorrectionController {
             analysis=filtered.data();
         }
         const bool conservative=acquisition==AcquisitionProfile::ExperimentalConservativeOctave||acquisition==AcquisitionProfile::ExperimentalStrictVoicing;
-        auto p=detector.analyze(analysis,window,sr,range.low,range.high,acquisition==AcquisitionProfile::ExperimentalOctaveAware||conservative,conservative?.012:.004,fastClock(),
-                                .8 + (50.0 - controls.tracking) * .002);
+        PitchEstimate p{false,0,0};
+#if defined(APEX_LITE) && APEX_LITE
+        const bool skip=detector.liteSchedule() && acquisition==AcquisitionProfile::ExperimentalRecent10ms &&
+                        silentRecentWindow(window);
+#if defined(APEX_VOCAL_REST_TEST)
+        if(skip)++skippedRecentAnalyses;
+#endif
+        if(!skip)
+#endif
+            p=detector.analyze(analysis,window,sr,range.low,range.high,acquisition==AcquisitionProfile::ExperimentalOctaveAware||conservative,conservative?.012:.004,fastClock(),
+                               .8 + (50.0 - controls.tracking) * .002);
         // Research-only confidence rejection. No change to audible input.
         if(acquisition==AcquisitionProfile::ExperimentalStrictVoicing&&p.confidence<.90)p={false,0,0};
         if(useRecentVoicing()&&p.voiced&&!recentVoicing(window,p.hz))p={false,0,0};
@@ -148,6 +169,9 @@ class CorrectionController {
         updateCoefficient();
     }
 public:
+#if defined(APEX_LITE) && APEX_LITE && defined(APEX_VOCAL_REST_TEST)
+    unsigned skippedRecentAnalyses=0;
+#endif
     bool setControls(Controls c) noexcept {
         if(!std::isfinite(c.a4)||c.a4<400||c.a4>480||
            !std::isfinite(c.retuneMs)||c.retuneMs<0||c.retuneMs>400||

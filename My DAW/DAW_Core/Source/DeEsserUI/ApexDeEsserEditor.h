@@ -245,7 +245,11 @@ private:
         "Original settings", "Light control, up to 3 dB", "Everyday lead vocals, up to 6 dB",
         "Pronounced S sounds, up to 10 dB", "Upper sibilance, up to 4 dB",
         "Lower sh and ch sounds", "Up-front consonants", "Layered backing tracks",
-        "Bright microphone peaks", "Light top-end control"};
+        "Bright microphone peaks", "Light top-end control",
+       #if defined(APEX_LITE) && APEX_LITE
+        "Low-level vocals before gain or compression",
+       #endif
+    };
     static_assert(std::size(presetHints)==std::size(Processor::presetNames));
     int captionProgram = -1;
     bool captionModified = false;

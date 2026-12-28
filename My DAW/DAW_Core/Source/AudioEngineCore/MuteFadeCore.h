@@ -12,7 +12,13 @@ public:
     void prepare(double sampleRate, int maxBlockSize)
     {
         sampleRate_ = juce::jmax(1.0, sampleRate);
+       #if defined(APEX_LITE) && APEX_LITE
+        // Initial construction can receive the device period. Match the
+        // engine's prepared capacity, as sends read the entire callback.
+        maxBlockSize_ = juce::jmax(8192, maxBlockSize);
+       #else
         maxBlockSize_ = juce::jmax(1, maxBlockSize);
+       #endif
         smoothingCoeff_ = computeSmoothingCoefficient();
         ramp_.resize((size_t) maxBlockSize_, currentGain_);
        #if defined(APEX_LITE) && APEX_LITE
@@ -66,6 +72,16 @@ public:
 
         return ramp_.data();
     }
+
+   #if defined(APEX_LITE) && APEX_LITE
+    // Query after generate(). A fade that reaches unity mid-block still
+    // contains non-unity samples. A stalled unmute is not unity either.
+    bool isUnityBlock(int numSamples) const noexcept
+    {
+        return numSamples > 0 && numSamples <= flatSamples_
+            && currentGain_ == 1.0f && targetGain_ == 1.0f;
+    }
+   #endif
 
     bool isFullyMuted() const noexcept
     {

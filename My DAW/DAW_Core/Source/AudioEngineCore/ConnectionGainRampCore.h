@@ -28,6 +28,9 @@ public:
         target_ = interpolated_ = first_ = output_ = std::isfinite(gain) ? gain : 0.f;
         remaining_ = 0;
         increment_ = 0.0;
+       #if defined(APEX_LITE) && APEX_LITE
+        flatSamples_ = 0;
+       #endif
     }
 
     const float* generate(float targetGain, int numSamples) noexcept
@@ -55,6 +58,13 @@ public:
                 first_ = output_ = target_;
             ramp_[static_cast<size_t>(s++)] = static_cast<float>(output_);
         }
+       #if defined(APEX_LITE) && APEX_LITE
+        // s == 0 means both poles were settled for the entire block. Even
+        // a one-sample transition overwrites the start of the cached prefix.
+        if (s == 0 && numSamples <= flatSamples_)
+            return ramp_.data();
+        flatSamples_ = s == 0 ? numSamples : 0;
+       #endif
         std::fill(ramp_.data() + s, ramp_.data() + numSamples, static_cast<float>(target_));
         return ramp_.data();
     }
@@ -66,6 +76,9 @@ private:
     double target_ = 1.0, interpolated_ = 1.0, first_ = 1.0, output_ = 1.0;
     double increment_ = 0.0, coefficient_ = 1.0;
     int remaining_ = 0, glideFrames_ = 1;
+   #if defined(APEX_LITE) && APEX_LITE
+    int flatSamples_ = 0;
+   #endif
     std::vector<float> ramp_;
 };
 
