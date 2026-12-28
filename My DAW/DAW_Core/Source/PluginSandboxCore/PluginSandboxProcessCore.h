@@ -940,7 +940,14 @@ public:
 
     /** Phase D diagnostics: total CreateProcessW successes across this
         process core's lifetime. Test/diagnostic use only. */
-    std::uint32_t workerStartCountForTest() const noexcept { return workerStartCount_; }
+    std::uint32_t workerStartCountForTest() const noexcept
+    {
+       #if JUCE_WINDOWS
+        return workerStartCount_;
+       #else
+        return 0;
+       #endif
+    }
 
     /** Phase D diagnostics: raw wait result + exit code from THE ACTUAL
         process handle. Test/diagnostic use only. */
