@@ -179,7 +179,8 @@ private:
         }
         const auto flush = [] (Quad v) noexcept
         {
-            return ((v < 1.0e-30f) & (v > -1.0e-30f)) ? Quad{} : v;
+            const Quad a { std::abs (v[0]), std::abs (v[1]), std::abs (v[2]), std::abs (v[3]) };
+            return a < 1.0e-30f ? Quad{} : v;
         };
         for (int i = 3; i < n * Factor; ++i)
         {
