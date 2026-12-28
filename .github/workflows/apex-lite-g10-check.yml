@@ -1,0 +1,63 @@
+name: APEX Lite ARM64 1074 CPU path parity
+on:
+  push:
+    branches: [qa/lite-1074-ndk3]
+    paths: ['.github/workflows/apex-lite-g10-check.yml']
+permissions:
+  contents: read
+jobs:
+  dsp:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        area: [voice]
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Install the matching Android NDK
+        run: |
+          if [[ ! -d "$ANDROID_HOME/ndk/26.3.11579264" ]]; then
+            timeout 110 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" || echo "Trying the runner NDK for this additional diagnostic."
+          fi
+      - name: Prepare ARM emulation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y qemu-user
+          cxx="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+          if [[ ! -x "$cxx" ]]; then
+            cxx="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
+          fi
+          "$cxx" --version
+          echo "CXX=$cxx" >> "$GITHUB_ENV"
+          # Bionic executables run statically under QEMU and require TLS alignment.
+          echo 'extern "C" { alignas(64) thread_local volatile unsigned char nativeTlsPad[64] = {1}; }' > tls.cpp
+
+
+      - name: Check Lite and reference paths on ARM64
+        run: |
+          tests='My DAW/DAW_Core/Tests/Standalone'
+          src='My DAW/DAW_Core/Source'
+          mkdir -p base
+          git show "HEAD^:$src/PreampCore/ApexPreampEngine.h" > base/ApexPreampEngine.h
+          git show "HEAD^:$src/CompressorCore/ApexOptoLevelerCore.h" > base/ApexOptoLevelerCore.h
+          case "${{ matrix.area }}" in
+            mix) work=(Android/Tests/LiteFaderPeakTests.cpp Android/Tests/LiteG10AAExactTests.cpp Android/Tests/LiteG10PackedTests.cpp);;
+            voice) work=(dynamics.cpp);;
+            limiter) work=("$tests/ApexBubblegumLimiterTests.cpp");;
+          esac
+          rc=0
+          for t in "${work[@]}"; do
+            echo "::group::$t"
+            if "$CXX" -std=c++17 -O3 -UNDEBUG -I. -I"$src" -I"$src/PreampCore" -DAPEX_LITE=1 -static -Wl,--undefined=nativeTlsPad tls.cpp "$t" -o check && qemu-aarch64 -cpu max ./check; then
+              echo "PASS $t"
+            else
+              echo "::error::$t failed"
+              rc=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$rc"

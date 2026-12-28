@@ -87,11 +87,11 @@ static void comparePeaks(){
     }
 }
 
-// All twelve inserts reach the analysis hop in the same host callback.
+// All sixteen inserts reach the analysis hop in the same host callback.
 // Alternate pitched material, consonants and long tails, with different
 // controls, in-place audio, bypass history and irregular callback sizes.
 static void stackedVoices(){
-    constexpr int tracks=12,rate=48000;
+    constexpr int tracks=16,rate=48000;
     auto ref=std::make_unique<VocalCorrectionPrototype[]>(tracks);
     auto live=std::make_unique<VocalCorrectionPrototype[]>(tracks);
     for(int k=0;k<tracks;++k){
@@ -104,14 +104,23 @@ static void stackedVoices(){
     std::array<float,1024> input{},expected{};
     constexpr int sizes[]={1,16,47,64,127,128,192,240,256,317,480,512,1024};
     unsigned seed=1067;
+    int mostVoiced=0;
     for(int block=0,pos=0;pos<rate*2;++block){
         const int n=sizes[block%13];
+        int voiced=0;
         for(int k=0;k<tracks;++k){
             if(block%67==0){
                 Controls c;
                 c.vocalRange=static_cast<VocalRange>((k+block/67)%4);
                 c.tracking=(k%3)*50.;
                 c.retuneMs=std::array<double,4>{0.,20.,110.,400.}[k%4];
+                // Wide intervals exercise both directions of live splicing.
+                if(k>=12){
+                    c.mask=1;
+                    c.root=unsigned((k+5*(block/67))%12);
+                    c.humanize=.75;
+                    c.flexTune=.25;
+                }
                 assert(ref[k].setControls(c) && live[k].setControls(c));
             }
             for(int i=0;i<n;++i){
@@ -130,9 +139,12 @@ static void stackedVoices(){
                 assert(!std::memcmp(input.data(),expected.data(),n*sizeof(float)));
             }
             assert(VocalPlaybackCache::sameState(ref[k],live[k]));
+            if(live[k].detectedHz()>0.)++voiced;
         }
+        mostVoiced=std::max(mostVoiced,voiced);
         pos+=n;
     }
+    assert(mostVoiced==tracks);
 }
 static void wholeBlocks(int sr, int prepared) {
     auto cache=VocalPlaybackCache::create(4096,prepared);
@@ -184,7 +196,7 @@ int main() {
 #if APEX_LITE
     comparePeaks();
     stackedVoices();
-    std::puts("Live Tune Lite: exact detector peaks and 12 concurrent voices passed.");
+    std::puts("Live Tune Lite: exact detector peaks and 16 concurrent voices passed.");
     const auto bytes=[](int block){return VocalPlaybackCache::create(4096,block)->allocatedBytes();};
     assert(bytes(256)==bytes(2048) && bytes(256)<bytes(128) && bytes(128)<bytes(64));
     assert(bytes(64)<bytes(32) && bytes(32)==bytes(16));

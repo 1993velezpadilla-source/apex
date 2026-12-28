@@ -9,6 +9,14 @@
  #include <type_traits>
 #endif
 
+// GCC with FMA can contract the generic ramp differently when this
+// specialisation is inlined. Retain the original loop on those builds.
+#if defined(APEX_LITE) && APEX_LITE && (defined(__clang__) || (!defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
+ #define APEX_PREAMP_FIXED_WARM 1
+#else
+ #define APEX_PREAMP_FIXED_WARM 0
+#endif
+
 namespace APEX::Preamp {
 struct Settings {
     float input=0,drive=6,tone=0,hp=0,output=0,mix=100;
@@ -152,11 +160,23 @@ private:
         c.tone+=toneCoefficient_*(x-c.tone);
         return c.tone*current_[Low]+(x-c.tone)*current_[High];
     }
+   #if APEX_PREAMP_FIXED_WARM
+    template<bool warmOnly=false>
+   #endif
     float applyColour(Channel& c,float interpolated,float drive,float compensation) const noexcept {
         const float z=interpolated*drive;
         float coloured=z;
-        if(current_[Warm]>1.0e-7f)coloured+=(warm(z,bias_,normalise_)-z)*current_[Warm];
-        if(current_[Edge]>1.0e-7f)coloured+=(edge(z)-z)*current_[Edge];
+       #if APEX_PREAMP_FIXED_WARM
+        if constexpr(warmOnly)
+            coloured+=warm(z,bias_,normalise_)-z;
+        else
+        {
+       #endif
+            if(current_[Warm]>1.0e-7f)coloured+=(warm(z,bias_,normalise_)-z)*current_[Warm];
+            if(current_[Edge]>1.0e-7f)coloured+=(edge(z)-z)*current_[Edge];
+       #if APEX_PREAMP_FIXED_WARM
+        }
+       #endif
         const float residual=coloured-z;
         c.dc+=(residual-c.dc)*dcCoefficient_;
         const float wet=(coloured-c.dc)*compensation;
@@ -181,6 +201,14 @@ private:
                 d[i]=applyTone(c,raw);
             }
             c.up.interpolate<4>(d,os,count);
+           #if APEX_PREAMP_FIXED_WARM
+            // Dispatch the settled character once per span. Preserve the
+            // add/subtract blend even for unit weight, including rounding.
+            if(current_[Warm]==1.0f && current_[Edge]<=1.0e-7f){
+                for(int i=0;i<count*4;++i)
+                    os[i]=applyColour<true>(c,os[i],drive,compensation);
+            }else
+           #endif
             for(int i=0;i<count*4;++i){
                 os[i]=applyColour(c,os[i],drive,compensation);
             }
@@ -207,3 +235,5 @@ private:
     bool prepared_=false;
 };
 } // namespace APEX::Preamp
+
+#undef APEX_PREAMP_FIXED_WARM

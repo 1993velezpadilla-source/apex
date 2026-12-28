@@ -2,6 +2,9 @@
 #include <JuceHeader.h>
 #include "G10Types.h"
 #include <atomic>
+#if defined(APEX_LITE) && APEX_LITE
+#include "../MeteringCore/LiteSamplePeak.h"
+#endif
 #include "G10CurveEngineCore.h"
 #include "G10AnalogEngineCore.h"
 #include "G10MiniEqCore.h"
@@ -850,12 +853,16 @@ private:
         for (int ch = 0; ch < numChannels; ++ch)
         {
             const float* d = buffer.getReadPointer (ch);
+           #if defined(APEX_LITE) && APEX_LITE
+            peak = std::max (peak, DAW::lite::samplePeak<false> (d, numSamples));
+           #else
             for (int s = 0; s < numSamples; ++s)
             {
                 const float a = std::abs (d[s]);
                 if (a > peak)
                     peak = a;
             }
+           #endif
         }
         return peak <= 1.0e-9f ? -300.0f : 20.0f * std::log10 (peak);
     }
