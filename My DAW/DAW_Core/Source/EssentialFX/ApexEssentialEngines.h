@@ -417,6 +417,10 @@ public:
     }
 private:
     static float median(float a, float b, float c) noexcept { return std::max(std::min(a,b), std::min(std::max(a,b),c)); }
+    // Keep the shared controls in the caller across both channels.
+   #if defined(APEX_LITE) && APEX_LITE && (defined(__clang__) || defined(__GNUC__))
+    __attribute__((always_inline))
+   #endif
     float channel(Channel& c, float& sample, float sensitivity, float widthMs, float strength, bool countRepairs) noexcept {
         c.raw[c.wrap(c.time)] = sample;
         const int64_t t = c.time++ - lookahead;
