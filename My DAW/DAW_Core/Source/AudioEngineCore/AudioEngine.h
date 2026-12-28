@@ -752,8 +752,21 @@ public:
         return currentBpm_.load(std::memory_order_relaxed);
     }
 
+   #if defined(APEX_LITE) && APEX_LITE
+    // Control thread only. Never reset these on ordinary seek/play/pause,
+    // a change of device period or an automated mute during a pass.
+    void beginIndependentMutePass() noexcept
+    {
+        for (auto& entry : muteFadeMap_)
+            if (entry.second) entry.second->beginIndependentPass();
+    }
+   #endif
+
     void resetOfflineRenderBuffers(int blockSize)
     {
+       #if defined(APEX_LITE) && APEX_LITE
+        beginIndependentMutePass();
+       #endif
         const int capacity = juce::jmax(blockSize, blockSize_);
         if (mixBuffer_.getNumSamples() < capacity || mixBuffer_.getNumChannels() < 2)
             mixBuffer_.setSize(2, capacity);

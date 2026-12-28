@@ -82,6 +82,14 @@ public:
     }
 
    #if defined(APEX_LITE) && APEX_LITE
+    // Only at an unrelated project or render boundary, with callbacks
+    // drained. Keep the storage, but wait for the actual solo/mute decision.
+    void beginIndependentPass() noexcept
+    {
+        hasRenderedGain_ = false;
+        flatSamples_ = 0;
+    }
+
     // Query after generate(). A fade that reaches unity mid-block still
     // contains non-unity samples. A stalled unmute is not unity either.
     bool isUnityBlock(int numSamples) const noexcept

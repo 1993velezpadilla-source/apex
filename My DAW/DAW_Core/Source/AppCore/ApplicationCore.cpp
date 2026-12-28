@@ -1791,6 +1791,10 @@ void ApplicationCore::endProjectStateRestore(bool restoreSucceeded) noexcept
         // thread, stalling the callback and cracking.
         if (currentSampleRate_ > 0.0 && currentBlockSize_ > 0)
             audioEngine_.prepare(currentSampleRate_, currentBlockSize_);
+       #if defined(APEX_LITE) && APEX_LITE
+        // A restored strip can reuse an ID that was audible in the previous song.
+        audioEngine_.beginIndependentMutePass();
+       #endif
         projectStateRestoreSuspensionActive_.store(false, std::memory_order_release);
     }
 }
@@ -2323,6 +2327,10 @@ void ApplicationCore::endOfflineRender()
     offlineRestoreBlockSize_ = 0;
     offlineMasterDebugBlocksRemaining_ = 0;
 
+   #if defined(APEX_LITE) && APEX_LITE
+    // The last stem mask must not define the first live block after export.
+    audioEngine_.beginIndependentMutePass();
+   #endif
     // Re-enable the device callback path so live playback resumes.
     isOfflineRendering_.store(false, std::memory_order_release);
 }

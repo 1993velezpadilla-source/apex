@@ -140,6 +140,19 @@ int checkMute(int rate)
         check(loaded.generate(true, n)[0] > .95f && !loaded.isFullyMuted(),
               "explicit unmuted reset", rate, n);
         tested += 3;
+        // Simulate ID reuse, different offline stem masks, then live audio.
+        for (bool muted : {false, true, false, true, true, false})
+        {
+            loaded.beginIndependentPass();
+            loaded.generate(!muted, 0);
+            const float* first = loaded.generate(muted, n);
+            check(loaded.isFullyMuted() == muted, "inherited mute state", rate, n);
+            for (int k = 0; k < n; ++k)
+                check(first[k] == (muted ? 0.f : 1.f), "pass boundary", rate, n);
+            const float* moving = loaded.generate(!muted, n);
+            check(moving[0] > 0.f && moving[0] < 1.f, "lost live fade", rate, n);
+            tested += 2;
+        }
     }
 
     mute.reset(true);
