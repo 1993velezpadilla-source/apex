@@ -1017,6 +1017,13 @@ public:
         // getOrCreateClipPitchSmoother(). Cores are freshly constructed (no
         // stale ring/filter state) and receive their render state on the
         // audio thread exactly as before.
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        // Touch the large pitch buffers while the callback gate is drained.
+        // Leave a running device reconfiguration and its stop fade alone.
+        const bool primeClipResets = transport_ && !transport_->isPlaying()
+            && !transport_->isRecording() && !engineWasPlaying_
+            && !inOfflineVocalRender_ && !offlineStemRenderMask_;
+       #endif
         if (clips_ != nullptr)
         {
             for (auto* clip : clips_->getAllClips())
@@ -1024,6 +1031,13 @@ public:
                 {
                     const auto id = clip->getID();
                     prewarmClipDSP(id);
+                   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+                    if (primeClipResets)
+                    {
+                        getOrCreateClipDSP(id).reset();
+                        getOrCreateClipPitchCore(id).reset();
+                    }
+                   #endif
                    #if defined(APEX_LITE) && APEX_LITE
                     // The device/project gate is drained here. reserve() alone
                     // does not create map nodes, and the first source snapshot
@@ -1747,7 +1761,12 @@ public:
         {
             auto* profile=playlistGraphProfileForTests_;
             const auto start=profile ? juce::Time::getHighResolutionTicks() : 0;
+           #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+            resetAllClipDSPState(profile == nullptr && !inOfflineVocalRender_
+                && !offlineStemRenderMask_ && transport_ && !transport_->isRecording());
+           #else
             resetAllClipDSPState();
+           #endif
             if(profile)
             {
                 ++profile->resets;
@@ -2852,22 +2871,36 @@ private:
             ++profile->timePitchResetsSkipped;
     }
 
-    void resetAllClipDSPState()
+    void resetAllClipDSPState([[maybe_unused]] bool reuseCleanPitchResets = false)
     {
        #if JUCE_ANDROID
         for (auto& edge : clipEdges_) edge.valid = false;
         if (readAhead_) readAhead_->invalidate();
        #endif
+        // Only the heavy, already-reset cores are eligible. All timeline,
+        // smoother, automation, cursor and read-ahead resets still run.
         for (auto& [id, dsp] : clipDspMap_)
             if (dsp)
-                resetClipTimePitch(*dsp);
+            {
+               #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+                if (reuseCleanPitchResets)
+                    dsp->resetIfRequired();
+                else
+               #endif
+                    resetClipTimePitch(*dsp);
+            }
 
         for (auto& [id, core] : clipPitchCoreMap_)
             if (core)
             {
                 auto* profile=playlistGraphProfileForTests_;
                 const auto tick=profile?juce::Time::getHighResolutionTicks():0;
-                core->reset();
+               #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+                if (reuseCleanPitchResets)
+                    core->resetIfRequired();
+                else
+               #endif
+                    core->reset();
                 if(profile)
                 {
                     ++profile->independentResets;
@@ -5639,7 +5672,14 @@ private:
                         // cursor. Consecutive direct reads haven't touched the
                         // six time/pitch processors, so reuse their clean reset.
                         if (!inOfflineVocalRender_ && !offlineStemRenderMask_
+                           #if defined(APEX_LITE) && APEX_LITE
+                            // A first identity read can follow a clean transport
+                            // reset. The DSP itself checks for intervening edits.
+                            && ((plainPlayback && !renderHistory.pathValid && transport_ && !transport_->isRecording())
+                                || (renderHistory.pathValid && renderHistory.path == kIdentityDirectRenderPath))
+                           #else
                             && renderHistory.pathValid && renderHistory.path == kIdentityDirectRenderPath
+                           #endif
                             && SoundEngine::ApexFallbackTimePitchContractCore::isIdentityModernMode(
                                 clipPitch, fineTuneCents, clipStretch,
                                 ac ? ac->getFormantSemitones() : 0.0,

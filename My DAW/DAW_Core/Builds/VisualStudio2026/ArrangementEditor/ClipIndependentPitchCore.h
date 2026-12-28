@@ -65,6 +65,9 @@ public:
 
     void prepare(double newSampleRate, int newMaxBlockSize, int newMaxChannels)
     {
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        resetRequired_ = true;
+       #endif
         sampleRate_    = juce::jmax(1.0, newSampleRate);
         maxBlockSize_  = juce::jmax(1, newMaxBlockSize);
         maxChannels_   = juce::jmin(newMaxChannels, kMaxChannels);
@@ -105,7 +108,21 @@ public:
         processingActive_  = false;
         bypassTailSamples_ = 0;
         activeInputLeadSamples_ = 0;
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        resetRequired_ = false;
+       #endif
     }
+
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    // Only a completed reset of the entire core can establish this proof.
+    // Even a bypass block or a direct sub-block call invalidates it.
+    bool resetIfRequired()
+    {
+        if (!resetRequired_) return false;
+        reset();
+        return true;
+    }
+   #endif
 
     void processBlock(const float* const* input,
                       float* const*       output,
@@ -113,6 +130,9 @@ public:
                       int numSamples,
                       const ClipPitchProcessParams& params)
     {
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        resetRequired_ = true;
+       #endif
         const int chans = juce::jmin(numChannels, maxChannels_);
         if (chans != lastChans_)
         {
@@ -227,6 +247,9 @@ public:
             || params.startupPreRollSamples <= 0
             || params.startupPreRollSamples > maxInputPreRollSamples_)
             return 0;
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        resetRequired_ = true;
+       #endif
         startProcessing(input, numChannels, params);
         return activeInputLeadSamples_;
     }
@@ -259,6 +282,9 @@ public:
                           int numSamples, int safeInputSamples,
                           const ClipPitchProcessParams& params, bool useRamp)
     {
+       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+        resetRequired_ = true;
+       #endif
         constexpr int kPitchSubBlock = 32;
         const double stretchRatio = juce::jmax(0.01, params.stretchRatio);
         const bool reuseFactor=params.reuseConstantPitchFactorForTests && !useRamp;
@@ -429,6 +455,9 @@ private:
     int    maxInputPreRollSamples_ = 0;
     int    bypassTailSamples_= 0;
     bool   processingActive_ = false;
+   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+    bool   resetRequired_ = true; // owned by the same thread as DSP state
+   #endif
 
     // SignalSmith Stretch — one multi-channel instance keeps stereo grains phase-locked.
     mutable signalsmith::stretch::SignalsmithStretch<float> stereoStretcher_;
