@@ -11,7 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layers: [warm7-ab, warm7-ba, warm8-ab, warm8-ba, warm21-ab, warm21-ba]
+        layers: [warm8-ab, warm8-ba, warm21-ab, warm21-ba]
+        trial: [2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     steps:
@@ -55,7 +56,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: APEX-Lite-Sustained-${{ matrix.layers }}
+          name: APEX-Lite-Sustained-${{ matrix.layers }}-${{ matrix.trial }}
           path: results/
           if-no-files-found: error
           retention-days: 5
