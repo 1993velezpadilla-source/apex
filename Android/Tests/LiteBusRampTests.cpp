@@ -103,6 +103,45 @@ int checkMute(int rate)
             ++tested;
         }
     }
+    // The track, bus and graph-free paths ask isFullyMuted() after
+    // generate(). They may skip a block only if the whole ramp is silent.
+    for (int n : {64, 448, 512, 960, 2048, 4096, 8192})
+    {
+        DAW::MuteFadeCore transition;
+        transition.prepare(rate, 128);
+        transition.generate(false, 64);
+        float previous = 1.f;
+        bool finished = false;
+        for (int j = 0; j < 2 + rate / n; ++j)
+        {
+            const auto* fade = transition.generate(true, n);
+            check(j != 0 || fade[0] > .95f, "initial fade", rate, n);
+            check(transition.isFullyMuted() == (fade[0] == 0.f), "cut fade", rate, n);
+            for (int k = 0; k < n; ++k)
+            {
+                check(fade[k] >= 0.f && fade[k] <= previous, "mute monotonic", rate, n);
+                previous = fade[k];
+            }
+            ++tested;
+            if (transition.isFullyMuted()) { finished = true; break; }
+            if (j == 0) transition.prepare(rate, 256);
+        }
+        check(finished, "mute did not settle", rate, n);
+        DAW::MuteFadeCore loaded;
+        loaded.prepare(rate, 128);
+        loaded.generate(false, 0);
+        const auto* silent = loaded.generate(true, n);
+        check(loaded.isFullyMuted(), "loaded mute", rate, n);
+        for (int k = 0; k < n; ++k)
+            check(silent[k] == 0.f, "muted project leaked", rate, n);
+        loaded.generate(false, n);
+        check(!loaded.isFullyMuted(), "loaded unmute", rate, n);
+        loaded.reset(false);
+        check(loaded.generate(true, n)[0] > .95f && !loaded.isFullyMuted(),
+              "explicit unmuted reset", rate, n);
+        tested += 3;
+    }
+
     mute.reset(true);
     mute.generate(false, capacity);
     check(!mute.isUnityBlock(capacity), "unmute transition", rate, capacity);

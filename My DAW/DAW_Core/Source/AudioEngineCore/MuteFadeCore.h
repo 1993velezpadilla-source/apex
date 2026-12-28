@@ -33,6 +33,7 @@ public:
         std::fill(ramp_.begin(), ramp_.end(), currentGain_);
        #if defined(APEX_LITE) && APEX_LITE
         flatSamples_ = (int) ramp_.size();
+        hasRenderedGain_ = true;
        #endif
     }
 
@@ -46,6 +47,13 @@ public:
         jassert(safeSamples == numSamples);
         targetGain_ = muted ? 0.0f : 1.0f;
        #if defined(APEX_LITE) && APEX_LITE
+        // New strips can already be muted on the first audio block. Never
+        // leak an initial fade from unity. Re-prepare keeps a live fade.
+        if (!hasRenderedGain_ && safeSamples > 0)
+        {
+            currentGain_ = targetGain_;
+            hasRenderedGain_ = true;
+        }
         // Only a whole, constant prefix at exactly 0 or 1 is reusable.
         // Preserve the original float recurrence for every transition.
         if (currentGain_ == targetGain_ && safeSamples <= flatSamples_)
@@ -85,7 +93,14 @@ public:
 
     bool isFullyMuted() const noexcept
     {
+       #if defined(APEX_LITE) && APEX_LITE
+        // Called after generate(). The ramp towards zero is monotone.
+        // A silent last sample does not imply a silent first sample.
+        return targetGain_ == 0.f && currentGain_ == 0.f
+            && !ramp_.empty() && ramp_.front() == 0.f;
+       #else
         return targetGain_ == 0.0f && currentGain_ <= 1.0e-5f;
+       #endif
     }
 
 private:
@@ -102,6 +117,7 @@ private:
     float targetGain_ = 1.0f;
    #if defined(APEX_LITE) && APEX_LITE
     int flatSamples_ = 0;
+    bool hasRenderedGain_ = false;
    #endif
     std::vector<float> ramp_;
 };
