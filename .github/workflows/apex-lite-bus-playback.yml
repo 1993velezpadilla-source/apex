@@ -1,0 +1,58 @@
+name: APEX Lite stacked vocal playback comparison
+on:
+  push:
+    branches: [qa/lite-replay-check-20261227]
+    paths: ['.github/workflows/apex-lite-bus-playback.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paired-android:
+    strategy:
+      fail-fast: false
+      matrix:
+        layers: [4, 10]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 21
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: old
+          run-id: 52169477093
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: new
+          run-id: 52191886531
+          github-token: ${{ github.token }}
+      - name: Prepare one alternating run on a disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          python3 -m pip install pillow
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Compare the two Lite builds on one 4 GB device in balanced order
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          profile: pixel_6
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 600
+          cores: 2
+          ram-size: 4096M
+          emulator-options: -no-window -gpu off -no-snapshot -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          script: python3 Android/scripts/lite_bus_playback.py ${{ matrix.layers }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: APEX-Lite-Comparison-${{ matrix.layers }}
+          path: results/
+          if-no-files-found: error
+          retention-days: 5
