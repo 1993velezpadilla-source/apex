@@ -10363,11 +10363,18 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
    #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE && defined(APEX_OBOE_STANDARD_GROUP)
     // Group only plain playback. Reuse the existing prepared-chunk adapter
     // for the original 256-frame live cadence, including any partial tail.
-    if (context.apexStandardGroup && numSamples > 256 && maximumPreparedSamples > 256
-        && !apex_oboe::canGroupPlayback(appCore_,
+    if (context.apexStandardGroup && maximumPreparedSamples > 256)
+    {
+        const bool plain = apex_oboe::canGroupPlayback(appCore_,
             apex::automation::AutomationLaneStore::getInstance(),
-            apex::automation::AutomationTransportState::getInstance().isRecordArmed()))
-        maximumPreparedSamples = 256;
+            apex::automation::AutomationTransportState::getInstance().isRecordArmed());
+        if (!plain)
+            maximumPreparedSamples = 256;
+       #if defined(APEX_OBOE_PLAYBACK_PRESSURE)
+        else if (context.apexPlainFrames != nullptr && *context.apexPlainFrames >= 0)
+            *context.apexPlainFrames += numSamples;
+       #endif
+    }
    #endif
 
    #if JUCE_ANDROID && defined(APEX_OBOE_IDLE_RECOVERY)

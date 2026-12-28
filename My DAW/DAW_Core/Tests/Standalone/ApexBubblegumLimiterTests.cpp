@@ -591,6 +591,10 @@ static void testGroupedDetector()
             Settings p;
             p.detectorQuality=1+step%3;
             p.gainDb=(step*7)%23;
+            // Unlink both directions independently, then re-link while
+            // the two envelope histories can still differ.
+            p.channelLink=step%9==2?0.18:1.0;
+            p.releaseLink=step%9==5?0.36:1.0;
             p.ceilingDb=-(step%12)-0.5;
             p.lookaheadMs=step%3==0?20.0:0.1;
             p.dcFilter=(step%8)<3;
@@ -605,15 +609,29 @@ static void testGroupedDetector()
             const bool stereo=(step%7)!=0;
             std::array<float,721> l{},r{};
             for(int i=0;i<n;++i){l[i]=next();r[i]=next();}
+            // Exercise centred runs, a single divergent history sample,
+            // complete silence and return to independent stereo. The
+            // 64-sample FIR may still be ringing after the input matches.
+            if((step/9)%4==1 || (step/9)%4==2)
+            {
+                r=l;
+                if((step/9)%4==2) r[n/2]+=1.5f;
+            }
+            else if((step/9)%4==3) { l.fill(0);r.fill(0); }
             auto a=l,b=r;
             batched.process(l.data(),stereo?r.data():nullptr,n);
-            double peak=0.0;
+            double peak=0.0,input=0.0,left=0.0,right=0.0;
             for(int i=0;i<n;++i)
             {
                 scalar.process(a.data()+i,stereo?b.data()+i:nullptr,1);
                 peak=std::max(peak,scalar.blockReductionMaxDb());
+                input=std::max(input,scalar.inputPeak());
+                left=std::max(left,scalar.outputPeak(0));
+                right=std::max(right,scalar.outputPeak(1));
             }
             assert(l==a && r==b);
+            assert(batched.inputPeak()==input);
+            assert(batched.outputPeak(0)==left && batched.outputPeak(1)==right);
             assert(batched.blockReductionMaxDb()==peak);
             assert(batched.reductionDb()==scalar.reductionDb());
         }

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 #include <array>
+#include <cstring>
 #include "../AnalogVuMeterCore/ClassicVuDetectorCore.h"
 #include "../AnalogVuMeterCore/VuChannelMode.h"
 
@@ -19,6 +20,9 @@ public:
     {
         sampleRate_ = juce::jmax(1.0, sampleRate);
         peakDecayPerSample_ = std::pow(10.0f, -17.0f / 20.0f / (float) sampleRate_);
+       #if defined(APEX_LITE) && APEX_LITE
+        decayFrames_ = {};
+       #endif
         vuL_.prepare(sampleRate_);
         vuR_.prepare(sampleRate_);
         reset();
@@ -44,8 +48,25 @@ public:
         // a release, a quiet signal or the normal peak decay/publication.
         int first = 0;
         if (vuL_.atRest() && vuR_.atRest())
+        {
+           #if defined(APEX_LITE) && APEX_LITE
+            // At rest, untouched strips can skip complete runs of +0.
+            // Any differing byte (including -0) resumes the scalar scan.
+            static constexpr int chunk = 512;
+            static constexpr float zero[chunk] {};
+            while (numSamples - first >= 32)
+            {
+                const int n = numSamples - first < chunk ? numSamples - first : chunk;
+                const size_t bytes = static_cast<size_t>(n) * sizeof(float);
+                if ((L && std::memcmp(L + first, zero, bytes) != 0)
+                    || (R && R != L && std::memcmp(R + first, zero, bytes) != 0))
+                    break;
+                first += n;
+            }
+           #endif
             while (first < numSamples && (!L || L[first] == 0.0f) && (!R || R[first] == 0.0f))
                 ++first;
+        }
 
         for (int s = first; s < numSamples; ++s)
         {
@@ -65,7 +86,11 @@ public:
         const std::array<float, 5> vuMax { juce::jmax(maxL, maxR), maxL, maxR,
                                            0.5f * maxSum, maxSum };
 
+       #if defined(APEX_LITE) && APEX_LITE
+        const float decayMult = decayFor(numSamples);
+       #else
         const float decayMult = std::pow(peakDecayPerSample_, (float) numSamples);
+       #endif
         float dL = peakLevelL_.load(std::memory_order_relaxed) * decayMult;
         float dR = peakLevelR_.load(std::memory_order_relaxed) * decayMult;
         if (newPeakL > dL) dL = newPeakL;
@@ -174,6 +199,21 @@ public:
     }
 
 private:
+   #if defined(APEX_LITE) && APEX_LITE
+    // Common Android deliveries alternate a full block and a short tail.
+    // Audio-owner only. prepare() invalidates both lengths on rate changes.
+    float decayFor(int frames) noexcept
+    {
+        if (decayFrames_[0] == frames) return decay_[0];
+        if (decayFrames_[1] == frames) return decay_[1];
+        decayFrames_[1] = decayFrames_[0];
+        decay_[1] = decay_[0];
+        decayFrames_[0] = frames;
+        return decay_[0] = std::pow(peakDecayPerSample_, (float) frames);
+    }
+    std::array<int, 2> decayFrames_ {};
+    std::array<float, 2> decay_ {};
+   #endif
     static void publishPeakMax(std::atomic<float>& destination, float value) noexcept
     {
         if (!std::isfinite(value) || value <= 0.0f)

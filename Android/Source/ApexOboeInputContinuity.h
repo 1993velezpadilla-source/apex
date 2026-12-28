@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <numeric>
 
 namespace apex_oboe {
@@ -258,9 +259,26 @@ private:
     float gain_ = 1.0f;
 };
 
-// Observe device output failures only, on the telemetry thread (250 ms).
-// Ignore the first second. A pair of underruns within two seconds can
-// trigger a single one-burst request. Never chase load on a healthy stream.
+// Accumulate evidence across the entire 250 ms telemetry interval. A
+// single mixed delivery invalidates it, even if playback resumes before
+// the next poll. A poll with no callbacks cannot approve a queue change.
+class PlaybackInterval
+{
+public:
+    void reset() noexcept { evidence_.store(0, std::memory_order_relaxed); }
+    void observe(bool plain) noexcept
+    {
+        evidence_.fetch_or(plain ? 1u : 2u, std::memory_order_relaxed);
+    }
+    bool consume() noexcept { return evidence_.exchange(0, std::memory_order_relaxed) == 1u; }
+private:
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    std::atomic<unsigned> evidence_{0};
+};
+
+// Observe output failures only on the telemetry thread. Normally require
+// a pair of underruns after warm-up. During confirmed Auto playback on
+// the standard mixer, allow one bounded retry on the first new fault.
 class OutputGuard
 {
 public:
@@ -291,11 +309,21 @@ public:
         return current < target ? target : 0;
     }
 
+    void playbackEvidence(bool fullDelivery) noexcept { plainPlayback_ = fullDelivery; }
     int observe(int xruns, int current, int burst, int capacity, int rate,
                 int liveBlock = 0, bool standard = false) noexcept
     {
+        const bool plain = plainPlayback_;
+        plainPlayback_ = false;
+        const bool eligible = standard && liveBlock == 256 && plain;
+        if (!eligible || xruns < 0) haveBaseline_ = false;
         if (attempted_ || xruns < 0) return 0;
-        if (warmup_ > 0 || xruns < last_)
+        // Confirm a new fault within the same automatic playback interval.
+        // A previous session or recording cannot trigger this early retry.
+        const bool entering = eligible && !haveBaseline_;
+        const bool earlyRecovery = eligible && haveBaseline_ && xruns > last_;
+        haveBaseline_ = eligible;
+        if (entering || (!earlyRecovery && (warmup_ > 0 || xruns < last_)))
         {
             if (warmup_ > 0) --warmup_;
             last_ = xruns;
@@ -309,7 +337,7 @@ public:
             if (window_ > 0) --window_;
             return 0;
         }
-        if (delta == 1 && !window_) { window_ = 8; return 0; }
+        if (delta == 1 && !window_ && !earlyRecovery) { window_ = 8; return 0; }
         window_ = 0;
         if (standard)
         {
@@ -334,6 +362,8 @@ public:
         return current + burst;
     }
 private:
+    bool plainPlayback_ = false;
+    bool haveBaseline_ = false;
     int warmup_ = 5, last_ = 0, window_ = 0;
     bool attempted_ = false;
 };

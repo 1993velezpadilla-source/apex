@@ -14,6 +14,12 @@
 #include <emmintrin.h>
 #endif
 
+// GCC can contract the vector and scalar products differently on FMA
+// targets. Keep the original product there until parity is established.
+#if defined(APEX_LITE) && APEX_LITE && (defined(__SSE2__) || defined(__aarch64__)) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12 && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
+#define APEX_LITE_PITCH_PACKED_PAIR 1
+#endif
+
 namespace apex::v3 {
 struct PitchEstimate { bool voiced; double hz; double confidence; };
 class PitchDetector {
@@ -126,6 +132,35 @@ class PitchDetector {
             }
         }
     }
+#if defined(APEX_LITE_PITCH_PACKED_PAIR)
+    // Combine the unit-twiddle DIF pair, mirrored product and DIT pair.
+    // After DIF the positive frequencies of a pair map to the negatives
+    // in the *opposite* order at the other end of a bit-reversed band.
+    void correlatePairs(int i,int j) noexcept {
+        const auto x=get(i),y=get(i+2),u=get(j),v=get(j+2);
+        const auto unzip=[](Batch a,Batch b){
+            return ComplexBatch {__builtin_shufflevector(a,b,0,2),__builtin_shufflevector(a,b,1,3)};
+        };
+        const auto a=unzip(x.r,y.r),b=unzip(x.i,y.i);
+        const auto e=unzip(v.r,u.r),f=unzip(v.i,u.i);
+        const Batch zr=a.r+a.i,zi=b.r+b.i,mr=e.r-e.i,mi=f.r-f.i;
+        const Batch yr=a.r-a.i,yi=b.r-b.i,nr=e.r+e.i,ni=f.r+f.i;
+        const auto make=[](Batch z,Batch w,Batch m,Batch l){
+            const Batch ar=.5*(z+m),ai=.5*(w-l);
+            const Batch br=.5*(w+l),bi=.5*(m-z);
+            return ComplexBatch {ar*br+ai*bi,ai*br-ar*bi};
+        };
+        const auto p=make(zr,zi,mr,mi),q=make(yr,yi,nr,ni);
+        const Batch sr=p.r+q.r,si=p.i+q.i,dr=p.r-q.r,di=p.i-q.i;
+        const auto r=unzip(sr,dr),im=unzip(si,di);
+        put(i,{r.r,im.r});put(i+2,{r.i,im.i});
+        const auto rr=unzip(sr,-dr),ii=unzip(-si,di);
+        put(j,{rr.i,ii.i});put(j+2,{rr.r,ii.r});
+    }
+    bool fusedPairs() const noexcept {return liteSchedule();}
+#else
+    static constexpr bool fusedPairs() noexcept {return false;}
+#endif
     void forward() noexcept {
         if(liteSchedule()){
             int width=planned;
@@ -135,11 +170,11 @@ class PitchDetector {
         } else {
             for(int width=planned;width>=4;width/=2)stage<false>(width);
         }
-        pairs();
+        if(!fusedPairs())pairs();
     }
-    void inverse() noexcept {
+    void inverse(int first,int last) noexcept {
         const int n=planned;
-        pairs();
+        if(!fusedPairs())pairs();
         if(liteSchedule()){
             twoStages<true>(8);
             int width=32;
@@ -152,14 +187,18 @@ class PitchDetector {
         // guarantees hi+1 <= frame length/2 <= n/2, including equality.
         const int half=n/2;
         const double edge=real[0]-(real[half]*roots.re[half]+imag[half]*roots.im[half]);
-        for(int j=0;j<half;++j){
+        // On Lite only these real lags are consumed. The next frame
+        // rewrites all active FFT scratch, including any excluded lags.
+        const int start=liteSchedule()?first:0;
+        const int end=liteSchedule()?std::min(last+1,half):half;
+        for(int j=start;j<end;++j){
             const int b=j+half;
             real[j]+=real[b]*roots.re[b]+imag[b]*roots.im[b];
         }
         real[half]=edge;
         // Scaling is deferred to the requested real correlation lags.
     }
-    void correlate(const float* x,int n,int span,double mean) noexcept {
+    void correlate(const float* x,int n,int span,double mean,int first,int last) noexcept {
         if(planned<n||planned/2>=n)planned=transformSize(n);
         for(int i=0;i<span;++i)real[i]=imag[i]=double(x[i])-mean;
         for(int i=span;i<n;++i)real[i]=double(x[i])-mean;
@@ -176,6 +215,28 @@ class PitchDetector {
             real[i]=pr;imag[i]=pi;
             real[j]=pr;imag[j]=-pi;
         };
+#if defined(APEX_LITE_PITCH_PACKED_PAIR)
+        if(fusedPairs()){
+            const auto unit=[&](int k) noexcept {
+                const double a=real[k],b=imag[k],c=real[k+1],d=imag[k+1];
+                real[k]=a+c;imag[k]=b+d;
+                real[k+1]=a-c;imag[k+1]=b-d;
+            };
+            // The first two pairs are special. DC and Nyquist each
+            // mirror themselves. The quarter-turn pair mirrors itself.
+            unit(0);unit(2);
+            product(0,0);product(1,1);product(2,3);
+            unit(0);unit(2);
+            unit(4);unit(6);
+            product(4,7);product(5,6);
+            unit(4);unit(6);
+            for(int base=8;base<planned;base*=2)
+                for(int i=base;i<base+base/2;i+=4)
+                    correlatePairs(i,3*base-4-i);
+            inverse(first,last);
+            return;
+        }
+#endif
         product(0,0);
         product(1,1);
         // For frequency k and -k, only the bits above the least
@@ -184,7 +245,7 @@ class PitchDetector {
         for(int base=2;base<planned;base*=2){
             for(int i=base;i<base+base/2;++i)product(i,3*base-1-i);
         }
-        inverse();
+        inverse(first,last);
     }
 public:
 #if defined(APEX_VOCAL_REST_TEST)
@@ -239,7 +300,7 @@ public:
         const bool largeDirectWork=adaptiveFFT&&sr>=44100&&span*(hi-lo+3)>=350000;
         const bool fast=fftEnabled&&((sr>48000&&n>=3000)||largeDirectWork)&&vx>xx*1e-5;
         const double mean=sx/span;
-        if(fast)correlate(x,n,span,mean);
+        if(fast)correlate(x,n,span,mean,lo-1,hi+1);
         // Rolling window moments: exact same sample set at each lag.
         // Separate dot accumulators shorten the dependency chain.
         // FFT lengths are powers of two, so the reciprocal is exact.
@@ -262,14 +323,21 @@ public:
             const double vy=imag[lag];
             return vy>span*1e-10?std::clamp(real[lag]*fftScale/std::sqrt(vx*vy),-1.,1.):0.;
         };
+        double best=0;
         if(shortlist){
             const double threshold=.9*minPeriodicity;
             const double floorSquared=threshold*threshold;
+            // The previous lag is now bracketed. Test it while its two
+            // neighbours are still in registers. Never include lo-1 as a peak.
+            double prev=0,mid=0;
             for(;begin<=hi+1;++begin){
                 const double vy=nextVariance(begin);
                 imag[begin]=vy;
                 const double dot=real[begin]*fftScale;
-                corr[begin]=dot>0 && dot*dot>=floorSquared*(vx*vy)?normalized(begin):0.;
+                const double next=dot>0 && dot*dot>=floorSquared*(vx*vy)?normalized(begin):0.;
+                corr[begin]=next;
+                if(begin>lo && mid>best && mid>=prev && mid>=next) best=mid;
+                prev=mid;mid=next;
             }
         }
        #if (defined(__GNUC__) || defined(__clang__)) && (defined(__SSE2__) || (defined(__aarch64__) && defined(__ARM_NEON)))
@@ -312,9 +380,10 @@ public:
             const double vy=nextVariance(lag);
             corr[lag]=vy>span*1e-10?std::clamp(centered/std::sqrt(vx*vy),-1.0,1.0):0;
         }
-        double best = 0;
-        for (int lag = lo; lag <= hi; ++lag)
-            if (corr[lag] > best && corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) best = corr[lag];
+        if(!shortlist){
+            for (int lag = lo; lag <= hi; ++lag)
+                if (corr[lag] > best && corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) best = corr[lag];
+        }
         if (best < minPeriodicity) return invalid;
         for (int lag = lo; lag <= hi; ++lag) {
             double a = corr[lag - 1], b = corr[lag], c = corr[lag + 1];
@@ -358,3 +427,7 @@ public:
 };
 }
 
+
+#ifdef APEX_LITE_PITCH_PACKED_PAIR
+#undef APEX_LITE_PITCH_PACKED_PAIR
+#endif

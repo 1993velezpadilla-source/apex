@@ -1424,6 +1424,47 @@ revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
                 apexContext.apexStandardGroup = bufferSize == 256 && autoGroup.load (std::memory_order_relaxed) == 512;
                #endif''')
 
+# A standard session can have a microphone open without monitoring it.
+# The timing probe may assist playback only after the whole delivery was
+# approved by the client. Keep control-thread calls out of onAudioReady.
+revise(OBOE_EDITS, 'auto silence = [&]', '                std::fill_n (static_cast<SampleType*> (audioData),',
+       '''               #if defined(APEX_LITE) && APEX_LITE
+                if (autoGroup.load (std::memory_order_relaxed) == 512)
+                    playbackEvidence.observe (false);
+               #endif
+                std::fill_n (static_cast<SampleType*> (audioData),''')
+revise(DEVICE_EDITS, 'int* apexIdleFrames', '    bool apexStandardGroup = false;',
+       '''    bool apexStandardGroup = false;
+   #define APEX_OBOE_PLAYBACK_PRESSURE 1
+    int* apexPlainFrames = nullptr;''')
+revise(MANAGER_EDITS, '*context.apexIdleFrames = -1;', '            *context.apexIdleFrames = -1;',
+       '''            *context.apexIdleFrames = -1;
+        if (context.apexPlainFrames != nullptr && (callbacks.size() != 1 || testSound != nullptr))
+            *context.apexPlainFrames = -1;''')
+revise(OBOE_EDITS, 'std::atomic<int> nativeCalls', '        std::atomic<int> autoGroup { 0 };',
+       '''        std::atomic<int> autoGroup { 0 };
+       #if defined(APEX_LITE) && APEX_LITE
+        apex_oboe::PlaybackInterval playbackEvidence;
+       #endif''')
+revise(OBOE_EDITS, 'startupInput.reset();', '            startupInput.reset();',
+       '''            startupInput.reset();
+           #if defined(APEX_LITE) && APEX_LITE
+            playbackEvidence.reset();
+           #endif''')
+revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
+       '                apexContext.apexStandardGroup = bufferSize == 256 && autoGroup.load (std::memory_order_relaxed) == 512;',
+       '''                apexContext.apexStandardGroup = bufferSize == 256 && autoGroup.load (std::memory_order_relaxed) == 512;
+                int plainFrames = 0;
+                if (apexContext.apexStandardGroup)
+                    apexContext.apexPlainFrames = &plainFrames;''')
+revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
+       '                               numFrames, apexContext);',
+       '''                               numFrames, apexContext);
+               #if defined(APEX_LITE) && APEX_LITE
+                if (apexContext.apexStandardGroup)
+                    playbackEvidence.observe (plainFrames == numFrames);
+               #endif''')
+
 # process() borrows the callback pointer during rendering. Its temporary
 # absence is not a stopped device and must not trigger a microphone reopen.
 revise(OBOE_EDITS, 'bool tryApexBufferChange (int frames)',
@@ -1445,6 +1486,14 @@ revise(OBOE_EDITS, 'struct LatencyProbe final',
                    #endif
                     if (! threadShouldExit())
                         wait (250);""")
+
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                            const int target = guard.observe (outErrors, sink->getBufferSizeInFrames(),',
+       '''                           #if defined(APEX_LITE) && APEX_LITE
+                            if (standard && requested == 256 && sessionRef.autoGroup.load() == 512)
+                                guard.playbackEvidence (sessionRef.playbackEvidence.consume());
+                           #endif
+                            const int target = guard.observe (outErrors, sink->getBufferSizeInFrames(),''')
 
 PREVIOUS_QUEUE_POLICY = '                // A one-burst queue is especially vulnerable to scheduling jitter.\n                // Start at two bursts, or the requested size if larger.\n                const auto safeRequest = jmax (newBufferSize, 2 * stream->getFramesPerBurst());\n                stream->setBufferSizeInFrames (safeRequest);'
 
