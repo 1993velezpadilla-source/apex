@@ -22,7 +22,7 @@ RATE = 48000
 TEST = "LiteBench.apexzip"
 node = ET.SubElement
 CASE = sys.argv[1]
-assert CASE in ('new','old','boost','all','allboost','oldall')
+assert CASE in ('baseline','fresh','boosted')
 # Generated curve with seven active bands plus HPF and a bell. It comes
 # from test controls on a newly created instance, never a saved user file.
 SYNTHETIC_G10 = "ZzEwc3RhdGUAASF2ZXJzaW9uAAEFAQMAAABnMTAuaW5wdXQAAQkEAAAAAAAA4D9nMTAuYmFuZDMxAAEJBAAAAEDherQ/ZzEwLmJhbmQ2MwABCQQAAAAA16PgP2cxMC5iYW5kMTI1AAEJBAAAACCF6+E/ZzEwLmJhbmQyNTAAAQkEAAAAAAAA4D9nMTAuYmFuZDUwMAABCQQAAAAAAADgP2cxMC5iYW5kMWsAAQkEAAAAAAAA4D9nMTAuYmFuZDJrAAEJBAAAAGC4HuU/ZzEwLmJhbmQ0awABCQQAAACgcD3qP2cxMC5iYW5kOGsAAQkEAAAAIK5H6T9nMTAuYmFuZDE2awABCQQAAADgehTuP2cxMC5vdXRwdXQAAQkEAAAAwMzM5D9nMTAuYW5hbG9nAAEJBAAAAAAAAAAAZzEwLnF1YWxpdHkAAQkEAAAAAAAAAABnMTAuYnlwYXNzAAEJBAAAAAAAAAAAZzEwLmhwZgABCQQAAADA9SjMP2cxMC5scGYAAQkEAAAAAAAA8D9nMTAuYmVsbDEuZW5hYmxlZAABCQQAAAAAAADwP2cxMC5iZWxsMS5mcmVxAAEJBAAAAADXo+g/ZzEwLmJlbGwxLmdhaW4AAQkEAAAAoHA96j9nMTAuYmVsbDEucQABCQQAAACA61HYP2cxMC5iZWxsMi5lbmFibGVkAAEJBAAAAAAAAAAAZzEwLmJlbGwyLmZyZXEAAQkEAAAAAAAA4D9nMTAuYmVsbDIuZ2FpbgABCQQAAAAAAADgP2cxMC5iZWxsMi5xAAEJBAAAAMCMmNg/ZzEwLmJlbGwzLmVuYWJsZWQAAQkEAAAAAAAAAABnMTAuYmVsbDMuZnJlcQABCQQAAAAAAADgP2cxMC5iZWxsMy5nYWluAAEJBAAAAAAAAOA/ZzEwLmJlbGwzLnEAAQkEAAAAwIyY2D9nMTAuYmVsbDEuYnlwYXNzAAEJBAAAAAAAAAAAZzEwLmJlbGwyLmJ5cGFzcwABCQQAAAAAAAAAAGcxMC5iZWxsMy5ieXBhc3MAAQkEAAAAAAAAAAAA"
@@ -257,7 +257,7 @@ def run(turn, folder):
     record(path,"audio-ready.txt","dumpsys","media.audio_flinger")
     t0=time.monotonic()
     shell("input","tap","355","1365")
-    for seconds in (3,30,60,81,90,120,150,170):
+    for seconds in (3,30,60,81,90,100):
         time.sleep(max(0, seconds-(time.monotonic()-t0)))
         record(path,"audio-"+str(seconds)+".txt","dumpsys","media.audio_flinger")
         print("elapsed", round(time.monotonic()-t0,3), flush=True)
@@ -299,4 +299,10 @@ if __name__=="__main__":
     shell("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/"+TEST)
     shell("settings","put","system","screen_off_timeout","600000")
     time.sleep(22)
-    run(1,CASE)
+    # Every emulator gets all three 21-FX cases. Rotate the order to
+    # spread the cost of system startup evenly across all treatments.
+    sequence={'baseline':['oldall','all','allboost'], 'fresh':['all','allboost','oldall'], 'boosted':['allboost','oldall','all']}[CASE]
+    for turn,variant in enumerate(sequence,1):
+        print('trial',turn,variant,flush=True)
+        run(turn,variant)
+        time.sleep(4)

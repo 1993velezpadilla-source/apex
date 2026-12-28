@@ -1,7 +1,7 @@
-name: APEX Lite 4 FX Boost with inset-aware taps
+name: APEX Lite 21 inserts controlled crossover
 on:
   push:
-    branches: [qa/lite-boost-insets27]
+    branches: [qa/lite-boost-paired27]
     paths: ['.github/workflows/apex-lite-bus-playback.yml']
 permissions:
   contents: read
@@ -11,9 +11,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layers: [boost]
+        layers: [baseline, fresh, boosted]
     runs-on: ubuntu-24.04
-    timeout-minutes: 21
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,7 +36,7 @@ jobs:
           python3 -m pip install pillow
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Play the generated calibration track continuously for 170 seconds
+      - name: Play the generated calibration track continuously for 100 seconds per case
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
