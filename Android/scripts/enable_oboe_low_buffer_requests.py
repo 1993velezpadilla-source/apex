@@ -1424,6 +1424,41 @@ revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
                 apexContext.apexStandardGroup = bufferSize == 256 && autoGroup.load (std::memory_order_relaxed) == 512;
                #endif''')
 
+# A standard session can have a microphone open without monitoring it.
+# The timing probe may assist playback only after the whole delivery was
+# approved by the client. Keep control-thread calls out of onAudioReady.
+revise(DEVICE_EDITS, 'int* apexIdleFrames', '    bool apexStandardGroup = false;',
+       '''    bool apexStandardGroup = false;
+   #define APEX_OBOE_PLAYBACK_PRESSURE 1
+    int* apexPlainFrames = nullptr;''')
+revise(MANAGER_EDITS, '*context.apexIdleFrames = -1;', '            *context.apexIdleFrames = -1;',
+       '''            *context.apexIdleFrames = -1;
+        if (context.apexPlainFrames != nullptr && (callbacks.size() != 1 || testSound != nullptr))
+            *context.apexPlainFrames = -1;''')
+revise(OBOE_EDITS, 'std::atomic<int> nativeCalls', '        std::atomic<int> autoGroup { 0 };',
+       '''        std::atomic<int> autoGroup { 0 };
+       #if defined(APEX_LITE) && APEX_LITE
+        std::atomic<bool> playbackEvidence { false };
+       #endif''')
+revise(OBOE_EDITS, 'startupInput.reset();', '            startupInput.reset();',
+       '''            startupInput.reset();
+           #if defined(APEX_LITE) && APEX_LITE
+            playbackEvidence.store (false);
+           #endif''')
+revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
+       '                apexContext.apexStandardGroup = bufferSize == 256 && autoGroup.load (std::memory_order_relaxed) == 512;',
+       '''                apexContext.apexStandardGroup = bufferSize == 256 && autoGroup.load (std::memory_order_relaxed) == 512;
+                int plainFrames = 0;
+                if (apexContext.apexStandardGroup)
+                    apexContext.apexPlainFrames = &plainFrames;''')
+revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
+       '                               numFrames, apexContext);',
+       '''                               numFrames, apexContext);
+               #if defined(APEX_LITE) && APEX_LITE
+                if (apexContext.apexStandardGroup)
+                    playbackEvidence.store (plainFrames == numFrames, std::memory_order_release);
+               #endif''')
+
 # process() borrows the callback pointer during rendering. Its temporary
 # absence is not a stopped device and must not trigger a microphone reopen.
 revise(OBOE_EDITS, 'bool tryApexBufferChange (int frames)',
@@ -1445,6 +1480,14 @@ revise(OBOE_EDITS, 'struct LatencyProbe final',
                    #endif
                     if (! threadShouldExit())
                         wait (250);""")
+
+revise(OBOE_EDITS, 'struct LatencyProbe final',
+       '                            const int target = guard.observe (outErrors, sink->getBufferSizeInFrames(),',
+       '''                           #if defined(APEX_LITE) && APEX_LITE
+                            if (standard && requested == 256 && sessionRef.autoGroup.load() == 512)
+                                guard.playbackEvidence (sessionRef.playbackEvidence.exchange (false, std::memory_order_acquire));
+                           #endif
+                            const int target = guard.observe (outErrors, sink->getBufferSizeInFrames(),''')
 
 PREVIOUS_QUEUE_POLICY = '                // A one-burst queue is especially vulnerable to scheduling jitter.\n                // Start at two bursts, or the requested size if larger.\n                const auto safeRequest = jmax (newBufferSize, 2 * stream->getFramesPerBurst());\n                stream->setBufferSizeInFrames (safeRequest);'
 

@@ -6,6 +6,15 @@
 #include <vector>
 
 // Framework-independent DSP. prepare() owns all allocation; tick() is bounded.
+#if defined(APEX_LITE) && APEX_LITE && (defined(__aarch64__) || defined(__SSE2__)) \
+    && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12 && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
+ #define APEX_ESSENTIAL_STEREO 1
+ #if defined(__aarch64__)
+  #include <arm_neon.h>
+ #endif
+#else
+ #define APEX_ESSENTIAL_STEREO 0
+#endif
 namespace APEX::EssentialFX {
 constexpr double pi = 3.14159265358979323846;
 inline float finite(float x) noexcept { return std::isfinite(x) ? std::clamp(x, -1.0e6f, 1.0e6f) : 0.0f; }
@@ -134,24 +143,61 @@ public:
         double f = cycles - std::floor(cycles);
         if (f > .75) f -= 1.;
         else if (f > .25) f = .5-f;
-        const double x = 2*pi*f, z = x*x;
+        return sineKernel(f);
+    }
+private:
+    template<class T> static T sineKernel(T f) noexcept {
+        const T x = 2*pi*f, z = x*x;
         return x*(1.+z*(-1./6.+z*(1./120.+z*(-1./5040.
                      +z*(1./362880.-z/39916800.)))));
     }
-private:
+   #if APEX_ESSENTIAL_STEREO
+    using Stereo = double __attribute__((vector_size(16)));
+    // Pair independent oscillator phases, retaining the original double precision.
+    static Stereo stereoWave(Stereo cycles) noexcept {
+       #if defined(__aarch64__)
+        const Stereo f = cycles - vrndmq_f64(cycles);
+       #else
+        // Internal phases are bounded to [-1,1200]. SSE2 has truncation
+        // but no floor instruction, so correct negative fractions.
+        using Whole = int __attribute__((vector_size(8)));
+        const auto integer = __builtin_convertvector(cycles, Whole);
+        const Stereo q = __builtin_convertvector(integer, Stereo);
+        const Stereo f = cycles - (cycles < q ? q-1. : q);
+       #endif
+        return sineKernel(f > .75 ? f-1. : (f > .25 ? .5-f : f));
+    }
+   #endif
     static constexpr double phaseOffset[] = {.083, .419, .758};
+    static constexpr double driftRate[] = {.113, .157, .097};
     static double chorusDrift(double t, int voice) noexcept {
-        constexpr double driftRate[] = {.113, .157, .097};
         return waveAt(t*driftRate[voice]+phaseOffset[voice]);
     }
+    static constexpr double ratio[] = {.773, 1., 1.197};
+    static constexpr double spread[] = {.34, -.106, .281};
+    static constexpr float position[] = {-1.75f, .16f, 1.85f};
+    static constexpr float travel[] = {4.5f, 3.2f, 3.9f};
+   #if APEX_ESSENTIAL_STEREO
+    static void stereoTaps(float (&taps)[2][3],double t,float hz,float depth,
+                           float delayMs,float width) noexcept {
+        const Stereo sides{-.005*width,.005*width};
+        const float denom = std::max(1.f,hz*.92f);
+        const auto firstTwo = stereoWave(t*Stereo{driftRate[0],driftRate[1]}
+                                          +Stereo{phaseOffset[0],phaseOffset[1]});
+        for (int v=0;v<3;++v) {
+            const double drift = v<2 ? firstTwo[v] : chorusDrift(t,2);
+            const auto values = stereoWave(t*ratio[v]+phaseOffset[v]+sides*spread[v]+.049*drift);
+            for (int c=0;c<2;++c) {
+                const float motion = float(values[c])/denom;
+                taps[c][v]=delayMs+depth*.01f*(position[v]+travel[v]*motion);
+            }
+        }
+    }
+   #endif
     static float chorusTapMs(double t, int voice, double side, double drift,
                              float hz, float depth, float delayMs, float width) noexcept {
         // The middle singer stays closer to the centre. The two outside
         // singers lean in different directions and drift independently.
-        constexpr double ratio[] = {.773, 1., 1.197};
-        constexpr double spread[] = {.34, -.106, .281};
-        constexpr float position[] = {-1.75f, .16f, 1.85f};
-        constexpr float travel[] = {4.5f, 3.2f, 3.9f};
         const double angle = t*ratio[voice] + phaseOffset[voice]
                            + side*.01*width*spread[voice] + .049*drift;
         // Reduce excursion at high rates to avoid large pitch dives.
@@ -166,11 +212,14 @@ public:
             return chorusTapMs(t,voice,side,chorusDrift(t,voice),hz,depth,delayMs,width);
         // A curved sweep spends more time at the short end, opening the
         // notches across the upper mids. Keep the two sides phase related.
-        const float wave = float(waveAt(t + side*.18));
+        return flangerTapMs(float(waveAt(t + side*.18)),delayMs,depth);
+    }
+private:
+    static float flangerTapMs(float wave,float delayMs,float depth) noexcept {
         const float shape = wave - .34f*(1.f-wave*wave);
         return std::max(.05f, delayMs*(1.f + depth*.0095f*shape));
     }
-
+public:
    #if defined(APEX_LITE) && APEX_LITE
     void tick(float& left, float& right, bool chorus, float hz, float depth,
               float delayMs, float spreadOrFeedback, float mix) noexcept {
@@ -191,7 +240,15 @@ public:
         const float intensity = depth*.01f;
         const float colour = chorus ? 1.f : std::min(1.f, intensity + std::abs(feedback));
         const float samplesPerMs = float(rate*.001);
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_ESSENTIAL_STEREO
+        float taps[2][3]{};
+        if (chorus) stereoTaps(taps,phase,hz,depth,delayMs,spreadOrFeedback);
+        else {
+            const auto waves = stereoWave(phase+Stereo{-.09,.09});
+            for(int c=0;c<2;++c)
+                taps[c][0] = flangerTapMs(float(waves[c]),delayMs,depth);
+        }
+       #elif defined(APEX_LITE) && APEX_LITE
         // Each singer has its own drift, common to the two sides at this
         // sample. Keep the stereo offsets and the delay lines independent.
         double drift[3]{};
@@ -206,7 +263,9 @@ public:
             if (chorus) {
                 constexpr float weight[] = {.34f, .38f, .28f};
                 for (int v=0; v<3; ++v) {
-                   #if defined(APEX_LITE) && APEX_LITE
+                   #if APEX_ESSENTIAL_STEREO
+                    const float ms = taps[c][v];
+                   #elif defined(APEX_LITE) && APEX_LITE
                     const float ms = chorusTapMs(phase,v,c == 0 ? -.5 : .5,drift[v],
                                                  hz,depth,delayMs,spreadOrFeedback);
                    #else
@@ -218,7 +277,11 @@ public:
                 // Restore some energy lost when adding uncorrelated voices.
                 delayed *= 1.f + .39f*std::min(1.f,intensity*3.f);
             } else {
+               #if APEX_ESSENTIAL_STEREO
+                const float ms = taps[c][0];
+               #else
                 const float ms = tapMs(false,phase,0,c,hz,depth,delayMs,0);
+               #endif
                 delayed = line.readModulated(ms*samplesPerMs);
                 // Band-limit every trip through the comb. The nonlinear
                 // return rounds resonances for both feedback polarities.
@@ -360,3 +423,4 @@ private:
     std::array<Channel, 2> channels;
 };
 } // namespace APEX::EssentialFX
+#undef APEX_ESSENTIAL_STEREO

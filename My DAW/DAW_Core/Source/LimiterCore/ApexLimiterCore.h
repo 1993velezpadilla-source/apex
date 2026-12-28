@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <vector>
 
@@ -252,6 +253,11 @@ public:
         const bool grouped=settings_.truePeak && settings_.detectorQuality>0
             && (!stereo || (laddr<raddr?raddr-laddr:laddr-raddr)
                 >=static_cast<size_t>(frames)*sizeof(float));
+        // Identical reductions stay identical if attack and release
+        // both follow the fully linked target for this entire span.
+        // Preserve two separate envelopes after mono or partial linking.
+        const bool sharedEnvelope=stereo && link==1.0 && settings_.releaseLink==1.0
+            && channel_[0].reduction==channel_[1].reduction;
         double gains[kGroup]{};
         int remaining=0;
 #endif
@@ -263,8 +269,7 @@ public:
                 double gain=runningGain_;
                 for(auto& g:gains)
                     g=gain=smooth*gain+(1.0-smooth)*targetGain;
-                stageDetector(channel_[0],left+i,gains,count,dcPole);
-                if(stereo)stageDetector(channel_[1],right+i,gains,count,dcPole);
+                stageDetector(left+i,stereo?right+i:nullptr,gains,count,dcPole);
                 remaining=kGroup;
             }
             if (remaining>0)runningGain_=gains[kGroup-remaining];
@@ -373,36 +378,48 @@ public:
             if (remaining>0)--remaining;
 #endif
             const double linked = std::max(required[0],required[1]);
+            double reductionGain=1.0;
             for (int ch=0; ch<active; ++ch)
             {
                 auto& c = channel_[static_cast<size_t>(ch)];
-                const bool rising=required[ch]>c.reduction;
-                const double stereoLink=rising?link:settings_.releaseLink;
-                const double target=(1.0-stereoLink)*required[ch] + stereoLink*linked;
-                const double adaptiveReleaseCoeff = settings_.autoRelease
-                    ? releaseCoeff + (slowReleaseCoeff-releaseCoeff)
-                        * std::clamp(c.reduction/18.0,0.0,1.0)
-                    : releaseCoeff;
-                const double coeff=target>c.reduction
-                    ? attackCoeff : adaptiveReleaseCoeff;
-                c.reduction = coeff*c.reduction + (1.0-coeff)*target;
-                // Last-resort sample guard: attack automation, unexpected
-                // peaks and bypass transitions must never create NaN/Inf.
+#if defined(APEX_LITE) && APEX_LITE
+                if(sharedEnvelope && ch==1)
+                {
+                    // Only the gain is shared. Each channel still runs its
+                    // own delay, peak guard, audition, dither and metering.
+                    c.reduction=channel_[0].reduction;
+                }
+                else
+#endif
+                {
+                    const bool rising=required[ch]>c.reduction;
+                    const double stereoLink=rising?link:settings_.releaseLink;
+                    const double target=(1.0-stereoLink)*required[ch] + stereoLink*linked;
+                    const double adaptiveReleaseCoeff = settings_.autoRelease
+                        ? releaseCoeff + (slowReleaseCoeff-releaseCoeff)
+                            * std::clamp(c.reduction/18.0,0.0,1.0)
+                        : releaseCoeff;
+                    const double coeff=target>c.reduction
+                        ? attackCoeff : adaptiveReleaseCoeff;
+                    c.reduction = coeff*c.reduction + (1.0-coeff)*target;
+                    // Last-resort sample guard: attack automation, unexpected
+                    // peaks and bypass transitions must never create NaN/Inf.
 #if defined(APEX_LIMITER_REFERENCE_DB_MATH)
-                const double reductionGain = std::pow(10.0,-c.reduction/20.0);
+                    reductionGain = std::pow(10.0,-c.reduction/20.0);
 #else
-                // exp(-ln(10)/20 * reductionDb) is mathematically identical
-                // to pow(10, -reductionDb/20), with bounded floating-point
-                // differences. Reference code remains selectable for A/B.
-                static constexpr double kDbGainExponent=-0.1151292546497022842;
+                    // exp(-ln(10)/20 * reductionDb) is mathematically identical
+                    // to pow(10, -reductionDb/20), with bounded floating-point
+                    // differences. Reference code remains selectable for A/B.
+                    static constexpr double kDbGainExponent=-0.1151292546497022842;
 #if defined(APEX_LIMITER_REFERENCE_GAIN_EXP)
-                const double reductionGain=std::exp(kDbGainExponent*c.reduction);
+                    reductionGain=std::exp(kDbGainExponent*c.reduction);
 #else
-                const double reductionGain=useHighRateGainTable_
-                    ? lookupReductionGain(c.reduction)
-                    : (c.reduction == 0.0 ? 1.0 : std::exp(kDbGainExponent*c.reduction));
+                    reductionGain=useHighRateGainTable_
+                        ? lookupReductionGain(c.reduction)
+                        : (c.reduction == 0.0 ? 1.0 : std::exp(kDbGainExponent*c.reduction));
 #endif
 #endif
+                }
                 double processed = delayed[ch] * reductionGain;
                 if (std::abs(processed) > ceiling)
                     processed = std::copysign(ceiling,processed);
@@ -528,11 +545,9 @@ private:
         c.peak[static_cast<size_t>(w)] = static_cast<float>(std::abs(x));
     }
 #if defined(APEX_LITE) && APEX_LITE
-    // Keep the 64 multiplications/additions of EACH fractional phase in
-    // the original order. Adjacent reconstructions are independent lanes.
-    // No tap-level wrap checks or reductions across a vector of taps.
-    void stageDetector(Channel& c,const float* source,const double* gains,
-                       int capacity,double dcPole) noexcept
+    static constexpr int kDetectorSpan=kFirTaps+kGroup-1;
+    void stageInput(Channel& c,const float* source,const double* gains,
+                    int capacity,double dcPole) noexcept
     {
         int pos=writeSlot_;
         for(int i=0;i<kGroup;++i)
@@ -540,21 +555,52 @@ private:
             writeInput(c,pos,safe(source[i]),gains[i],dcPole);
             if(++pos==capacity)pos=0;
         }
+    }
+    void stageDetector(const float* left,const float* right,const double* gains,
+                       int capacity,double dcPole) noexcept
+    {
+        stageInput(channel_[0],left,gains,capacity,dcPole);
+        if(right)stageInput(channel_[1],right,gains,capacity,dcPole);
         int first=writeSlot_-(kFirTaps-1);
         if(first<0)first+=capacity;
-        const float* input=c.input.data()+first;
-        constexpr int span=kFirTaps+kGroup-1;
-        float wrapped[span];
-        if(first+span>capacity)
+        float wrapped[2][kDetectorSpan];
+        const auto contiguous = [&](int channel) noexcept -> const float*
         {
+            const float* base=channel_[static_cast<size_t>(channel)].input.data();
+            if(first+kDetectorSpan<=capacity)return base+first;
             const int tail=capacity-first;
-            std::copy_n(input,tail,wrapped);
-            std::copy_n(c.input.data(),span-tail,wrapped+tail);
-            input=wrapped;
-        }
-        int start=writeSlot_-kFirHalf;
-        if(start<0)start+=capacity;
+            auto* dest=wrapped[channel];
+            std::copy_n(base+first,tail,dest);
+            std::copy_n(base,kDetectorSpan-tail,dest+tail);
+            return dest;
+        };
+        const float* l=contiguous(0);
+        const float* r=right?contiguous(1):nullptr;
         double peak[kGroup]{};
+        detect(l,peak);
+        storePeaks(channel_[0],peak,capacity);
+        if(r)
+        {
+            // Compare the complete FIR windows, including both histories.
+            // A centred current sample alone cannot identify a mono tail.
+            if(std::memcmp(l,r,kDetectorSpan*sizeof(float))!=0)
+            {
+                std::fill_n(peak,kGroup,0.0);
+                detect(r,peak);
+            }
+            storePeaks(channel_[1],peak,capacity);
+        }
+    }
+    // Keep all 64 taps of each fractional phase in the same order. The
+    // only shared work is the input conversion, never a tap reduction.
+    void detect(const float* input,double* peak) const noexcept
+    {
+        static constexpr float silence[kDetectorSpan]{};
+        if(std::memcmp(input,silence,sizeof(silence))==0)return;
+        // One 8x detector group uses 3,584 input values from just
+        // 71 distinct floats. Widen once at the original float boundary.
+        double widened[kDetectorSpan];
+        std::copy_n(input,kDetectorSpan,widened);
         const int quality=settings_.detectorQuality;
         for(int p=1;p<(1<<quality);++p)
         {
@@ -563,10 +609,15 @@ private:
                                              [static_cast<size_t>(p)];
             for(int tap=0;tap<kFirTaps;++tap)
                 for(int lane=0;lane<kGroup;++lane)
-                    sum[lane]+=taps[static_cast<size_t>(tap)]*input[tap+lane];
+                    sum[lane]+=taps[static_cast<size_t>(tap)]*widened[tap+lane];
             for(int lane=0;lane<kGroup;++lane)
                 peak[lane]=std::max(peak[lane],std::abs(sum[lane]));
         }
+    }
+    void storePeaks(Channel& c,const double* peak,int capacity) noexcept
+    {
+        int start=writeSlot_-kFirHalf;
+        if(start<0)start+=capacity;
         for(int i=0;i<kGroup;++i)
         {
             auto& stored=c.peak[static_cast<size_t>(start)];

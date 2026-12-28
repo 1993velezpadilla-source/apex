@@ -291,11 +291,20 @@ public:
         return current < target ? target : 0;
     }
 
+    void playbackEvidence(bool fullDelivery) noexcept { plainPlayback_ = fullDelivery; }
     int observe(int xruns, int current, int burst, int capacity, int rate,
                 int liveBlock = 0, bool standard = false) noexcept
     {
+        const bool plain = plainPlayback_;
+        plainPlayback_ = false;
         if (attempted_ || xruns < 0) return 0;
-        if (warmup_ > 0 || xruns < last_)
+        // A confirmed output fault during Auto standard-mixer playback
+        // can use the single bounded retry even during warm-up. Existing
+        // counts at open and counter resets are not new faults.
+        const bool earlyRecovery = standard && liveBlock == 256 && plain
+            && haveBaseline_ && xruns > last_;
+        haveBaseline_ = true;
+        if (!earlyRecovery && (warmup_ > 0 || xruns < last_))
         {
             if (warmup_ > 0) --warmup_;
             last_ = xruns;
@@ -309,7 +318,7 @@ public:
             if (window_ > 0) --window_;
             return 0;
         }
-        if (delta == 1 && !window_) { window_ = 8; return 0; }
+        if (delta == 1 && !window_ && !earlyRecovery) { window_ = 8; return 0; }
         window_ = 0;
         if (standard)
         {
@@ -334,6 +343,8 @@ public:
         return current + burst;
     }
 private:
+    bool plainPlayback_ = false;
+    bool haveBaseline_ = false;
     int warmup_ = 5, last_ = 0, window_ = 0;
     bool attempted_ = false;
 };
