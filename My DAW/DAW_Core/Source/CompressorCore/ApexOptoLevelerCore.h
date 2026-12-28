@@ -169,6 +169,13 @@ public:
         const double highPass = 1.0 - emphasis;
         const double pr = parameters_.peakReduction * 0.01;
 #if defined(APEX_LITE) && APEX_LITE
+        // Both calibration rows and their weight depend only on the
+        // block's Peak Reduction. The signal still selects the input
+        // interval independently on every detector sample.
+        const double prp = std::clamp(pr,0.0,1.0)*4.0;
+        const int rowIndex = std::min(3,static_cast<int>(prp));
+        const double rowFraction = prp-rowIndex;
+        const double zeroRegion=pr<=0.25?0.099:pr<=0.5?0.055:0.00099;
         // Only skip a stationary control when every legal contraction of
         // the one-pole update agrees. A scalar probe and the inner loop
         // can fuse different products on ARM64. Do this once per block.
@@ -258,9 +265,8 @@ public:
             // Both curves in the first row pair remain zero through
             // -20 dB. Every curve extrapolates to zero below -60 dB.
             const auto envelope=std::max(scEnvL_,scEnvR_);
-            const double zeroRegion=pr<=0.25?0.099:pr<=0.5?0.055:0.00099;
             double targetReduction=envelope<zeroRegion?0.0:staticReductionDb(
-                20.0*std::log10(std::max(epsilon,envelope)),pr,parameters_.limit);
+                20.0*std::log10(std::max(epsilon,envelope)),rowIndex,rowFraction,parameters_.limit);
 #else
             const double levelDb = 20.0 * std::log10(
                 std::max(epsilon, std::max(scEnvL_, scEnvR_)));
@@ -525,7 +531,14 @@ private:
             releaseCoeff_[i] = std::pow (releaseBaseCoeff_[i], 1.0 / (releaseScale * memReleaseScale));
     }
 
+#if defined(APEX_LITE) && APEX_LITE
+   #if defined(__clang__) || defined(__GNUC__)
+    __attribute__((always_inline))
+   #endif
+    static double staticReductionDb (double inputDb, int r0, double rf, bool limit) noexcept
+#else
     static double staticReductionDb (double inputDb, double pr, bool limit) noexcept
+#endif
     {
         static constexpr double levels[7] = {-40.0, -30.0, -25.0, -20.0, -16.0, -12.0, -6.0};
         static constexpr double comp[5][7] = {
@@ -546,9 +559,6 @@ private:
 #if defined(APEX_LITE) && APEX_LITE
         // Both adjacent rows address the same input interval. Search
         // once and share its exact interpolation coordinate.
-        const double prp = std::clamp(pr,0.0,1.0)*4.0;
-        const int r0 = std::min(3,static_cast<int>(prp));
-        const double rf = prp-r0;
         const auto& table = limit?lim:comp;
         const bool low=inputDb<levels[0], high=inputDb>=levels[6];
         int segment=0;

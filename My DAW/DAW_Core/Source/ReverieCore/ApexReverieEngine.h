@@ -226,14 +226,33 @@ public:
             const float wobble=settings_.modulation==0.f ? 0.f : std::sin(6.283185307179586f*phase_[i])
                 *settings_.modulation*static_cast<float>(sampleRate_)
                 *0.00022f*(settings_.era==2?0.75f:1.0f);
-            float sampled=fdn_[i].tap(smoothedDelay_[i]+wobble);
            #if defined(APEX_LITE) && APEX_LITE
-            taps[i]=sampled;
+            taps[i]=smoothedDelay_[i]+wobble;
+        }
+        // All eight feedback lines are prepared together and advance once
+        // per frame. Compute their tap positions with a common write cursor.
+        const int n=fdn_[0].ringSize();
+        const float head=static_cast<float>(fdn_[0].write-1);
+        for(int i=0;i<8;++i)
+        {
+            const float d=std::max(0.0f,std::min(taps[i],static_cast<float>(n-1)));
+            float p=head-d;
+            if(p<0.0f) p+=static_cast<float>(n);
+            taps[i]=p>=static_cast<float>(n)?0.0f:p;
+        }
+        for(int i=0;i<8;++i)
+        {
+            const int a=static_cast<int>(taps[i]);
+            const int b=a+1==n?0:a+1;
+            const float f=taps[i]-static_cast<float>(a);
+            const auto& line=fdn_[i].samples;
+            taps[i]=line[static_cast<size_t>(a)]*(1.0f-f)+line[static_cast<size_t>(b)]*f;
         }
         for(int i=0;i<8;++i)
         {
             dampState_[i]+=dampAlpha_*(taps[i]-dampState_[i]);
            #else
+            float sampled=fdn_[i].tap(smoothedDelay_[i]+wobble);
             dampState_[i]+=dampAlpha_*(sampled-dampState_[i]);
            #endif
             taps[i]=dampState_[i];

@@ -3,6 +3,7 @@
 // linked power unchanged while forcing an independent stereo transform.
 #include "../../Source/RestorationCore/RestorationDsp.h"
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -22,6 +23,38 @@ int main() {
     std::mt19937 rng(83);
     for (int rate : {32000, 44100, 48000, 96000, 192000}) {
         for (auto mode : {Mode::Noise, Mode::Room}) {
+           #if defined(APEX_LITE) && APEX_LITE
+            // Alternate contiguous reads with per-frame processing like
+            // an automation ramp starting or ending partway through a hop.
+            SpectralRepair block(mode), scalar(mode);
+            block.prepare(rate); scalar.prepare(rate);
+            for(int pass=0;pass<6;++pass) {
+                const int channels=pass==3?1:2;
+                for(int n:{1,17,127,128,129,448,512,513}) {
+                    float x[2][513]{}, expected[2][513]{};
+                    auto mix=[](float dry,float wet){return dry+.7f*(wet-dry);};
+                    for(int i=0;i<n;++i) {
+                        x[0][i]=pass==2?0.f:std::sin(.034f*i);
+                        x[1][i]=pass==0?x[0][i]:-.6f*x[0][i];
+                        const float in[]={x[0][i],x[1][i]};
+                        float dry[2]{},wet[2]{};
+                        scalar.tick(in,dry,wet,channels,.5f);
+                        for(int c=0;c<channels;++c) expected[c][i]=mix(dry[c],wet[c]);
+                    }
+                    float* data[]={x[0],x[1]};
+                    if(n==17) {
+                        for(int i=0;i<n;++i) {
+                            const float in[]={x[0][i],x[1][i]};
+                            float dry[2]{},wet[2]{};
+                            block.tick(in,dry,wet,channels,.5f);
+                            for(int c=0;c<channels;++c) x[c][i]=mix(dry[c],wet[c]);
+                        }
+                    } else block.processSteady(data,n,channels,.5f,mix);
+                    for(int c=0;c<channels;++c)
+                        check(std::memcmp(x[c],expected[c],n*sizeof(float))==0);
+                }
+            }
+           #endif
             SpectralRepair first(mode), second(mode);
             first.prepare(rate);
             second.prepare(rate);

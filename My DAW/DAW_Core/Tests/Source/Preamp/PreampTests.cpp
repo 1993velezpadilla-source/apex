@@ -13,6 +13,9 @@ public:
     void runTest() override {
         juce::ScopedJuceInitialiser_GUI init;
         testAudio();testDualMono();testState();testLayout();
+       #if defined(APEX_LITE) && APEX_LITE
+        testRampPartition();
+       #endif
     }
 private:
     void testAudio(){
@@ -104,6 +107,41 @@ private:
             }
         }
     }
+   #if defined(APEX_LITE) && APEX_LITE
+    void testRampPartition(){
+        beginTest("4x resampling during control ramps matches scalar chunks and peak meters");
+        for(double rate:{44100.,48000.,96000.}){
+            Settings s;
+            Engine block,scalar;
+            block.prepare(rate,s);scalar.prepare(rate,s);
+            for(int pass=0;pass<3;++pass){
+                for(int n:{31,32,33,63,64,65,127,448,512,513}){
+                    s.character=(s.character+1)%3;s.bypass=!s.bypass;
+                    s.drive=24-s.drive;s.hp=125-s.hp;s.link=!s.link;
+                    s.output=s.output<0?3.f:-5.f;s.tone=s.tone>0?-2.f:3.f;
+                    block.setSettings(s);scalar.setSettings(s);
+                    std::array<float,513> l{},r{};
+                    for(int i=0;i<n;++i){
+                        l[i]=pass==1?0.f:.6f*std::sin((float)i*.19f);
+                        r[i]=pass==0?l[i]:-.7f*l[i];
+                    }
+                    auto a=l,b=r;
+                    block.process(l.data(),r.data(),n);
+                    float input=0,output=0;
+                    for(int i=0;i<n;i+=17){
+                        scalar.process(a.data()+i,b.data()+i,juce::jmin(17,n-i));
+                        input=juce::jmax(input,scalar.inputPeak());
+                        output=juce::jmax(output,scalar.outputPeak());
+                    }
+                    expect(std::memcmp(a.data(),l.data(),n*sizeof(float))==0,"left ramp");
+                    expect(std::memcmp(b.data(),r.data(),n*sizeof(float))==0,"right ramp");
+                    expectEquals(block.inputPeak(),input);
+                    expectEquals(block.outputPeak(),output);
+                }
+            }
+        }
+    }
+   #endif
     void testState(){
         beginTest("Factory programs, stable identity and session restoration");
         Processor p;expectEquals(p.getParameters().size(),10);expectEquals(p.getNumPrograms(),12);

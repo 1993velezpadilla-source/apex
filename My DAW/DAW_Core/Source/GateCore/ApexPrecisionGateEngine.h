@@ -9,7 +9,8 @@ class Engine {
 #if defined(APEX_LITE) && APEX_LITE
  // Conservative guard strictly above the opening threshold. Around
  // either decision boundary the original dB computation still runs.
- float openGuard=0,guardThreshold=0;
+ float openGuard=0,closedGuard=0;
+ Settings guard{};
  bool guardValid=false;
  // Audio-thread cache. Hold and threshold automation are independent.
  Settings last{};
@@ -51,9 +52,16 @@ public:
  // Open gate and fully closed gate are the common plateaus. The variable
  // part of the expander still uses the original dB curve for every sample.
 #if defined(APEX_LITE) && APEX_LITE
- if(!guardValid || s.threshold!=guardThreshold){
-    guardThreshold=s.threshold;
-    openGuard=1.125f*std::pow(10.f,guardThreshold*.05f);
+ if(!guardValid || s.threshold!=guard.threshold || s.range!=guard.range
+       || s.ratio!=guard.ratio || s.hysteresis!=guard.hysteresis){
+    guard=s;
+    openGuard=1.125f*std::pow(10.f,s.threshold*.05f);
+    // Below both the hysteresis and full attenuation boundaries the
+    // floor dB value makes the same decisions. Preserve the hold timer
+    // and gain ramp. Never shortcut near a boundary or below the log floor.
+    const float slope=s.ratio-1.0f;
+    const float stopDb=slope>0 ? s.threshold-std::max(s.hysteresis,s.range/slope) : -240.0f;
+    closedGuard=stopDb>-238.0f ? 0.875f*std::pow(10.f,stopDb*.05f) : 0.0f;
     guardValid=true;
  }
 #endif
@@ -67,7 +75,14 @@ public:
  for(int c=0;c<2;++c){low[c]+=h*(x[c]-low[c]);high[c]+=p*(x[c]-low[c]-high[c]);peak=std::max(peak,std::abs(high[c]));}
  env=std::max(peak,env*detector);
 #if defined(APEX_LITE) && APEX_LITE
- const float db=env>openGuard?s.threshold:20*std::log10(std::max(env,1e-12f));
+ if(env>openGuard){
+    open=true;
+    remaining=hold;
+    const float c=1.f>gain?a:rel;
+    gain=1.f+c*(gain-1.f);l[i]*=gain;r[i]*=gain;
+    continue;
+ }
+ const float db=env<closedGuard ? -240.0f : 20*std::log10(std::max(env,1e-12f));
 #else
  const float db=20*std::log10(std::max(env,1e-12f));
 #endif

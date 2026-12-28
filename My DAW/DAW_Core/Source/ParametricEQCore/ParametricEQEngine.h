@@ -301,11 +301,49 @@ private:
             state.reset();
             return std::isfinite (input) ? input : 0.f;
         };
+       #if defined(__clang__) && (defined(__aarch64__) || defined(__SSE2__))
+        // Independent L/R sections. Preserve double precision through the
+        // recurrence and narrow at exactly the same band boundary.
+        using Pair = double __attribute__((vector_size(16)));
+        Pair s1 { a.s1, b.s1 }, s2 { a.s2, b.s2 };
+        const auto magnitude = [] (Pair v) noexcept
+        {
+            return Pair { std::abs (v[0]), std::abs (v[1]) };
+        };
+        for (int i = 0; i < n; ++i)
+        {
+            const Pair raw { left[i], right[i] };
+            const Pair x = magnitude (raw) <= (double) std::numeric_limits<float>::max() ? raw : Pair{};
+            const Pair y = c.b0 * x + s1;
+            const Pair nextS1 = c.b1 * x - c.a1 * y + s2;
+            const Pair nextS2 = c.b2 * x - c.a2 * y;
+            const auto m1 = magnitude (nextS1), m2 = magnitude (nextS2);
+            const auto valid = (magnitude (y) <= (double) std::numeric_limits<float>::max())
+                             & (m1 <= std::numeric_limits<double>::max())
+                             & (m2 <= std::numeric_limits<double>::max());
+            if (! valid[0] || ! valid[1])
+            {
+                // Re-run this frame from the previous state to retain exact
+                // per-lane overflow recovery, including the cascade reset.
+                a = { s1[0], s2[0] }; b = { s1[1], s2[1] };
+                left[i] = checked (a, left[i], 0);
+                right[i] = checked (b, right[i], 1);
+                s1 = { a.s1, b.s1 }; s2 = { a.s2, b.s2 };
+                continue;
+            }
+            s1 = m1 < 1.0e-30 ? Pair{} : nextS1;
+            s2 = m2 < 1.0e-30 ? Pair{} : nextS2;
+            left[i] = static_cast<float> (y[0]);
+            right[i] = static_cast<float> (y[1]);
+        }
+        a = { s1[0], s2[0] }; b = { s1[1], s2[1] };
+       #else
         for (int i = 0; i < n; ++i)
         {
             left[i] = checked (a, left[i], 0);
             right[i] = checked (b, right[i], 1);
         }
+       #endif
         band.lowerState[0].sections[0] = a;
         band.lowerState[1].sections[0] = b;
     }

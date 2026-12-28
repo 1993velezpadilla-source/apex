@@ -20,12 +20,28 @@ public:
     void reset() {
         std::fill(clean.begin(),clean.end(),0.f); std::fill(original.begin(),original.end(),0.f);
         position=0; flatLength=0; pending=0;
+       #if defined(APEX_LITE) && APEX_LITE
+        lastOriginal=0;
+       #endif
     }
     int latency() const { return delay; }
     void tick(float x,float& dry,float& wet) {
         if(pending) { repair(x,pending); pending=0; }
+       #if defined(APEX_LITE) && APEX_LITE
+        // repair() only changes the clean ring, so the last original
+        // sample stays valid across edits, wraparound and host blocks.
+        const float previous=lastOriginal;
+        lastOriginal=x;
+       #else
         const float previous=original[back(1)];
+       #endif
+       #if defined(APEX_LITE) && APEX_LITE
+        // The relative test rejects non-flat pairs, including silence.
+        // Only the rare remaining candidates need the amplitude gate.
+        if(std::abs(x-previous)<.000003f*std::abs(previous) && std::abs(previous)>=.015f)
+       #else
         if(std::abs(previous)>=.015f && std::abs(x-previous)<.000003f*std::abs(previous))
+       #endif
             flatLength=std::min(flatLength+1,delay);
         else {
             if(flatLength>=2 && flatLength+4<delay) pending=flatLength+1;
@@ -54,6 +70,9 @@ private:
         }
     }
     int delay=0,position=0,flatLength=0,pending=0;
+   #if defined(APEX_LITE) && APEX_LITE
+    float lastOriginal=0;
+   #endif
     std::vector<float> original,clean;
 };
 
@@ -82,6 +101,28 @@ public:
         pos=(pos+1)%size;
         if(pos%hop==0) analyze(channels,detail);
     }
+   #if defined(APEX_LITE) && APEX_LITE
+    // Work on contiguous portions of the rings. Stop before every hop
+    // and analyse exactly the same complete history as the sample path.
+    template<class Mix>
+    void processSteady(float* const* data,int n,int channels,float detail,Mix mix) {
+        for(int offset=0;offset<n;) {
+            const int count=std::min(n-offset,hop-pos%hop);
+            for(int c=0;c<channels;++c) {
+                auto* x=data[c]+offset;
+                auto* in=input[c].data()+pos;
+                auto* out=overlap[c].data()+pos;
+                for(int i=0;i<count;++i) {
+                    const float dry=in[i],wet=out[i];
+                    in[i]=x[i]; out[i]=0;
+                    x[i]=mix(dry,wet);
+                }
+            }
+            offset+=count; pos=(pos+count)%size;
+            if(pos%hop==0) analyze(channels,detail);
+        }
+    }
+   #endif
 private:
     void analyze(int channels,float detail) {
         std::array<float,bins> power{};
@@ -119,6 +160,7 @@ private:
         // The flatness of an all-zero spectrum is unity. Advance the
         // estimate and gain history as usual, without 254 log calls.
         if(mode==Mode::Noise && !active[0] && !active[1]) speed=learn;
+        else if(mode==Mode::Noise && concentrated(power)) speed=slowLearn*.10f;
         else
        #endif
         if(mode==Mode::Noise) {
@@ -167,6 +209,20 @@ private:
         }
        #endif
     }
+   #if defined(APEX_LITE) && APEX_LITE
+    static bool concentrated(const std::array<float,bins>& power) {
+        // AM-GM on equal halves bounds flatness by 2*sqrt(a*b)/(a+b)
+        // for half sums a,b. A 100:1 ratio guarantees at most 0.199,
+        // well below the 0.23 decision even with float rounding. Include
+        // the analysis floor. Keep the log test for all ambiguous cases.
+        constexpr int half=(bins-2)/2;
+        static_assert(2*half==bins-2);
+        double a=half*1.e-12,b=a;
+        for(int k=2;k<2+half;++k) { a+=power[k]; b+=power[k+half]; }
+        return std::isfinite(a) && std::isfinite(b)
+            && (a>100*b || b>100*a);
+    }
+   #endif
     Mode mode;
     signalsmith::linear::SimpleRealFFT<float> fft;
     std::array<std::array<float,size>,2> input{},overlap{};

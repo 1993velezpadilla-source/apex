@@ -324,6 +324,7 @@ public:
             return vy>span*1e-10?std::clamp(real[lag]*fftScale/std::sqrt(vx*vy),-1.,1.):0.;
         };
         double best=0;
+        int firstPeak=0;
         if(shortlist){
             const double threshold=.9*minPeriodicity;
             const double floorSquared=threshold*threshold;
@@ -336,7 +337,19 @@ public:
                 const double dot=real[begin]*fftScale;
                 const double next=dot>0 && dot*dot>=floorSquared*(vx*vy)?normalized(begin):0.;
                 corr[begin]=next;
-                if(begin>lo && mid>best && mid>=prev && mid>=next) best=mid;
+                if(begin>lo && mid>best && mid>=prev && mid>=next){
+                    best=mid;
+                    if(!firstPeak && mid>=.95*minPeriodicity) firstPeak=begin-1;
+                    // No later correlation can exceed 1. The earliest
+                    // eligible local maximum cannot be displaced once it
+                    // clears both .95 and the voicing threshold. Interior
+                    // lags stay in range even after +/-0.5 interpolation.
+                    if(firstPeak==begin-1 && best>=.95 && best>=minPeriodicity
+                       && firstPeak>lo+1 && firstPeak<hi-1){
+                        begin=hi+2;
+                        break;
+                    }
+                }
                 prev=mid;mid=next;
             }
         }
@@ -385,7 +398,7 @@ public:
                 if (corr[lag] > best && corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) best = corr[lag];
         }
         if (best < minPeriodicity) return invalid;
-        for (int lag = lo; lag <= hi; ++lag) {
+        for (int lag = firstPeak ? firstPeak : lo; lag <= hi; ++lag) {
             double a = corr[lag - 1], b = corr[lag], c = corr[lag + 1];
             if (b < 0.95 * best || b < a || b < c) continue;
             if(shortlist){

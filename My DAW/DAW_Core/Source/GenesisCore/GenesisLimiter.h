@@ -48,15 +48,23 @@ public:
         // Monotone deque over [n-delay, n]. Ring slots are reused immediately
         // after expiry. Each index is inserted and removed at most once.
         if (head != tail && indices[head] == write) head = (head + 1) & mask;
-        while (head != tail && frames[indices[(tail - 1) & mask]].peak <= peak)
-            tail = (tail - 1) & mask;
+       #if defined(APEX_LITE) && APEX_LITE
+        // Every peak at or below the ceiling requests exactly unity.
+        // Such peaks can never displace a limiting peak. Keep the delay,
+        // detector timing and both attack averages active on every frame.
+        if (peak > ceiling)
+       #endif
+        {
+            while (head != tail && frames[indices[(tail - 1) & mask]].peak <= peak)
+                tail = (tail - 1) & mask;
+            indices[tail] = write;
+            tail = (tail + 1) & mask;
+        }
         frames[write] = Frame{peak, l, r, drive};
-        indices[tail] = write;
-        tail = (tail + 1) & mask;
         if (++write > static_cast<std::size_t>(delay)) write = 0;
         const auto& out = frames[write];
 
-        const double maxPeak = frames[indices[head]].peak;
+        const double maxPeak = head == tail ? 0.0 : frames[indices[head]].peak;
         const double requested = maxPeak > ceiling ? ceiling / maxPeak : 1.0;
         // Sustained reduction slows recovery. A single transient recovers
         // quickly without repeatedly opening on every bass half-cycle.

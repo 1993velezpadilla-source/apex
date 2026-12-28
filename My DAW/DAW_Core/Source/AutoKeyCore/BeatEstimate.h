@@ -31,6 +31,36 @@ public:
         std::array<float,2400> smoothed{};
         for (int i=1;i<n-1;++i) smoothed[i]=raw(i-1)+2*raw(i)+raw(i+1);
         std::array<double, 130> score{};
+       #if defined(APEX_LITE) && APEX_LITE
+        // Work on four adjacent lags together. Each dot product and
+        // sum of squares still accumulates samples in the original order.
+        // The reference energy always starts at index zero, so each
+        // shorter lag needs just one more term of the same prefix.
+        double prefix = 0;
+        int covered = 0;
+        for (int high = 125; high >= 25; high -= 4) {
+            double cross[4]{}, energyX[4]{};
+            for (int i = 0; i < n-high; ++i) {
+                const double y = smoothed[i];
+                for (int k = 0; k < 4; ++k) {
+                    const double x = smoothed[i+high-k];
+                    cross[k] += x*y; energyX[k] += x*x;
+                }
+            }
+            for (int k = 0; k < 4 && high-k >= 25; ++k) {
+                const int lag = high-k;
+                while (covered < n-lag) {
+                    const double y = smoothed[covered++];
+                    prefix += y*y;
+                }
+                for (int i=n-high; i<n-lag; ++i) {
+                    const double x = smoothed[i+lag], y = smoothed[i];
+                    cross[k] += x*y; energyX[k] += x*x;
+                }
+                score[lag] = cross[k] / std::sqrt(std::max(1.e-12, energyX[k]*prefix));
+            }
+        }
+       #else
         for (int lag = 25; lag <= 125; ++lag) {
             double cross = 0, a = 0, b = 0;
             for (int i = lag; i < n; ++i) {
@@ -39,6 +69,7 @@ public:
             }
             score[lag] = cross / std::sqrt(std::max(1.e-12, a*b));
         }
+       #endif
         int best = 0; double strength = .16;
         for (int i = 26; i < 125; ++i) {
             if (score[i] <= score[i-1] || score[i] < score[i+1]) continue;

@@ -184,6 +184,12 @@ private:
     const float maximumUnits_;
     const float defaultUnits_;
     std::atomic<float> value_;
+   #if defined(APEX_LITE) && APEX_LITE
+    friend class Processor;
+    // Bound once before the host sees this parameter. Standalone parameters
+    // have no owning processor and need no adoption notification.
+    std::atomic<bool>* settingsDirty_ = nullptr;
+   #endif
 };
 
 static_assert (std::atomic<float>::is_always_lock_free,
@@ -387,6 +393,10 @@ private:
     void invalidateAudition (bool incrementEpoch) noexcept;
 
     std::array<ParametricEQParameter*, kNumParameters> parameters_ {};
+   #if defined(APEX_LITE) && APEX_LITE
+    static_assert (std::atomic<bool>::is_always_lock_free);
+    std::atomic<bool> settingsDirty_ { true };
+   #endif
     // Prepared or read only on the serialized DSP path, never by the editor.
     struct LogParameters { PrismLogUnits frequency, q, attack, release; };
     std::array<LogParameters, kMaxBands> logParameters_ {};

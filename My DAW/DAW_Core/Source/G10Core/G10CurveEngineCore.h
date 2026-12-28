@@ -688,7 +688,7 @@ public:
                     {
                         int first = 0;
                        #if APEX_G10_PACKED_SVF
-                        if (numSamples >= 128 && count >= 5)
+                        if (numSamples >= 128 && count >= 2)
                             first = processPackedPrefix (active, count, d, ch, numSamples);
                         // A settled SHINE + AIR suffix has a fixed topology.
                         // Dispatch once after the last packed section. During
@@ -899,22 +899,52 @@ private:
 
     int processPackedPrefix (const int* active, int count, float* d, int ch, int n) noexcept
     {
-        // Build eight settled sections from whole bands only. SHINE and
+        // Pack four or eight settled sections from whole bands. SHINE and
         // AIR keep their original high-shelf and biquad paths. Inactive
         // filters retain their old histories, just as in applyShaping().
         Section stages[8];
-        int used = 0, first = 0;
+        int used = 0, first = 0, afterFour = 0;
         while (used < 8)
         {
             if (first >= count || active[first] >= (int) G10CurveFamily::Shine8k)
-                return 0;
+                break;
             auto& b = bands_[active[first++]];
             const bool low = b.gainWeightB_ > 0.0f;
             const bool support = b.supportWeight_ > 0.0f;
-            if (used + 1 + (int) low + (int) support > 8) return 0;
+            if (used + 1 + (int) low + (int) support > 8) break;
             stages[used++] = { &b.secA_[ch], b.gainA_, false };
             if (low)     stages[used++] = { &b.secB_[ch], b.gainB_, true };
             if (support) stages[used++] = { &b.support_[ch], b.supportGain_, false };
+            if (used == 4) afterFour = first;
+        }
+
+        if (used < 8)
+        {
+            if (afterFour == 0) return 0;
+            // Prime and drain three samples. The scalar suffix starts at the
+            // first unprocessed band and sees a complete, aligned block.
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3 - i; ++j)
+                    d[i] = stages[j].process (d[i]);
+
+            FourSections a (stages);
+            Quad x { 0.0f, d[2], d[1], d[0] };
+            for (int i = 3; i < n; ++i)
+            {
+                x[0] = d[i];
+                const Quad u = a.process (x);
+                d[i - 3] = u[3];
+                x = __builtin_shufflevector (u, u, 3, 0, 1, 2);
+            }
+            a.store (stages);
+            for (int i = 3; i >= 1; --i)
+            {
+                float v = x[i];
+                for (int j = i; j < 4; ++j)
+                    v = stages[j].process (v);
+                d[n - i] = v;
+            }
+            return afterFour;
         }
 
         for (int i = 0; i < 7; ++i)

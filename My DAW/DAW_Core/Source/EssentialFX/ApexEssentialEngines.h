@@ -11,6 +11,8 @@
  #define APEX_ESSENTIAL_STEREO 1
  #if defined(__aarch64__)
   #include <arm_neon.h>
+ #else
+  #include <xmmintrin.h>
  #endif
 #else
  #define APEX_ESSENTIAL_STEREO 0
@@ -49,8 +51,16 @@ struct Delay {
     float readModulated(float samples) const noexcept {
         if (samples < 2) return read(samples);
         const float delay = std::min(samples, float(data.size()-3));
+       #if defined(APEX_LITE) && APEX_LITE
+        // The clamped index fits in a signed integer (it indexes a vector
+        // of floats). SSE2 can convert it in either direction directly.
+        const auto integral = static_cast<std::int64_t>(delay);
+        const auto whole = size_t(integral);
+        const float u = delay-float(integral);
+       #else
         const auto whole = size_t(delay);
         const float u = delay-float(whole);
+       #endif
         const auto n = data.size();
         const auto i = write >= whole ? write-whole : write+n-whole;
         const auto cubic = [u](float a,float b,float c,float d) noexcept {
@@ -71,7 +81,16 @@ public:
         rate = sr;
         poleValid = false;
         constexpr double ms[] = {3.17, 7.43, 11.73};
-        for (size_t i = 0; i < lines.size(); ++i) lines[i].prepare(size_t(std::ceil(sr * ms[i] / 1000)) + 2);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const size_t samples = size_t(std::ceil(sr * ms[i] / 1000));
+           #if defined(APEX_LITE) && APEX_LITE
+            // Integral allpass delay. The read position is the slot we
+            // overwrite next. Match the old minimum capacity of 4 minus 2.
+            lines[i].data.assign(std::max(size_t(2), samples), 0);
+           #else
+            lines[i].prepare(samples + 2);
+           #endif
+        }
         reset();
     }
     void reset() noexcept { for (auto& d : lines) d.reset(); hpIn = {}; hpOut = {}; }
@@ -79,10 +98,7 @@ public:
         float decorrelated = (left + right) * .5f;
         for (auto& d : lines) {
            #if defined(APEX_LITE) && APEX_LITE
-            // Fixed integral allpass tap. Delay::prepare leaves two spare
-            // positions, so write+2 wraps to exactly write-(size-2).
-            const size_t at=d.write+2;
-            const float delayed=d.data[at<d.data.size()?at:at-d.data.size()];
+            const float delayed = d.data[d.write];
            #else
             const float delayed = d.read(float(d.data.size() - 2));
            #endif
@@ -185,10 +201,17 @@ private:
         const auto firstTwo = stereoWave(t*Stereo{driftRate[0],driftRate[1]}
                                           +Stereo{phaseOffset[0],phaseOffset[1]});
         for (int v=0;v<3;++v) {
+           #if defined(__aarch64__)
             const double drift = v<2 ? firstTwo[v] : chorusDrift(t,2);
+           #else
+            // SSE2 has no scalar floor. Reuse the bounded vector fold for
+            // the remaining oscillator, with a zero in the unused lane.
+            const double drift = v<2 ? firstTwo[v]
+                : stereoWave(Stereo{t*driftRate[2]+phaseOffset[2],0.})[0];
+           #endif
             const auto values = stereoWave(t*ratio[v]+phaseOffset[v]+sides*spread[v]+.049*drift);
             for (int c=0;c<2;++c) {
-                const float motion = float(values[c])/denom;
+                const float motion = denom == 1.f ? float(values[c]) : float(values[c])/denom;
                 taps[c][v]=delayMs+depth*.01f*(position[v]+travel[v]*motion);
             }
         }
@@ -241,6 +264,9 @@ public:
         const float colour = chorus ? 1.f : std::min(1.f, intensity + std::abs(feedback));
         const float samplesPerMs = float(rate*.001);
        #if APEX_ESSENTIAL_STEREO
+        using Four = float __attribute__((vector_size(16)));
+        Four tones{};
+        float delays[2]{};
         float taps[2][3]{};
         if (chorus) stereoTaps(taps,phase,hz,depth,delayMs,spreadOrFeedback);
         else {
@@ -300,6 +326,12 @@ public:
                                        - (chorus ? .38f : .27f)*(delayed-state.air);
             // Midpoint evaluation of the nonlinear residual, leaving the
             // small-signal path at its original sample position.
+           #if APEX_ESSENTIAL_STEREO
+            tones[c*2] = .5f*(body+state.previous);
+            tones[c*2+1] = body;
+            state.previous = body;
+            delays[c] = delayed;
+           #else
             const auto residual = [](float x) noexcept {
                 return x/std::sqrt(1.f+.68f*x*x) - x;
             };
@@ -307,7 +339,22 @@ public:
             const float shaped = body+.5f*(residual(mid)+residual(body));
             state.previous = body;
             wet[c] = delayed + colour*(shaped-delayed);
+           #endif
         }
+       #if APEX_ESSENTIAL_STEREO
+        // Evaluate the two midpoint and two direct residuals together.
+        // Use full-precision square roots and division, without reciprocal estimates.
+        const Four power = 1.f+.68f*tones*tones;
+       #if defined(__aarch64__)
+        const Four residuals = tones/vsqrtq_f32(power)-tones;
+       #else
+        const Four residuals = tones/_mm_sqrt_ps(power)-tones;
+       #endif
+        for (int c=0;c<2;++c) {
+            const float shaped = tones[c*2+1]+.5f*(residuals[c*2]+residuals[c*2+1]);
+            wet[c] = delays[c] + colour*(shaped-delays[c]);
+        }
+       #endif
         phase += double(hz)/rate;
         if (phase >= cycle) phase -= cycle;
         const float amount = mix*.01f;
@@ -389,7 +436,9 @@ private:
                 const float s1 = c.at(t+n+1)-r;
                 const float exit = r - last - s1;
                #if defined(APEX_LITE) && APEX_LITE
-                if (edge * exit >= 0) continue;
+                // local >= baseline. A smaller exit than this lower bound
+                // cannot pass, regardless of the next two slopes.
+                if (edge * exit >= 0 || std::abs(exit) < baseline * ratio) continue;
                #endif
                 const float s2 = c.at(t+n+2)-c.at(t+n+1), s3 = c.at(t+n+3)-c.at(t+n+2);
                 const float after = median(std::abs(s1), std::abs(s2), std::abs(s3));

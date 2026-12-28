@@ -130,14 +130,22 @@ private:
         enabled.setTargetValue(1-bypassRaw->load());
         auto samples=b.getArrayOfWritePointers();
        #if defined(APEX_LITE) && APEX_LITE
-        if (design.mode==Mode::Peak && !amount.isSmoothing() && !trim.isSmoothing()
+        if (!amount.isSmoothing() && !trim.isSmoothing()
             && !difference.isSmoothing() && !enabled.isSmoothing()
             && (channels==1 || !overlap(samples[0],samples[1],b.getNumSamples()))) {
             // Independent crest histories. Keep the exact wet/dry operation
             // order even at unity, and continue repair during host bypass.
             const float mix=amount.getCurrentValue(), gain=trim.getCurrentValue();
             const float listen=difference.getCurrentValue(), on=enabled.getCurrentValue();
-            for(int c=0;c<channels;++c) {
+            if (design.mode!=Mode::Peak) {
+                spectral->processSteady(samples,b.getNumSamples(),channels,.5f,[&](float dry,float wet) {
+                    const float delta=mix*(wet-dry), normal=dry+delta;
+                    const float out=hostBypass?dry:dry+on*(gain*(normal+listen*(-delta-normal))-dry);
+                    maxDelta=std::max(maxDelta,std::abs(delta)*(hostBypass?0.f:on));
+                    maxOut=std::max(maxOut,std::abs(out));
+                    return out;
+                });
+            } else for(int c=0;c<channels;++c) {
                 float* data=samples[c];
                 for(int i=0;i<b.getNumSamples();++i) {
                     float dry,wet;

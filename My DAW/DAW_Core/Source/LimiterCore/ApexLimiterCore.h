@@ -188,8 +188,24 @@ public:
 
     void process(float* left, float* right, int frames) noexcept
     {
+#if defined(APEX_LITE) && APEX_LITE
+        // A native, fully wet stereo bus with linked attack AND release
+        // needs only one peak-to-dB conversion. Requalify every block so
+        // automation and independent envelope histories stay authoritative.
+        if (right && left!=right && settings_.channelLink==1.0 && settings_.releaseLink==1.0
+            && channel_[0].reduction==channel_[1].reduction && !settings_.ditherMode
+            && !settings_.unityGain && !settings_.audition && !settings_.bypass
+            && bypassBlend_==1.0 && !externalDryBypass_ && !useHighRateGainTable_)
+            return processImpl<true>(left,right,frames);
+#endif
+        processImpl<false>(left,right,frames);
+    }
+private:
+    template<bool linkedWet>
+    void processImpl(float* left, float* right, int frames) noexcept
+    {
         if (!left || frames <= 0 || channel_[0].input.empty()) return;
-        const bool stereo = right && right != left;
+        const bool stereo = linkedWet || (right && right != left);
         const int count = static_cast<int>(channel_[0].input.size());
         const int lookahead = std::clamp(static_cast<int>(std::lround(
             settings_.lookaheadMs * rate_ / 1000.0)), 1,
@@ -236,10 +252,10 @@ public:
         // internal bypass can still transition correctly next callback.
         // Keep the 1x and all in-flight bypass crossfades unchanged.
 #if defined(APEX_LIMITER_REFERENCE_HIGH_RATE_DRY)
-        const bool skipHighRateDryBlend=externalDryBypass_;
+        const bool skipHighRateDryBlend=!linkedWet && externalDryBypass_;
 #else
-        const bool skipHighRateDryBlend=externalDryBypass_
-            || (useHighRateGainTable_ && !settings_.bypass && bypassBlend_==1.0);
+        const bool skipHighRateDryBlend=!linkedWet && (externalDryBypass_
+            || (useHighRateGainTable_ && !settings_.bypass && bypassBlend_==1.0));
 #endif
         peakInput_ = 0.0;
         peakOutput_.fill(0.0);
@@ -256,8 +272,8 @@ public:
         // Identical reductions stay identical if attack and release
         // both follow the fully linked target for this entire span.
         // Preserve two separate envelopes after mono or partial linking.
-        const bool sharedEnvelope=stereo && link==1.0 && settings_.releaseLink==1.0
-            && channel_[0].reduction==channel_[1].reduction;
+        const bool sharedEnvelope=linkedWet || (stereo && link==1.0 && settings_.releaseLink==1.0
+            && channel_[0].reduction==channel_[1].reduction);
         double gains[kGroup]{};
         int remaining=0;
 #endif
@@ -276,7 +292,7 @@ public:
             else
 #endif
                 runningGain_ = smooth * runningGain_ + (1.0-smooth) * targetGain;
-            if(!skipHighRateDryBlend)
+            if(!linkedWet && !skipHighRateDryBlend)
                 bypassBlend_ = bypassSmooth * bypassBlend_ + (1.0-bypassSmooth) * desiredBlend;
             // The audio ring writes sequentially. Avoid a 64-bit integer
             // remainder on every high-rate sample (1.536M/s at 32x/48k).
@@ -337,33 +353,11 @@ public:
                         c.peak[static_cast<size_t>(keySlot)], outputIndex);
                 }
                 const double future = c.maximum.maximum();
-                // The SlidingPeak queue returns the identical maximum
-                // across many frames. Reuse only an EXACT peak and ceiling
-                // match. Lite also enables this at native sample rate.
-                // A new user ceiling automatically invalidates this cache.
-#if !defined(APEX_LIMITER_REFERENCE_PEAK_LOG)
-                if(cachePeak && c.cachedPeak==future
-                   && c.cachedCeiling==ceiling)
-                {
-                    required[ch]=c.cachedRequiredDb;
-                }
-                else
-#endif
-                {
-                    const double over=future/std::max(1.0e-12,ceiling);
-#if defined(APEX_LIMITER_REFERENCE_DB_MATH)
-                    required[ch]=over>1.0 ? 20.0*std::log10(over) : 0.0;
-#else
-                    static constexpr double kNeperToDb=8.68588963806503655;
-                    required[ch]=over>1.0 ? kNeperToDb*std::log(over) : 0.0;
-#endif
-                    if(cachePeak)
-                    {
-                        c.cachedPeak=future;
-                        c.cachedCeiling=ceiling;
-                        c.cachedRequiredDb=required[ch];
-                    }
-                }
+                // Keep both queues current, even while linked. In that case
+                // compare their linear peaks before converting the larger
+                // one. Below the ceiling both map to zero.
+                required[ch]=linkedWet ? future
+                    : requiredDb(c,future,ceiling,cachePeak);
                 if (outputIndex >= 0)
                 {
                     int read=w-delaySamples_;
@@ -377,7 +371,9 @@ public:
 #if defined(APEX_LITE) && APEX_LITE
             if (remaining>0)--remaining;
 #endif
-            const double linked = std::max(required[0],required[1]);
+            const double maximum=std::max(required[0],required[1]);
+            const double linked=linkedWet
+                ? requiredDb(channel_[0],maximum,ceiling,cachePeak) : maximum;
             double reductionGain=1.0;
             for (int ch=0; ch<active; ++ch)
             {
@@ -392,9 +388,13 @@ public:
                 else
 #endif
                 {
-                    const bool rising=required[ch]>c.reduction;
-                    const double stereoLink=rising?link:settings_.releaseLink;
-                    const double target=(1.0-stereoLink)*required[ch] + stereoLink*linked;
+                    double target=linked;
+                    if constexpr (!linkedWet)
+                    {
+                        const bool rising=required[ch]>c.reduction;
+                        const double stereoLink=rising?link:settings_.releaseLink;
+                        target=(1.0-stereoLink)*required[ch] + stereoLink*linked;
+                    }
                     const double adaptiveReleaseCoeff = settings_.autoRelease
                         ? releaseCoeff + (slowReleaseCoeff-releaseCoeff)
                             * std::clamp(c.reduction/18.0,0.0,1.0)
@@ -414,7 +414,7 @@ public:
 #if defined(APEX_LIMITER_REFERENCE_GAIN_EXP)
                     reductionGain=std::exp(kDbGainExponent*c.reduction);
 #else
-                    reductionGain=useHighRateGainTable_
+                    reductionGain=!linkedWet && useHighRateGainTable_
                         ? lookupReductionGain(c.reduction)
                         : (c.reduction == 0.0 ? 1.0 : std::exp(kDbGainExponent*c.reduction));
 #endif
@@ -423,14 +423,14 @@ public:
                 double processed = delayed[ch] * reductionGain;
                 if (std::abs(processed) > ceiling)
                     processed = std::copysign(ceiling,processed);
-                if (settings_.unityGain)
+                if (!linkedWet && settings_.unityGain)
                     processed /= std::max(1.0e-12,runningGain_);
-                if (settings_.audition)
+                if (!linkedWet && settings_.audition)
                     processed = processed - delayed[ch];
                 // Dither follows the limiter; disabled by default, with two
                 // independently seeded bounded channel RNGs. The optional
                 // first-order shaping feeds back quantization error only.
-                if (settings_.ditherMode > 0 && !settings_.audition)
+                if (!linkedWet && settings_.ditherMode > 0 && !settings_.audition)
                 {
                     const double lsb=std::ldexp(1.0,1-settings_.ditherBits);
                     const auto uniform=[&c]() noexcept {
@@ -446,7 +446,9 @@ public:
                         ? std::clamp(candidate-quantized,-lsb,lsb) : 0.0;
                     processed=std::clamp(quantized,-ceiling,ceiling);
                 }
-                const double out = skipHighRateDryBlend ? processed
+                // Retain the signed zero contributed by the dry lane.
+                const double out = linkedWet ? dryDelayed[ch]*0.0 + processed
+                    : skipHighRateDryBlend ? processed
                     : dryDelayed[ch]*(1.0-bypassBlend_) + processed*bypassBlend_;
                 const float result = static_cast<float>(safe(out));
                 if (ch == 0) left[i] = result;
@@ -458,7 +460,6 @@ public:
             blockReductionMaxDb_ = std::max(blockReductionMaxDb_,reductionMeterDb_);
         }
     }
-private:
     // 1/128 dB interpolation of the precise attenuation curve: theoretical
     // relative interpolation error < 1.1e-7 for 0..96 dB. The original
     // exact exp() remains the fallback outside that range and for 1x.
@@ -527,6 +528,32 @@ private:
         double cachedPeak=-1.0, cachedCeiling=-1.0, cachedRequiredDb=0.0;
         uint32_t rng=0x12345678u;
     };
+    static double requiredDb(Channel& c, double future, double ceiling, bool cachePeak) noexcept
+    {
+        // The SlidingPeak queue returns the identical maximum
+        // across many frames. Reuse only an EXACT peak and ceiling
+        // match. Lite also enables this at native sample rate.
+        // A new user ceiling automatically invalidates this cache.
+#if !defined(APEX_LIMITER_REFERENCE_PEAK_LOG)
+        if(cachePeak && c.cachedPeak==future
+           && c.cachedCeiling==ceiling)
+            return c.cachedRequiredDb;
+#endif
+        const double over=future/std::max(1.0e-12,ceiling);
+#if defined(APEX_LIMITER_REFERENCE_DB_MATH)
+        const double db=over>1.0 ? 20.0*std::log10(over) : 0.0;
+#else
+        static constexpr double kNeperToDb=8.68588963806503655;
+        const double db=over>1.0 ? kNeperToDb*std::log(over) : 0.0;
+#endif
+        if(cachePeak)
+        {
+            c.cachedPeak=future;
+            c.cachedCeiling=ceiling;
+            c.cachedRequiredDb=db;
+        }
+        return db;
+    }
     // Always retain observed sample peaks. The optional 64-tap FIR
     // estimates fractional peaks, without claiming ITU certification.
     void writeInput(Channel& c,int w,double raw,double gain,double dcPole) noexcept
@@ -633,6 +660,11 @@ private:
         using Pair=double __attribute__((vector_size(16)));
         const auto& phases=firCoefficients_[static_cast<size_t>(quality)];
         Pair sum[N][kGroup/2]{};
+#if defined(__clang__)
+        // Four adjacent taps share overlapping input pairs. Each phase
+        // retains its original 64 ordered multiply-accumulates per lane.
+        #pragma clang loop unroll_count(4)
+#endif
         for(int tap=0;tap<kFirTaps;++tap)
             for(int lane=0;lane<kGroup;lane+=2)
             {

@@ -438,6 +438,12 @@ void ParametricEQParameter::setValue (float newValue)
         return;
     value_.store (std::clamp (newValue, 0.0f, 1.0f),
                   std::memory_order_relaxed);
+   #if defined(APEX_LITE) && APEX_LITE
+    // Keep concurrent publishers in one release sequence. A plain store
+    // here could break the handoff from another parameter's writer.
+    if (settingsDirty_ != nullptr)
+        settingsDirty_->exchange (true, std::memory_order_release);
+   #endif
 }
 
 float ParametricEQParameter::getDefaultValue() const
@@ -667,6 +673,9 @@ Processor::Processor()
         auto parameter = std::make_unique<ParametricEQParameter> (
             juce::ParameterID (getParameterId (index), 1), name, kind,
             minimum, maximum, defaultValue);
+       #if defined(APEX_LITE) && APEX_LITE
+        parameter->settingsDirty_ = &settingsDirty_;
+       #endif
         parameters_[static_cast<std::size_t> (index)] = parameter.get();
         addHostedParameter (std::move (parameter));
     };
@@ -1049,8 +1058,17 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
     analyzer_.pushPre (buffer, channels, samples);
 
     const bool bypassTarget = readBypassParameter();
-    adoptPublishedParameters (bypassTarget);
-    adoptDynamicParameters();
+   #if defined(APEX_LITE) && APEX_LITE
+    // Skip the 24-band parameter scan between edits. Never consume an edit
+    // during a filter crossfade: adoption can be deferred until it finishes.
+    // Clear BEFORE reading so a racing write always requests another scan.
+    if (transitionActive_ || auditionHold_
+        || settingsDirty_.exchange (false, std::memory_order_acquire))
+   #endif
+    {
+        adoptPublishedParameters (bypassTarget);
+        adoptDynamicParameters();
+    }
     adoptPhaseMode();
     characterCore_.setMode (readCharacterModeParameter());
     adoptAuditionCommand();

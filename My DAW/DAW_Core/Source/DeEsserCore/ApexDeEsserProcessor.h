@@ -188,7 +188,19 @@ public:
                 samples[ch][i] += (gain - 1.f) * high[ch];
         }
 #endif
+       #if defined(APEX_LITE) && APEX_LITE
+        // The detector often stays at unity or at exactly the range floor
+        // for many blocks. Cache only the conversion on the audio thread.
+        // Publish every block, including a peak consumed by the UI mid-run.
+        if (minimumGain != lastMeterGain)
+        {
+            lastMeterGain = minimumGain;
+            lastMeterDb = -juce::Decibels::gainToDecibels(minimumGain);
+        }
+        const float db = lastMeterDb;
+       #else
         const float db = -juce::Decibels::gainToDecibels(minimumGain);
+       #endif
         float previous = reductionPeak.load(std::memory_order_relaxed);
         // Single bounded CAS. Failure can only be the UI consuming/resetting
         // this value; publish this block's peak after that reset.
@@ -266,6 +278,7 @@ private:
     bool coefficientsValid = false;
     float lastCrossover = 0, lastThreshold = 0, lastRange = 0;
    #if defined(APEX_LITE) && APEX_LITE
+    float lastMeterGain = -1.0f, lastMeterDb = 0.0f;
     std::atomic<float> detectorGain {0};
     float highScale = 0, stateStep = 0;
    #else

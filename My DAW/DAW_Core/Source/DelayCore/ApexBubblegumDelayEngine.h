@@ -156,6 +156,46 @@ public:
        #else
         constexpr bool steady=false, clean=false;
        #endif
+       #if defined(APEX_LITE) && APEX_LITE
+        // A settled, unmodulated stereo echo has one exact tap offset.
+        // Keep the original fractional subtraction, wrap and interpolation:
+        // advancing a rounded fraction across the ring can change a sample.
+        if(steady && stereo && clean && wrapped_ && settings_.modulationDepth==0
+            && !settings_.pingPong && !settings_.phaseLeft && !settings_.phaseRight)
+        {
+            const double offset=std::clamp(currentTime_,1.0,static_cast<double>(length-3));
+            const float feedback=static_cast<float>(currentFeedback_);
+            const float gain=static_cast<float>(currentOutput_);
+            const float mix=static_cast<float>(currentMix_);
+            const float active=static_cast<float>(bypassBlend_);
+            for(int i=0;i<frames;++i)
+            {
+                phase_+=phaseStep;
+                if(phase_>=twoPi) phase_-=twoPi;
+                double pos=static_cast<double>(write_)-offset;
+                if(pos<0.0)
+                {
+                    pos+=static_cast<double>(length);
+                    if(pos>=static_cast<double>(length)) pos=0.0;
+                }
+                const auto a=static_cast<std::size_t>(pos);
+                const auto b=a+1==length ? 0 : a+1;
+                const float fraction=static_cast<float>(pos-static_cast<double>(a));
+                const auto echo=[&](float sample,float* history) noexcept {
+                    const float dry=finite(sample);
+                    const float wet=history[a]+(history[b]-history[a])*fraction;
+                    history[write_]=boundFeedback(dry+feedback*wet);
+                    const float processed=gain*((1.0f-mix)*dry+mix*wet);
+                    return finite(dry+active*(processed-dry));
+                };
+                left[i]=echo(left[i],ring_[0].data());
+                right[i]=echo(right[i],ring_[1].data());
+                if(++write_==length) write_=0;
+            }
+            sampleCounter_+=static_cast<std::uint64_t>(frames);
+            return;
+        }
+       #endif
         for(int i=0;i<frames;++i)
         {
             const float inputL=finite(left[i]);

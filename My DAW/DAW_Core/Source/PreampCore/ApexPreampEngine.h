@@ -92,9 +92,14 @@ public:
         // The vocal bus often runs unchanged for the entire song. Each
         // channel is independent until the peak reduction. Respect aliased
         // views and moving controls by retaining their per-sample ordering.
-        if(!smoothing && (!right || (l<r?r-l:l-r)>=bytes)){
-            processSteady(channels_[0],left,samples);
-            if(right)processSteady(channels_[1],right,samples);
+        const bool separate=!right || (l<r?r-l:l-r)>=bytes;
+        if(separate && (!smoothing || (APEX_PREAMP_FIXED_WARM && samples>=32))){
+            if(smoothing){
+                processRamp(left,right,samples);
+            }else{
+                processSteady(channels_[0],left,samples);
+                if(right)processSteady(channels_[1],right,samples);
+            }
             if(duplicate){
                 std::memcpy(duplicate,left,bytes);
                 channels_[1]=channels_[0];
@@ -118,7 +123,7 @@ public:
                 float processed=0;
                 for(int sub=0;sub<4;++sub){
                     const float interpolated=c.up.process(sub==0?x:0)*4;
-                    const float blend=applyColour(c,interpolated,drive,compensation);
+                    const float blend=applyColour(c,interpolated,drive,compensation,current_);
                     processed=c.down.process(blend);
                 }
                 processed*=current_[Output]*current_[Phase];
@@ -163,7 +168,8 @@ private:
    #if APEX_PREAMP_FIXED_WARM
     template<bool warmOnly=false>
    #endif
-    float applyColour(Channel& c,float interpolated,float drive,float compensation) const noexcept {
+    float applyColour(Channel& c,float interpolated,float drive,float compensation,
+                      const std::array<float,Count>& controls) const noexcept {
         const float z=interpolated*drive;
         float coloured=z;
        #if APEX_PREAMP_FIXED_WARM
@@ -172,17 +178,63 @@ private:
         else
         {
        #endif
-            if(current_[Warm]>1.0e-7f)coloured+=(warm(z,bias_,normalise_)-z)*current_[Warm];
-            if(current_[Edge]>1.0e-7f)coloured+=(edge(z)-z)*current_[Edge];
+            if(controls[Warm]>1.0e-7f)coloured+=(warm(z,bias_,normalise_)-z)*controls[Warm];
+            if(controls[Edge]>1.0e-7f)coloured+=(edge(z)-z)*controls[Edge];
        #if APEX_PREAMP_FIXED_WARM
         }
        #endif
         const float residual=coloured-z;
         c.dc+=(residual-c.dc)*dcCoefficient_;
         const float wet=(coloured-c.dc)*compensation;
-        return interpolated+(wet-interpolated)*current_[Mix];
+        return interpolated+(wet-interpolated)*controls[Mix];
     }
    #if defined(APEX_LITE) && APEX_LITE
+    // Keep the same packed 4x filter path during automation. Advance
+    // each control once per base-rate frame, before either channel, and
+    // reuse that row for all four colour samples and the final blend.
+    void processRamp(float* left,float* right,int n) noexcept {
+        constexpr int span=64;
+        std::array<float,Count> controls[span];
+        float dry[2][span],os[span*4],compensation[span];
+        const int channels=right?2:1;
+        for(int pos=0;pos<n;){
+            const int count=juce::jmin(span,n-pos);
+            for(int i=0;i<count;++i){
+                for(size_t k=0;k<current_.size();++k)
+                    current_[k]=advance(current_[k],target_[k]);
+                controls[i]=current_;
+                compensation[i]=1+current_[Link]*(1/current_[Drive]-1);
+                for(int ch=0;ch<channels;++ch){
+                    auto& sample=(ch?right:left)[pos+i];
+                    const float raw=std::isfinite(sample)?juce::jlimit(-1.0e6f,1.0e6f,sample):0.0f;
+                    inputPeak_=juce::jmax(inputPeak_,std::abs(raw));
+                    dry[ch][i]=raw;
+                    sample=applyTone(channels_[ch],raw);
+                }
+            }
+            for(int ch=0;ch<channels;++ch){
+                auto& c=channels_[ch];
+                auto* d=(ch?right:left)+pos;
+                c.up.interpolate<4>(d,os,count);
+                for(int i=0;i<count;++i){
+                    const auto& row=controls[i];
+                    for(int sub=0;sub<4;++sub){
+                        auto& x=os[4*i+sub];
+                        x=applyColour(c,x,row[Drive],compensation[i],row);
+                    }
+                }
+                c.down.decimate<4>(os,d,count);
+                for(int i=0;i<count;++i){
+                    const auto& row=controls[i];
+                    const float processed=d[i]*(row[Output]*row[Phase]);
+                    const float raw=dry[ch][i];
+                    d[i]=row[Bypass]==1?raw:processed+(raw-processed)*row[Bypass];
+                    outputPeak_=juce::jmax(outputPeak_,std::abs(d[i]));
+                }
+            }
+            pos+=count;
+        }
+    }
     // Same 4x Butterworth stages and final phase as the sample loop.
     // Separate the up and down passes so the five-section IIRs can keep
     // their state in registers. No look-ahead or additional audio latency.
@@ -206,11 +258,11 @@ private:
             // add/subtract blend even for unit weight, including rounding.
             if(current_[Warm]==1.0f && current_[Edge]<=1.0e-7f){
                 for(int i=0;i<count*4;++i)
-                    os[i]=applyColour<true>(c,os[i],drive,compensation);
+                    os[i]=applyColour<true>(c,os[i],drive,compensation,current_);
             }else
            #endif
             for(int i=0;i<count*4;++i){
-                os[i]=applyColour(c,os[i],drive,compensation);
+                os[i]=applyColour(c,os[i],drive,compensation,current_);
             }
             c.down.decimate<4>(os,d,count);
             // Keep colour, DC and both filters current even in bypass.

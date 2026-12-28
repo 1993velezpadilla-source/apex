@@ -443,7 +443,7 @@ public:
             };
             double detectorDb[2] {};
 #if defined(APEX_LITE) && APEX_LITE
-            double firstLevel=0.0;
+            double levels[2]{};
 #endif
             for (int c = 0; c < (stereo ? 2 : 1); ++c)
             {
@@ -486,16 +486,29 @@ public:
                 const double feedback = (parameters_.style == 7 || parameters_.style == 8)
                     ? state.lastGain : 1.0;
 #if defined(APEX_LITE) && APEX_LITE
-                const double effective=level*feedback;
-                if(c==0)firstLevel=effective;
-                detectorDb[c] = c==1 && effective==firstLevel
-                    ? detectorDb[0] : effective<=1.0e-9 ? amplitudeDb(1.0e-9)
-                                                       : amplitudeDb(effective);
+                levels[c]=std::max(1.0e-9,level*feedback);
 #else
                 detectorDb[c] = amplitudeDb(level * feedback);
 #endif
             }
+#if defined(APEX_LITE) && APEX_LITE
+            const double hi=std::max(levels[0],levels[1]);
+            const double lo=std::min(levels[0],levels[1]);
+            // At full link, x + (y - x) equals y exactly when the
+            // subtraction is exact. For 0 < hi < 1 and lo > hi^2 both
+            // dB values have the same sign and differ by less than a
+            // factor of two (Sterbenz). Leave headroom for log rounding
+            // and retain both conversions outside this safe interval.
+            if(!stereo || lo==hi || (link==1.0 && lo>1.01*hi*hi))
+                detectorDb[0]=detectorDb[1]=hi==1.0e-9 ? amplitudeDb(1.0e-9) : amplitudeDb(hi);
+            else
+            {
+                detectorDb[0]=amplitudeDb(levels[0]);
+                detectorDb[1]=amplitudeDb(levels[1]);
+            }
+#else
             if (!stereo) detectorDb[1] = detectorDb[0];
+#endif
             const auto louder = std::max(detectorDb[0], detectorDb[1]);
             if (louder > -70.0)
                 trackedLevelDb_ = thresholdTrackingCoeff_ * trackedLevelDb_

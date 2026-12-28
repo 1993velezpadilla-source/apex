@@ -34,6 +34,35 @@ float ApexPitchDetectionCore::yinFrameHz (const float* frame,
     // -------------------------------------------------------------------------
     // Step 1: difference function d(tau) = sum_{j=0..W-1} (x[j] - x[j+tau])^2
     // -------------------------------------------------------------------------
+    // GCC can contract the fused loop differently on FMA targets.
+   #if defined(APEX_LITE) && APEX_LITE && (defined(__clang__) || (!defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
+    // A first dip is final as soon as its right neighbour stops falling.
+    // Preserve scalar summation order on ARM as well. Later differences
+    // cannot affect the selected minimum or either interpolation neighbour.
+    float runningSum = 0.0f;
+    float before = 1.0f, current = 1.0f, next = 1.0f;
+    int chosenTau = -1;
+    for (int tau = 1; tau <= tauMax; ++tau)
+    {
+        float sum = 0.0f;
+        for (int j = 0; j < W; ++j)
+        {
+            const float diff = frame[j] - frame[j + tau];
+            sum += diff * diff;
+        }
+        runningSum += sum;
+        next = runningSum > 1.0e-9f ? sum * (float) tau / runningSum : 1.0f;
+        if (chosenTau >= 0 && ! (next < current)) break;
+        before = current;
+        current = next;
+        if (tau >= tauMin && current < threshold) chosenTau = tau;
+    }
+    if (chosenTau < 0) return 0.0f;
+    float refinedTau = (float) chosenTau;
+    if (chosenTau < tauMax)
+        refinedTau += parabolicInterp (before, current, next);
+    outConf = juce::jlimit (0.0f, 1.0f, 1.0f - current);
+   #else
     std::vector<float> d ((size_t) (tauMax + 1), 0.0f);
 
     for (int tau = 1; tau <= tauMax; ++tau)
@@ -99,6 +128,7 @@ float ApexPitchDetectionCore::yinFrameHz (const float* frame,
     // Confidence proxy: 1 - d'(chosenTau). Higher = stronger periodicity.
     outConf = juce::jlimit (0.0f, 1.0f, 1.0f - dPrime[(size_t) chosenTau]);
 
+   #endif
     return (refinedTau > 0.0f) ? (float) (sampleRate / refinedTau) : 0.0f;
 }
 
@@ -126,11 +156,23 @@ ApexTuneAnalysis ApexPitchDetectionCore::analyzeOffline (const float* mono,
     const int numFrames = 1 + (numSamples - 1) / p.hopSamples;
     result.frames.reserve ((size_t) numFrames);
 
+   #if defined(APEX_LITE) && APEX_LITE
+    int previousStart = -1;
+   #endif
     for (int i = 0; i < numFrames; ++i)
     {
         // A cancelled worker never publishes a partial analysis.
         if (p.cancel && p.cancel->load (std::memory_order_relaxed)) return {};
         const int    start = juce::jlimit (0, numSamples - p.frameSize, i * p.hopSamples - p.frameSize / 2);
+       #if defined(APEX_LITE) && APEX_LITE
+        // Clamping at either edge repeats complete, identical input windows.
+        if (i > 0 && start == previousStart)
+        {
+            result.frames.push_back (result.frames.back());
+            continue;
+        }
+        previousStart = start;
+       #endif
         const float* frame = mono + start;
 
         // -- Frame RMS in dBFS ------------------------------------------------

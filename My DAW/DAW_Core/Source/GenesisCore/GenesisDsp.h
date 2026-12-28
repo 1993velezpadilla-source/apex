@@ -69,7 +69,14 @@ class Engine
             {
                 // 8 dB soft knee. Envelope runs independently of character
                 // amount to prevent a cold start on automation.
+               #if defined(APEX_LITE) && APEX_LITE
+                // All three knees start at or above -30 dB. Below -30.04
+                // dB the original target is zero, including the log floor.
+                const float over=(power<.00099f && kneeStart>=-30.f) ? 0.f
+                    : 10.f*std::log10(1.e-20f+std::max(0.f,power))-kneeStart;
+               #else
                 const float over=10.f*std::log10(1.e-20f+std::max(0.f,power))-kneeStart;
+               #endif
                 const float bend=over<=0 ? 0.f : over<8 ? over*over/16.f : over-4.f;
                 target=std::min(7.5f,slope*bend);
             }
