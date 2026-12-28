@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <vector>
 
@@ -604,8 +605,10 @@ static void testGroupedDetector()
             p.unityGain=step%7==4;
             batched.setSettings(p);
             scalar.setSettings(p);
-            const int size[]={1,7,8,9,63,64,127,512,721};
-            const int n=size[step%9];
+            // Rotate sizes independently of the three detector settings.
+            // Exercise every phase count at group and remainder boundaries.
+            const int size[]={1,4,7,8,9,15,16,17,31,32,63,64,65,127,128,512,721};
+            const int n=size[step%std::size(size)];
             const bool stereo=(step%7)!=0;
             std::array<float,721> l{},r{};
             for(int i=0;i<n;++i){l[i]=next();r[i]=next();}

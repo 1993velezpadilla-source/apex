@@ -4,6 +4,10 @@
 #include <atomic>
 #include <cmath>
 #include <vector>
+#if defined(APEX_LITE) && APEX_LITE
+#include <cstdint>
+#include "../MeteringCore/LiteSamplePeak.h"
+#endif
 
 namespace DAW {
 
@@ -150,6 +154,18 @@ public:
     // capacity may be 8192 even when only 32 samples are rendered.
     StereoPeaks applyAndMeasure(float* left, float* right, int frames)
     {
+       #if defined(APEX_LITE) && APEX_LITE
+        // A caller can present a mono alias or partially overlapping views.
+        // Those need both multiplies to finish before either peak is read.
+        const auto l = reinterpret_cast<std::uintptr_t>(left);
+        const auto r = reinterpret_cast<std::uintptr_t>(right);
+        if (frames > 0 && (l > r ? l - r : r - l) / sizeof(float) >= static_cast<std::uintptr_t>(frames))
+        {
+            generateRamps(frames);
+            return { lite::samplePeak<true>(left, validSamples_, leftRamp_.data(), left),
+                     lite::samplePeak<true>(right, validSamples_, rightRamp_.data(), right) };
+        }
+       #endif
         applyToStereoBuffer(left, right, frames);
         StereoPeaks peak { 0.0f, 0.0f };
         for (int i = 0; i < validSamples_; ++i)

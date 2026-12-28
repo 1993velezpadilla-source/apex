@@ -1495,6 +1495,22 @@ revise(OBOE_EDITS, 'struct LatencyProbe final',
                            #endif
                             const int target = guard.observe (outErrors, sink->getBufferSizeInFrames(),''')
 
+# Materialize the planar I/O pages while constructing the session, before
+# the Oboe stream starts. Reopening or changing a running queue must not clear
+# live audio. Keep the regular short-read and per-callback clears in place.
+PLANAR_CTOR = "              outputStreamSampleBuffer (numOutputChannels, jmax (8192, bufferSizeToUse, getBufferCapacityInFrames (false)))"
+OBOE_EDITS.append((PLANAR_CTOR + """
+        {
+        }""", PLANAR_CTOR + """
+        {
+           #if defined(APEX_LITE) && APEX_LITE
+            if (numInputChannels > 0)
+                inputStreamSampleBuffer.clear();
+            if (numOutputChannels > 0)
+                outputStreamSampleBuffer.clear();
+           #endif
+        }"""))
+
 PREVIOUS_QUEUE_POLICY = '                // A one-burst queue is especially vulnerable to scheduling jitter.\n                // Start at two bursts, or the requested size if larger.\n                const auto safeRequest = jmax (newBufferSize, 2 * stream->getFramesPerBurst());\n                stream->setBufferSizeInFrames (safeRequest);'
 
 def patch(source, edits):

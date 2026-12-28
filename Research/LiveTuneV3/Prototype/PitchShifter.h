@@ -78,6 +78,33 @@ class PitchShifterAtRate {
         }
         return bestScore<0.8*baseline?best:period;
     }
+
+    // Pitch up splices to a previous cycle before exhausting causal
+    // history. Pitch down can splice forward once a whole cycle fits.
+    bool needsSplice(double drift,bool isLive) const noexcept {
+        const double lower=isLive?std::max(nominal*.6,4.-drift*period*.5):nominal-period*.5;
+        const double upper=isLive?nominal+period:nominal+period*.5;
+        return (delay<lower && drift<0) || (delay>upper && drift>0);
+    }
+    static float outputSample(double y) noexcept {
+        return std::isfinite(y)?float(std::clamp(y,-double(std::numeric_limits<float>::max()),double(std::numeric_limits<float>::max()))):0;
+    }
+#if defined(APEX_LITE) && APEX_LITE
+    // Prepared Live750us voice with a fixed detected pitch. The unvoiced
+    // counter and period were set once for this run. Keep alignment, fades
+    // (including returns to the short tap) and splice starts on the full path.
+    float shiftVoiced(float input,double ratio,double hz) noexcept {
+        const double drift=1-ratio;
+        if(fadeLength || needsSplice(drift,true))
+            return processSample(input,ratio,hz);
+        history[write]=std::isfinite(input)?input:0;
+        filled=std::min(capacity,filled+1);
+        const double y=read(delay);
+        delay=std::clamp(delay+drift,2.,double(capacity-3));
+        write=(write+1)%capacity;
+        return outputSample(y);
+    }
+#endif
 public:
     // Research A/B selection, fixed at construction; default remains aligned.
     PitchShifterAtRate() noexcept = default;
@@ -122,11 +149,6 @@ public:
             period=sr/std::clamp(hz,55.0,1000.0);
         const double r=std::isfinite(ratio)?std::clamp(ratio,0.5,2.0):1.0;
         const double drift=1-r;
-        // The live tap starts at the nominal delay. When pitching up,
-        // splice to a previous cycle before exhausting the causal history.
-        // Downshifts may only splice forward once a whole cycle fits.
-        const double lower=live?std::max(nominal*.6,4.-drift*period*.5):nominal-period*.5;
-        const double upper=live?nominal+period:nominal+period*.5;
         if(live)unvoiced=hz>0?0:std::min(unvoiced+1,int(sr));
         if(live && fadeLength==0 && unvoiced>=int(sr*.012)){
             // Relax to the short tap during unvoiced material. Do not let
@@ -137,8 +159,7 @@ public:
                 fadeLength=std::max(8,int(std::round(sr*.004)));
                 fadePos=0;livePhase=0;
             }
-        } else if(fadeLength==0 && ((delay<lower && drift<0)
-                                  ||(delay>upper && drift>0))) {
+        } else if(fadeLength==0 && needsSplice(drift,live)) {
             const double sign=drift<0?1.:-1.;
             other=delay+sign*(localAlignment?alignedPeriod(sign):period);
             fadeLength=std::max(8,int(std::round(period*0.5)));
@@ -175,7 +196,7 @@ public:
         delay=std::clamp(delay,2.0,double(capacity-3));
         other=std::clamp(other,2.0,double(capacity-3));
         write=(write+1)%capacity;
-        return std::isfinite(y)?float(std::clamp(y,-double(std::numeric_limits<float>::max()),double(std::numeric_limits<float>::max()))):0;
+        return outputSample(y);
     }
 };
 using PitchShifter = PitchShifterAtRate<96000>;
@@ -188,24 +209,39 @@ class VocalCorrectionPrototype {
     // Between live analysis samples, pitch and retune controls are
     // constant. Consume only that prefix, leaving the analysis sample
     // itself (including a possible reacquisition) on the normal path.
-    int processSettled(const float* input,float* output,int n) noexcept {
+    int processLiveRun(const float* input,float* output,int n) noexcept {
         auto& c=controller;
         auto& s=shifter;
         if(!c.detector.liteSchedule() || c.acquisition!=AcquisitionProfile::ExperimentalRecent10ms ||
-           !s.live || c.fundamental!=0. || s.fadeLength || s.delay!=s.nominal ||
-           s.unvoiced<int(s.sr*.012))return 0;
+           !s.live)return 0;
+        const bool voiced=c.fundamental>=55*0.995 && c.fundamental<=1000*1.005;
+        if(!voiced && (c.fundamental!=0. || s.fadeLength || s.delay!=s.nominal ||
+                       s.unvoiced<int(s.sr*.012)))return 0;
         const int until=c.analyzed?c.hop-c.since:c.length-c.count;
         const int count=std::min(n,until-1);
         if(count<=0)return 0;
-        // This is the exact integer-tap branch of processSample. Write
-        // both rings before copying the delayed samples for in-place IO.
-        // The span (<=256) plus nominal delay (<=72) fits the history.
         const int first=std::min(count,c.length-c.write);
         for(int i=0;i<first;++i)c.ring[c.write+i]=std::isfinite(input[i])?input[i]:0.f;
         for(int i=first;i<count;++i)c.ring[i-first]=std::isfinite(input[i])?input[i]:0.f;
         c.write=(c.write+count)%c.length;
         c.count=std::min(c.length,c.count+count);
         if(c.analyzed)c.since+=count;
+        if(voiced){
+            // Retune smoothing and tap movement stay sample-accurate.
+            // The controller bounds logRatio to [-1,1], so its
+            // linear ratio is already finite and within [0.5,2].
+            s.period=s.sr/std::clamp(c.fundamental,55.0,1000.0);
+            s.unvoiced=0;
+            for(int i=0;i<count;++i){
+                c.advanceRatio();
+                const double ratio=c.logRatio==0.?1.:std::exp2(c.logRatio);
+                output[i]=s.shiftVoiced(input[i],ratio,c.fundamental);
+            }
+            return count;
+        }
+        // This is the exact integer-tap branch of processSample. Write
+        // both rings before copying the delayed samples for in-place IO.
+        // The span (<=256) plus nominal delay (<=72) fits the history.
         // No tap reads the ratio in this state. Advance the full retune
         // recursion, omitting only the unused conversion to linear pitch.
         if(c.logRatio!=c.desired)
@@ -249,11 +285,16 @@ public:
         // entries of both arrays. Only those entries are consumed below.
         std::array<double,256> ratios, pitches;
         for(int offset=0;offset<n;){
+            int count=std::min(256,n-offset);
 #if defined(APEX_LITE) && APEX_LITE
-            offset+=processSettled(input+offset,output+offset,std::min(256,n-offset));
-            if(offset==n)break;
+            const int run=processLiveRun(input+offset,output+offset,count);
+            if(run){
+                offset+=run;
+                if(run==count)continue;
+                // Process the analysis sample, then check the new pitch.
+                count=1;
+            }
 #endif
-            const int count=std::min(256,n-offset);
             controller.process(input+offset,ratios.data(),count,pitches.data());
             for(int i=0;i<count;++i)
                 output[offset+i]=shifter.processSample(input[offset+i],ratios[i],pitches[i]);
