@@ -447,8 +447,15 @@ def main() -> int:
     gradle = generated / "app/build.gradle"
     if gradle.is_file():
         config = gradle.read_text(encoding="utf-8")
+        # FileProvider pulls in the merged Kotlin runtime. Resolve the old
+        # JDK7/JDK8 shims pulled in by other dependencies at that same version.
+        deps = []
         if "androidx.core:core:" not in config:
-            gradle.write_text(config + "\ndependencies { implementation 'androidx.core:core:1.13.1' }\n",
+            deps.append("implementation 'androidx.core:core:1.13.1'")
+        if "org.jetbrains.kotlin:kotlin-bom:" not in config:
+            deps.append("implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')")
+        if deps:
+            gradle.write_text(config + "\ndependencies {\n    " + "\n    ".join(deps) + "\n}\n",
                               encoding="utf-8")
     paths = generated / "app/src/main/res/xml/apex_project_paths.xml"
     paths.parent.mkdir(parents=True, exist_ok=True)

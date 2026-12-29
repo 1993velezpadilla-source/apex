@@ -146,6 +146,7 @@ class ImmersiveManifestTests(unittest.TestCase):
                 gradle_config = generated / "app/build.gradle"
                 if gradle_config.is_file():
                     self.assertEqual(gradle_config.read_text().count("androidx.core:core:"), 1)
+                    self.assertEqual(gradle_config.read_text().count("implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')"), 1)
                 self.assertIn("WindowInsetsController", source)
                 self.assertIn("public int apexReleasedPointerId()", source)
                 self.assertIn("action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1", source)
