@@ -398,21 +398,15 @@ def paired(path,pid,prefix):
         snow=flake(ready)
         assert snow
         if prefix==6:
-            # Scroll to the bottom of the eight-insert rack. The last power
-            # button belongs to FX8, two row heights below FX6.
-            for i in range(3):
-                shell("input","swipe","248","841","248","420","380")
-                time.sleep(1.8)
+            # At the absolute end the FX6 dot menu is partly clipped. Use
+            # the same rail as the user to put slots 6 and 7 fully in view.
+            tap(622,834)
             im=screen("bottom")
-            ys=[]
-            for y in range(600,882):
-                pixels=[im.getpixel((x,y)) for x in range(144,192)]
-                if sum(r<100 and g>170 and b>145 for r,g,b in pixels)>=2:
-                    ys.append(y)
-            assert ys
-            tail=[y for y in ys if y>=max(ys)-46]
-            y=(max(tail)+min(tail))//2-224
-            assert 602<=y<=686,y
+            y=650
+            def active(cy):
+                pixels=[im.getpixel((x,a)) for x in range(144,192) for a in range(cy-21,cy+22)]
+                return sum(r<100 and g>170 and b>145 for r,g,b in pixels)>30
+            assert active(y) and active(y+112)
         else:
             y=764
         tap(524,y)

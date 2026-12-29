@@ -1,7 +1,7 @@
 name: APEX unified profiles, FX and live transport on 4 GB Android
 on:
   push:
-    branches: [qa/final-mix-20261228]
+    branches: [qa/final-mix-rail-20261228]
     paths: ['.github/workflows/apex-unified-qa.yml']
 permissions:
   contents: read
@@ -12,18 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - test: profiles
-            script: profiles.py
-          - test: live8
-            script: seek.py 8
-          - test: live21
-            script: seek.py 21
-          - test: partial2
-            script: seek.py 8 --prefix 2
-          - test: partial6
+          - test: rail6a
             script: seek.py 8 --prefix 6 --reverse
-          - test: rack
-            script: seek.py 8 --fx
+          - test: rail6b
+            script: seek.py 8 --prefix 6
     runs-on: ubuntu-24.04
     timeout-minutes: 33
     steps:
