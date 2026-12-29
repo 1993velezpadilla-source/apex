@@ -622,12 +622,20 @@ private:
         Image image(Image::ARGB, width * (int) next.digits.size(), height, true, SoftwareImageType());
         Graphics raster(image);
         raster.addTransform(AffineTransform::scale(scale));
-        raster.setFont(next.font);
+        // The cross-platform ruler requests Segoe UI, which is absent on
+        // Android. Resolving it for every individual character during a
+        // cold open repeatedly probes disk and logs font assertions on the
+        // UI thread. Keep the requested font as the cache key, but use the
+        // same native family for measuring and drawing all eleven symbols.
+        auto rasterFont = next.font;
+        if (rasterFont.getTypefaceName() == "Segoe UI")
+            rasterFont.setTypefaceName(Font::getDefaultSansSerifFontName());
+        raster.setFont(rasterFont);
         raster.setColour(colour);
         for (size_t i = 0; i < next.digits.size(); ++i)
         {
             const auto text = String::charToString(i == 10 ? ':' : (int) i + '0');
-            const auto advance = GlyphArrangement::getStringWidth(next.font, text);
+            const auto advance = GlyphArrangement::getStringWidth(rasterFont, text);
             const int x = (int) i * width;
             next.digits[i] = { { x, 0, jlimit(1, width, (int) std::ceil((advance + 2.0f) * scale)),
                                  height }, advance };
