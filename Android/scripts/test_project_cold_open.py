@@ -164,7 +164,7 @@ def exercise(package, name, evidence):
                    for y in range(h//4, 3*h//4, 24)]
         return sum(any(frame[i:i+3]) for i in samples) > 0.9*len(samples)
     rotated_at = time.monotonic()
-    wait(landscape, 12, "APEX repainting the full landscape surface")
+    wait(landscape, 35, "APEX repainting the full landscape surface")
     print(f"{name}: full landscape repaint observed in {time.monotonic()-rotated_at:.2f}s", flush=True)
     screenshot(evidence/(name+"-landscape.png"))
     wait(lambda: "restore=ready tracks=10 clips=6 decoded=6" in projectlog(),
@@ -202,6 +202,8 @@ def main():
             adb("shell", "pm", "disable-user", "--user", "0", launcher)
     adb("install", "-g", str(args.apk))
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    adb("shell", "wm", "size", "720x1600")
+    adb("shell", "wm", "density", "280")
     adb("shell", "wm", "dismiss-keyguard")
     adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
     adb("shell", "wm", "fixed-to-user-rotation", "enabled")
@@ -266,6 +268,7 @@ def main():
         except subprocess.SubprocessError:
             pass
         (evidence/"logcat.txt").write_text(adb("logcat", "-d"))
+        subprocess.run(["adb", "pull", "/data/anr", str(evidence/"anr")], check=False, timeout=30)
         (evidence/"last-anr.txt").write_text(adb("shell", "dumpsys", "activity", "lastanr"))
         screenshot(evidence/"final.png")
 

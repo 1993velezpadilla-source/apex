@@ -131,7 +131,9 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-boot-timeout: 600
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          cores: 2
+          ram-size: 4096M
+          emulator-options: -no-window -gpu off -noaudio -no-snapshot -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
           script: python3 Android/scripts/${{ (github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221') && 'test_adaptive_window.py' || 'test_project_cold_open.py' }} --apk "$(find tested-apk -name '*.apk' -print -quit)"
       - uses: actions/upload-artifact@v4
         if: always()
