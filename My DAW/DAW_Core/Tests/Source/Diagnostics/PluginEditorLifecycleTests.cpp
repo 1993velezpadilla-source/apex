@@ -380,14 +380,14 @@ public:
                 // SafeEditorHost hydrates live data only within a visible hierarchy.
                 // Keep non-owning parentage so resetting the host still exercises teardown.
                 owner.setBounds(50, 50, 480, 320);
-                owner.addAndMakeVisible(*host);
-                host->setBounds(owner.getLocalBounds());
+                owner.setContentNonOwned(host.get(), false);
                 owner.setVisible(true);
 
                 juce::MessageManager::getInstance()->runDispatchLoopUntil(120);
                 expect(probe->timerCallbacks.load(std::memory_order_acquire) > 0,
                        "the timer must fire before teardown so the regression cannot pass vacuously");
 
+                owner.clearContentComponent();
                 host.reset();
 
                 // C6-editor-lifetime contract: the host detaches the native
