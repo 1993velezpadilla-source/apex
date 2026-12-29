@@ -140,7 +140,7 @@ jobs:
           path: My DAW/DAW_Core/evidence/timeline-navigation/*.json
           if-no-files-found: warn
       - name: Include the audio converter in the standalone desktop toolbar preview
-        if: github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229')
+        if: github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229' || github.ref_name == 'feature/android-port-clip-fades-20261229')
         run: python "$env:GITHUB_WORKSPACE/tools/link_audio/package_tools.py" windows "Builds/VisualStudio2026/x64/Release/App/LinkTools"
       - name: Exercise PCM transients, clip boundaries, reverse and fades on both playlist renderers
         if: github.ref_name == 'feature/android-port-4gb-wave-20261226'
@@ -153,10 +153,10 @@ jobs:
           path: My DAW/DAW_Core/evidence/runs/
           if-no-files-found: warn
       - name: Upload Windows arranger preview executable
-        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229')
+        if: github.head_ref == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-zoom-rewrite' || github.ref_name == 'feature/mobile-portrait-frame-cache' || github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229' || github.ref_name == 'feature/android-port-clip-fades-20261229')
         uses: actions/upload-artifact@v4
         with:
-          name: APEX-${{ (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229') && 'Unified' || github.ref_name == 'feature/android-port-freeze-20261228' && 'Freeze' || github.ref_name == 'feature/android-port-plugins-20261227' && 'Plugins' || github.ref_name == 'feature/ios-magenta-universal-20261221' && 'Toolbar' || 'Zoom-Rewrite' }}-Windows-x64-${{ github.sha }}
+          name: APEX-${{ (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229' || github.ref_name == 'feature/android-port-clip-fades-20261229') && 'Unified' || github.ref_name == 'feature/android-port-freeze-20261228' && 'Freeze' || github.ref_name == 'feature/android-port-plugins-20261227' && 'Plugins' || github.ref_name == 'feature/ios-magenta-universal-20261221' && 'Toolbar' || 'Zoom-Rewrite' }}-Windows-x64-${{ github.sha }}
           path: |
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/DAW_Core.exe
             My DAW/DAW_Core/Builds/VisualStudio2026/x64/Release/App/ApexImportOpus.dll

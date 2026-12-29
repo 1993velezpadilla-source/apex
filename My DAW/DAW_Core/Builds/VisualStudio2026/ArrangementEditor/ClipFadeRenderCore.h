@@ -21,7 +21,10 @@ namespace ArrangementEditor
         static juce::Path buildFadePath(const juce::Rectangle<float>& r, float shape, bool in)
         {
             juce::Path path;
-            const int n = shape == 0.f ? 1 : juce::jlimit(8, 96, int(r.getWidth()*.5f));
+            // Steep bends still need a smooth edge on narrow, tall clips.
+            // An even segment count also samples the exact centre grip.
+            const bool steep = std::abs(DAW::SoundEngine::ApexClipGainFadeCore::bend(int(shape))) > 1.f;
+            const int n = shape == 0.f ? 1 : 2 * juce::jlimit(steep ? 12 : 4, 48, int(r.getWidth()*.25f));
             for (int i=0; i<=n; ++i)
             {
                 const float t = float(i)/float(n);

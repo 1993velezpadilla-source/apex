@@ -257,7 +257,7 @@ public:
 
     void setCurve(int curve)
     {
-        curve_ = juce::jlimit(0, 3, curve);
+        curve_ = SoundEngine::ApexClipGainFadeCore::validatedShape(curve);
         repaint();
     }
 
@@ -265,6 +265,7 @@ public:
 
     static juce::String getCurveName(int curve)
     {
+        if (SoundEngine::ApexClipGainFadeCore::isBend(curve)) return "BEND";
         switch (juce::jlimit(0, 3, curve))
         {
             case 1:  return "EXP";
@@ -3034,15 +3035,15 @@ private:
         auto* ac = dynamic_cast<AudioClip*>(clip_);
         if (!ac) return;
 
+        const auto shape = fadeIn ? ac->getFadeInCurve() : ac->getFadeOutCurve();
+        const int next = SoundEngine::ApexClipGainFadeCore::isBend(shape) ? 0 : (shape + 1) % 4;
         if (fadeIn)
         {
-            const int next = (ac->getFadeInCurve() + 1) % 4;
             ac->setFadeInCurve(next);
             fadeInCurveBtn_->setCurve(next);
         }
         else
         {
-            const int next = (ac->getFadeOutCurve() + 1) % 4;
             ac->setFadeOutCurve(next);
             fadeOutCurveBtn_->setCurve(next);
         }

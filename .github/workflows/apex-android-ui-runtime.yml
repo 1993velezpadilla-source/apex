@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - "feature/android-port-clip-fades-20261229"
       - "feature/android-port-freeze-menu-20261229"
       - "feature/android-port-final-mix-20261228"
       - "feature/android-port-unified-lite-20261228"

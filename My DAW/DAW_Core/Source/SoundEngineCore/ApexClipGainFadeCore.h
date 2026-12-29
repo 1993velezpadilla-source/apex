@@ -8,29 +8,50 @@ namespace DAW::SoundEngine
     // multiplication order and ramp threshold identical to the engine.
     struct ApexClipGainFadeCore
     {
-        // The original four IDs are stable in project files. Extra IDs encode
-        // the bend of a quadratic ramp, shared by preview, playback and glue.
+        // Preserve presets 0..3 and the original quadratic IDs 1000..3000.
+        // One unit of bend moves the midpoint by 25% of the lane height.
+        // At +/-1.875 the midpoint of a fifth-power ramp is 1/32 or 31/32.
+        static constexpr int bendOrigin = 2000;
+        static constexpr int bendSteps = 1000;
+        static constexpr int maxBendSteps = 1875;
+        static constexpr float maxBend = float(maxBendSteps) / bendSteps;
+        static constexpr bool isBend(int id) noexcept
+        {
+            return id >= bendOrigin - maxBendSteps && id <= bendOrigin + maxBendSteps;
+        }
         static constexpr int validatedShape(int id) noexcept
         {
-            return id >= 1000 && id <= 3000 ? id : std::clamp(id, 0, 3);
+            return isBend(id) ? id : std::clamp(id, 0, 3);
         }
         static int fromBend(float bend) noexcept
         {
             if (!std::isfinite(bend)) return 0;
-            const int k = int(std::round(std::clamp(bend,-1.f,1.f) * 1000.f));
-            return k == 0 ? 0 : k == -1000 ? 1 : k == 1000 ? 2 : 2000 + k;
+            const int k = int(std::round(std::clamp(bend,-maxBend,maxBend) * bendSteps));
+            return k == 0 ? 0 : k == -bendSteps ? 1 : k == bendSteps ? 2 : bendOrigin + k;
         }
         static float bend(int id) noexcept
         {
             if (id == 1) return -1.f;
             if (id == 2) return 1.f;
-            return id >= 1000 && id <= 3000 ? (id - 2000) * 0.001f : 0.f;
+            return isBend(id) ? (id - bendOrigin) * 0.001f : 0.f;
         }
         static float curve(float x, int shape = 0) noexcept
         {
             x = std::clamp(x, 0.0f, 1.0f);
-            if (shape >= 1000 && shape <= 3000)
-                return x + bend(shape) * (x * (1.f - x));
+            if (isBend(shape))
+            {
+                const int depth = std::abs(shape - bendOrigin);
+                if (depth <= bendSteps)
+                    return x + bend(shape) * (x * (1.f - x));
+
+                // Extending the quadratic directly would overshoot. Blend
+                // monotonic ramps instead, mirroring the upper bend.
+                const bool upper = shape > bendOrigin;
+                const float t = upper ? 1.f - x : x;
+                const float weight = float(depth - bendSteps) / float(maxBendSteps - bendSteps);
+                const float gain = (t * t) * ((1.f - weight) + weight * (t * t * t));
+                return upper ? 1.f - gain : gain;
+            }
             switch (std::clamp(shape, 0, 3))
             {
                 case 1: return x * x;

@@ -192,8 +192,8 @@ namespace ArrangementEditor
                                         m_model->colour);
         }
 
-        // Layer 3-4: Fades
-        if (ArrangementClipLodPolicy::drawFades(getWidth(), getHeight()))
+        // The guide and its shading follow F. Waveform gain above always includes the fades.
+        if (fadeEditing())
             drawFades(g);
 
         // Clip gain is shown by waveform height and the existing gain controls.
@@ -488,7 +488,38 @@ namespace ArrangementEditor
             DAW::SoundEngine::ApexClipGainFadeCore::curve(.5f,shape),
             getWidth(),getHeight(),clipHeaderHeight());
         if (!grip.visible) return {};
-        return juce::Rectangle<float>(10.f,10.f).withCentre({grip.x,grip.y});
+        juce::Point<float> centre {grip.x,grip.y};
+        // A steep midpoint can reach the opposite length square when the
+        // fades overlap. Keep both controls usable without moving the curve.
+        const auto left = fadeInHandleRect().withHeight(kHandleSize).toFloat();
+        const auto right = fadeOutHandleRect().withHeight(kHandleSize).toFloat();
+        if (left.expanded(6.f).contains(centre) || right.expanded(6.f).contains(centre))
+        {
+            const float clearY = left.getBottom() + 7.f;
+            if (clearY <= getHeight() - 6.f)
+                centre.y = clearY;
+            else
+            {
+                // A short lane has no room below the squares. Choose the
+                // nearest free spot in this grip's half of the clip.
+                const float lo = incoming ? 12.f : getWidth() * .5f + 6.f;
+                const float hi = incoming ? getWidth() * .5f - 6.f : getWidth() - 12.f;
+                for (float gap : {6.f, 3.f, 1.f})
+                {
+                    const auto a = left.expanded(gap), b = right.expanded(gap);
+                    float best = float(getWidth());
+                    for (float x : {a.getX(), a.getRight(), b.getX(), b.getRight()})
+                    {
+                        if (x < lo || x > hi || (x > a.getX() && x < a.getRight())
+                            || (x > b.getX() && x < b.getRight())) continue;
+                        const float distance = std::abs(x - grip.x);
+                        if (distance < best) { centre.x = x; best = distance; }
+                    }
+                    if (best < getWidth()) break;
+                }
+            }
+        }
+        return juce::Rectangle<float>(10.f,10.f).withCentre(centre);
     }
 
     ClipRenderCore::Zone ClipRenderCore::hitTestZone(juce::Point<int> pos, bool direct) const

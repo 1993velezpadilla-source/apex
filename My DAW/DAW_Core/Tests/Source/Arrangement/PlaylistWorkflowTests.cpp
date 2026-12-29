@@ -116,6 +116,47 @@ public:
             // Selecting a clip leaves fades locked until the user taps F.
             const auto fade = layout.button(3);
             const juce::Point<int> fadeCentre { fade.x + fade.width / 2, fade.y + fade.height / 2 };
+            if (size.x == 320)
+            {
+                // No PCM in this fixture, so only the guides can change the
+                // interior pixels at one quarter of each 96-pixel fade.
+                const auto render = [&] { return clip.createComponentSnapshot(clip.getLocalBounds()); };
+                const auto empty = render();
+                auto faded = model;
+                faded.fadeInLength = faded.fadeOutLength = float(96.0 / zoom.getPixelsPerSecond());
+                faded.fadeInCurve = 1.f;
+                faded.fadeOutCurve = 2.f;
+                clip.updateClipData(faded);
+                const auto guides = [&](bool visible)
+                {
+                    const auto image = render();
+                    for (int x : {24, size.x - 25})
+                    {
+                        bool changed = false, brighter = false;
+                        for (int y = header + 4; y < size.y - 4; ++y)
+                        {
+                            const auto a = empty.getPixelAt(x, y), b = image.getPixelAt(x, y);
+                            changed |= a != b;
+                            brighter |= b.getBrightness() > a.getBrightness() + .1f;
+                        }
+                        expect(visible ? brighter : !changed, "F controls both fade guides and their shading");
+                    }
+                };
+                guides(false);
+                for (bool visible : {true, false, true, false})
+                {
+                    clip.mouseDown(event(fadeCentre));
+                    clip.mouseUp(event(fadeCentre));
+                    guides(visible);
+                }
+                expectEquals(clip.getClip()->fadeInLength, faded.fadeInLength);
+                expectEquals(clip.getClip()->fadeOutLength, faded.fadeOutLength);
+                expectEquals(clip.getClip()->fadeInCurve, faded.fadeInCurve);
+                expectEquals(clip.getClip()->fadeOutCurve, faded.fadeOutCurve);
+                expectEquals(begins, 0);
+                expectEquals(commits, 0);
+                clip.updateClipData(model);
+            }
             clip.mouseDown(event(fadeCentre));
             clip.mouseUp(event(fadeCentre));
             // Fade band and trim band meet exactly, with no overlapping pixels.
@@ -180,6 +221,32 @@ public:
             clip.mouseDown(event({outX, header + 10}));
             expect(clip.getActiveGroupEditKind() == ClipGroupEditCore::Kind::FadeOut);
             clip.mouseUp(event({outX, header + 10}));
+            if (size.x == 320)
+            {
+                // A very steep midpoint must remain draggable underneath
+                // the opposite length square when the two fades overlap.
+                using Fade = DAW::SoundEngine::ApexClipGainFadeCore;
+                const float steep = float(Fade::fromBend(Fade::maxBend));
+                for (bool in : {true, false})
+                {
+                    crossed.fadeInLength = float((in ? 240.0 : 208.0) / zoom.getPixelsPerSecond());
+                    crossed.fadeOutLength = float((in ? 208.0 : 240.0) / zoom.getPixelsPerSecond());
+                    crossed.fadeInCurve = crossed.fadeOutCurve = steep;
+                    clip.updateClipData(crossed);
+                    const int x = in ? 120 : 200;
+                    clip.mouseDown(event({x, header + 21}));
+                    clip.mouseDrag(event({x, header + 45}));
+                    clip.mouseUp(event({x, header + 45}));
+                    const auto& edited = *clip.getClip();
+                    expect((in ? edited.fadeInCurve : edited.fadeOutCurve) != steep);
+                    expectEquals(in ? edited.fadeOutCurve : edited.fadeInCurve, steep);
+                    expectEquals(edited.fadeInLength, crossed.fadeInLength);
+                    expectEquals(edited.fadeOutLength, crossed.fadeOutLength);
+                    clip.mouseDown(event({x, header + 6}));
+                    expect(clip.getActiveGroupEditKind() == (in ? ClipGroupEditCore::Kind::FadeOut : ClipGroupEditCore::Kind::FadeIn));
+                    clip.mouseUp(event({x, header + 6}));
+                }
+            }
         }
     }
 };

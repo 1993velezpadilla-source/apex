@@ -2,7 +2,7 @@ name: APEX Universal iOS
 on:
   workflow_dispatch:
   push:
-    branches: [feature/android-port-freeze-menu-20261229, feature/android-port-final-mix-20261228, feature/android-port-unified-lite-20261228, feature/ios-magenta-universal-20261221, feature/android-port-genesis-20-20261221, feature/android-port-universal-genesis-tuner-20261221, feature/android-port-mint-polish-20261223, feature/android-port-workflow-20261226, feature/android-port-4gb-wave-20261226, feature/android-port-plugins-20261227, feature/android-port-freeze-20261228]
+    branches: [feature/android-port-clip-fades-20261229, feature/android-port-freeze-menu-20261229, feature/android-port-final-mix-20261228, feature/android-port-unified-lite-20261228, feature/ios-magenta-universal-20261221, feature/android-port-genesis-20-20261221, feature/android-port-universal-genesis-tuner-20261221, feature/android-port-mint-polish-20261223, feature/android-port-workflow-20261226, feature/android-port-4gb-wave-20261226, feature/android-port-plugins-20261227, feature/android-port-freeze-20261228]
     paths:
       - '.github/workflows/apex-ios-universal.yml'
       - 'Apple/**'
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   mac-desktop:
-    if: github.ref_name == 'feature/android-port-workflow-20261226' || (github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229'))
+    if: github.ref_name == 'feature/android-port-workflow-20261226' || (github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229' || github.ref_name == 'feature/android-port-clip-fades-20261229'))
     runs-on: macos-15
     timeout-minutes: 90
     permissions:
@@ -37,14 +37,14 @@ jobs:
             -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE"
           cmake --build desktop-build --config Release --target APEX --parallel 3
       - name: Package unsigned desktop preview with its resources
-        if: (github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229'))
+        if: (github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229' || github.ref_name == 'feature/android-port-clip-fades-20261229'))
         run: |
           set -euo pipefail
           app="$(find desktop-build -name APEX.app -type d -print -quit)"
           test -x "$app/Contents/MacOS/APEX"
           ditto -c -k --keepParent "$app" "APEX-macOS-Preview-${GITHUB_RUN_NUMBER}.zip"
       - uses: actions/upload-artifact@v4
-        if: (github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229'))
+        if: (github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229' || github.ref_name == 'feature/android-port-clip-fades-20261229'))
         with:
           name: APEX-macOS-Preview-${{ github.run_number }}
           path: APEX-macOS-Preview-*.zip
@@ -176,7 +176,7 @@ jobs:
     # One runner builds both SDKs. Reserving another Mac after the device build
     # can leave the AUv3 integration tests permanently queued.
     concurrency:
-      group: apex-universal-native-${{ github.ref }}${{ (github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229')) && '-hidpi' || '' }}
+      group: apex-universal-native-${{ github.ref }}${{ (github.ref_name == 'feature/android-port-4gb-wave-20261226' || github.ref_name == 'feature/android-port-plugins-20261227' || github.ref_name == 'feature/android-port-freeze-20261228' || (github.ref_name == 'feature/android-port-unified-lite-20261228' || github.ref_name == 'feature/android-port-final-mix-20261228' || github.ref_name == 'feature/android-port-freeze-menu-20261229' || github.ref_name == 'feature/android-port-clip-fades-20261229')) && '-hidpi' || '' }}
       cancel-in-progress: false
     needs: inputs
     if: needs.inputs.outputs.previous == ''
