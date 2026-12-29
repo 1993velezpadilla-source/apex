@@ -1,0 +1,67 @@
+name: APEX unified profiles, FX and live transport on 4 GB Android
+on:
+  push:
+    branches: [qa/final-mix-20261228]
+    paths: ['.github/workflows/apex-unified-qa.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paired-android:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - test: profiles
+            script: profiles.py
+          - test: live8
+            script: seek.py 8
+          - test: live21
+            script: seek.py 21
+          - test: partial2
+            script: seek.py 8 --prefix 2
+          - test: partial6
+            script: seek.py 8 --prefix 6 --reverse
+          - test: rack
+            script: seek.py 8 --fx
+    runs-on: ubuntu-24.04
+    timeout-minutes: 33
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: APEX-Android-Original-Release-Optimized-X86_64-PREVIEW
+          path: new
+          run-id: 52444058032
+          github-token: ${{ github.token }}
+      - name: Prepare one full playback run on a disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          python3 -m pip install pillow
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise the unified build through the touchscreen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          profile: pixel_6
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 600
+          cores: 2
+          ram-size: 4096M
+          emulator-options: -no-window -gpu off -no-snapshot -cores 2 -memory 4096 -no-boot-anim -camera-back none -camera-front none
+          script: |
+            sleep 28
+            python3 Android/scripts/${{ matrix.script }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: APEX-Mix-${{ matrix.test }}
+          path: results/
+          if-no-files-found: error
+          retention-days: 5
