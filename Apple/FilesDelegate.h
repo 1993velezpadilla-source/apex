@@ -66,7 +66,7 @@ static std::shared_ptr<void> beginAutosaveBackgroundTask()
     if (bookmark != nil) setURLBookmark(url, [bookmark retain]);
     if (scoped) [file stopAccessingSecurityScopedResource];
     if (scoped && bookmark == nil) return NO;
-    app->openAppleProject(url);
+    app->openLaunchProject(url);
     return YES;
 }
 @end

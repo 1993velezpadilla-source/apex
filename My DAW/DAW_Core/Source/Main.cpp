@@ -1081,14 +1081,16 @@ public:
         // independently of Debug overhead, plugin scan and audio setup.
         startupBootBeginMs_ = juce::Time::getMillisecondCounterHiRes();
 
-        // Embedded approved cinematic intro runs on an independent Win32
-        // worker while JUCE initializes. Android owns its startup-only surface.
+        // Windows runs the intro on a dedicated worker. Other platforms host
+        // the same embedded animation and sound in the first JUCE window.
         DAW::StartupProgressCore::reset();
+       #if JUCE_WINDOWS
         splashScreen_ = DAWSplashScreen::launch();
-        DAW::StartupProgressCore::reach(4);
         juce::Logger::writeToLog(splashScreen_ != nullptr
             ? "[APEX BOOT] Embedded cinematic startup launched"
             : "[EVO EYE] Procedural renderer unavailable; existing StartupPanel still opens");
+       #endif
+        DAW::StartupProgressCore::reach(4);
 
         const auto beforeWindowMs = juce::Time::getMillisecondCounterHiRes();
        #if JUCE_ANDROID
@@ -1127,8 +1129,8 @@ public:
                 if (project.existsAsFile() && project.hasFileExtension("dawproj;apex;apexzip;zip"))
                     juce::MessageManager::callAsync([this, project]
                     {
-                       #if JUCE_MAC || JUCE_IOS
-                        openAppleProject(juce::URL(project));
+                       #if !JUCE_WINDOWS
+                        openLaunchProject(juce::URL(project));
                        #else
                         if (mainWindow && mainWindow->getMainComponent())
                             mainWindow->getMainComponent()->openProjectURL(juce::URL(project));
@@ -1137,7 +1139,7 @@ public:
             }
         }
        #endif
-       #if JUCE_ANDROID || JUCE_IOS || JUCE_MAC
+       #if !JUCE_WINDOWS
         mainWindow->prepareBootHandoff();
         juce::Timer::callAfterDelay (mainWindow->untilPanel(), [this]
         {
@@ -1146,12 +1148,12 @@ public:
             mainWindow->mountDawAfterBoot();
            #if JUCE_ANDROID
             openAndroidLaunchDocument();
-           #elif JUCE_MAC || JUCE_IOS
-            if (!pendingAppleProject_.isEmpty())
+           #else
+            if (!pendingLaunchProject_.isEmpty())
             {
-                const auto document = pendingAppleProject_;
-                pendingAppleProject_ = juce::URL();
-                openAppleProject(document);
+                const auto document = pendingLaunchProject_;
+                pendingLaunchProject_ = juce::URL();
+                openLaunchProject(document);
             }
            #endif
         });
@@ -1726,8 +1728,8 @@ public:
                 << " autoStart=" << (autoStart ? "yes" : "no")
                 << " autoStartFlagPresent=" << (commandLine.contains("--benchmark-auto-start") ? "yes" : "no"));
 
-            // Schedule benchmark to start after message loop is running
-            juce::MessageManager::callAsync([this, projectPath, label, totalRuns, runIndex, autoStart]
+            // Wait for the editor, which mounts after the intro on JUCE-hosted platforms.
+            runStartupProbeWhenVisible([this, projectPath, label, totalRuns, runIndex, autoStart]
             {
                 if (mainWindow != nullptr)
                 {
@@ -1784,7 +1786,7 @@ public:
             const int bUid = buidStr.isNotEmpty() ? buidStr.getIntValue() : -1;
             const int bDep = bdepStr.isNotEmpty() ? bdepStr.getIntValue() : -1;
 
-            juce::MessageManager::callAsync([this, pluginPath, pluginName, bPath, bName,
+            runStartupProbeWhenVisible([this, pluginPath, pluginName, bPath, bName,
                                              reverse, aUid, aDep, bUid, bDep]
             {
                 if (mainWindow == nullptr || mainWindow->getMainComponent() == nullptr)
@@ -1910,13 +1912,13 @@ public:
        #endif
     }
 
-   #if JUCE_MAC || JUCE_IOS
-    void openAppleProject(const juce::URL& url)
+   #if !JUCE_WINDOWS && !JUCE_ANDROID
+    void openLaunchProject(const juce::URL& url)
     {
         if (mainWindow && mainWindow->getMainComponent())
             mainWindow->getMainComponent()->openProjectURL(url);
         else
-            pendingAppleProject_ = url;
+            pendingLaunchProject_ = url;
     }
    #endif
 
@@ -1931,7 +1933,7 @@ public:
             {
                 const juce::File file(path);
                 if (file.hasFileExtension("apex;apexzip;dawproj;zip") && file.existsAsFile())
-                    openAppleProject(juce::URL(file));
+                    openLaunchProject(juce::URL(file));
             }
         }
        #else
@@ -1964,10 +1966,8 @@ public:
             // safely, once — never during normal operation.
             setUsingNativeTitleBar (false);
             setTitleBarHeight (0);
-           #if JUCE_ANDROID || JUCE_IOS || JUCE_MAC
-            // Paint the movie before constructing the DAW.
-            // Paint a real, branded JUCE surface before beginning its startup.
-            // The activity/peer owns phone dimensions, never a child component.
+           #if !JUCE_WINDOWS
+            // Keep the device profile for the editor without shortening the intro.
             DAW::graphics::restoreQuality();
             intro = std::make_unique<DAW::BootEyeView>();
             setContentNonOwned (intro.get(), false);
@@ -2088,19 +2088,14 @@ public:
             return dynamic_cast<MainComponent*>(getContentComponent());
         }
 
-       #if JUCE_ANDROID || JUCE_IOS || JUCE_MAC
+       #if !JUCE_WINDOWS
         std::unique_ptr<DAW::BootEyeView> intro;
         std::unique_ptr<MainComponent> preparedDaw;
-#if defined(APEX_LITE) && APEX_LITE
-        // Allow the first frame to paint, then construct the DAW once on the message thread.
-        int untilPanel() const { return 125; }
-        void prepareBootHandoff() {}
-#else
-        int untilPanel() const { return intro->isLightweight() ? 125 : intro->remainingMs(DAW::BootMedia::durationMs); }
+
+        int untilPanel() const { return intro->remainingMs(DAW::BootMedia::durationMs); }
 
         void prepareBootHandoff()
         {
-            if (intro->isLightweight()) return;
             const juce::Component::SafePointer<MainWindow> safe(this);
             // Give the first movie frame a chance to paint. Prepare the real
             // startup UI while hidden so construction need not follow black.
@@ -2114,15 +2109,8 @@ public:
                 safe->preparedDaw->setBounds(safe->getLocalBounds());
                #endif
             });
-            juce::Timer::callAfterDelay(intro->remainingMs(DAW::BootMedia::audioDurationMs), [safe]
-            {
-                if (safe == nullptr) return;
-                DAW::BootAudioHandoff::finish();
-                if (safe != nullptr && safe->getMainComponent()) safe->intro.reset();
-            });
         }
 
-#endif
         void mountDawAfterBoot()
         {
             jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
@@ -2138,11 +2126,15 @@ public:
             // off-screen 1280x800 canvas and clipped on the Pixel Fold.
             auto* daw = preparedDaw ? preparedDaw.release() : new MainComponent();
             setContentOwned (daw, false);
-           #if defined(APEX_LITE) && APEX_LITE
-            intro.reset();
-           #else
-            if (intro && intro->isLightweight()) intro.reset();
-           #endif
+            // The movie ends before the WAV. Schedule cleanup from the original
+            // clock only once the intro is detached, even after a slow mount.
+            juce::Timer::callAfterDelay(intro->remainingMs(DAW::BootMedia::audioDurationMs),
+                                        [window = juce::Component::SafePointer<MainWindow>(this)]
+            {
+                if (window == nullptr) return;
+                DAW::BootAudioHandoff::finish();
+                if (window != nullptr) window->intro.reset();
+            });
             daw->revealStartupPanel();
             resized(); // JUCE derives owned content bounds from the actual peer
            #if JUCE_IOS && TARGET_OS_SIMULATOR
@@ -2627,8 +2619,8 @@ private:
     double startupBootBeginMs_ = 0.0;
     juce::uint32 splashWaitStartedAt_ = 0;
     bool splashSlowStartupLogged_ = false;
-   #if JUCE_MAC || JUCE_IOS
-    juce::URL pendingAppleProject_;
+   #if !JUCE_WINDOWS && !JUCE_ANDROID
+    juce::URL pendingLaunchProject_;
    #endif
     std::unique_ptr<MainWindow> mainWindow;
    #if JUCE_IOS || JUCE_ANDROID

@@ -2,11 +2,8 @@
 #include <JuceHeader.h>
 #include "StartupProgressCore.h"
 #include "BootEyeContour.h"
-#if !defined(APEX_LITE) || !APEX_LITE
-#include "UICore/BootMedia.h"
-
-#endif
 #if JUCE_WINDOWS
+#include "UICore/BootMedia.h"
 // This header is now consumed by JUCE DSP/GUI translation units. Win32's
 // min/max macros must NEVER leak into std::min/std::max in audio processors.
 #ifndef NOMINMAX

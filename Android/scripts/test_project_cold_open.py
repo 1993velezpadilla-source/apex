@@ -139,12 +139,35 @@ def projectlog():
     return adb("logcat", "-d", "-s", "APEX_PROJECT_OPEN:I")
 
 
+def check_cold_intro(evidence):
+    # Use the app's own launch and mount timestamps. A slow adb connection
+    # must not make the former 125 ms Lite splash pass for the full movie.
+    def event_time(marker):
+        log = adb("logcat", "-d", "-v", "epoch", "-s", "APEX_ANDROID_BOOT:I")
+        for line in log.splitlines():
+            if marker in line:
+                return float(line.split()[0])
+        return None
+
+    start = wait(lambda: event_time("02 creating fast first-paint"), 45, "native launch")
+    time.sleep(2.6)
+    screenshot(evidence / "boot-portrait.png")
+    end = wait(lambda: event_time("mounted window="), 60, "editor after intro")
+    elapsed = end - start
+    if elapsed < 4.4:
+        raise RuntimeError(f"APEX cut the 4.5 s intro short ({elapsed:.3f} s)")
+    print(f"PASS Android: editor mounted {elapsed:.3f} s after native window startup", flush=True)
+
+
 def exercise(package, name, evidence):
     adb("shell", "am", "force-stop", package)
     adb("shell", "wm", "user-rotation", "lock", "0")
     adb("logcat", "-c")
     adb("shell", "monkey", "-p", package, "1")
-    time.sleep(4)
+    if name == "ColdTransfer.apexzip":
+        check_cold_intro(evidence)
+    else:
+        time.sleep(4)
     choose(name, evidence)
     wait(lambda: "preparing sources=6" in projectlog(), 45, "native media preparation")
     screenshot(evidence/(name+"-portrait.png"))
