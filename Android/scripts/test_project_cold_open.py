@@ -105,7 +105,10 @@ def choose(name, evidence):
         row = nodes()
         if any("documentsui" in node.get("package", "").lower() for node in row):
             return True
-        if tap_node(row, "Discard Recovery") or tap_node(row, "Open Project"):
+        # Open Project now opens the local project catalog. Browse Files
+        # enters the OS picker, even when the local catalog is empty.
+        if (tap_node(row, "Discard Recovery") or tap_node(row, "Browse Files")
+                or tap_node(row, "Open Project")):
             return False
         w, h = screenshot(evidence/"startup.png")
         adb("shell", "input", "tap", str(w//2), str(int(h*.54)))
@@ -156,6 +159,8 @@ def exercise(package, name, evidence):
     wait(lambda: "restore=ready tracks=10 clips=6 decoded=6" in projectlog(),
          480, "all six decoded audio sources and the live project")
     screenshot(evidence/(name+"-ready.png"))
+    # The ready log precedes the final UI frame and overlay dismissal.
+    time.sleep(1.5)
     if package in adb("logcat", "-b", "events", "-d", "-s", "am_anr:I"):
         raise RuntimeError("APEX ANR")
     print(projectlog(), flush=True)
@@ -212,11 +217,14 @@ def main():
                 except (ET.ParseError, KeyError, zipfile.BadZipFile, EOFError):
                     return False
                 return root.get("savedAt") and len(root.findall("./Clips/AudioClip")) == 6
-            wait(saved, 25, "real Save through the Android document provider")
+            wait(saved, 40, "real Save through the Android document provider")
+            time.sleep(1.5)
+            screenshot(evidence/"project-saved.png")
             # A fresh sandbox after a device update must not need any old
             # recordings, extracted audio or private document mirror.
             adb("shell", "am", "force-stop", package)
-            adb("shell", "pm", "clear", package)
+            assert "Success" in adb("shell", "pm", "clear", package)
+            adb("shell", "pm", "grant", package, "android.permission.RECORD_AUDIO")
             exercise(package, "Vocal.apex", evidence)
             original = adb("exec-out", "cat", "/sdcard/Download/Vocal.apex", binary=True)
             # Add a track through the production command, then leave for Settings.

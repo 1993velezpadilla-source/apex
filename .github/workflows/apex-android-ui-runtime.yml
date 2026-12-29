@@ -67,12 +67,12 @@ jobs:
       run: ${{ steps.lookup.outputs.run }}
     steps:
       - uses: actions/checkout@v4
-        if: github.ref_name == 'feature/android-port-project-documents' || (github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221')
+        if: github.ref_name == 'feature/android-port-portable-projects-20261229' || github.ref_name == 'feature/android-port-project-documents' || (github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221')
         with:
           fetch-depth: 20
       - name: Reuse the same native APK for test-driver changes
         id: lookup
-        if: github.ref_name == 'feature/android-port-project-documents' || (github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221')
+        if: github.ref_name == 'feature/android-port-portable-projects-20261229' || github.ref_name == 'feature/android-port-project-documents' || (github.ref_name == 'feature/ios-magenta-universal-20261221' || github.ref_name == 'feature/android-port-universal-genesis-tuner-20261221')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
