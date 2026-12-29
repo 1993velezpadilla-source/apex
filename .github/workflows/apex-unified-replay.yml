@@ -1,0 +1,50 @@
+name: APEX replay original Android gestures with verified unified x86 build
+on:
+  push:
+    branches: [qa/unified-touch-replay-20261228]
+    paths: ['.github/workflows/apex-unified-replay.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    timeout-minutes: 35
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 18107557215
+          path: new
+          run-id: 52431286815
+          github-token: ${{ github.token }}
+      - name: Verify the original binary and enable the disposable emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find new -name '*.apk' -type f)
+          test "${#apks[@]}" = 1
+          echo "8779c82c6af5b32ffe29d681b46c08230dacbe7242fce71bcf1df474d9ff7b15  ${apks[0]}" | sha256sum -c -
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Reproduce the unmodified twelve gesture workloads on API 35
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: python3 Android/scripts/run_ui_runtime_benchmark.py --apk "$(find new -name '*.apk' -print -quit)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: APEX-original-gesture-replay
+          path: android-ui-runtime-evidence/
+          if-no-files-found: error
+          retention-days: 5
