@@ -85,6 +85,9 @@ public:
         beginTest("Selected edge grips never capture fades or the central move grip");
         for (auto size : { juce::Point<int>{120, 90}, {320, 120}, {900, 180} })
         {
+           #if JUCE_ANDROID || JUCE_IOS
+            size.x = juce::jmax(128, size.x); // Account for the wider touch targets.
+           #endif
             TimelineZoomController zoom;
             ArrangementClipModel model;
             model.id = juce::Uuid();
@@ -102,13 +105,19 @@ public:
                     at.toFloat(), juce::ModifierKeys::leftButtonModifier,
                     1, 0, 0, 0, 0, &clip, &clip, now, at.toFloat(), now, 1, false);
             };
-            const int header = DAW::mobile::clipHeaderLayout(size.x, size.y,
+            const auto layout = DAW::mobile::clipHeaderLayout(size.x, size.y,
                #if JUCE_ANDROID || JUCE_IOS
                 true,
                #else
                 false,
                #endif
-                ArrangementClipLodPolicy::drawSecondaryDetails(size.x, size.y)).height;
+                ArrangementClipLodPolicy::drawSecondaryDetails(size.x, size.y), true);
+            const int header = layout.height;
+            // Selecting a clip leaves fades locked until the user taps F.
+            const auto fade = layout.button(3);
+            const juce::Point<int> fadeCentre { fade.x + fade.width / 2, fade.y + fade.height / 2 };
+            clip.mouseDown(event(fadeCentre));
+            clip.mouseUp(event(fadeCentre));
             // Fade band and trim band meet exactly, with no overlapping pixels.
             for (bool left : {true, false})
             {

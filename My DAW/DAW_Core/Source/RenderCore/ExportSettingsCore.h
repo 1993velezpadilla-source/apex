@@ -58,6 +58,7 @@ struct ExportSettings
     TrackID freezeTrack;
     juce::String freezeName;
     size_t freezeBudget = 0;
+    int freezeThrough = 0;  // 0 = complete rack; otherwise last frozen slot index + 1
 };
 
 inline juce::String exportFormatName(ExportAudioFormat format)

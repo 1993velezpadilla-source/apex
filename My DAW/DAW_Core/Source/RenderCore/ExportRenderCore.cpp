@@ -219,7 +219,7 @@ ExportRenderCore::Result ExportRenderCore::renderTrackFreeze()
     }
     offline.active = true;
     auto& engine = appCore_.getAudioEngine();
-    auto take = engine.prepareTrackFreeze(settings_.freezeTrack, end, result.message, settings_.freezeBudget);
+    auto take = engine.prepareTrackFreeze(settings_.freezeTrack, end, result.message, settings_.freezeBudget, settings_.freezeThrough);
     if (!take) return result;
     juce::AudioBuffer<float> scratch(2, block);
     setProgressDetail("Freezing " + settings_.freezeName + "  /  32-bit float");

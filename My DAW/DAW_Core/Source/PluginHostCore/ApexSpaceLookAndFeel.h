@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include <JuceHeader.h>
 #include "ApexLitePluginPaint.h"
 #include "../UICore/ApexSelectionSheet.h"
@@ -13,32 +14,36 @@ inline void text (juce::Graphics& g, const juce::String& s, juce::Rectangle<int>
                   float size = 11, juce::Colour colour = juce::Colour (0xfff1eaf8),
                   juce::Justification align = juce::Justification::centredLeft)
 {
-#if defined(APEX_LITE) && APEX_LITE
-    if(!g.clipRegionIntersects(r)) return;
-#endif
+    if (::DAW::graphics::isLite() && !g.clipRegionIntersects(r)) return;
     g.setColour (colour); g.setFont (juce::FontOptions (size));
     g.drawText (s, r, align, true);
 }
 inline void surface (juce::Graphics& g, juce::Rectangle<int> rect)
 {
-#if defined(APEX_LITE) && APEX_LITE
-    LitePluginPaint::plate(g,rect.toFloat());
-#else
-    const auto r = rect.toFloat().reduced (.5f);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1d162a),r.getTopLeft(),
-        juce::Colour (0xff0e0d18),r.getBottomRight(),false));
-    g.fillRoundedRectangle (r, 12);
-    g.setColour (juce::Colour (0xff393045)); g.drawRoundedRectangle (r,12,1);
-#endif
+    if (::DAW::graphics::isLite())
+    {
+        LitePluginPaint::plate(g,rect.toFloat());
+    }
+    else
+    {
+        const auto r = rect.toFloat().reduced (.5f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1d162a),r.getTopLeft(),
+            juce::Colour (0xff0e0d18),r.getBottomRight(),false));
+        g.fillRoundedRectangle (r, 12);
+        g.setColour (juce::Colour (0xff393045)); g.drawRoundedRectangle (r,12,1);
+    }
 }
 inline void header (juce::Graphics& g, juce::Rectangle<int> rect, const char* name)
 {
-#if defined(APEX_LITE) && APEX_LITE
-    g.fillAll (LitePluginPaint::panel);
-    if (!g.clipRegionIntersects(rect)) return;
-#else
-    g.fillAll (juce::Colour (0xff0b0a12));
-#endif
+    if (::DAW::graphics::isLite())
+    {
+        g.fillAll (LitePluginPaint::panel);
+        if (!g.clipRegionIntersects(rect)) return;
+    }
+    else
+    {
+        g.fillAll (juce::Colour (0xff0b0a12));
+    }
     auto a = rect.reduced (12,0);
     text (g,"APEX",a.removeFromLeft (62),20,accent());
     const bool compact = rect.getWidth()<420;
@@ -104,38 +109,44 @@ public:
     {
         const float r=std::clamp(std::min(w,h)*.34f,9.f,27.f);
         const float cx=x+w*.5f,cy=y+h*.5f;
-#if defined(APEX_LITE) && APEX_LITE
-        LitePluginPaint::dial(g,cx,cy,r,start,end,pos,violet());
-#else
-        const auto dial=juce::Rectangle<float>(r*2,r*2).withCentre({cx,cy});
-        g.setColour(juce::Colour(0x99000000));g.fillEllipse(dial.translated(0,3).expanded(3));
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff574564),dial.getTopLeft(),
-                            juce::Colour(0xff12101b),dial.getBottomRight(),false));
-        g.fillEllipse(dial);
-        g.setColour(juce::Colour(0xff62536e));g.drawEllipse(dial.reduced(2),.7f);
-        const float angle=start+(end-start)*pos;
-        auto arc=[&](float a,float b,juce::Colour c,float line){
-            juce::Path p;p.addCentredArc(cx,cy,r+3,r+3,0,a,b,true);
-            g.setColour(c);g.strokePath(p,juce::PathStrokeType(line,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));};
-        arc(start,end,juce::Colour(0xff40334d),3);
-        arc(start,angle,violet(),3);
-        g.setColour(juce::Colours::white);
-        g.drawLine(cx+std::sin(angle)*r*.48f,cy-std::cos(angle)*r*.48f,
-                   cx+std::sin(angle)*r*.84f,cy-std::cos(angle)*r*.84f,2);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            LitePluginPaint::dial(g,cx,cy,r,start,end,pos,violet());
+        }
+        else
+        {
+            const auto dial=juce::Rectangle<float>(r*2,r*2).withCentre({cx,cy});
+            g.setColour(juce::Colour(0x99000000));g.fillEllipse(dial.translated(0,3).expanded(3));
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff574564),dial.getTopLeft(),
+                                juce::Colour(0xff12101b),dial.getBottomRight(),false));
+            g.fillEllipse(dial);
+            g.setColour(juce::Colour(0xff62536e));g.drawEllipse(dial.reduced(2),.7f);
+            const float angle=start+(end-start)*pos;
+            auto arc=[&](float a,float b,juce::Colour c,float line){
+                juce::Path p;p.addCentredArc(cx,cy,r+3,r+3,0,a,b,true);
+                g.setColour(c);g.strokePath(p,juce::PathStrokeType(line,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));};
+            arc(start,end,juce::Colour(0xff40334d),3);
+            arc(start,angle,violet(),3);
+            g.setColour(juce::Colours::white);
+            g.drawLine(cx+std::sin(angle)*r*.48f,cy-std::cos(angle)*r*.48f,
+                       cx+std::sin(angle)*r*.84f,cy-std::cos(angle)*r*.84f,2);
+        }
     }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down) override
     {
         auto r=b.getLocalBounds().toFloat().reduced(1,2);
-#if defined(APEX_LITE) && APEX_LITE
-        LitePluginPaint::plate(g,r,down?LitePluginPaint::edge:LitePluginPaint::control,
-                               over?violet():LitePluginPaint::edge);
-#else
-        g.setColour(juce::Colour(down?0xff50305e:over?0xff30213e:0xff21172f));
-        g.fillRoundedRectangle(r,10);
-        g.setColour(juce::Colour(over?0xff9d73c6:0xff57416d));
-        g.drawRoundedRectangle(r,10,.8f);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            LitePluginPaint::plate(g,r,down?LitePluginPaint::edge:LitePluginPaint::control,
+                                   over?violet():LitePluginPaint::edge);
+        }
+        else
+        {
+            g.setColour(juce::Colour(down?0xff50305e:over?0xff30213e:0xff21172f));
+            g.fillRoundedRectangle(r,10);
+            g.setColour(juce::Colour(over?0xff9d73c6:0xff57416d));
+            g.drawRoundedRectangle(r,10,.8f);
+        }
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool) override
     {
@@ -146,14 +157,17 @@ public:
     {
         auto r=b.getLocalBounds().toFloat().reduced(1,2);
         const bool on=b.getToggleState();
-#if defined(APEX_LITE) && APEX_LITE
-        LitePluginPaint::plate(g,r,on?juce::Colour(0xff44244f):LitePluginPaint::control,
-                               on?LitePluginPaint::rose:over||down?violet():LitePluginPaint::edge);
-#else
-        g.setColour(juce::Colour(on?0xff44244f:0xff17131f));g.fillRoundedRectangle(r,10);
-        g.setColour(on?accent():juce::Colour(over||down?0xff88649f:0xff44354f));
-        g.drawRoundedRectangle(r,10,on?1.2f:.8f);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            LitePluginPaint::plate(g,r,on?juce::Colour(0xff44244f):LitePluginPaint::control,
+                                   on?LitePluginPaint::rose:over||down?violet():LitePluginPaint::edge);
+        }
+        else
+        {
+            g.setColour(juce::Colour(on?0xff44244f:0xff17131f));g.fillRoundedRectangle(r,10);
+            g.setColour(on?accent():juce::Colour(over||down?0xff88649f:0xff44354f));
+            g.drawRoundedRectangle(r,10,on?1.2f:.8f);
+        }
         auto label=b.getButtonText();if(label.isEmpty())label="BYPASS";
         text(g,label,b.getLocalBounds().reduced(4,0),10.5f,
              on?juce::Colour(0xffffa5d3):muted(),juce::Justification::centred);

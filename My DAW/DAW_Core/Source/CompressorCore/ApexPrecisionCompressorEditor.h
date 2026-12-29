@@ -28,42 +28,45 @@ public:
         const float cx=x+w*0.5f, cy=y+h*0.5f;
         const float radius=side*0.46f;
         const auto gold=juce::Colour(0xffffc44d);
-#if defined(APEX_LITE) && APEX_LITE
-        LitePluginPaint::dial(g,cx,cy,radius,start+.07f,end-.07f,pos,gold);
-#else
-        // Warm graphite disk, hairline metal ring, short amber stroke.
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff343137),cx,cy-radius,
-            juce::Colour(0xff18171b),cx,cy+radius,true));
-        g.fillEllipse(cx-radius,cy-radius,radius*2.0f,radius*2.0f);
-        g.setColour(juce::Colour(0xff686366).withAlpha(0.70f));
-        g.drawEllipse(cx-radius,cy-radius,radius*2.0f,radius*2.0f,1.1f);
-        const auto initial=start+0.07f, finish=end-0.07f;
-        juce::Path rail, lit;
-        rail.addCentredArc(cx,cy,radius-3.3f,radius-3.3f,0.0f,
-                            initial,finish,true);
-        lit.addCentredArc(cx,cy,radius-3.3f,radius-3.3f,0.0f,
-                           initial,initial+(finish-initial)*pos,true);
-        g.setColour(juce::Colour(0xff535057));
-        g.strokePath(rail,juce::PathStrokeType(3.5f,
-                juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-        g.setColour(gold);
-        g.strokePath(lit,juce::PathStrokeType(3.6f,
-                juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-        const float a=initial+(finish-initial)*pos;
-        g.setColour(gold.brighter(0.20f));
-        g.fillEllipse(cx+std::sin(a)*(radius-3.3f)-2.1f,
-                      cy-std::cos(a)*(radius-3.3f)-2.1f,4.2f,4.2f);
-        g.setColour(juce::Colour(0xff252227));
-        g.fillEllipse(cx-radius*0.67f,cy-radius*0.67f,
-                       radius*1.34f,radius*1.34f);
-        // Distinct thumb tick keeps values readable in compact screenshots.
-        g.setColour(juce::Colour(0xffcfc5a9));
-        g.drawLine(cx+std::sin(a)*radius*0.28f,
-                   cy-std::cos(a)*radius*0.28f,
-                   cx+std::sin(a)*radius*0.54f,
-                   cy-std::cos(a)*radius*0.54f,1.8f);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            LitePluginPaint::dial(g,cx,cy,radius,start+.07f,end-.07f,pos,gold);
+        }
+        else
+        {
+            // Warm graphite disk, hairline metal ring, short amber stroke.
+            g.setGradientFill(juce::ColourGradient(
+                juce::Colour(0xff343137),cx,cy-radius,
+                juce::Colour(0xff18171b),cx,cy+radius,true));
+            g.fillEllipse(cx-radius,cy-radius,radius*2.0f,radius*2.0f);
+            g.setColour(juce::Colour(0xff686366).withAlpha(0.70f));
+            g.drawEllipse(cx-radius,cy-radius,radius*2.0f,radius*2.0f,1.1f);
+            const auto initial=start+0.07f, finish=end-0.07f;
+            juce::Path rail, lit;
+            rail.addCentredArc(cx,cy,radius-3.3f,radius-3.3f,0.0f,
+                                initial,finish,true);
+            lit.addCentredArc(cx,cy,radius-3.3f,radius-3.3f,0.0f,
+                               initial,initial+(finish-initial)*pos,true);
+            g.setColour(juce::Colour(0xff535057));
+            g.strokePath(rail,juce::PathStrokeType(3.5f,
+                    juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            g.setColour(gold);
+            g.strokePath(lit,juce::PathStrokeType(3.6f,
+                    juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            const float a=initial+(finish-initial)*pos;
+            g.setColour(gold.brighter(0.20f));
+            g.fillEllipse(cx+std::sin(a)*(radius-3.3f)-2.1f,
+                          cy-std::cos(a)*(radius-3.3f)-2.1f,4.2f,4.2f);
+            g.setColour(juce::Colour(0xff252227));
+            g.fillEllipse(cx-radius*0.67f,cy-radius*0.67f,
+                           radius*1.34f,radius*1.34f);
+            // Distinct thumb tick keeps values readable in compact screenshots.
+            g.setColour(juce::Colour(0xffcfc5a9));
+            g.drawLine(cx+std::sin(a)*radius*0.28f,
+                       cy-std::cos(a)*radius*0.28f,
+                       cx+std::sin(a)*radius*0.54f,
+                       cy-std::cos(a)*radius*0.54f,1.8f);
+        }
         juce::ignoreUnused(s);
     }
 
@@ -591,14 +594,17 @@ public:
     void panel(juce::Graphics& g,UI::Box b)
     {
         auto r=box(b).toFloat();
-#if defined(APEX_LITE) && APEX_LITE
-        LitePluginPaint::plate(g,r);
-#else
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff191a25),r.getTopLeft(),
-                          juce::Colour(0xff0c0e16),r.getBottomLeft(),false));
-        g.fillRoundedRectangle(r,9.0f);
-        g.setColour(juce::Colour(0xff30303e));g.drawRoundedRectangle(r,9.0f,1.0f);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            LitePluginPaint::plate(g,r);
+        }
+        else
+        {
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff191a25),r.getTopLeft(),
+                              juce::Colour(0xff0c0e16),r.getBottomLeft(),false));
+            g.fillRoundedRectangle(r,9.0f);
+            g.setColour(juce::Colour(0xff30303e));g.drawRoundedRectangle(r,9.0f,1.0f);
+        }
     }
     void text(juce::Graphics& g,const juce::String& t,juce::Rectangle<int> r,
               float size=12.0f,juce::Colour colour=juce::Colour(0xffb9bac5))
@@ -619,9 +625,7 @@ public:
         if(layout_.showPrimary)for(std::size_t i=0;i<knobs_.size();++i)
         {
             const auto c=layout_.cards[i];
-#if defined(APEX_LITE) && APEX_LITE
-            if(!g.clipRegionIntersects(box(c).expanded(1))) continue;
-#endif
+            if (::DAW::graphics::isLite() && !g.clipRegionIntersects(box(c).expanded(1))) continue;
             panel(g,c);
             const auto r=box(c);
             auto label=layout_.portrait?r.withTrimmedLeft(48).withTrimmedTop(29).withHeight(14)

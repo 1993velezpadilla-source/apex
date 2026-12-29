@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include <JuceHeader.h>
 
 namespace APEX {
@@ -22,20 +23,16 @@ namespace G10 {
 
 struct G10Colors
 {
-   #if defined(APEX_LITE) && APEX_LITE
-    static constexpr bool lite = true;
-   #else
-    static constexpr bool lite = false;
-   #endif
+    static bool lite() noexcept { return ::DAW::graphics::isLite(); }
 
     // Shell / chrome
-    static const juce::Colour shellOuter()      { return juce::Colour (lite ? 0xFF15171E : 0xFF030305); }
-    static const juce::Colour shellInner()      { return juce::Colour (lite ? 0xFF15171E : 0xFF060609); }
-    static const juce::Colour panel()           { return juce::Colour (lite ? 0xFF252833 : 0xFF0A0A0F); }
-    static const juce::Colour panelLine()       { return juce::Colour (lite ? 0xFF424755 : 0xFF1A1A22); }
+    static const juce::Colour shellOuter()      { return juce::Colour (lite() ? 0xFF15171E : 0xFF030305); }
+    static const juce::Colour shellInner()      { return juce::Colour (lite() ? 0xFF15171E : 0xFF060609); }
+    static const juce::Colour panel()           { return juce::Colour (lite() ? 0xFF252833 : 0xFF0A0A0F); }
+    static const juce::Colour panelLine()       { return juce::Colour (lite() ? 0xFF424755 : 0xFF1A1A22); }
     static const juce::Colour textPrimary()     { return juce::Colour (0xFFF2F2F7); }
-    static const juce::Colour textSecondary()   { return juce::Colour (lite ? 0xFFB1B7C7 : 0xFF8A8A99); }
-    static const juce::Colour textDim()         { return juce::Colour (lite ? 0xFF9298AA : 0xFF5A5A68); }
+    static const juce::Colour textSecondary()   { return juce::Colour (lite() ? 0xFFB1B7C7 : 0xFF8A8A99); }
+    static const juce::Colour textDim()         { return juce::Colour (lite() ? 0xFF9298AA : 0xFF5A5A68); }
 
     // Analyzer trace (maroon only) + passive Violet Galaxy Void chamber.
     static const juce::Colour analyzerCore()    { return juce::Colour (0xFF800000); }
@@ -43,11 +40,11 @@ struct G10Colors
     static const juce::Colour analyzerDeep()    { return juce::Colour (0xFF4A0000); }
     static const juce::Colour analyzerTrace()   { return juce::Colour (0xFFA52A3A); }
     static const juce::Colour analyzerGrid()    { return juce::Colour (0xFF1E1E28); }
-    static const juce::Colour analyzerVoid()    { return juce::Colour (lite ? 0xFF101117 : 0xFF05040A); }
+    static const juce::Colour analyzerVoid()    { return juce::Colour (lite() ? 0xFF101117 : 0xFF05040A); }
     static const juce::Colour analyzerViolet()  { return juce::Colour (0xFF28143A); }
     static const juce::Colour analyzerMist()    { return juce::Colour (0xFF330D1B); }
-    static const juce::Colour analyzerGuide()   { return juce::Colour (lite ? 0xFF8B90AE : 0xFF76627F); }
-    static const juce::Colour analyzerRim()     { return juce::Colour (lite ? 0xFF424755 : 0xFF3A243E); }
+    static const juce::Colour analyzerGuide()   { return juce::Colour (lite() ? 0xFF8B90AE : 0xFF76627F); }
+    static const juce::Colour analyzerRim()     { return juce::Colour (lite() ? 0xFF424755 : 0xFF3A243E); }
 
     // Band identity (frequency contract)
     static const juce::Colour bandCore (int bandIndex)
@@ -88,9 +85,9 @@ struct G10Colors
 
     // Control strip
     static const juce::Colour ctlActive()       { return juce::Colour (0xFFE8E8F0); }
-    static const juce::Colour ctlInactive()     { return juce::Colour (lite ? 0xFF252833 : 0xFF2A2A34); }
-    static const juce::Colour ctlTrack()        { return juce::Colour (lite ? 0xFF555B6B : 0xFF14141B); }
-    static const juce::Colour ctlAccent()       { return juce::Colour (lite ? 0xFFFF4788 : 0xFFFD3F92); }
+    static const juce::Colour ctlInactive()     { return juce::Colour (lite() ? 0xFF252833 : 0xFF2A2A34); }
+    static const juce::Colour ctlTrack()        { return juce::Colour (lite() ? 0xFF555B6B : 0xFF14141B); }
+    static const juce::Colour ctlAccent()       { return juce::Colour (lite() ? 0xFFFF4788 : 0xFFFD3F92); }
 };
 
 // ============================================================================

@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "../UICore/VisualRepaint.h"
 #include <JuceHeader.h>
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
@@ -337,11 +338,9 @@ private:
                 if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
             }
             const auto colour=channel==0?skin.trace:skin.paper;
-#if !defined(APEX_LITE) || !APEX_LITE
             if (!::DAW::graphics::reduced()) {
                 g.setColour(colour.withAlpha(.07f));g.strokePath(path,juce::PathStrokeType(7));
             }
-#endif
             const float thickness=chorus?1.4f:1.2f+float(std::abs(spread)*.018);
             g.setColour(colour.withAlpha(float(.2+.75*mix)));g.strokePath(path,juce::PathStrokeType(thickness));
         }
@@ -365,13 +364,14 @@ private:
                     g.setColour(skin.trace.withAlpha(.35f));g.drawLine(x,a.getY(),x,a.getBottom(),1);
                 }
             }
-#if !defined(APEX_LITE) || !APEX_LITE
-            if(which==1) {
-                auto fill=path; fill.lineTo(a.getBottomRight());fill.lineTo(a.getBottomLeft());fill.closeSubPath();
-                g.setGradientFill(juce::ColourGradient(skin.paper.withAlpha(.25f),a.getTopLeft(),
-                    skin.paper.withAlpha(.025f),a.getBottomLeft(),false));g.fillPath(fill);
+            if (!::DAW::graphics::isLite())
+            {
+                if(which==1) {
+                    auto fill=path; fill.lineTo(a.getBottomRight());fill.lineTo(a.getBottomLeft());fill.closeSubPath();
+                    g.setGradientFill(juce::ColourGradient(skin.paper.withAlpha(.25f),a.getTopLeft(),
+                        skin.paper.withAlpha(.025f),a.getBottomLeft(),false));g.fillPath(fill);
+                }
             }
-#endif
             g.setColour(which==0?skin.trace.withAlpha(.65f):skin.paper);g.strokePath(path,juce::PathStrokeType(which==0?1:2));
         }
         text(g,"INPUT / OUTPUT ENVELOPE",a.toNearestInt().withHeight(14),9,skin.paper.withAlpha(.77f));

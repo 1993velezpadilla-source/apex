@@ -2,7 +2,7 @@
 // with APEX_ENABLE_TEST_HOOKS=1 and APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT=1
 // for the existing synthetic input seam. The production PDC path stays selected.
 // Drive the real offline renderer and realtime AudioEngine::process at 48 kHz.
-// An audio track passes through one 16-sample probe into nine on a vocal bus.
+// Ten 16-sample probes split between an audio track and a vocal bus.
 // No audio files, user project, external devices or UI interactions are needed.
 #include <JuceHeader.h>
 #include "AudioEngineCore/AudioEngine.h"
@@ -27,7 +27,7 @@ public:
     void fillInPluginDescription(juce::PluginDescription& d) const override {
         d.name=getName();
         d.descriptiveName=getName();
-        d.pluginFormatName="APEX Test";
+        d.pluginFormatName="APEX Native"; // Exercise the native FX boundary with a test double.
         d.manufacturerName="APEX";
         d.version="1";
         d.uniqueId=0x454C3332;
@@ -90,7 +90,7 @@ struct Graph {
     int64_t pos=0;
     std::shared_ptr<DAW::PluginChainCore> sourceChain, busChain;
     std::vector<FreezeDelayProbe*> probes;
-    explicit Graph(int block):bs(block) {
+    explicit Graph(int block,int sourceSlots=1):bs(block) {
         source=tracks.createTrack("An input");
         bus=tracks.createTrack("Vocal bus");
         bus->setRole(DAW::TrackRole::Bus);
@@ -108,7 +108,7 @@ struct Graph {
         for(auto t:{source,bus}){
             auto& c=t==source?sourceChain:busChain;
             c=std::make_shared<DAW::PluginChainCore>();c->prepare(48000,bs);
-            const int slots=t==source?1:9;
+            const int slots=t==source?sourceSlots:10-sourceSlots;
             for(int i=0;i<slots;++i) {
                 auto p=std::make_unique<FreezeDelayProbe>();
                 probes.push_back(p.get());FREEZE_CHECK(c->appendPluginInstanceForTesting(std::move(p))==i);
@@ -134,9 +134,9 @@ struct Graph {
         });
     }
 
-    void renderCache(const DAW::TrackID& id) {
+    void renderCache(const DAW::TrackID& id,int through=0) {
         juce::String error;
-        auto take=engine.prepareTrackFreeze(id,projectFrames,error);
+        auto take=engine.prepareTrackFreeze(id,projectFrames,error,DAW::TrackFreezeStore::byteLimit,through);
         if (!take) throw std::runtime_error(error.toStdString());
         FREEZE_CHECK(!take->complete());
         sourceChain->prepare(48000,bs);
@@ -155,22 +155,24 @@ struct Graph {
         for (auto& chain:{sourceChain,busChain}) chain->prepare(48000,bs);
         FREEZE_CHECK(engine.freezes().publish(std::move(take)));
         FREEZE_CHECK(engine.freezes().isFrozen(id));
+        FREEZE_CHECK(engine.freezes().frozenThrough(id)==through);
         pos=0;
         for(auto* probe:probes) probe->processCalls=0;
     }
 };
 
-void checkBoundary(int block,bool onBus) {
-    auto reference=std::make_unique<Graph>(block);
-    auto test=std::make_unique<Graph>(block);
+void checkBoundary(int block,bool onBus,int through=0) {
+    const int sourceSlots=!onBus && through>0 ? 9 : 1;
+    auto reference=std::make_unique<Graph>(block,sourceSlots);
+    auto test=std::make_unique<Graph>(block,sourceSlots);
     const auto target=onBus?test->bus:test->source;
     const auto id=target->getID();
-    test->renderCache(id);
+    test->renderCache(id,through);
     // An export or a second freeze republishes the same routing metadata.
     // This must not silently thaw the first track.
     test->routing.publishSnapshotOnly();
-    FREEZE_CHECK(test->sourceChain->totalLatencySamples()==16);
-    FREEZE_CHECK(test->busChain->totalLatencySamples()==144);
+    FREEZE_CHECK(test->sourceChain->totalLatencySamples()==16*sourceSlots);
+    FREEZE_CHECK(test->busChain->totalLatencySamples()==16*(10-sourceSlots));
     juce::AudioBuffer<float> expected(2,block),actual(2,block);
     for(auto* g:{test.get(),reference.get()}) g->transport.applyPlayRT(0);
     bool altered=false,impulse=false;
@@ -205,7 +207,9 @@ void checkBoundary(int block,bool onBus) {
     }
     FREEZE_CHECK(impulse && altered);
     for(size_t i=0;i<test->probes.size();++i) {
-        const bool frozenProcessor=(i>0)==onBus;
+        const size_t first=onBus ? size_t(sourceSlots) : 0;
+        const size_t end=through>0 ? first+size_t(through) : (onBus ? 10u : size_t(sourceSlots));
+        const bool frozenProcessor=i>=first && i<end;
         FREEZE_CHECK(reference->probes[i]->processCalls>0);
         FREEZE_CHECK(test->probes[i]->processCalls==(frozenProcessor ? 0 : reference->probes[i]->processCalls));
     }
@@ -221,8 +225,65 @@ void checkBoundary(int block,bool onBus) {
     FREEZE_CHECK(!test->engine.freezes().isFrozen(id));
     test->engine.process(juce::AudioSourceChannelInfo(&actual,0,block));
     for(auto* p:test->probes) FREEZE_CHECK(p->processCalls>0);
-    std::printf("PASS %s block=%d stereoFrames=%d meterPairs=%d latency=160\n",
-                onBus?"bus":"track",block,renderEnd,blocks);
+    std::printf("PASS %s through=%d block=%d stereoFrames=%d meterPairs=%d latency=160\n",
+                onBus?"bus":"track",through,block,renderEnd,blocks);
+}
+
+void checkLiveSuffix() {
+    constexpr int block=256, through=6;
+    auto reference=std::make_unique<Graph>(block);
+    auto test=std::make_unique<Graph>(block);
+    const auto id=test->bus->getID();
+    juce::String error;
+    for(int bad:{-1,9,10}) {
+        FREEZE_CHECK(!test->busChain->canFreezeThrough(bad));
+        FREEZE_CHECK(!test->engine.prepareTrackFreeze(id,projectFrames,error,DAW::TrackFreezeStore::byteLimit,bad));
+    }
+    FREEZE_CHECK(!test->busChain->canFreezeThrough(0));
+    FREEZE_CHECK(test->busChain->canFreezeThrough(through));
+    for(auto* g:{test.get(),reference.get()}) {
+        g->busChain->setChainOutputMix(0.67f); // dry input must be unprocessed and blended once
+        g->busChain->setSlotMix(1,0.72f);
+        g->busChain->setSlotMix(7,0.51f);
+    }
+    test->renderCache(id,through);
+    for(auto* g:{test.get(),reference.get()}) g->transport.applyPlayRT(0);
+    juce::AudioBuffer<float> expected(2,block),actual(2,block);
+    for(int i=0;i<34;++i) {
+        for(auto* g:{test.get(),reference.get()}) {
+            if(i==12) g->busChain->setSlotBypassed(6,true);
+            if(i==14) g->busChain->setSlotMix(8,0.34f);
+            if(i==16) g->busChain->setSlotBypassed(6,false);
+            if(i==20) {
+                g->pos=3072;
+                g->transport.setPosition(g->pos);
+            }
+        }
+        reference->engine.process(juce::AudioSourceChannelInfo(&expected,0,block));
+        test->engine.process(juce::AudioSourceChannelInfo(&actual,0,block));
+        FREEZE_CHECK(test->engine.freezes().frozenThrough(id)==through);
+        FREEZE_CHECK(test->probes[through]->processCalls==0);
+        FREEZE_CHECK(test->probes.back()->processCalls==reference->probes.back()->processCalls);
+        // The cache includes pre-seek history. Compare once the live delay
+        // probes have filled at the new position.
+        if(i!=20) for(int ch=0;ch<2;++ch)
+            FREEZE_CHECK(!std::memcmp(actual.getReadPointer(ch),expected.getReadPointer(ch),block*sizeof(float)));
+    }
+    const auto replayed=test->engine.freezes().replayedFrames(id);
+    FREEZE_CHECK(replayed==34*block);
+    test->transport.applyPauseRT();
+    test->pos=0;
+    test->engine.resetOfflineRenderBuffers(block);
+    FREEZE_CHECK(test->engine.renderOfflineBlock(actual,block,0));
+    FREEZE_CHECK(test->probes[through]->processCalls>0); // export uses original inserts
+    FREEZE_CHECK(test->engine.freezes().replayedFrames(id)==replayed);
+    FREEZE_CHECK(test->engine.freezes().frozenThrough(id)==through);
+    test->busChain->setSlotBypassed(through-1,true);
+    FREEZE_CHECK(!test->engine.freezes().isFrozen(id));
+    reference->renderCache(reference->bus->getID(),through);
+    reference->sourceChain->setSlotMix(0,0.25f);
+    FREEZE_CHECK(!reference->engine.freezes().isFrozen(reference->bus->getID()));
+    std::puts("PASS partial mix, live suffix bypass/wet, seek, export, prefix and upstream edits");
 }
 
 void checkInvalidation() {
@@ -281,7 +342,10 @@ int main() {
         for (int block:{64,128,256,512}) {
             checkBoundary(block,true);
             checkBoundary(block,false);
+            checkBoundary(block,true,6);
+            checkBoundary(block,false,6);
         }
+        checkLiveSuffix();
         checkInvalidation();
     } catch(const std::exception& e) {
         std::fprintf(stderr,"FAIL %s\n",e.what());

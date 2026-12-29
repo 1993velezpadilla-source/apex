@@ -179,6 +179,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void lookAndFeelChanged() override;
 
     // ---- Test introspection (headless measurement; no GUI required) -------
     int getWindowSize() const noexcept { return kWindowSize; }

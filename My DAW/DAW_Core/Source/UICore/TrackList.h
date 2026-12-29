@@ -3287,24 +3287,10 @@ public:
             if (row)
             {
                 row->graphicsQualityChanged();
-                if (graphics::boost()) trimDistantRow (*row);
+                if (graphics::trimImages()) trimDistantRow (*row);
             }
         updatePresentationDemand();
     }
-
-   #if defined(APEX_LITE) && APEX_LITE
-    void trimBoostCaches()
-    {
-        if (!graphics::boost()) return;
-        const bool showing = isShowing();
-        for (auto* row : trackRows_)
-        {
-            if (!row || row->isMasterRow()) continue;
-            if (showing) trimDistantRow(*row);
-            else row->releaseOffscreenImages();
-        }
-    }
-   #endif
 
     bool wantsMeterFrames() const noexcept override { return meterFrames_; }
 

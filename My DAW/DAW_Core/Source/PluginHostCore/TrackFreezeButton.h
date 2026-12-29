@@ -35,7 +35,7 @@ public:
             ? "Restore live processing to edit this track and its effects."
             : next == rendering
             ? "Tap to stop rendering and keep the original track and effects."
-            : "Render this track with its effects to save CPU during playback. Tap again to unfreeze and edit.";
+            : "Tap to freeze the full chain and save CPU. For a partial freeze, choose Freeze Through Here in an effect menu. Tap again to unfreeze.";
         setTitle(title);
         setName(title);
         setButtonText(title);

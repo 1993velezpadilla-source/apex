@@ -67,19 +67,7 @@ namespace DAW::graphics
         setQuality (followsDevice ? deviceDefault : fromId (id));
     }
 
-    // Boost is independent of the selected quality, meters and DSP quality.
-    // A worker may read this to cancel obsolete preview work.
-    inline constexpr int boostId = 5;
-    inline std::atomic<bool> boostEnabled {false};
-    inline bool boost() noexcept
-    {
-       #if defined(APEX_LITE) && APEX_LITE
-        return boostEnabled.load (std::memory_order_relaxed);
-       #else
-        return false;
-       #endif
-    }
-    inline bool trimImages() noexcept { return boost() || reduced(); }
+    inline bool trimImages() noexcept { return reduced(); }
 
     // Keep a small scroll margin so alternating direction at a screen edge
     // does not constantly destroy and rebuild the same software image.
@@ -109,18 +97,12 @@ namespace DAW::graphics
     inline int decorationHz (int hz) noexcept
     {
         // Only cable and orb motion. Do not use for meters or parameter input.
-        return boost() && hz > 10 ? 10 : visualHz (hz);
+        return visualHz (hz);
     }
 
     inline bool retainPixels (int start, int size, int origin, int extent) noexcept
     {
-        if (!boost()) return nearVisibleBank (start, size, origin, extent);
-        const auto offset = static_cast<long long> (start) - origin;
-        // Leave a small margin to avoid releasing and recreating the same
-        // image on every tiny direction reversal near a viewport edge.
-        const auto margin = extent / 12;
-        return extent <= 0 || (size > 0 && offset < static_cast<long long> (extent) + margin
-                             && offset + size > -margin);
+        return nearVisibleBank (start, size, origin, extent);
     }
 
     // Sample only the latest display state. Never queue catch-up frames

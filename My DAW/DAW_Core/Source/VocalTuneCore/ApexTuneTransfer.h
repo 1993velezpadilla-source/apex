@@ -3,6 +3,8 @@
 #include "ApexTuneProcessor.h"
 #include "ApexTuneSessionCore.h"
 #include "ApexTuneSourceScan.h"
+#include "../UICore/GraphicsQuality.h"
+#include "../PluginHostCore/ApexLitePluginPaint.h"
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -338,7 +340,13 @@ private:
 
         void paint(juce::Graphics& g) override
         {
-            g.fillAll(juce::Colour(0xff0c1019));
+            const bool lite = ::DAW::graphics::isLite();
+            g.fillAll(lite ? ::APEX::LitePluginPaint::canvas : juce::Colour(0xff0c1019));
+            if (lite)
+            {
+                g.setColour(::APEX::LitePluginPaint::panel);
+                g.fillRect(getLocalBounds().removeFromTop(38));
+            }
             if (session_) return;
             auto area = getLocalBounds().withTrimmedTop(38).reduced(14, 4);
             g.setColour(juce::Colour(0xffeff5ff));

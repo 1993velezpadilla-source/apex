@@ -7,7 +7,7 @@
 
 namespace DAW {
 
-// A session-only, post-insert / pre-polarity snapshot. The original clips,
+// A session-only insert-boundary / pre-polarity snapshot. The original clips,
 // parameter state and routing stay in the project. No files are read on RT.
 struct TrackFreezeAudio
 {
@@ -22,6 +22,10 @@ struct TrackFreezeAudio
         int role = 0;
     };
     TrackID target;
+    // Zero captures the whole rack including the dry/wet blend. Positive
+    // boundaries are one-based and stop before the chain's dry/wet blend.
+    int through = 0;
+    std::vector<uint64_t> insertRevisions;
     std::vector<Input> inputs;
     std::shared_ptr<const RoutingSnapshot> graph;
     double rate = 0., tempo = 0.;
@@ -44,8 +48,18 @@ struct TrackFreezeAudio
     bool currentEdits() const noexcept
     {
         for (const auto& input : inputs)
-            if (TrackFreezeEdits::revision(input.bucket) != input.revision)
+        {
+            if (through > 0 && input.track == target)
+            {
+                if (TrackFreezeEdits::inputRevision(input.bucket) != input.revision)
+                    return false;
+                for (size_t i=0; i<insertRevisions.size(); ++i)
+                    if (TrackFreezeEdits::slotRevision(input.bucket, i) != insertRevisions[i])
+                        return false;
+            }
+            else if (TrackFreezeEdits::revision(input.bucket) != input.revision)
                 return false;
+        }
         return true;
     }
     bool dependsOn(const TrackID& id) const noexcept
@@ -89,6 +103,16 @@ private:
     std::unique_ptr<float[]> samples;
 };
 
+// Non-owning and valid for this block only. A render worker owns capture;
+// a playback caller holds the bank pin until all slices of the suffix finish.
+struct TrackFreezeInsertPass
+{
+    TrackFreezeAudio* capture = nullptr;
+    const TrackFreezeAudio* replay = nullptr;
+    int64_t start = 0;
+    bool rolling = false;
+};
+
 // Only the message thread publishes/removes. Readers pin the entire bank
 // with one counter around lookup + copy. Retired buffers are reclaimed on
 // the control thread after the last reader leaves, never by the callback.
@@ -110,6 +134,13 @@ public:
             if (entry && entry->target == id && entry->valid.load() && entry->currentEdits())
                 return true;
         return false;
+    }
+    int frozenThrough(const TrackID& id) const noexcept
+    {
+        for (const auto& entry : owned)
+            if (entry && entry->target == id && entry->valid.load() && entry->currentEdits())
+                return entry->through;
+        return 0;
     }
     uint64_t replayedFrames(const TrackID& id) const noexcept
     {
@@ -166,12 +197,12 @@ public:
             }
         return false;
     }
-    template<class Matches>
-    bool replace(const TrackID& id, juce::AudioBuffer<float>& out, int64_t pos,
-                 int count, bool rolling, Matches&& matches) noexcept
+    template<class Matches, class Replay>
+    bool replay(const TrackID& id, Matches&& matches, Replay&& emit)
     {
         if (!any.load(std::memory_order_acquire)) return false;
         readers.fetch_add(1);
+        struct Release { std::atomic<int>& n; ~Release() { n.fetch_sub(1); } } release { readers };
         bool hit = false;
         for (auto& cell : view)
         {
@@ -180,10 +211,9 @@ public:
             if (!asset->currentEdits() || !matches(*asset))
                 asset->valid.store(false);
             else
-                hit = asset->copyTo(out, pos, count, rolling);
+                hit = emit(*asset);
             break;
         }
-        readers.fetch_sub(1);
         return hit;
     }
     TrackFreezeStore() { for (auto& cell : view) cell.store(nullptr); }

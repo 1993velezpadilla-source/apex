@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "../UICore/ApexSelectionSheet.h"
 #include "../PluginHostCore/ApexLitePluginPaint.h"
 #include <JuceHeader.h>
@@ -32,17 +33,10 @@ namespace C4 {
 
 struct C4Colors
 {
-#if defined(APEX_LITE) && APEX_LITE
-    static const juce::Colour shellOuter()   { return LitePluginPaint::canvas; }
-    static const juce::Colour shellInner()   { return LitePluginPaint::panel; }
-    static const juce::Colour panel()        { return LitePluginPaint::control; }
-    static const juce::Colour panelLine()    { return LitePluginPaint::edge; }
-#else
-    static const juce::Colour shellOuter()   { return juce::Colour (0xFF0A0908); }
-    static const juce::Colour shellInner()   { return juce::Colour (0xFF12100E); }
-    static const juce::Colour panel()        { return juce::Colour (0xFF17140F); }
-    static const juce::Colour panelLine()    { return juce::Colour (0xFF2A241C); }
-#endif
+    static const juce::Colour shellOuter()   { return ::DAW::graphics::isLite() ? LitePluginPaint::canvas : juce::Colour (0xFF0A0908); }
+    static const juce::Colour shellInner()   { return ::DAW::graphics::isLite() ? LitePluginPaint::panel : juce::Colour (0xFF12100E); }
+    static const juce::Colour panel()        { return ::DAW::graphics::isLite() ? LitePluginPaint::control : juce::Colour (0xFF17140F); }
+    static const juce::Colour panelLine()    { return ::DAW::graphics::isLite() ? LitePluginPaint::edge : juce::Colour (0xFF2A241C); }
     static const juce::Colour brass()        { return juce::Colour (0xFFC9A45C); }
     static const juce::Colour brassDim()     { return juce::Colour (0xFF7A6338); }
     static const juce::Colour textPrimary()  { return juce::Colour (0xFFF2EDE2); }
@@ -182,45 +176,48 @@ public:
         const float cx = r.getCentreX();
         const float cy = r.getY() + 4.0f + d * 0.5f;
 
-#if defined(APEX_LITE) && APEX_LITE
-        // The original C4 angles run clockwise from 135 degrees on the mathematical circle.
-        // Convert to JUCE's clockwise arc measured from twelve o'clock.
-        const auto pi = juce::MathConstants<float>::pi;
-        LitePluginPaint::dial(g,cx,cy,d*.48f,-.25f*pi,1.25f*pi,value_,
-                              isMouseOverOrDragging() ? halo_ : core_);
-#else
-        g.setColour (core_.withAlpha (0.16f));
-        g.fillEllipse (cx - d * 0.5f, cy - d * 0.5f, d, d);
-        g.setColour (core_.withAlpha (0.85f));
-        g.drawEllipse (cx - d * 0.5f, cy - d * 0.5f, d, d, 2.0f);
-
-        const float start = juce::MathConstants<float>::pi * 0.75f;
-        const float end = -juce::MathConstants<float>::pi * 0.75f;
-        const float angle = start + (end - start) * value_;
-        const float radius = d * 0.38f;
-
-        juce::Path arc;
-        const int steps = 40;
-        for (int i = 0; i <= (int) (std::abs (value_) * steps); ++i)
+        if (::DAW::graphics::isLite())
         {
-            const float a = start + (end - start) * ((float) i / steps);
-            const float px = cx + radius * std::cos (a);
-            const float py = cy - radius * std::sin (a);
-            if (i == 0)
-                arc.startNewSubPath (px, py);
-            else
-                arc.lineTo (px, py);
+            // The original C4 angles run clockwise from 135 degrees on the mathematical circle.
+            // Convert to JUCE's clockwise arc measured from twelve o'clock.
+            const auto pi = juce::MathConstants<float>::pi;
+            LitePluginPaint::dial(g,cx,cy,d*.48f,-.25f*pi,1.25f*pi,value_,
+                                  isMouseOverOrDragging() ? halo_ : core_);
         }
-        g.setColour (isMouseOverOrDragging() ? halo_ : core_);
-        g.strokePath (arc, juce::PathStrokeType (3.0f));
+        else
+        {
+            g.setColour (core_.withAlpha (0.16f));
+            g.fillEllipse (cx - d * 0.5f, cy - d * 0.5f, d, d);
+            g.setColour (core_.withAlpha (0.85f));
+            g.drawEllipse (cx - d * 0.5f, cy - d * 0.5f, d, d, 2.0f);
 
-        const float px = cx + radius * 0.85f * std::cos (angle);
-        const float py = cy - radius * 0.85f * std::sin (angle);
-        g.setColour (halo_.withAlpha (0.9f));
-        g.drawLine (cx, cy, px, py, 2.5f);
-        g.setColour (C4Colors::textPrimary());
-        g.fillEllipse (cx - 2.5f, cy - 2.5f, 5.0f, 5.0f);
-#endif
+            const float start = juce::MathConstants<float>::pi * 0.75f;
+            const float end = -juce::MathConstants<float>::pi * 0.75f;
+            const float angle = start + (end - start) * value_;
+            const float radius = d * 0.38f;
+
+            juce::Path arc;
+            const int steps = 40;
+            for (int i = 0; i <= (int) (std::abs (value_) * steps); ++i)
+            {
+                const float a = start + (end - start) * ((float) i / steps);
+                const float px = cx + radius * std::cos (a);
+                const float py = cy - radius * std::sin (a);
+                if (i == 0)
+                    arc.startNewSubPath (px, py);
+                else
+                    arc.lineTo (px, py);
+            }
+            g.setColour (isMouseOverOrDragging() ? halo_ : core_);
+            g.strokePath (arc, juce::PathStrokeType (3.0f));
+
+            const float px = cx + radius * 0.85f * std::cos (angle);
+            const float py = cy - radius * 0.85f * std::sin (angle);
+            g.setColour (halo_.withAlpha (0.9f));
+            g.drawLine (cx, cy, px, py, 2.5f);
+            g.setColour (C4Colors::textPrimary());
+            g.fillEllipse (cx - 2.5f, cy - 2.5f, 5.0f, 5.0f);
+        }
 
         g.setFont (9.5f);
         g.setColour (C4Colors::textSecondary());
@@ -652,21 +649,24 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto r = getLocalBounds().toFloat();
-#if defined(APEX_LITE) && APEX_LITE
-        LitePluginPaint::plate(g,r.reduced(2.f),C4Colors::panel(),C4Colors::bloomCore().withAlpha(.4f));
-#else
-        // Soft gold glow behind the rail (subtle — the console stays dark).
-        juce::ColourGradient glow (C4Colors::bloomGlow().withAlpha (0.5f),
-                                   r.getCentreX(), r.getCentreY(),
-                                   C4Colors::bloomGlow().withAlpha (0.0f),
-                                   r.getCentreX(), r.getY(), false);
-        g.setGradientFill (glow);
-        g.fillAll();
-        g.setColour (C4Colors::panel());
-        g.fillRoundedRectangle (r.reduced (2.0f), 7.0f);
-        g.setColour (C4Colors::bloomCore().withAlpha (0.4f));
-        g.drawRoundedRectangle (r.reduced (2.5f), 7.0f, 1.5f);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            LitePluginPaint::plate(g,r.reduced(2.f),C4Colors::panel(),C4Colors::bloomCore().withAlpha(.4f));
+        }
+        else
+        {
+            // Soft gold glow behind the rail (subtle — the console stays dark).
+            juce::ColourGradient glow (C4Colors::bloomGlow().withAlpha (0.5f),
+                                       r.getCentreX(), r.getCentreY(),
+                                       C4Colors::bloomGlow().withAlpha (0.0f),
+                                       r.getCentreX(), r.getY(), false);
+            g.setGradientFill (glow);
+            g.fillAll();
+            g.setColour (C4Colors::panel());
+            g.fillRoundedRectangle (r.reduced (2.0f), 7.0f);
+            g.setColour (C4Colors::bloomCore().withAlpha (0.4f));
+            g.drawRoundedRectangle (r.reduced (2.5f), 7.0f, 1.5f);
+        }
     }
 
 private:

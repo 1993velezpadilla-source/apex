@@ -18,16 +18,12 @@ namespace
 G10SpectrumAnalyzerComponent::G10SpectrumAnalyzerComponent()
     : fft_ (kWindowSize) // persistent 2048-point FFT, configured once
 {
-    setOpaque (G10Colors::lite);
+    setOpaque (G10Colors::lite());
     // CRITICAL: the interactive Mini EQ surface is a CHILD of this analyzer.
     // (false, false) here would block mouse delivery to the whole subtree -
     // the surface would paint but never receive clicks (real-host dead-surface
     // bug). (true, true) lets this component AND its children intercept.
     setInterceptsMouseClicks (true, true);
-
-    // Lite joins the shared presentation clock on visibility, not construction.
-    if (! G10Colors::lite)
-        DAW::ApexPresentationClock::instance().addReceiver (this);
 
     window_.resize (kWindowSize);
     accumL_.resize (kWindowSize);
@@ -42,7 +38,7 @@ G10SpectrumAnalyzerComponent::G10SpectrumAnalyzerComponent()
     barLevelDb_.assign (kNumBars, -kDisplayRangeDb);
     chamberClip_.preallocateSpace (32);
     spectrumPath_.preallocateSpace (kNumBars * 8);
-    if constexpr (! G10Colors::lite)
+    if (! G10Colors::lite())
         spectrumFillPath_.preallocateSpace (kNumBars * 8 + 16);
 
     // Hann window (precomputed once; never on the audio thread). The
@@ -77,13 +73,11 @@ void G10SpectrumAnalyzerComponent::setPresentationActive (bool active) noexcept
     auto& clock = DAW::ApexPresentationClock::instance();
     if (active)
     {
-        if (G10Colors::lite) clock.addReceiver (this);
+        clock.addReceiver (this);
         clock.requestContinuousUpdate (this);
     }
-    else if (G10Colors::lite)
-        clock.removeReceiver (this);
     else
-        clock.releaseContinuousUpdate (this);
+        clock.removeReceiver (this);
 }
 
 void G10SpectrumAnalyzerComponent::resetAnalysis()
@@ -151,12 +145,10 @@ void G10SpectrumAnalyzerComponent::tick()
     // Separate transforms: the stereo combination happens AFTER the FFT by
     // power, so phase relationships can never cancel the measurement.
     fft_.fft (fftInL_.data(), fftOutL_.data());
-   #if defined(APEX_LITE) && APEX_LITE
     // Compare the entire window including retained stereo history.
     if (std::memcmp (fftInL_.data(), fftInR_.data(), kWindowSize * sizeof (float)) == 0)
         std::copy (fftOutL_.begin(), fftOutL_.end(), fftOutR_.begin());
     else
-   #endif
         fft_.fft (fftInR_.data(), fftOutR_.data());
     if (timingProbe_ != nullptr)
         timingProbe_->recordFftComplete();
@@ -328,6 +320,13 @@ float G10SpectrumAnalyzerComponent::frequencyToX (float frequencyHz) const noexc
     return (std::log (clamped) - logMin) / (logMax - logMin) * (float) getWidth();
 }
 
+void G10SpectrumAnalyzerComponent::lookAndFeelChanged()
+{
+    setOpaque (G10Colors::lite());
+    rebuildStaticCache();
+    rebuildTraceCache();
+}
+
 void G10SpectrumAnalyzerComponent::resized()
 {
     // The logarithmic display axis changes only with the plot geometry.
@@ -358,15 +357,15 @@ void G10SpectrumAnalyzerComponent::rebuildStaticCache()
     // resampled over the entire plot on every spectrum update. Allocate
     // Lite's bitmap only for a true 1:1 copy. Scaled plots draw their
     // straight guides and axis text directly at the output resolution.
-    if constexpr (! G10Colors::lite)
+    if (! G10Colors::lite())
         cacheChamber();
 }
 
 void G10SpectrumAnalyzerComponent::cacheChamber()
 {
     if (getWidth() < 1 || getHeight() < 1) return;
-    chamberCache_ = juce::Image (G10Colors::lite ? juce::Image::RGB : juce::Image::ARGB,
-                                 getWidth(), getHeight(), ! G10Colors::lite);
+    chamberCache_ = juce::Image (G10Colors::lite() ? juce::Image::RGB : juce::Image::ARGB,
+                                 getWidth(), getHeight(), ! G10Colors::lite());
     juce::Graphics g (chamberCache_);
     paintChamber (g);
 }
@@ -377,7 +376,7 @@ void G10SpectrumAnalyzerComponent::paintChamber (juce::Graphics& g)
     const float h = (float) getHeight();
     const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
     constexpr float cornerRadius = 8.0f;
-    if constexpr (G10Colors::lite)
+    if (G10Colors::lite())
     {
         // A fully opaque backing avoids painting the parent through a rounded mask.
         g.fillAll (G10Colors::analyzerVoid());
@@ -533,7 +532,7 @@ void G10SpectrumAnalyzerComponent::paintChamber (juce::Graphics& g)
                               juce::roundToInt (y + 3.5f));
     }
 
-    if constexpr (G10Colors::lite)
+    if (G10Colors::lite())
     {
         g.setColour (G10Colors::analyzerRim());
         g.drawRect (getLocalBounds(), 1);
@@ -580,7 +579,7 @@ void G10SpectrumAnalyzerComponent::rebuildTraceCache()
         else
             spectrumPath_.lineTo (x, y);
 
-        if constexpr (! G10Colors::lite)
+        if (! G10Colors::lite())
         {
             if (bar == 0)
                 spectrumFillPath_.startNewSubPath (x, baseline);
@@ -588,7 +587,7 @@ void G10SpectrumAnalyzerComponent::rebuildTraceCache()
         }
     }
 
-    if constexpr (! G10Colors::lite)
+    if (! G10Colors::lite())
     {
         spectrumFillPath_.lineTo (traceX_.back(), baseline);
         spectrumFillPath_.lineTo (traceX_.front(), baseline);
@@ -601,8 +600,8 @@ void G10SpectrumAnalyzerComponent::paint (juce::Graphics& g)
     if (timingProbe_ != nullptr && timingProbe_->cacheHasUpdated())
         timingProbe_->recordPaintEntered();
 
-    const bool scaledLite = G10Colors::lite && g.getInternalContext().getPhysicalPixelScaleFactor() != 1.0f;
-    if (G10Colors::lite && ! scaledLite && ! chamberCache_.isValid())
+    const bool scaledLite = G10Colors::lite() && g.getInternalContext().getPhysicalPixelScaleFactor() != 1.0f;
+    if (G10Colors::lite() && ! scaledLite && ! chamberCache_.isValid())
         cacheChamber();
 
     if (scaledLite)
@@ -615,7 +614,7 @@ void G10SpectrumAnalyzerComponent::paint (juce::Graphics& g)
     else
         g.fillAll (G10Colors::analyzerVoid());
 
-    if constexpr (G10Colors::lite)
+    if (G10Colors::lite())
     {
         // Same samples, scale and presentation clock, one contour pass.
         g.setColour (G10Colors::analyzerTrace());

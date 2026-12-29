@@ -175,11 +175,7 @@ private:
 class ApexQ4Editor final : public juce::AudioProcessorEditor,
                            private juce::Timer
 {
-   #if defined(APEX_LITE) && APEX_LITE
-    static constexpr bool lite = true;
-   #else
-    static constexpr bool lite = false;
-   #endif
+    static bool lite() noexcept { return ::DAW::graphics::isLite(); }
 
 public:
     explicit ApexQ4Editor (Processor& processor)
@@ -747,9 +743,9 @@ public:
 
     void drawSurface (juce::Graphics& g, juce::Rectangle<int> panel) const
     {
-        if (lite && ! g.clipRegionIntersects (panel)) return;
+        if (lite() && ! g.clipRegionIntersects (panel)) return;
         const auto ink = bandColour (selected_);
-        if constexpr (lite)
+        if (lite())
         {
             g.setColour (juce::Colour (0xff252833));
             g.fillRect (panel);
@@ -779,7 +775,7 @@ public:
     }
     void paintGraph (juce::Graphics& g)
     {
-        if constexpr (! lite)
+        if (! lite())
         {
             g.setGradientFill (juce::ColourGradient (
                 juce::Colour (0xff111120), 0.0f, 0.0f,
@@ -799,7 +795,7 @@ public:
             g.setColour (juce::Colour (0xff35334d).withAlpha (0.60f));
             g.drawVerticalLine (x, static_cast<float> (graph_.getY()),
                                static_cast<float> (graph_.getBottom()));
-            g.setColour (juce::Colour (lite ? 0xffb1b7c7 : 0xff89818b));
+            g.setColour (juce::Colour (lite() ? 0xffb1b7c7 : 0xff89818b));
             g.drawText (hz >= 1000
                       ? juce::String (static_cast<int> (hz / 1000)) + "k"
                       : juce::String (static_cast<int> (hz)),
@@ -814,21 +810,19 @@ public:
                                     : juce::Colour (0xff232437));
             g.drawHorizontalLine (y, 0.0f,
                                   static_cast<float> (getWidth()));
-            g.setColour (juce::Colour (lite ? 0xffb1b7c7 : 0xff948b96));
+            g.setColour (juce::Colour (lite() ? 0xffb1b7c7 : 0xff948b96));
             g.drawText ((db > 0 ? "+" : "") + juce::String (db, 0),
                 getWidth() - 43, y - 10, 38, 18, juce::Justification::centredRight);
         }
         drawSpectrum (g);
         if (curveDirty_)
             rebuildResponse();
-       #if defined(APEX_LITE) && APEX_LITE
         // JUCE's software stroke expands an outline at physical scale on
         // every paint. Keep that exact vector outline across FFT frames.
         // bandFills_ is otherwise unused in Lite, so no extra bitmap or
         // per-band cache is needed.
         const auto density = g.getInternalContext().getPhysicalPixelScaleFactor();
         const bool rebuildStrokes = density != strokeDensity_;
-       #endif
         for (int band = 0; band < kMaxBands; ++band)
         {
             const auto& settings = cachedBands_[static_cast<std::size_t> (band)];
@@ -836,20 +830,23 @@ public:
                 continue;
             const auto colour = bandColour (band);
             const bool focused = selectedMask_[static_cast<std::size_t> (band)];
-            if constexpr (! lite)
+            if (! lite())
             {
                 g.setColour (colour.withAlpha (focused ? 0.14f : 0.07f));
                 g.fillPath (bandFills_[static_cast<std::size_t> (band)]);
             }
             g.setColour (colour.withAlpha (focused ? 0.85f : 0.34f));
             const juce::PathStrokeType pen (focused ? 1.8f : 1.2f);
-           #if defined(APEX_LITE) && APEX_LITE
-            if (rebuildStrokes || strokeFocus_[band] != focused)
-                pen.createStrokedPath (bandFills_[band], bandCurves_[band], {}, density);
-            g.fillPath (bandFills_[band]);
-           #else
-            g.strokePath (bandCurves_[band], pen);
-           #endif
+            if (lite())
+            {
+                if (rebuildStrokes || strokeFocus_[band] != focused)
+                    pen.createStrokedPath (bandFills_[band], bandCurves_[band], {}, density);
+                g.fillPath (bandFills_[band]);
+            }
+            else
+            {
+                g.strokePath (bandCurves_[band], pen);
+            }
         }
         if (graphDragging_ && dragBand_ >= 0)
         {
@@ -862,7 +859,7 @@ public:
                                 centre.x, static_cast<float> (graph_.getBottom()) }, dash, 2);
         }
         drawRangePreview (g);
-        if constexpr (! lite)
+        if (! lite())
         {
             g.setColour (juce::Colour (0xffca72ff).withAlpha (0.19f));
             g.strokePath (response_, juce::PathStrokeType (5.0f,
@@ -871,15 +868,18 @@ public:
         g.setColour (responseCurveColour());
         const juce::PathStrokeType responsePen (2.0f,
             juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-       #if defined(APEX_LITE) && APEX_LITE
-        if (rebuildStrokes)
-            responsePen.createStrokedPath (responseOutline_, response_, {}, density);
-        strokeDensity_ = density;
-        strokeFocus_ = selectedMask_;
-        g.fillPath (responseOutline_);
-       #else
-        g.strokePath (response_, responsePen);
-       #endif
+        if (lite())
+        {
+            if (rebuildStrokes)
+                responsePen.createStrokedPath (responseOutline_, response_, {}, density);
+            strokeDensity_ = density;
+            strokeFocus_ = selectedMask_;
+            g.fillPath (responseOutline_);
+        }
+        else
+        {
+            g.strokePath (response_, responsePen);
+        }
         // Official workflow: a subtle EQ response preview appears on hover,
         // dashed if another band is selected (then a single tap deselects).
         if (hover_.has_value() && dragBand_ < 0 && hitBand (*hover_) < 0)
@@ -1037,10 +1037,17 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (lite ? 0xff15171e : 0xff17161b));
+        // The lightweight stroke cache shares storage with the classic fill.
+        // Invalidate both shapes even if the editor bounds have not changed.
+        if (lastLite_ != lite())
+        {
+            lastLite_ = lite();
+            curveDirty_ = spectrumGeometryDirty_ = true;
+        }
+        g.fillAll (juce::Colour (lite() ? 0xff15171e : 0xff17161b));
         // The phone inspector is docked outside the plot in both orientations.
         // A dial repaint need not redraw the FFT, grid, curves or band labels.
-        if (! lite || g.clipRegionIntersects (graph_))
+        if (! lite() || g.clipRegionIntersects (graph_))
             paintGraph (g);
 
         // Optional expanded dynamics, only while explicitly requested.
@@ -1094,14 +1101,14 @@ public:
            #endif
         }
 
-        if (! lite || g.clipRegionIntersects ({ 0, 0, getWidth(), 42 }))
+        if (! lite() || g.clipRegionIntersects ({ 0, 0, getWidth(), 42 }))
         {
             // Small unobtrusive header — *not* the old Prism blue toolbar.
-            g.setColour (juce::Colour (lite ? 0xff15171e : 0xff090a13));
+            g.setColour (juce::Colour (lite() ? 0xff15171e : 0xff090a13));
             g.fillRect (0, 0, getWidth(), 42);
-            g.setColour (juce::Colour (lite ? 0xff424755 : 0xff464048));
+            g.setColour (juce::Colour (lite() ? 0xff424755 : 0xff464048));
             g.drawHorizontalLine (41, 0.0f, static_cast<float> (getWidth()));
-            g.setColour (juce::Colour (lite ? 0xffff4788 : 0xffff2686));
+            g.setColour (juce::Colour (lite() ? 0xffff4788 : 0xffff2686));
             g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
             g.drawFittedText ("APEX", 12, 6, 87, 29,
                               juce::Justification::centredLeft, 1);
@@ -1124,12 +1131,12 @@ public:
         }
 
        #if JUCE_ANDROID
-        if (selected_ < 0 && (! lite || g.clipRegionIntersects (panel_)))
+        if (selected_ < 0 && (! lite() || g.clipRegionIntersects (panel_)))
         {
-            g.setColour (juce::Colour (lite ? 0xff252833 : 0xff14121d));
+            g.setColour (juce::Colour (lite() ? 0xff252833 : 0xff14121d));
             g.fillRect (panel_);
             g.setColour (juce::Colour (0xffc5bdcd));
-            if constexpr (lite)
+            if (lite())
                 g.setFont (juce::FontOptions (13.5f));
             g.drawFittedText ("Select a band or double-tap to add one", panel_.reduced (8, 0),
                               juce::Justification::centred, 1);
@@ -1138,10 +1145,10 @@ public:
 
         const int footerY = getHeight()
             - (getWidth() < 460 ? 84 : (getHeight() < 390 ? 40 : 44));
-        if (lite && ! g.clipRegionIntersects ({ 0, footerY, getWidth(), getHeight() - footerY })) return;
-        g.setColour (juce::Colour (lite ? 0xff15171e : 0xff090a13));
+        if (lite() && ! g.clipRegionIntersects ({ 0, footerY, getWidth(), getHeight() - footerY })) return;
+        g.setColour (juce::Colour (lite() ? 0xff15171e : 0xff090a13));
         g.fillRect (0, footerY, getWidth(), getHeight() - footerY);
-        g.setColour (juce::Colour (lite ? 0xff424755 : 0xff4d424d));
+        g.setColour (juce::Colour (lite() ? 0xff424755 : 0xff4d424d));
         g.drawHorizontalLine (footerY, 0.0f,
                               static_cast<float> (getWidth()));
     }
@@ -1376,11 +1383,11 @@ public:
         curveDirty_ = true;
         // The Android inspector is docked outside graph_. Its changed
         // frequency/gain sliders invalidate themselves above.
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-        repaint (graph_);
-       #else
-        repaint();
-       #endif
+#if JUCE_ANDROID
+        if (lite()) repaint (graph_);
+        else
+#endif
+            repaint();
     }
 
     void mouseUp (const juce::MouseEvent& e) override
@@ -1862,7 +1869,7 @@ private:
             setColour (juce::Slider::textBoxOutlineColourId,
                        juce::Colour (0x00000000));
             setColour (juce::PopupMenu::backgroundColourId,
-                       juce::Colour (lite ? 0xff252833 : 0xff252029));
+                       juce::Colour (lite() ? 0xff252833 : 0xff252029));
             setColour (juce::PopupMenu::textColourId, juce::Colours::white);
         }
         juce::Colour accent {0xffb280ff};
@@ -1878,7 +1885,7 @@ private:
             if (id == "range" || id == "presets" || active || over || down)
             {
                 const auto colour = id == "presets" ? juce::Colour (0xffa66bff) : accent;
-                if constexpr (lite)
+                if (lite())
                 {
                     const auto rect = area.toNearestInt();
                     g.setColour (juce::Colour (0xff252833).interpolatedWith (
@@ -2021,7 +2028,7 @@ private:
                                                          juce::PathStrokeType::rounded));
             };
             const auto dial = juce::Rectangle<float> (2*r,2*r).withCentre ({cx,cy});
-            if constexpr (lite)
+            if (lite())
             {
                 g.setColour (juce::Colour (0xff343846));
                 g.fillEllipse (dial);
@@ -2095,7 +2102,7 @@ private:
     {
         const auto area = spectrumLegendBounds();
         if (area.isEmpty()) return;
-        if constexpr (lite)
+        if (lite())
         {
             g.setColour (juce::Colour (0xff252833));
             g.fillRect (area);
@@ -3099,9 +3106,7 @@ private:
     void rebuildResponse()
     {
         previewBand_ = -1;
-       #if defined(APEX_LITE) && APEX_LITE
         strokeDensity_ = -1.0f;
-       #endif
         response_.clear();
         for (auto& p : bandCurves_) p.clear();
         const int count = juce::jlimit (200, 510, getWidth() / 3);
@@ -3147,7 +3152,7 @@ private:
             if (i == 0) response_.startNewSubPath (x, dbToY (result));
             else response_.lineTo (x, dbToY (result));
         }
-        if constexpr (! lite)
+        if (! lite())
         {
             for (int band = 0; band < kMaxBands; ++band)
             {
@@ -3230,7 +3235,7 @@ private:
         {
             if (! spectrumShown_[mode]) continue;
             const auto ink = spectrumTraceColour (mode);
-            if constexpr (! lite)
+            if (! lite())
             {
                 g.setColour (ink.withAlpha (mode == 0 ? 0.045f : 0.085f));
                 g.fillPath (spectrumFills_[mode]);
@@ -3309,7 +3314,7 @@ private:
             // audio from the warmer gold EQ transfer curve at a glance.
             // Muted lilac PRE and teal POST remain distinguishable even
             // under dense harmonic audio without claiming synthetic data.
-            if constexpr (! lite)
+            if (! lite())
             {
                 auto& fill = spectrumFills_[mode];
                 fill = spectrum;
@@ -3361,7 +3366,7 @@ private:
                 if (std::isfinite (bins[i]) && (! heldPeakReady_[mode] || bins[i] > held[i]))
                 {
                     held[i] = std::max (held[i], bins[i]);
-                    peakPower_[mode][i] = lite && held[i] == bins[i]
+                    peakPower_[mode][i] = lite() && held[i] == bins[i]
                         ? spectrumPower_[mode][i] : std::pow (10.0f, held[i] * 0.1f);
                 }
             heldPeakReady_[static_cast<std::size_t> (mode)] = true;
@@ -3924,7 +3929,7 @@ private:
             if (! spectrumReady_) resetSpectrumMotion_ = true;
             spectrumIndex_ = capture.index();
             const float binHz = std::max (0.1f, capture.binHz());
-            spectrumGeometryDirty_ |= ! lite || ! spectrumReady_ || spectrumBinHz_ != binHz;
+            spectrumGeometryDirty_ |= ! lite() || ! spectrumReady_ || spectrumBinHz_ != binHz;
             spectrumBinHz_ = binHz;
             const float* frames[] = { capture.preActive() ? capture.preDb() : nullptr,
                                       capture.postActive() ? capture.postDb() : nullptr };
@@ -3940,7 +3945,7 @@ private:
                 // New snapshot indices can carry identical FFT data during
                 // silent gaps. Retain exact amplitudes and power values,
                 // while movement, discontinuity and peak handling stay live.
-                if (lite && wasShown && std::equal (bins.begin(), bins.end(), data))
+                if (lite() && wasShown && std::equal (bins.begin(), bins.end(), data))
                     continue;
                 spectrumGeometryDirty_ = true;
                 std::copy_n (data, bins.size(), bins.begin());
@@ -3950,7 +3955,7 @@ private:
             spectrumReady_ = spectrumShown_[0] || spectrumShown_[1];
             // An unchanged, settled display consumed a frame too. Carry its
             // timestamp forward so a later attack keeps the same smoothing.
-            if (lite && draw && ! spectrumGeometryDirty_ && ! spectrumMoving_)
+            if (lite() && draw && ! spectrumGeometryDirty_ && ! spectrumMoving_)
                 lastSpectrumPaintMs_ = juce::Time::getMillisecondCounterHiRes();
             collectMeasuredPeaks();
           }
@@ -4045,6 +4050,7 @@ private:
     std::array<double, kMaxBands> groupStartHz_ {};
     std::array<float, kMaxBands> groupStartGain_ {};
     float rangeDb_ = 12.0f;
+    bool lastLite_ = lite();
     bool syncing_ = false, curveDirty_ = true;
     juce::Point<float> dragOrigin_;
     float dragStartGain_ = 0.0f;
@@ -4053,11 +4059,9 @@ private:
     std::array<float, kMaxBands> displayedRing_ {};
     int responseSampleCount_ = 0;
     juce::Path response_, rangePreview_;
-   #if defined(APEX_LITE) && APEX_LITE
     juce::Path responseOutline_;
     float strokeDensity_ = -1.0f;
     std::array<bool, kMaxBands> strokeFocus_ {};
-   #endif
     int previewBand_ = -1;
     float previewRange_ = 0;
     std::array<juce::Path, kMaxBands> bandCurves_ {}, bandFills_ {};

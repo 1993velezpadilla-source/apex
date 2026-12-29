@@ -77,7 +77,7 @@ void G10RotaryKnobComponent::paint (juce::Graphics& g)
 
     // ---- Body ---------------------------------------------------------------
     {
-        if constexpr (G10Colors::lite)
+        if (G10Colors::lite())
         {
             g.setColour (G10Colors::ctlInactive());
         }

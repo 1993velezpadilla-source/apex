@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "../UICore/VisualRepaint.h"
 #include "../PluginHostCore/ApexLitePluginPaint.h"
 
@@ -31,13 +32,16 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 
     static void circle(Graphics& g, Box r, Colour top, Colour bottom, bool radial = false)
     {
-#if defined(APEX_LITE) && APEX_LITE
-        juce::ignoreUnused(bottom,radial);
-        g.setColour(top);
-#else
-        g.setGradientFill(juce::ColourGradient(top, r.getCentreX(), radial ? r.getCentreY() : r.getY(),
-                                               bottom, r.getCentreX(), r.getBottom(), radial));
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            juce::ignoreUnused(bottom,radial);
+            g.setColour(top);
+        }
+        else
+        {
+            g.setGradientFill(juce::ColourGradient(top, r.getCentreX(), radial ? r.getCentreY() : r.getY(),
+                                                   bottom, r.getCentreX(), r.getBottom(), radial));
+        }
         g.fillEllipse(r);
     }
 
@@ -107,40 +111,43 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
                 return Box(x - d, y - d, 2.0f * d, 2.0f * d);
             };
             constexpr auto sweep = 2.35f;
-#if defined(APEX_LITE) && APEX_LITE
-            LitePluginPaint::dial(g,x,y,radius*.87f,-sweep,sweep,normal,colour,centre);
-#else
             auto angle = [](float n) { return (2.0f * n - 1.0f) * 2.35f; };
-            auto ring = [&](float start, float end, Colour c) {
-                if (std::abs(end - start) < 0.0001f) return;
-                juce::Path p;
-                p.addCentredArc(x, y, radius * 0.87f, radius * 0.87f, 0.0f,
-                                juce::jmin(start, end), juce::jmax(start, end), true);
-                g.setColour(c);
-                g.strokePath(p, juce::PathStrokeType(juce::jlimit(1.8f, 4.0f, radius * 0.06f),
-                                                      juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            };
             auto tick = [&](float a, float inner, float outer, float weight, Colour c) {
                 const float dx = radius * std::sin(a), dy = -radius * std::cos(a);
                 g.setColour(c);
                 g.drawLine(x + inner * dx, y + inner * dy, x + outer * dx, y + outer * dy, weight);
             };
-            if (diameter > 42.0f)
+            if (::DAW::graphics::isLite())
             {
-                const int count = diameter > 114.0f ? 40 : 12;
-                for (int i = 0; i <= count; ++i)
-                {
-                    const bool major = i % (count / 4) == 0;
-                    tick(angle(float(i) / float(count)), 0.945f, major ? 1.0f : 0.974f, major ? 1.5f : 0.9f,
-                         major ? champagne : ash.withAlpha(0.55f));
-                }
+                LitePluginPaint::dial(g,x,y,radius*.87f,-sweep,sweep,normal,colour,centre);
             }
-            ring(-sweep, sweep, Colour(0xff393740));
-            ring(angle(centre), angle(normal), colour);
-            circle(g, box(0.79f), Colour(0xff050509), Colour(0xff313038));
-            circle(g, box(0.735f), champagne, Colour(0xff654f40));
-            circle(g, box(0.701f), Colour(0xff3a3742), Colour(0xff111017));
-#endif
+            else
+            {
+                auto ring = [&](float start, float end, Colour c) {
+                    if (std::abs(end - start) < 0.0001f) return;
+                    juce::Path p;
+                    p.addCentredArc(x, y, radius * 0.87f, radius * 0.87f, 0.0f,
+                                    juce::jmin(start, end), juce::jmax(start, end), true);
+                    g.setColour(c);
+                    g.strokePath(p, juce::PathStrokeType(juce::jlimit(1.8f, 4.0f, radius * 0.06f),
+                                                          juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                };
+                if (diameter > 42.0f)
+                {
+                    const int count = diameter > 114.0f ? 40 : 12;
+                    for (int i = 0; i <= count; ++i)
+                    {
+                        const bool major = i % (count / 4) == 0;
+                        tick(angle(float(i) / float(count)), 0.945f, major ? 1.0f : 0.974f, major ? 1.5f : 0.9f,
+                             major ? champagne : ash.withAlpha(0.55f));
+                    }
+                }
+                ring(-sweep, sweep, Colour(0xff393740));
+                ring(angle(centre), angle(normal), colour);
+                circle(g, box(0.79f), Colour(0xff050509), Colour(0xff313038));
+                circle(g, box(0.735f), champagne, Colour(0xff654f40));
+                circle(g, box(0.701f), Colour(0xff3a3742), Colour(0xff111017));
+            }
             if (master && diameter > 56.0f)
             {
                 circle(g, box(0.62f), rose.withAlpha(0.19f + 0.22f * normal + 0.042f * float(activity)), rose.withAlpha(0.0f), true);
@@ -160,9 +167,10 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
                 g.setColour(silk);
                 g.fillEllipse(box(0.042f).translated(-radius * 0.06f, -radius * 0.09f));
             }
-#if !defined(APEX_LITE) || !APEX_LITE
-            tick(angle(normal), master ? 0.54f : 0.30f, 0.69f, juce::jlimit(1.7f, 4.0f, radius * 0.065f), colour);
-#endif
+            if (!::DAW::graphics::isLite())
+            {
+                tick(angle(normal), master ? 0.54f : 0.30f, 0.69f, juce::jlimit(1.7f, 4.0f, radius * 0.065f), colour);
+            }
         }
 
     private:
@@ -352,27 +360,33 @@ public:
 
     void paint(Graphics& g) override
     {
-#if defined(APEX_LITE) && APEX_LITE
-        g.fillAll(LitePluginPaint::panel);
-#else
-        g.setGradientFill(juce::ColourGradient(Colour(0xff25232a), 0.0f, 0.0f, dark, 0.0f, float(getHeight()), false));
-        g.fillAll();
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            g.fillAll(LitePluginPaint::panel);
+        }
+        else
+        {
+            g.setGradientFill(juce::ColourGradient(Colour(0xff25232a), 0.0f, 0.0f, dark, 0.0f, float(getHeight()), false));
+            g.fillAll();
+        }
         auto r = title;
         if (r.getWidth() > 210)
             label(g, "APEX", r.removeFromLeft(60), 16.0f, champagne, Align::centredLeft);
         label(g, "GENESIS", r, getWidth() < 470 ? 19.0f : 28.0f, silk, Align::centredLeft);
         for (const auto& panel : panels)
         {
-#if defined(APEX_LITE) && APEX_LITE
-            if(g.clipRegionIntersects(panel))
-                LitePluginPaint::plate(g,panel.toFloat(),LitePluginPaint::canvas);
-#else
-            g.setColour(Colour(0xff15141a));
-            g.fillRoundedRectangle(panel.toFloat(), 10.0f);
-            g.setColour(Colour(0xff3b383f));
-            g.drawRoundedRectangle(panel.toFloat().reduced(0.5f), 10.0f, 1.0f);
-#endif
+            if (::DAW::graphics::isLite())
+            {
+                if(g.clipRegionIntersects(panel))
+                    LitePluginPaint::plate(g,panel.toFloat(),LitePluginPaint::canvas);
+            }
+            else
+            {
+                g.setColour(Colour(0xff15141a));
+                g.fillRoundedRectangle(panel.toFloat(), 10.0f);
+                g.setColour(Colour(0xff3b383f));
+                g.drawRoundedRectangle(panel.toFloat().reduced(0.5f), 10.0f, 1.0f);
+            }
         }
         for (size_t i = 0; i < bars.size(); ++i) paintMeter(g, i);
     }
@@ -416,9 +430,7 @@ private:
     {
         auto r = bars[i];
         if (r.isEmpty()) return;
-       #if defined(APEX_LITE) && APEX_LITE
-        if (!g.clipRegionIntersects(r.expanded(4))) return;
-       #endif
+        if (::DAW::graphics::isLite() && !g.clipRegionIntersects(r.expanded(4))) return;
         constexpr const char* full[] = { "Low GR", "Mid GR", "High GR", "In Peak", "Limit GR", "Out Peak" };
         constexpr const char* compact[] = { "Lo", "Mid", "Hi", "In", "Lim", "Out" };
         const bool wide = r.getWidth() >= 205;

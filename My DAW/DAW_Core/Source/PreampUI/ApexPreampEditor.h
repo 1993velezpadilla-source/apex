@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "../UICore/VisualRepaint.h"
 #include <JuceHeader.h>
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
@@ -54,18 +55,13 @@ public:
         auto levels=top.removeFromTop(24);
         text(g,"IN "+juce::String(input_,1)+" dB",levels.removeFromLeft(levels.getWidth()/2),12,skin.trace);
         text(g,"OUT "+juce::String(output_,1)+" dB",levels,12,skin.paper,juce::Justification::centredRight);
-       #if defined(APEX_LITE) && APEX_LITE
         if (g.getClipBounds().getBottom() <= 48) return;
-       #endif
         auto plot=getLocalBounds().toFloat().reduced(18,10).withTrimmedTop(42).withTrimmedBottom(16);
         if(plot.getHeight()<5)return;
         g.setColour(skin.paper.withAlpha(.16f));
         g.drawHorizontalLine((int)plot.getCentreY(),plot.getX(),plot.getRight());
         g.drawVerticalLine((int)plot.getCentreX(),plot.getY(),plot.getBottom());
         g.setColour(skin.paper.withAlpha(.38f));g.drawLine(plot.getX(),plot.getBottom(),plot.getRight(),plot.getY(),.7f);
-       #if !defined(APEX_LITE) || !APEX_LITE
-        if (g.getClipBounds().getBottom() <= 48) return;
-       #endif
         auto settings=processor_.settings();juce::Path curve;
         for(int i=0;i<=160;++i){
             const float x=-1+2*i/160.0f,y=Engine::transfer(x,settings);
@@ -73,11 +69,12 @@ public:
             const float py=plot.getCentreY()-juce::jlimit(-1.0f,1.0f,y)*plot.getHeight()*.5f;
             if(i==0)curve.startNewSubPath(px,py);else curve.lineTo(px,py);
         }
-#if !defined(APEX_LITE) || !APEX_LITE
-        if(!::DAW::graphics::reduced()) {
-            g.setColour(skin.paper.withAlpha(.12f));g.strokePath(curve,juce::PathStrokeType(7));
+        if (!::DAW::graphics::isLite())
+        {
+            if(!::DAW::graphics::reduced()) {
+                g.setColour(skin.paper.withAlpha(.12f));g.strokePath(curve,juce::PathStrokeType(7));
+            }
         }
-#endif
         g.setColour(skin.trace);g.strokePath(curve,juce::PathStrokeType(2));
         text(g,"Input / output transfer",{12,getHeight()-22,getWidth()-24,16},9,skin.paper.withAlpha(.8f),juce::Justification::centred);
     }

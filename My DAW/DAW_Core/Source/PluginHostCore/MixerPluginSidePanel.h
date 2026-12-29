@@ -133,6 +133,8 @@ public:
     void setPhonePresentation(bool phone) { phonePresentation_ = phone; layoutHeader(); repaint(); }
     std::function<bool()> isRecording;
     std::function<void(const TrackID&)> onFreezeTrackRequested;
+    std::function<void(const TrackID&, int)> onFreezeThroughRequested;
+    std::function<int(const TrackID&)> frozenThrough;
     std::function<int(const TrackID&)> freezeTrackState; // fxpanel::TrackFreezeButton::Status
     std::function<std::weak_ptr<PluginChainCore>(const TrackID&)> presetChain;
     std::function<void(PluginChainCore&, const juce::ValueTree&, const juce::ValueTree&)> onChainPresetLoaded;
@@ -740,7 +742,22 @@ public:
         {
             // Keep the eye rail and the scrollable rack readable for inspection.
             g.setColour(juce::Colour(0x68060813));
-            g.fillRect(viewport_.getBounds());
+            if (frozenPrefix_ <= 0)
+                g.fillRect(viewport_.getBounds());
+            else
+            {
+                const auto bounds = viewport_.getBounds();
+                auto edge = bounds.getY();
+                if (auto* slot = slotWidgets_[frozenPrefix_-1])
+                    edge = getLocalArea(slot, slot->getLocalBounds()).getBottom();
+                g.fillRect(bounds.withBottom(juce::jlimit(bounds.getY(), bounds.getBottom(), edge)));
+                if (edge >= bounds.getY() && edge < bounds.getBottom())
+                {
+                    g.setColour(juce::Colour(0xff72e8ff));
+                    g.fillRect(bounds.getX(),edge,bounds.getWidth(),1);
+                }
+                g.setColour(juce::Colour(0x68060813));
+            }
             g.fillRect(0,headerHeight()+presetRow(),getWidth(),controlsHeight());
         }
         if (reorderDropIndex_ >= 0 && !isCrossTrackDrag_)
@@ -961,11 +978,22 @@ private:
     std::uint64_t presetEpoch_ = 0;
     fxpanel::TrackFreezeButton freezeButton_;
 
+    // A partial freeze only replaces [0, frozenPrefix_). Keep the live
+    // suffix editable but prevent restructuring or changing the whole rack.
+    int frozenPrefix_ = 0;
+    bool slotLocked(int index) const noexcept
+    {
+        return freezeButton_.locked() && (frozenPrefix_ <= 0 || index < frozenPrefix_);
+    }
+
     void syncFreezeState()
     {
         const int next = track_ && freezeTrackState && onFreezeTrackRequested
             ? freezeTrackState(track_->getID()) : fxpanel::TrackFreezeButton::unavailable;
-        if (next == freezeButton_.status()) return;
+        const int prefix = next == fxpanel::TrackFreezeButton::frozen && frozenThrough
+            ? frozenThrough(track_->getID()) : 0;
+        if (next == freezeButton_.status() && prefix == frozenPrefix_) return;
+        frozenPrefix_ = prefix;
         freezeButton_.setFreezeState(next);
         const bool locked = freezeButton_.locked();
         if (locked)
@@ -976,10 +1004,14 @@ private:
             reorderDropIndex_ = -1;
         }
         presetButtons_.setEnabled(!locked);
-        // The content still owns finger scrolling, but the underlying insert
-        // and Vocal Tune rows cannot start an edit or open an editor.
-        for (auto* row : content_.getChildren())
-            row->setInterceptsMouseClicks(!locked,!locked);
+        // The content owns finger scrolling even above locked slots.
+        for (auto* row : tuneRows_)
+            row->setInterceptsMouseClicks(!locked, !locked);
+        for (int i = 0; i < slotWidgets_.size(); ++i)
+        {
+            const bool live = !slotLocked(i);
+            slotWidgets_[i]->setInterceptsMouseClicks(live, live);
+        }
         repaint();
     }
 
@@ -1410,7 +1442,7 @@ private:
     // minimizing are explicit header actions, independent of row selection.
     void openSlotEditor(int slotIndex)
     {
-        if (!chain_ || freezeButton_.locked()) return;
+        if (!chain_ || slotLocked(slotIndex)) return;
         auto* slot = chain_->getSlot(slotIndex);
         if (!slot) return;
 
@@ -1453,7 +1485,7 @@ private:
         for (int i = 0; i < count; ++i)
         {
             auto* w = new SlotWidget(*this, i);
-            if (freezeButton_.locked()) w->setInterceptsMouseClicks(false,false);
+            if (slotLocked(i)) w->setInterceptsMouseClicks(false,false);
             slotWidgets_.add(w);
             content_.addAndMakeVisible(w);
         }
@@ -1740,7 +1772,7 @@ private:
         void mouseMove(const juce::MouseEvent& e) override
         {
             const auto target = targetAt(e.getPosition());
-            const bool handle = target == fxpanel::Target::Handle && owner_.chain_ && owner_.chain_->hasPlugin(index_);
+            const bool handle = target == fxpanel::Target::Handle && !owner_.freezeButton_.locked() && owner_.chain_ && owner_.chain_->hasPlugin(index_);
             setMouseCursor(handle ? DAW::CursorThemeCore::getHand() : DAW::CursorThemeCore::getDefaultArrow());
         }
         void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); hovered_ = true; repaint(); }
@@ -1750,7 +1782,7 @@ private:
         {
             auto* chain = owner_.chain_;
             auto* slot = chain ? chain->getSlot(index_) : nullptr;
-            if (!slot || !chain->hasPlugin(index_) || !owner_.swipe_.begin(e, true)) return;
+            if (owner_.slotLocked(index_) || !slot || !chain->hasPlugin(index_) || !owner_.swipe_.begin(e, true)) return;
             pressedId_ = slot->getPluginInstanceId();
             dragMode_ = DragMode::None;
             clickedForToggle_ = false;
@@ -1878,7 +1910,7 @@ private:
 
             if (touchGesture_.target()!=fxpanel::Target::Handle &&
                 touchGesture_.target()!=fxpanel::Target::Body) return;
-            if (dragStarted_ || e.getDistanceFromDragStart() < 8) return;
+            if (owner_.freezeButton_.locked() || dragStarted_ || e.getDistanceFromDragStart() < 8) return;
             if (!chain || !chain->hasPlugin(index_)) return;
             if (!owner_.track_) return;
 
@@ -1935,7 +1967,7 @@ private:
         bool samePlugin() const
         {
             auto* slot = owner_.chain_ ? owner_.chain_->getSlot(index_) : nullptr;
-            return slot && slot->getPluginInstanceId() == pressedId_;
+            return !owner_.slotLocked(index_) && slot && slot->getPluginInstanceId() == pressedId_;
         }
         juce::String pressedId_;
         bool touchInput_ = false;
@@ -1962,30 +1994,55 @@ private:
             juce::PopupMenu menu;
             menu.addItem(1, "Open Editor");
             menu.addItem(2, slot->isEffectBypassed() ? "Enable" : "Bypass");
-            menu.addSeparator();
-            menu.addItem(3, "Move Up",   index_ > 0);
-            menu.addItem(4, "Move Down", index_ < chain->getNumSlots() - 1);
-            menu.addSeparator();
-            const bool keepModeAllowed =
-                PluginHostingProductPolicyCore::kSandboxUserFeatureEnabled
-                || slot->getExecutionMode() != PluginExecutionMode::Sandboxed;
-            menu.addItem(20, "Replace (Keep Mode)", keepModeAllowed);
-            menu.addItem(21, "Replace In Process");
-            if (PluginHostingProductPolicyCore::kSandboxUserFeatureEnabled)
-                menu.addItem(22, "Replace Sandboxed");
-            menu.addSeparator();
-            menu.addItem(10, "Remove Plugin");
+            if (!owner_.freezeButton_.locked())
+            {
+                if (owner_.freezeButton_.isEnabled() && owner_.onFreezeThroughRequested
+                    && chain->canFreezeThrough(index_ + 1))
+                    menu.addItem(30, "Freeze Through Here");
+                menu.addSeparator();
+                menu.addItem(3, "Move Up",   index_ > 0);
+                menu.addItem(4, "Move Down", index_ < chain->getNumSlots() - 1);
+                menu.addSeparator();
+                const bool keepModeAllowed =
+                    PluginHostingProductPolicyCore::kSandboxUserFeatureEnabled
+                    || slot->getExecutionMode() != PluginExecutionMode::Sandboxed;
+                menu.addItem(20, "Replace (Keep Mode)", keepModeAllowed);
+                menu.addItem(21, "Replace In Process");
+                if (PluginHostingProductPolicyCore::kSandboxUserFeatureEnabled)
+                    menu.addItem(22, "Replace Sandboxed");
+                menu.addSeparator();
+                menu.addItem(10, "Remove Plugin");
+            }
+            else
+                menu.addItem(31, "Unfreeze Track");
 
             juce::Component::SafePointer<SlotWidget> safeThis(this);
             ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
                 [safeThis, expectedId = slot->getPluginInstanceId()](int r)
                 {
-                     if (!safeThis || safeThis->owner_.freezeButton_.locked()) return;
+                     if (!safeThis || !r) return;
+                     auto& rack = safeThis->owner_;
+                     rack.syncFreezeState();
+                     if (!safeThis || rack.slotLocked(safeThis->index_)) return;
+                     if (rack.freezeButton_.locked() && r != 1 && r != 2 && r != 31) return;
                      auto* chain = safeThis->owner_.chain_;
                      if (!chain) return;
                      auto* slot = chain->getSlot(safeThis->index_);
                      if (!slot || slot->getPluginInstanceId() != expectedId) return;
 
+                     if (r == 30 || r == 31)
+                     {
+                         if (!rack.track_ || !rack.freezeButton_.isEnabled()) return;
+                         const auto id = rack.track_->getID();
+                         const int through = safeThis->index_ + 1;
+                         juce::Component::SafePointer<MixerPluginSidePanel> panel(&rack);
+                         if (r == 30 && rack.onFreezeThroughRequested && chain->canFreezeThrough(through))
+                             rack.onFreezeThroughRequested(id, through);
+                         else if (r == 31 && rack.frozenPrefix_ > 0 && rack.onFreezeTrackRequested)
+                             rack.onFreezeTrackRequested(id);
+                         if (panel) panel->syncFreezeState();
+                         return;
+                     }
                      if (r == 1) safeThis->owner_.openSlotEditor(safeThis->index_);
                      else if (r == 20)
                          safeThis->owner_.showPluginBrowserForSlot(
@@ -2153,7 +2210,10 @@ private:
                 g.setColour(juce::Colour(busy ? 0xffffbf72 : 0xff72e8ff));
                 g.setFont(juce::FontOptions(13.f,juce::Font::bold));
                 const bool exporting = owner_.freezeButton_.status() == fxpanel::TrackFreezeButton::exporting;
-                g.drawFittedText(exporting ? "Export in progress" : busy ? "Freezing track..." : "Unfreeze to edit FX", getLocalBounds(),
+                const auto label = owner_.frozenPrefix_ > 0
+                    ? juce::String("Frozen through FX ") + juce::String(owner_.frozenPrefix_) + "  /  Later FX live"
+                    : juce::String(exporting ? "Export in progress" : busy ? "Freezing track..." : "Unfreeze to edit FX");
+                g.drawFittedText(label, getLocalBounds(),
                                  juce::Justification::centred, 1);
                 return;
             }

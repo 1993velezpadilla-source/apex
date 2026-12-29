@@ -101,7 +101,7 @@ void G10EyeHandleComponent::paint (juce::Graphics& g)
     const float open = 1.0f - blink_;
     const float squash = 0.08f + 0.92f * open; // 8% minimum height when closed
 
-    if constexpr (G10Colors::lite)
+    if (G10Colors::lite())
     {
         // Retain the original eye profile, iris and blink with solid colours.
         g.setColour (halo);

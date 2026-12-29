@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "../UICore/VisualRepaint.h"
 #include <JuceHeader.h>
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
@@ -63,9 +64,7 @@ public:
     {
         using namespace APEX::SpaceUI;
         skin.screen(g, getLocalBounds());
-       #if defined(APEX_LITE) && APEX_LITE
-        paintLite(g);
-       #else
+        if (::DAW::graphics::isLite()) { paintLite(g); return; }
         const bool shortView = getHeight() < 190;
         const int inset = getWidth() < 350 ? 14 : 20;
         auto content = getLocalBounds().reduced(inset, 12);
@@ -118,7 +117,6 @@ public:
         g.setColour(skin.trace); g.strokePath(line, juce::PathStrokeType(1.8f));
         text(g, "8 s    /    DET    /    GR", {inset, getHeight() - 24, 126, 16}, 9, skin.paper.withAlpha(.8f));
         text(g, "NOW", {getWidth() - inset - 58, getHeight() - 24, 58, 16}, 9, skin.paper.withAlpha(.8f), juce::Justification::centredRight);
-       #endif
     }
 private:
     void append(float attenuationDb, float levelDb) noexcept
@@ -127,7 +125,6 @@ private:
         levels[write] = levelDb;
         write = (write + 1) % history.size();
     }
-   #if defined(APEX_LITE) && APEX_LITE
     void paintLite(juce::Graphics& g) const
     {
         using namespace APEX::SpaceUI;
@@ -181,7 +178,6 @@ private:
         drawTrace(levels, detectorFloor, detectorInk);
         drawTrace(history, 18.f, skin.trace);
     }
-   #endif
     static constexpr float detectorFloor = -72.f;
     std::array<float, 240> levels{};
     double accumulator = 0;

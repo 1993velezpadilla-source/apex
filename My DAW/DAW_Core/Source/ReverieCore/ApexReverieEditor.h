@@ -89,9 +89,6 @@ public:
             if(i>=7) knob.setTextValueSuffix(" %");
             knob.setTooltip(captions[i]);
             knob.setValue(processor_.floatAt(i+2).get(),juce::dontSendNotification);
-            knob.setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffdef5f8));
-            knob.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff0b1627));
-            knob.setColour(juce::Slider::textBoxOutlineColourId,juce::Colour(0xff56718d));
             knob.onDragStart=[this,i]
             {
                 dragging_[i]=true;
@@ -112,9 +109,9 @@ public:
                 if(entry)p.endChangeGesture();
                 repaint(visual_);
             };
+            addAndMakeVisible(knob);
             look_.prepareDial(knob);
             knob.setDoubleClickReturnValue(true,knob.getValue());
-            addAndMakeVisible(knob);
             auto& label=labels_[static_cast<size_t>(i)];
             label.setText(captions[i],juce::dontSendNotification);
             label.setJustificationType(juce::Justification::centred);

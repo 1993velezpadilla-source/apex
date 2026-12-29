@@ -1,5 +1,6 @@
 #pragma once
 #include "../UtilityCore/PluginDspPolicy.h"
+#include "../AudioEngineCore/TrackFreezeCore.h"
 #include <JuceHeader.h>
 #include "../PluginStorageCore/PluginDescriptionPersistenceCore.h"
 #include "PluginInstanceCore.h"
@@ -1069,7 +1070,7 @@ public:
                     slot->restorePluginState(edit.preset(!forward),error);
                     return false;
                 }
-                TrackFreezeEdits::touch(trackId_);
+                TrackFreezeEdits::touchInsert(trackId_, index);
                 if (auto* processor = slot->getProcessor()) processor->updateHostDisplay();
                 return true;
             }
@@ -1395,6 +1396,24 @@ public:
             if (slot != nullptr)
                 ++count;
         return count;
+    }
+
+    // Control thread only. Keep a live insert after the selected boundary.
+    // Hosted instruments and sandbox workers are outside partial freeze.
+    bool canFreezeThrough(int count) const
+    {
+        if (count < 1 || count >= getNumSlots() || !getSlot(count-1)) return false;
+        bool audiblePrefix = false, liveSuffix = false;
+        for (int i=0; i<getNumSlots(); ++i)
+            if (const auto* slot = getSlot(i))
+            {
+                if (slot->isSandboxed() || !slot->getProcessor()) return false;
+                const auto d = slot->getDescription();
+                if (d.isInstrument || d.pluginFormatName != "APEX Native") return false;
+                if (i >= count) liveSuffix = true;
+                else if (!slot->isEffectBypassed()) audiblePrefix = true;
+            }
+        return audiblePrefix && liveSuffix;
     }
 
     bool areAllActiveSlotsBypassed() const noexcept
@@ -1854,7 +1873,8 @@ public:
                                     int64_t samplePosition,
                                     double sampleRate,
                                     double bpm,
-                                    int numSamples)
+                                    int numSamples,
+                                    TrackFreezeInsertPass freeze = {})
     {
         RealtimeReadScope reader(*this);
         if (!reader) return;
@@ -1888,6 +1908,15 @@ public:
         if (currentAutomation != nullptr)
             automationSnap = currentAutomation.get();
 
+        // Recheck after admission so a concurrently retired rack cannot lend
+        // its boundary to a replacement snapshot. Keep slice boundaries intact
+        // even when the earliest automation breakpoint is in a cached insert.
+        if (freeze.replay && (!freeze.replay->currentEdits() || midiIn ||
+            mainBuffer.getNumChannels() != 2 || freeze.start < 0 ||
+            static_cast<size_t>(freeze.replay->through) >= snap->slots.size()))
+            freeze = {};
+        const size_t firstLive = freeze.replay ? static_cast<size_t>(freeze.replay->through) : 0;
+
         // Even a callback smaller than 64 frames must split when a discrete
         // switch lands inside it. Otherwise OFF->ON can be audibly delayed to
         // the following device callback.
@@ -1916,9 +1945,9 @@ public:
         if (!canSlice)
         {
             applyAutomationForSnapshot(trackId, automationSnap, samplePosition,
-                                       sampleRate, bpm, numSamples, *snap);
+                                       sampleRate, bpm, numSamples, *snap, firstLive);
             processBlockWithSnapshot(mainBuffer, midiIn, sidechainBuffer,
-                                     numSamples, *snap);
+                                     numSamples, *snap, 0, freeze);
             return;
         }
 
@@ -1955,11 +1984,11 @@ public:
 
             applyAutomationForSnapshot(trackId, automationSnap,
                                        samplePosition + offset, sampleRate, bpm,
-                                       sliceSamples, *snap);
+                                       sliceSamples, *snap, firstLive);
             processBlockWithSnapshot(automationSliceMainBuffer_, sliceMidi,
                                      sidechainBuffer != nullptr
                                          ? &automationSliceSidechainBuffer_ : nullptr,
-                                     sliceSamples, *snap, offset);
+                                     sliceSamples, *snap, offset, freeze);
             for (int ch = 0; ch < mainChannelCount; ++ch)
                 mainBuffer.copyFrom(ch, offset, automationSliceMainBuffer_, ch, 0, sliceSamples);
             offset += sliceSamples;
@@ -3000,9 +3029,10 @@ private:
                                     double sampleRate,
                                     double bpm,
                                     int numSamples,
-                                    const Snapshot& snap) noexcept
+                                    const Snapshot& snap,
+                                    size_t firstLive = 0) noexcept
     {
-        for (size_t i = 0; i < snap.slots.size(); ++i)
+        for (size_t i = firstLive; i < snap.slots.size(); ++i)
         {
             auto* slot = snap.slots[i].get();
             if (slot == nullptr)
@@ -3090,7 +3120,8 @@ private:
                                   juce::AudioBuffer<float>* sidechainBuffer,
                                   int numSamples,
                                   const Snapshot& snap,
-                                  int sliceOffset = 0)
+                                  int sliceOffset,
+                                  TrackFreezeInsertPass freeze)
     {
         const float chainOutputMix = getChainOutputMix();
         const bool applyChainOutputMix = chainOutputMix < 0.999999f && !snap.slots.empty();
@@ -3106,9 +3137,16 @@ private:
         const bool hasMidiInput = midiIn != nullptr;
         const int scCh = sidechainBuffer != nullptr ? sidechainBuffer->getNumChannels() : 0;
 
+        // Capture the untouched dry input above. Substitute only the wet
+        // prefix, process the live suffix, then blend the entire rack once.
+        const auto firstLive = freeze.replay &&
+            freeze.replay->copyTo(mainBuffer, freeze.start + sliceOffset, numSamples, freeze.rolling)
+            ? static_cast<size_t>(freeze.replay->through) : size_t{0};
         bool firstMidiSlot = true;
-        for (size_t i = 0; i < snap.slots.size(); ++i)
+        for (size_t i = firstLive; i < snap.slots.size(); ++i)
         {
+            if (freeze.capture && i == static_cast<size_t>(freeze.capture->through))
+                freeze.capture->append(mainBuffer, freeze.start + sliceOffset, numSamples);
             auto& slot = snap.slots[i];
             if (!slot) continue;
             const apex::vocaltune::transfer::SliceClock::Scope time(slot->vocalTuneClock(), sliceOffset);

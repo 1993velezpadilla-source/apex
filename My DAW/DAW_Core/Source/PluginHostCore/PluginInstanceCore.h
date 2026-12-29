@@ -3,6 +3,7 @@
 #include "../AudioEngineCore/TrackFreezeEdits.h"
 #include "../UICore/GraphicsQuality.h"
 #include "ApexLitePluginPaint.h"
+#include "../UICore/ApexInstrumentSkin.h"
 #include "AndroidPluginFullscreen.h"
 #include "../CommandCore/PluginEditHistory.h"
 #include "../VocalTuneCore/ApexTuneTransferAudio.h"
@@ -12,9 +13,7 @@
 #include <JuceHeader.h>
 #include "PluginWindowScaleStore.h"
 #include "PluginEditorFitCore.h"
-#if defined(APEX_LITE) && APEX_LITE
 #include "LiteEditorLayout.h"
-#endif
 #include "../UICore/ApexSelectionSheet.h"
 #include "../UICore/FloatingGlass.h"
 #include "../KeyBindingCore/KeyBindingManager.h"
@@ -388,14 +387,15 @@ public:
             if (embeddedParent_ && (maximized_ || isFullScreen())) maximiseButtonPressed();
             int newW = juce::roundToInt(nativeEditorW_ * scale);
             int newH = juce::roundToInt(nativeEditorH_ * scale) + (host_ != nullptr ? kHostHeaderH : 0);
-           #if defined(APEX_LITE) && APEX_LITE
-            if (embeddedParent_ && liteOpto_)
+            if (::DAW::graphics::isLite())
             {
-                const auto fit = preferredLiteBounds(embeddedArea(), scale);
-                newW = fit.getWidth();
-                newH = fit.getHeight();
+                if (embeddedParent_ && liteOpto_)
+                {
+                    const auto fit = preferredLiteBounds(embeddedArea(), scale);
+                    newW = fit.getWidth();
+                    newH = fit.getHeight();
+                }
             }
-           #endif
             if (regionEditor_) newH = juce::jmax(300, newH);
             clampSizeToScreen(newW, newH);
             setSize(newW, newH);
@@ -561,8 +561,13 @@ public:
             return local;
         }
 
-       #if defined(APEX_LITE) && APEX_LITE
-        void setLiteOpto(bool opto) { liteOpto_ = opto; }
+        void setNativeAppearance(const juce::PluginDescription& desc)
+        {
+            nativeApex_ = desc.pluginFormatName.equalsIgnoreCase("APEX Native");
+            liteOpto_ = nativeApex_ && desc.fileOrIdentifier == "APEX::Opto2A";
+        }
+
+        bool usesLiteAppearance() const { return nativeApex_ && ::DAW::graphics::isLite(); }
 
         juce::Rectangle<int> preferredLiteBounds(juce::Rectangle<int> area, float scale) const
         {
@@ -573,7 +578,6 @@ public:
                 juce::roundToInt(face.h * scale) + kHostHeaderH);
             return area.withSizeKeepingCentre(fit.w, fit.h);
         }
-       #endif
 
         void clampToScreen()
         {
@@ -582,15 +586,16 @@ public:
                 const auto area = embeddedArea();
                 if (area.isEmpty()) return;
                 auto b = (maximized_ || isFullScreen()) ? area : getBounds().constrainedWithin(area);
-               #if defined(APEX_LITE) && APEX_LITE
-                // Growing a previously constrained portrait frame must restore
-                // the wide editor. A drag inside the same workspace stays put.
-                const auto resizedArea = area.getWidth() != lastLiteArea_.getWidth()
-                                      || area.getHeight() != lastLiteArea_.getHeight();
-                lastLiteArea_ = area;
-                if (resizedArea && !maximized_ && !isFullScreen() && nativeEditorW_ > 0 && nativeEditorH_ > 0)
-                    b = preferredLiteBounds(area, currentScale_);
-               #endif
+                if (usesLiteAppearance())
+                {
+                    // Growing a previously constrained portrait frame must restore
+                    // the wide editor. A drag inside the same workspace stays put.
+                    const auto resizedArea = area.getWidth() != lastLiteArea_.getWidth()
+                                          || area.getHeight() != lastLiteArea_.getHeight();
+                    lastLiteArea_ = area;
+                    if (resizedArea && !maximized_ && !isFullScreen() && nativeEditorW_ > 0 && nativeEditorH_ > 0)
+                        b = preferredLiteBounds(area, currentScale_);
+                }
                 if (getBounds() != b) setBounds(b);
                 return;
             }
@@ -1014,17 +1019,32 @@ public:
                 }
 
                 // ── Content area fill ──
-#if defined(APEX_LITE) && APEX_LITE
-                g.setColour(::APEX::LitePluginPaint::panel);
-#else
-                g.setColour(juce::Colour(0xFF1A1A1C));
-#endif
+                if (::DAW::graphics::isLite())
+                {
+                    g.setColour(::APEX::LitePluginPaint::panel);
+                }
+                else
+                {
+                    g.setColour(juce::Colour(0xFF1A1A1C));
+                }
                 g.fillRect(full);
             }
 
             void timerCallback() override
             {
                 if (!isShowing()) return;
+                const auto lite = ::DAW::graphics::isLite();
+                if (lastLite_ != lite)
+                {
+                    lastLite_ = lite;
+                    if (owner_.nativeApex_ && editor_)
+                    {
+                        if (owner_.embeddedParent_) owner_.lastLiteArea_ = owner_.embeddedArea();
+                        resized();
+                        ::APEX::UI::refreshPluginAppearance(*editor_);
+                    }
+                    repaint();
+                }
                 const auto hz = ::DAW::graphics::visualHz(60);
                 if (getTimerInterval() != 1000 / hz) startTimerHz(hz);
                 const float mix = owner_.onGetSlotMix ? owner_.onGetSlotMix() : 1.0f;
@@ -1097,10 +1117,11 @@ public:
                 {
                     if(audio&&lastScale_!=1.0f){safelySetEditorScale(audio,1.0f);lastScale_=1.0f;}
                     auto requested=juce::Rectangle<int>(0,0,area.getWidth(),area.getHeight());
-                   #if defined(APEX_LITE) && APEX_LITE
-                    const auto logical = editorfit::liteCanvas(area.getWidth(), area.getHeight());
-                    requested.setSize(logical.w, logical.h);
-                   #endif
+                    if (owner_.usesLiteAppearance())
+                    {
+                        const auto logical = editorfit::liteCanvas(area.getWidth(), area.getHeight());
+                        requested.setSize(logical.w, logical.h);
+                    }
                     safelySetEditorBounds(editor_.get(),requested.withPosition(0,0));
                 }
                 const auto logicalW=editorResizable_?editor_->getWidth():nativeEditorW_;
@@ -1202,12 +1223,15 @@ public:
                         g.fillRoundedRectangle(line, 1.f);
                         if (value_ > 0.f)
                         {
-#if defined(APEX_LITE) && APEX_LITE
-                            g.setColour(::APEX::LitePluginPaint::rose);
-#else
-                            g.setGradientFill(juce::ColourGradient(juce::Colour(0xffeb5cff), line.getTopLeft(),
-                                                                   juce::Colour(0xff50ebff), line.getTopRight(), false));
-#endif
+                            if (::DAW::graphics::isLite())
+                            {
+                                g.setColour(::APEX::LitePluginPaint::rose);
+                            }
+                            else
+                            {
+                                g.setGradientFill(juce::ColourGradient(juce::Colour(0xffeb5cff), line.getTopLeft(),
+                                                                       juce::Colour(0xff50ebff), line.getTopRight(), false));
+                            }
                             g.fillRoundedRectangle(line.withWidth(line.getWidth() * value_), 1.f);
                         }
                     }
@@ -1357,6 +1381,7 @@ public:
             bool fitting_=false,scaleRejected_=false;
             float lastScale_=1.0f;
             PluginEditorWindow& owner_;
+            bool lastLite_ = ::DAW::graphics::isLite();
             GearButton      gearButton_;
             MinimizeButton  minButton_;
             FullscreenButton fsButton_;
@@ -1387,10 +1412,9 @@ public:
         juce::Component::SafePointer<juce::Component> embeddedParent_;
         int nativeEditorW_ = 0;
         int nativeEditorH_ = 0;
-       #if defined(APEX_LITE) && APEX_LITE
         juce::Rectangle<int> lastLiteArea_;
+        bool nativeApex_ = false;
         bool liteOpto_ = false;
-       #endif
         bool editorIsResizable_ = false;
         #if JUCE_ANDROID
         DAW::AndroidPluginFullscreen mobileFullscreen_;
@@ -1492,13 +1516,13 @@ public:
     {
         const auto wet = juce::jlimit(0.0f, 1.0f, mix);
         if (getSlotMixNormalized() != wet && PluginParameterHistory::onMessageThread())
-            TrackFreezeEdits::touch(trackId_);
+            TrackFreezeEdits::touchInsert(trackId_, pluginSlotIndex_);
         slotMixNormalized_.store(wet, std::memory_order_relaxed);
     }
     float getSlotMixNormalized() const noexcept { return slotMixNormalized_.load(std::memory_order_relaxed); }
     void setSlotMixBypass(bool bypass) noexcept
     {
-        if (getSlotMixBypass() != bypass) TrackFreezeEdits::touch(trackId_);
+        if (getSlotMixBypass() != bypass) TrackFreezeEdits::touchInsert(trackId_, pluginSlotIndex_);
         slotMixBypass_.store(bypass, std::memory_order_relaxed);
     }
     bool getSlotMixBypass() const noexcept { return slotMixBypass_.load(std::memory_order_relaxed); }
@@ -2760,14 +2784,12 @@ private:
         logOpen("callbacks_wired", "close=1 minimize=1 maximize=1 settings=1 bubblePerOpenPath=external");
 
         window->factoryBank = NativeFactoryPresets::find(desc);
+        window->setNativeAppearance(desc);
         window->setEditorContent(ed);
         logOpen("content_attach_success", "contentOwned=1 editorValid=1");
         window->storeNativeEditorSize(edW, edH);
         window->setEditorIsResizable(pluginResizable);
         window->setPluginKey(pluginKey);
-       #if defined(APEX_LITE) && APEX_LITE
-        window->setLiteOpto(desc.fileOrIdentifier == "APEX::Opto2A");
-       #endif
         logOpen("window_configured",
                 "pluginResizable=" + juce::String(pluginResizable ? 1 : 0)
                 + " pluginKeyValid=" + juce::String(pluginKey.isNotEmpty() ? 1 : 0));
@@ -2790,15 +2812,18 @@ private:
         if (embeddedParent)
         {
             const auto safe = window->embeddedArea();
-           #if defined(APEX_LITE) && APEX_LITE
-            window->setBounds(window->preferredLiteBounds(safe, window->getCurrentScale()));
-           #else
-            window->setBounds(safe.withSizeKeepingCentre(
-                juce::jlimit(juce::jmin(320, safe.getWidth()), safe.getWidth(),
-                             juce::jmin(window->getWidth(), safe.getWidth() * 9 / 10)),
-                juce::jlimit(juce::jmin(300, safe.getHeight()), safe.getHeight(),
-                             juce::jmin(window->getHeight(), safe.getHeight() * 9 / 10))));
-           #endif
+            if (window->usesLiteAppearance())
+            {
+                window->setBounds(window->preferredLiteBounds(safe, window->getCurrentScale()));
+            }
+            else
+            {
+                window->setBounds(safe.withSizeKeepingCentre(
+                    juce::jlimit(juce::jmin(320, safe.getWidth()), safe.getWidth(),
+                                 juce::jmin(window->getWidth(), safe.getWidth() * 9 / 10)),
+                    juce::jlimit(juce::jmin(300, safe.getHeight()), safe.getHeight(),
+                                 juce::jmin(window->getHeight(), safe.getHeight() * 9 / 10))));
+            }
             if (startMaximized) window->maximiseButtonPressed();
         }
         window->setVisible(true);
@@ -3262,7 +3287,7 @@ private:
     {
         if (PluginParameterHistory::onMessageThread() && plugin_)
         {
-            TrackFreezeEdits::touch(trackId_);
+            TrackFreezeEdits::touchInsert(trackId_, pluginSlotIndex_);
             if (auto* parameter=plugin_->getParameters()[parameterIndex])
                 parameterHistory_.value(*parameter,parameterIndex,newValue,editorWindow_!=nullptr);
             if (PluginEditScope::replaying) return;

@@ -224,7 +224,16 @@ private:
                         frame=&taps[n%size];
                     }
                 }
-                modulation.render<K==Kind::Chorus>(left,right,v[0],v[1],v[2],v[3],v[4],frame);
+                if constexpr (K==Kind::Flanger) {
+                    // Keep the controls in the sample loop for the compact two-tap
+                    // kernel. Inlining the larger six-tap chorus causes spills.
+                   #if defined(__clang__) && __clang_major__ >= 15 && defined(__OPTIMIZE__)
+                    [[clang::always_inline]]
+                   #endif
+                    modulation.render<false>(left,right,v[0],v[1],v[2],v[3],v[4],frame);
+                } else {
+                    modulation.render<true>(left,right,v[0],v[1],v[2],v[3],v[4],frame);
+                }
             }
            #else
             } else modulation.tick(left,right,K==Kind::Chorus,v[0],v[1],v[2],v[3],v[4]);

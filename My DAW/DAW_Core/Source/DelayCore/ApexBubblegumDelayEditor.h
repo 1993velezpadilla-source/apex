@@ -157,10 +157,6 @@ private:
         s.setName(p.getName(128));
         s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle(juce::Slider::TextBoxBelow,false,100,24);
-        s.setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffedf6ff));
-        s.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff0a1526));
-        s.setColour(juce::Slider::textBoxOutlineColourId,juce::Colour(0xff467fac));
-        s.setColour(juce::Slider::textBoxHighlightColourId,juce::Colour(0xff315d78));
         s.setRange(low,high,step);
         s.setValue(initial,juce::dontSendNotification);
         s.setTextValueSuffix(unit);
@@ -207,9 +203,9 @@ private:
             if(needGesture) p.endChangeGesture();
             showValue(target);
         };
+        addAndMakeVisible(s);
         skin_.prepareDial(s);
         s.setDoubleClickReturnValue(true,p.getUnits());
-        addAndMakeVisible(s);
     }
     void makeToggle(int slot,int parameter,const char* label)
     {
@@ -332,13 +328,9 @@ private:
         const double bpm=processor_.getHostTempoForDisplay();
         std::array<float,ParameterCount> values{};
         for(int i=0;i<ParameterCount;++i) values[i]=processor_.getParameterAt(i).getValue();
-       #if defined(APEX_LITE) && APEX_LITE
         // Host tempo does not drive millisecond or manual-BPM delays.
         // A sync change is also captured in values, even at constant BPM.
         const bool tempoChanged=bpm!=lastBpm && processor_.getParameterAt(SyncMode).getUnits()==1.0f;
-       #else
-        const bool tempoChanged=bpm!=lastBpm;
-       #endif
         // All 17 normalised values can be zero on the first tick.
         if(lastBpm<0 || values!=lastValues || tempoChanged) {
             lastValues=values; lastBpm=bpm;

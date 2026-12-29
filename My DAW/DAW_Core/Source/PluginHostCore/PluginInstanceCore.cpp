@@ -821,7 +821,7 @@ bool PluginInstanceCore::setState(const juce::MemoryBlock& block)
 
 void PluginInstanceCore::setBypassed(bool b)
 {
-    if (isBypassed() != b) TrackFreezeEdits::touch(trackId_);
+    if (isBypassed() != b) TrackFreezeEdits::touchInsert(trackId_, pluginSlotIndex_);
     bypassed_.store(b, std::memory_order_relaxed);
     if (sandboxProxy_)
         sandboxProxy_->setBypassed(b);

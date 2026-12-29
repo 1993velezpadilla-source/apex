@@ -3671,23 +3671,6 @@ public:
         updatePresentationDemand();
     }
 
-   #if defined(APEX_LITE) && APEX_LITE
-    void trimBoostCaches()
-    {
-        // TrackRow already trims its inline strip using the arranger's vertical bounds.
-        if (!graphics::boost() || stripsInArranger) return;
-        const bool showing = isShowing();
-        const int bankLeft = viewport_ ? viewport_->getViewPositionX() : 0;
-        const int bankWidth = viewport_ ? viewport_->getMaximumVisibleWidth() : getWidth();
-        for (auto* strip : stripPtrs_)
-        {
-            if (!strip || strip == masterStrip_ || strip->getParentComponent() != this) continue;
-            if (!showing || !graphics::retainPixels(strip->getX(), strip->getWidth(), bankLeft, bankWidth))
-                strip->releaseStripImage();
-        }
-    }
-   #endif
-
     bool isInterestedInDragSource(const juce::DragAndDropTarget::SourceDetails& details) override
     {
         return details.description.toString().startsWith("MixerPluginSlotDrag:");

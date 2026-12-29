@@ -452,7 +452,7 @@ void G10Editor::refreshAllFromParameters()
 
 void G10Editor::paint (juce::Graphics& g)
 {
-    if constexpr (G10Colors::lite)
+    if (G10Colors::lite())
     {
         g.fillAll (G10Colors::shellOuter());
         return;

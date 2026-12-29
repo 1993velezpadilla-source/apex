@@ -59,9 +59,7 @@ public:
     static void draw(juce::Graphics& g,juce::Rectangle<float> a,const Frame& f,
                      juce::Colour leftInk,juce::Colour rightInk) {
         if(a.getWidth()<8 || a.getHeight()<5) return;
-#if defined(APEX_LITE) && APEX_LITE
-        if(!g.clipRegionIntersects(a.expanded(1.f).getSmallestIntegerContainer())) return;
-#endif
+        if (::DAW::graphics::isLite() && !g.clipRegionIntersects(a.expanded(1.f).getSmallestIntegerContainer())) return;
         const float middle=a.getCentreY();
         g.setColour(rightInk.withAlpha(.15f));
         g.drawHorizontalLine(int(middle),a.getX(),a.getRight());
@@ -78,10 +76,11 @@ public:
                 if(i==0) path.startNewSubPath(x,y); else path.lineTo(x,y);
             }
             g.setColour(colour); g.strokePath(path,juce::PathStrokeType(1.4f));
-#if !defined(APEX_LITE) || !APEX_LITE
-            path.lineTo(a.getRight(),middle);path.lineTo(a.getX(),middle);path.closeSubPath();
-            g.setColour(colour.withAlpha(.22f));g.fillPath(path);
-#endif
+            if (!::DAW::graphics::isLite())
+            {
+                path.lineTo(a.getRight(),middle);path.lineTo(a.getX(),middle);path.closeSubPath();
+                g.setColour(colour.withAlpha(.22f));g.fillPath(path);
+            }
         }
     }
 private:
@@ -92,11 +91,11 @@ private:
             { std::lock_guard<std::mutex> lock(mutex); job=std::move(pending); current=revision.load(); }
             if (!job) { wait(-1); continue; }
             Frame result;
-            // In Boost, stop obsolete preview probes between blocks. Never
-            // publish a partial frame, even when Boost is toggled during a job.
+            // In Lite, stop obsolete preview probes between blocks. Never
+            // publish a partial frame, even when the profile changes during a job.
             bool cancelled=false;
             job(result,[&]{
-                if (threadShouldExit() || (DAW::graphics::boost() && revision.load()!=current))
+                if (threadShouldExit() || (DAW::graphics::isLite() && revision.load()!=current))
                     cancelled=true;
                 return cancelled;
             });

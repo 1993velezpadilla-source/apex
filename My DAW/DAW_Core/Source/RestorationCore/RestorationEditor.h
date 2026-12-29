@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "../UICore/VisualRepaint.h"
 #include "../UICore/ApexInstrumentSkin.h"
 namespace APEX::Restoration {
@@ -12,14 +13,16 @@ public:
         amount.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
         trim.setName("Output gain");trim.setSliderStyle(juce::Slider::LinearHorizontal);
         trim.setColour(juce::Slider::textBoxTextColourId,juce::Colours::white);
-        trim.setColour(juce::Slider::textBoxBackgroundColourId,skin.displayInk());
-        trim.setColour(juce::Slider::textBoxOutlineColourId,skin.displayInk());
         trim.setTextBoxStyle(juce::Slider::TextBoxRight,false,69,22);trim.setNumDecimalPlacesToDisplay(1);trim.setTextValueSuffix(" dB");
         diff.setButtonText(p.design.mode==Mode::Peak?"Hear repair":"Hear removed");bypass.setButtonText("Bypass");
         for(juce::Component* c:std::array<juce::Component*,4>{&amount,&trim,&diff,&bypass}) addAndMakeVisible(c);
         setResizable(true,false);setResizeLimits(300,280,1600,1200);setSize(640,380);startTimerHz(22);
     }
     ~Editor() override {stopTimer();setLookAndFeel(nullptr);}
+    void lookAndFeelChanged() override {
+        trim.setColour(juce::Slider::textBoxBackgroundColourId,skin.displayInk());
+        trim.setColour(juce::Slider::textBoxOutlineColourId,skin.displayInk());
+    }
     void resized() override {
         auto r=getLocalBounds().reduced(getWidth()<400?12:20,10);
         header=r.removeFromTop(48);r.removeFromTop(5);
@@ -34,23 +37,22 @@ public:
         screen=r;auto a=dialBox;knobLabel=a.removeFromBottom(23);amount.setBounds(a);
     }
     void paint(juce::Graphics& g) override {
-#if defined(APEX_LITE) && APEX_LITE
-        g.fillAll(LitePluginPaint::panel);
+        g.fillAll(::DAW::graphics::isLite() ? LitePluginPaint::panel : juce::Colour(proc.design.paper));
         auto h=header;
-#else
-        g.fillAll(juce::Colour(proc.design.paper));auto h=header;
-#endif
         draw(g,"APEX",h.removeFromRight(54),15,skin.accent,true,juce::Justification::centredRight);
         draw(g,proc.design.name,h.removeFromTop(29),27,skin.ink,true);
         draw(g,proc.design.subtitle,h,13,skin.accent);
         draw(g,proc.design.action,knobLabel,14,skin.ink,true,juce::Justification::centred);
         draw(g,"Output",gainLabel,14,skin.ink);
-#if defined(APEX_LITE) && APEX_LITE
-        if(!g.clipRegionIntersects(screen)) return;
-        LitePluginPaint::plate(g,screen.toFloat(),skin.displayInk());
-#else
-        g.setColour(skin.ink);g.fillRoundedRectangle(screen.toFloat(),9);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            if(!g.clipRegionIntersects(screen)) return;
+            LitePluginPaint::plate(g,screen.toFloat(),skin.displayInk());
+        }
+        else
+        {
+            g.setColour(skin.ink);g.fillRoundedRectangle(screen.toFloat(),9);
+        }
         auto a=screen.reduced(12,7);
         const auto bright=juce::Colour(proc.design.paper);
         draw(g,proc.design.mode==Mode::Peak?"Peak reconstruction":"Removed signal",a.removeFromTop(21),13,bright,true);
@@ -68,38 +70,29 @@ public:
         juce::Path trace;
         for(size_t i=0;i<history.size();++i) {
             const float x=a.getX()+a.getWidth()*float(i)/(history.size()-1);
-           #if defined(APEX_LITE) && APEX_LITE
             const float activity=history[(write+i)%history.size()];
-           #else
-            const float activity=juce::jlimit(0.f,1.f,(juce::Decibels::gainToDecibels(history[(write+i)%history.size()],-72.f)+72)/72);
-           #endif
             const float y=a.getBottom()-1-activity*(a.getHeight()-2);
             if(i==0) trace.startNewSubPath(x,y);else trace.lineTo(x,y);
         }
         g.setColour(bright);g.strokePath(trace,juce::PathStrokeType(1.7f));
-#if !defined(APEX_LITE) || !APEX_LITE
-        trace.lineTo(a.getRight(),a.getBottom());trace.lineTo(a.getX(),a.getBottom());trace.closeSubPath();
-        g.setColour(bright.withAlpha(.11f));g.fillPath(trace);
-#endif
+        if (!::DAW::graphics::isLite())
+        {
+            trace.lineTo(a.getRight(),a.getBottom());trace.lineTo(a.getX(),a.getBottom());trace.closeSubPath();
+            g.setColour(bright.withAlpha(.11f));g.fillPath(trace);
+        }
     }
 private:
     static void draw(juce::Graphics& g,const juce::String& t,juce::Rectangle<int> r,float size,juce::Colour c,bool bold=false,
                      juce::Justification align=juce::Justification::centredLeft) {
-#if defined(APEX_LITE) && APEX_LITE
-        if(!g.clipRegionIntersects(r)) return;
-#endif
+        if (::DAW::graphics::isLite() && !g.clipRegionIntersects(r)) return;
         g.setColour(c);g.setFont(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain));g.drawFittedText(t,r,align,1);
     }
     void timerCallback() override { if(isShowing()) sampleMeters(); }
 public:
     void sampleMeters() {
         const float value=proc.change.exchange(0.f);
-       #if defined(APEX_LITE) && APEX_LITE
         // Convert once on insertion. Zero-initialised history is the floor.
         history[write]=juce::jlimit(0.f,1.f,(juce::Decibels::gainToDecibels(value,-72.f)+72)/72);
-       #else
-        history[write]=value;
-       #endif
         write=(write+1)%history.size();
         level=std::max(proc.peak.exchange(0.f),level*.80f);
         if(paintClock.due())repaint(screen);

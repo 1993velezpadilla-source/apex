@@ -20,6 +20,8 @@
 #if JUCE_ANDROID
 #include "ClipReadEdge.h"
 #include "../SoundEngineCore/PlaybackReadAhead.h"
+#include "../SoundEngineCore/AnticipativeClips.h"
+#include "../UICore/GraphicsQuality.h"
 #endif
 #include "../MasterCore/MasterPdcCore.h"
 #include "../PDCCore/LiveMonitoringBypassCore.h"
@@ -144,7 +146,8 @@ public:
     void setFreezeCapture(TrackFreezeAudio* capture) noexcept { freezeCapture_ = capture; }
 
     std::unique_ptr<TrackFreezeAudio> prepareTrackFreeze(const TrackID& target,
-        int64_t projectFrames, juce::String& error, size_t budget = TrackFreezeStore::byteLimit)
+        int64_t projectFrames, juce::String& error, size_t budget = TrackFreezeStore::byteLimit,
+        int through = 0)
     {
         const auto fail = [&](const juce::String& message) -> std::unique_ptr<TrackFreezeAudio>
         {
@@ -161,6 +164,9 @@ public:
         auto targetChain = chains->find(target);
         if (targetChain == chains->end() || !targetChain->second || !targetChain->second->getNumActiveSlots())
             return fail("Add effects to the track or bus first.");
+        if (through != 0 && !targetChain->second->canFreezeThrough(through))
+            return fail("Choose an active range of APEX effects and leave at least one following effect live.");
+        result->through = through;
         const auto& graph = *result->graph;
         std::vector<juce::String> sources;
         for (const auto& node : graph.nodes)
@@ -204,7 +210,14 @@ public:
             in.track = node->trackId;
             in.node = id;
             in.bucket = TrackFreezeEdits::index(in.track);
-            in.revision = TrackFreezeEdits::revision(in.bucket);
+            const bool partial = through > 0 && in.track == target;
+            if (partial)
+            {
+                in.revision = TrackFreezeEdits::inputRevision(in.bucket);
+                for (int index=0; index<through; ++index)
+                    result->insertRevisions.push_back(TrackFreezeEdits::slotRevision(in.bucket, static_cast<size_t>(index)));
+            }
+            else in.revision = TrackFreezeEdits::revision(in.bucket);
             in.trim = t->getInputTrim().getTargetGainDb();
             in.role = static_cast<int>(t->getRole());
             in.automationMuted = t->isAutomationMuted();
@@ -215,9 +228,14 @@ public:
             result->inputs.push_back(in);
             auto chain = chains->find(in.track);
             if (chain == chains->end() || !chain->second) continue;
-            tail += chain->second->totalLatencySamples() / sampleRate_;
-            for (int index=0; index<chain->second->getNumSlots(); ++index)
-                if (auto* slot = chain->second->getSlot(index); slot && !slot->isEffectBypassed())
+            // A live suffix owns its own latency and tails. Include only
+            // upstream and baked inserts in the cache length calculation.
+            const int limit = partial ? through : chain->second->getNumSlots();
+            for (int index=0; index<limit; ++index)
+                if (auto* slot = chain->second->getSlot(index))
+                {
+                    tail += slot->getLatencySamples() / sampleRate_;
+                    if (slot->isEffectBypassed()) continue;
                     if (auto* processor = slot->getProcessor())
                     {
                         const double seconds = processor->getTailLengthSeconds();
@@ -225,6 +243,7 @@ public:
                             return fail("This effect does not report a finite tail.");
                         tail += seconds;
                     }
+                }
         }
         if (clips_)
         {
@@ -1071,6 +1090,13 @@ public:
         for (auto& edge : clipEdges_) edge.valid = false;
         if (!readAhead_) readAhead_ = std::make_unique<SoundEngine::PlaybackReadAhead>();
         readAhead_->invalidate();
+        if (!clipWorker_ && juce::SystemStats::getNumCpus() > 1)
+        {
+            auto worker = std::make_unique<ClipWorker>();
+            if (worker->startThread(juce::Thread::Priority::low))
+                clipWorker_ = std::move(worker);
+        }
+        if (clipWorker_) clipWorker_->clips.invalidate();
        #endif
         // Pre-allocate all buffers for the worst-case block size (8192).
         // This prevents crashes when ASIO4ALL or other drivers reconfigure
@@ -1319,6 +1345,7 @@ public:
         muteFadeMap_.clear();
         clipRenderHistory_.clear();
        #if JUCE_ANDROID
+        clipWorker_.reset();
         readAhead_.reset();
        #endif
     }
@@ -2235,11 +2262,30 @@ private:
         bool cursorValid = false, pathValid = false;
        #if JUCE_ANDROID
         SoundEngine::PlaybackReadAhead::Cursor playback;
+        SoundEngine::AnticipativeClips::Cursor anticipated;
        #endif
         void setPath(int value) noexcept { path=value; pathValid=true; }
     };
     std::unordered_map<ClipID, ClipRenderHistory, JuceStringHash> clipRenderHistory_;
    #if JUCE_ANDROID
+    struct ClipWorker final : juce::Thread
+    {
+        ClipWorker() : juce::Thread("APEX clip read ahead") {}
+        ~ClipWorker() override { stopThread(-1); }
+        SoundEngine::AnticipativeClips clips;
+        void run() override
+        {
+            juce::ScopedNoDenormals denormals;
+            int warm = 0;
+            while (!threadShouldExit())
+            {
+                if (clips.produce()) warm = 64;
+                wait(warm > 0 ? 3 : 64);
+                if (warm > 0) --warm;
+            }
+        }
+    };
+    std::unique_ptr<ClipWorker> clipWorker_;
     std::unique_ptr<SoundEngine::PlaybackReadAhead> readAhead_;
     std::array<ClipReadEdge, 256> clipEdges_{};
     std::atomic<int> clipRecoveries_{0};
@@ -2328,16 +2374,22 @@ private:
                          const AutomationSnapshot* automation, juce::AudioBuffer<float>& buffer,
                          int count, int64_t position, bool rolling, Process&& process)
     {
-        if (!inOfflineVocalRender_ && freezes_.replace(id, buffer, position, count, rolling,
-            [&](const TrackFreezeAudio& asset) { return freezeMatches(asset, graph, automation); }))
+        if (!inOfflineVocalRender_ && freezes_.replay(id,
+            [&](const TrackFreezeAudio& asset) { return freezeMatches(asset, graph, automation); },
+            [&](const TrackFreezeAudio& asset)
+            {
+                if (asset.through == 0) return asset.copyTo(buffer, position, count, rolling);
+                process(TrackFreezeInsertPass{nullptr, &asset, position, rolling});
+                return true;
+            }))
             return;
-        process();
-        if (inOfflineVocalRender_ && freezeCapture_ && id == freezeCapture_->target)
-        {
-            if (!freezeMatches(*freezeCapture_, graph, automation))
-                freezeCapture_->valid.store(false);
-            freezeCapture_->append(buffer, position, count);
-        }
+        // Regular exports always use all original inserts. Only a dedicated
+        // freeze pass may record a cut point inside the rack.
+        auto* take = inOfflineVocalRender_ && freezeCapture_ && id == freezeCapture_->target
+                   ? freezeCapture_ : nullptr;
+        if (take && !freezeMatches(*take, graph, automation)) take->valid.store(false);
+        process(TrackFreezeInsertPass{take && take->through > 0 ? take : nullptr, nullptr, position, rolling});
+        if (take && take->through == 0) take->append(buffer, position, count);
     }
 
     bool                             inOfflineVocalRender_ = false;
@@ -3100,6 +3152,7 @@ private:
        #if JUCE_ANDROID
         for (auto& edge : clipEdges_) edge.valid = false;
         if (readAhead_) readAhead_->invalidate();
+        if (clipWorker_) clipWorker_->clips.invalidate();
        #endif
         // Only the heavy, already-reset cores are eligible. All timeline,
         // smoother, automation, cursor and read-ahead resets still run.
@@ -4164,7 +4217,7 @@ private:
                 }
                 const apex::VocalPlaybackScope voiceScope(canReplayVoice ? std::int64_t(position) : -1,loopFrames);
                 auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
-                processOrReplay(trackKey, *snap, automationSnap, trackBuf, numSamples, position, isPlaying, [&]
+                processOrReplay(trackKey, *snap, automationSnap, trackBuf, numSamples, position, isPlaying, [&](TrackFreezeInsertPass pass)
                 {
                     chain.processBlockWithAutomation(
                         trackBuf,
@@ -4172,7 +4225,7 @@ private:
                         hasMidiInput ? nullptr : sc,
                         trackKey, automationSnap, (int64_t)position,
                         sampleRate_, transport_ ? transport_->getTempo() : 120.0,
-                        numSamples);
+                        numSamples, pass);
                 });
 
 #if APEX_AUDIO_DEBUG_LOGS
@@ -4495,12 +4548,12 @@ private:
                 }
 
                 auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
-                processOrReplay(nodeMeta->trackId, *snap, automationSnap, nodeBuf, numSamples, position, isPlaying, [&]
+                processOrReplay(nodeMeta->trackId, *snap, automationSnap, nodeBuf, numSamples, position, isPlaying, [&](TrackFreezeInsertPass pass)
                 {
                     it->second->processBlockWithAutomation(
                         nodeBuf, nullptr, sc, busTrack->getID(), automationSnap,
                         (int64_t)position, sampleRate_,
-                        transport_ ? transport_->getTempo() : 120.0, numSamples);
+                        transport_ ? transport_->getTempo() : 120.0, numSamples, pass);
                 });
             }
         }
@@ -5119,6 +5172,13 @@ private:
                         {
                             auto* left = out.getWritePointer(0, bufferStart);
                             auto* right = out.getWritePointer(1, bufferStart);
+                            if (!publishedVocal && !useTunedAudio && clipWorker_
+                                && (src.ratio != 1.0 || engineClipOffset < src.fadeIn
+                                    || engineClipOffset + count > src.length - src.fadeOut)
+                                && graphics::isLite() && transport_ && !transport_->isRecording()
+                                && clipWorker_->clips.read(renderHistory.anticipated, processCounter_,
+                                    src, clipAudio.handle, engineClipOffset, count, left, right))
+                                return;
                             if (publishedVocal
                                 ? SoundEngine::PlaybackReadAhead::readDirect(src, engineClipOffset, count, left, right)
                                 : readAhead_->read(renderHistory.playback, processCounter_, src,

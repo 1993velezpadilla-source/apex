@@ -1,4 +1,5 @@
 #pragma once
+#include "../UICore/GraphicsQuality.h"
 #include "../UICore/VisualRepaint.h"
 #include "../PluginHostCore/ApexLitePluginPaint.h"
 #include "../BubblegumKnobCore/NativeParameterSlider.h"
@@ -27,34 +28,37 @@ public:
         const auto cx = static_cast<float>(x + width / 2);
         const auto cy = static_cast<float>(y + height / 2);
         const float radius = std::min(width,height) * 0.40f;
-#if defined(APEX_LITE) && APEX_LITE
-        LitePluginPaint::dial(g,cx,cy,radius,startAngle,endAngle,sliderPos,LitePluginPaint::rose);
-#else
-        const float angle = startAngle + sliderPos * (endAngle-startAngle);
-        // Dial shadow, knurled black bakelite rim, and satin hub.
-        g.setColour(juce::Colour(0x66000000));
-        g.fillEllipse(cx-radius+3,cy-radius+5,radius*2.0f,radius*2.0f);
-        g.setColour(juce::Colour(0xff07080b));
-        g.fillEllipse(cx-radius,cy-radius,radius*2.0f,radius*2.0f);
-        for(int k=0;k<40;++k)
+        if (::DAW::graphics::isLite())
         {
-            const float a=juce::MathConstants<float>::twoPi*k/40.0f;
-            const float r0=radius*0.91f, r1=radius*0.985f;
-            g.setColour(k%4==0 ? juce::Colour(0xff626671) : juce::Colour(0xff24272e));
-            g.drawLine(cx+std::cos(a)*r0,cy+std::sin(a)*r0,
-                       cx+std::cos(a)*r1,cy+std::sin(a)*r1,1.1f);
+            LitePluginPaint::dial(g,cx,cy,radius,startAngle,endAngle,sliderPos,LitePluginPaint::rose);
         }
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff3c4049),cx-radius,cy-radius,
-            juce::Colour(0xff090b11),cx+radius,cy+radius,false));
-        g.fillEllipse(cx-radius*0.78f,cy-radius*0.78f,radius*1.56f,radius*1.56f);
-        g.setColour(juce::Colour(0xff7a7c86));
-        g.drawEllipse(cx-radius*0.73f,cy-radius*0.73f,radius*1.46f,radius*1.46f,0.8f);
-        g.setColour(juce::Colour(0xffeae8e1));
-        const float mark=radius*0.70f;
-        g.drawLine(cx+std::sin(angle)*mark*0.35f,cy-std::cos(angle)*mark*0.35f,
-                   cx+std::sin(angle)*mark,cy-std::cos(angle)*mark,3.0f);
-#endif
+        else
+        {
+            const float angle = startAngle + sliderPos * (endAngle-startAngle);
+            // Dial shadow, knurled black bakelite rim, and satin hub.
+            g.setColour(juce::Colour(0x66000000));
+            g.fillEllipse(cx-radius+3,cy-radius+5,radius*2.0f,radius*2.0f);
+            g.setColour(juce::Colour(0xff07080b));
+            g.fillEllipse(cx-radius,cy-radius,radius*2.0f,radius*2.0f);
+            for(int k=0;k<40;++k)
+            {
+                const float a=juce::MathConstants<float>::twoPi*k/40.0f;
+                const float r0=radius*0.91f, r1=radius*0.985f;
+                g.setColour(k%4==0 ? juce::Colour(0xff626671) : juce::Colour(0xff24272e));
+                g.drawLine(cx+std::cos(a)*r0,cy+std::sin(a)*r0,
+                           cx+std::cos(a)*r1,cy+std::sin(a)*r1,1.1f);
+            }
+            g.setGradientFill(juce::ColourGradient(
+                juce::Colour(0xff3c4049),cx-radius,cy-radius,
+                juce::Colour(0xff090b11),cx+radius,cy+radius,false));
+            g.fillEllipse(cx-radius*0.78f,cy-radius*0.78f,radius*1.56f,radius*1.56f);
+            g.setColour(juce::Colour(0xff7a7c86));
+            g.drawEllipse(cx-radius*0.73f,cy-radius*0.73f,radius*1.46f,radius*1.46f,0.8f);
+            g.setColour(juce::Colour(0xffeae8e1));
+            const float mark=radius*0.70f;
+            g.drawLine(cx+std::sin(angle)*mark*0.35f,cy-std::cos(angle)*mark*0.35f,
+                       cx+std::sin(angle)*mark,cy-std::cos(angle)*mark,3.0f);
+        }
     }
 
     void drawToggleButton(juce::Graphics& g,juce::ToggleButton& button,
@@ -65,29 +69,32 @@ public:
         // Preserve a generous invisible tap target on mobile while the
         // mechanical toggle drawn in its centre stays hardware-sized.
         const float metal=std::min(20.0f,std::min(r.getWidth(),r.getHeight())*0.30f);
-#if defined(APEX_LITE) && APEX_LITE
-        const bool on = button.getToggleState();
-        auto track = r.withSizeKeepingCentre(metal*1.45f,metal*2.f);
-        LitePluginPaint::plate(g,track,LitePluginPaint::control,
-                               pressed||highlighted?LitePluginPaint::ink:LitePluginPaint::edge);
-        const auto offset = on ? -metal*.43f : metal*.43f;
-        g.setColour(on?LitePluginPaint::rose:LitePluginPaint::ink);
-        g.fillRect(track.withSizeKeepingCentre(metal,metal*.65f).translated(0,offset));
-#else
-        const auto center=r.getCentre();
-        g.setColour(juce::Colour(0xff393a40));
-        g.fillEllipse(center.x-metal,center.y-metal,2.0f*metal,2.0f*metal);
-        g.setColour(juce::Colour(0xffced0d2));
-        g.fillEllipse(center.x-metal*0.80f,center.y-metal*0.80f,1.60f*metal,1.60f*metal);
-        g.setColour(juce::Colour(0xff555960));
-        g.drawEllipse(center.x-metal*0.75f,center.y-metal*0.75f,1.50f*metal,1.50f*metal,1.4f);
-        const float offset=button.getToggleState() ? -metal*0.43f : metal*0.43f;
-        g.setColour(juce::Colour(0xff101215));
-        g.drawLine(center.x,center.y+2,center.x,center.y+offset,5.0f);
-        g.setColour(juce::Colour(0xffe1e2e3));
-        g.fillEllipse(center.x-metal*0.23f,center.y+offset-metal*0.24f,
-                      metal*0.46f,metal*0.46f);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            const bool on = button.getToggleState();
+            auto track = r.withSizeKeepingCentre(metal*1.45f,metal*2.f);
+            LitePluginPaint::plate(g,track,LitePluginPaint::control,
+                                   pressed||highlighted?LitePluginPaint::ink:LitePluginPaint::edge);
+            const auto offset = on ? -metal*.43f : metal*.43f;
+            g.setColour(on?LitePluginPaint::rose:LitePluginPaint::ink);
+            g.fillRect(track.withSizeKeepingCentre(metal,metal*.65f).translated(0,offset));
+        }
+        else
+        {
+            const auto center=r.getCentre();
+            g.setColour(juce::Colour(0xff393a40));
+            g.fillEllipse(center.x-metal,center.y-metal,2.0f*metal,2.0f*metal);
+            g.setColour(juce::Colour(0xffced0d2));
+            g.fillEllipse(center.x-metal*0.80f,center.y-metal*0.80f,1.60f*metal,1.60f*metal);
+            g.setColour(juce::Colour(0xff555960));
+            g.drawEllipse(center.x-metal*0.75f,center.y-metal*0.75f,1.50f*metal,1.50f*metal,1.4f);
+            const float offset=button.getToggleState() ? -metal*0.43f : metal*0.43f;
+            g.setColour(juce::Colour(0xff101215));
+            g.drawLine(center.x,center.y+2,center.x,center.y+offset,5.0f);
+            g.setColour(juce::Colour(0xffe1e2e3));
+            g.fillEllipse(center.x-metal*0.23f,center.y+offset-metal*0.24f,
+                          metal*0.46f,metal*0.46f);
+        }
     }
 };
 
@@ -257,20 +264,18 @@ private:
 
     static juce::Colour panelInk(juce::uint32 colour)
     {
-#if defined(APEX_LITE) && APEX_LITE
-        return colour == 0xffa12069 ? LitePluginPaint::rose : LitePluginPaint::ink;
-#else
+        if (::DAW::graphics::isLite()) return colour == 0xffa12069 ? LitePluginPaint::rose : LitePluginPaint::ink;
         return juce::Colour(colour);
-#endif
     }
 
     static void dialTicks(juce::Graphics& g,float cx,float cy,float radius)
     {
-#if defined(APEX_LITE) && APEX_LITE
-        const float extent=radius+30;
-        if(!g.clipRegionIntersects(juce::Rectangle<float>(cx-extent,cy-extent,extent*2,extent*2).getSmallestIntegerContainer()))
-            return;
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            const float extent=radius+30;
+            if(!g.clipRegionIntersects(juce::Rectangle<float>(cx-extent,cy-extent,extent*2,extent*2).getSmallestIntegerContainer()))
+                return;
+        }
         for(int i=0;i<=10;++i)
         {
             const float a=(225.0f+i*27.0f)*juce::MathConstants<float>::pi/180.0f;
@@ -287,38 +292,41 @@ private:
 
     void drawChassis(juce::Graphics& g)
     {
-#if defined(APEX_LITE) && APEX_LITE
-        LitePluginPaint::plate(g,{5,9,1030,270});
-#else
-        // Rack ears and lip: geometry follows user-supplied Teletronix photo,
-        // but marks, typography and materials are APEX originals.
-        g.setColour(juce::Colour(0xffaeb3b7));
-        g.fillRoundedRectangle(5,9,1030,270,6);
-        g.setColour(juce::Colour(0xffe3e7e7));
-        g.fillRect(35,12,971,263);
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xfff0f1ed),35,14,
-            juce::Colour(0xffb9c0c3),950,270,false));
-        g.fillRect(51,15,937,257);
-        g.setColour(juce::Colour(0xff828c91));
-        g.drawRect(50,14,939,259,1);
-        // mounting slots, rails, and subtle lower cast shadow
-        for(const auto x : {14.0f,1014.0f})
+        if (::DAW::graphics::isLite())
         {
-            g.setColour(juce::Colour(0xff202733));
-            g.fillRoundedRectangle(x,68,12,22,6);
-            g.fillRoundedRectangle(x,195,12,22,6);
+            LitePluginPaint::plate(g,{5,9,1030,270});
         }
-        g.setColour(juce::Colour(0xff8b9398));
-        g.fillRect(53,266,932,3);
-        g.setColour(juce::Colour(0xffeef0f0));
-        g.fillRect(53,269,932,2);
-        for (const auto x : {86.0f,392.0f,649.0f,979.0f})
+        else
         {
-            screw(g,x,30);
-            screw(g,x,254);
+            // Rack ears and lip: geometry follows user-supplied Teletronix photo,
+            // but marks, typography and materials are APEX originals.
+            g.setColour(juce::Colour(0xffaeb3b7));
+            g.fillRoundedRectangle(5,9,1030,270,6);
+            g.setColour(juce::Colour(0xffe3e7e7));
+            g.fillRect(35,12,971,263);
+            g.setGradientFill(juce::ColourGradient(
+                juce::Colour(0xfff0f1ed),35,14,
+                juce::Colour(0xffb9c0c3),950,270,false));
+            g.fillRect(51,15,937,257);
+            g.setColour(juce::Colour(0xff828c91));
+            g.drawRect(50,14,939,259,1);
+            // mounting slots, rails, and subtle lower cast shadow
+            for(const auto x : {14.0f,1014.0f})
+            {
+                g.setColour(juce::Colour(0xff202733));
+                g.fillRoundedRectangle(x,68,12,22,6);
+                g.fillRoundedRectangle(x,195,12,22,6);
+            }
+            g.setColour(juce::Colour(0xff8b9398));
+            g.fillRect(53,266,932,3);
+            g.setColour(juce::Colour(0xffeef0f0));
+            g.fillRect(53,269,932,2);
+            for (const auto x : {86.0f,392.0f,649.0f,979.0f})
+            {
+                screw(g,x,30);
+                screw(g,x,254);
+            }
         }
-#endif
 
         // Custom APEX wordmark â€” do not copy Teletronix / UAD trademarks.
         label(g,"APEX",120,48,156,33,28,panelInk(0xffa12069),true,
@@ -352,17 +360,20 @@ private:
 
     void drawPortraitChassis(juce::Graphics& g)
     {
-#if defined(APEX_LITE) && APEX_LITE
-        LitePluginPaint::plate(g,{5,5,310,543});
-#else
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff0f1ed),5,5,
-                                               juce::Colour(0xffb9c0c3),315,548,false));
-        g.fillRoundedRectangle(5,5,310,543,8);
-        g.setColour(juce::Colour(0xff828c91));
-        g.drawRoundedRectangle(5,5,310,543,8,1);
-        for(float x : {17.0f,303.0f})
-            for(float y : {17.0f,536.0f}) screw(g,x,y);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            LitePluginPaint::plate(g,{5,5,310,543});
+        }
+        else
+        {
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff0f1ed),5,5,
+                                                   juce::Colour(0xffb9c0c3),315,548,false));
+            g.fillRoundedRectangle(5,5,310,543,8);
+            g.setColour(juce::Colour(0xff828c91));
+            g.drawRoundedRectangle(5,5,310,543,8,1);
+            for(float x : {17.0f,303.0f})
+                for(float y : {17.0f,536.0f}) screw(g,x,y);
+        }
         label(g,"APEX",40,14,105,30,26,panelInk(0xffa12069),true);
         label(g,"OPTO 2A",146,12,135,19,15,panelInk(0xff343b41),true);
         label(g,"OPTICAL LEVELER",146,30,135,15,9,panelInk(0xff626c72));
@@ -572,17 +583,13 @@ private:
         if(isPortrait())
         {
             repaint(faceRect(15,51,290,159));
-           #if defined(APEX_LITE) && APEX_LITE
-            if (powerChanged)
-           #endif
+            if (!::DAW::graphics::isLite() || powerChanged)
                 repaint(faceRect(285,235,25,30));
         }
         else
         {
             repaint(faceRect(392,31,258,181));
-           #if defined(APEX_LITE) && APEX_LITE
-            if (powerChanged)
-           #endif
+            if (!::DAW::graphics::isLite() || powerChanged)
                 repaint(faceRect(948,192,34,40));
         }
     }

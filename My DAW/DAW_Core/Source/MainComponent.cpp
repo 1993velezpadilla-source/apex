@@ -1608,51 +1608,21 @@ MainComponent::MainComponent()
         choices.push_back({1, "Low", "Simple visuals, minimal animation", false, true, current == 1});
         choices.push_back({2, "Medium", "Reduced animation", false, true, current == 2});
         choices.push_back({3, "High", "Full detail", false, true, current == 3});
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-        const bool boosted = DAW::graphics::boost();
-        choices.push_back({ DAW::graphics::boostId, "Boost",
-            !boosted ? "Off  /  Prioritize audio and trim visual caches"
-                     : boostHints_.hasSession() ? "On  /  Android audio hints active"
-                                                 : "On  /  Lighter graphics and background work",
-            true, true, boosted });
-       #endif
         juce::Component::SafePointer<MainComponent> safe(this);
         Sheet::show(*this, "Graphics Quality", std::move(choices),
             [safe](int id)
             {
                 if (!safe || id < 1) return;
-               #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-                if (id > DAW::graphics::liteId) return;
-               #else
                 if (id > DAW::graphics::autoId && id != DAW::graphics::liteId) return;
-               #endif
                 const bool saved = DAW::graphics::applyPreference(id);
-               #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-                if (id == DAW::graphics::boostId)
-                {
-                    // A Boost toggle does not change graphic quality. Preserve
-                    // the visible strip caches and the live meter cadence.
-                    if (DAW::graphics::boost())
-                    {
-                        if (safe->trackList_) safe->trackList_->trimBoostCaches();
-                        if (safe->mixerPanel_) safe->mixerPanel_->trimBoostCaches();
-                    }
-                    safe->syncLiteBoost();
-                    __android_log_print (ANDROID_LOG_INFO, "APEX_BOOST", "enabled=%d quality=%d decorHz=%d",
-                        int(DAW::graphics::boost()), DAW::graphics::selectedId(), DAW::graphics::decorationHz(30));
-                }
-                else
+                if (safe->trackList_) safe->trackList_->graphicsQualityChanged();
+                if (safe->mixerPanel_) safe->mixerPanel_->graphicsQualityChanged();
+                if (safe->pluginSidePanel_) safe->pluginSidePanel_->repaint();
+               #if JUCE_ANDROID
+                __android_log_print(ANDROID_LOG_INFO, "APEX_PROFILE", "selected=%d effective=%s saved=%d",
+                    DAW::graphics::selectedId(), DAW::graphics::name(DAW::graphics::quality()), int(saved));
                #endif
-                {
-                    if (safe->trackList_) safe->trackList_->graphicsQualityChanged();
-                    if (safe->mixerPanel_) safe->mixerPanel_->graphicsQualityChanged();
-                    if (safe->pluginSidePanel_) safe->pluginSidePanel_->repaint();
-                   #if JUCE_ANDROID
-                    __android_log_print(ANDROID_LOG_INFO, "APEX_PROFILE", "selected=%d effective=%s saved=%d",
-                        DAW::graphics::selectedId(), DAW::graphics::name(DAW::graphics::quality()), int(saved));
-                   #endif
-                    safe->repaint();
-                }
+                safe->repaint();
                 if (!saved)
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                         "Graphics Quality", "Applied for this session only. Could not save the preference.");
@@ -4629,17 +4599,23 @@ MainComponent::MainComponent()
         const auto chain = appCore_.findPresetChain(id).lock();
         return chain && chain->getNumActiveSlots() > 0 ? 0 : -1;
     };
-    pluginSidePanel_->onFreezeTrackRequested = [this](const DAW::TrackID& id)
+    pluginSidePanel_->frozenThrough = [this](const DAW::TrackID& id)
+    {
+        return appCore_.getAudioEngine().freezes().frozenThrough(id);
+    };
+    auto freeze = [this](const DAW::TrackID& id, int through)
     {
         if (activeExportLifecycleGeneration_ != 0)
         {
-            if (exportRenderCore_ && exportRenderCore_->freezeTarget() == id)
+            if (through == 0 && exportRenderCore_ && exportRenderCore_->freezeTarget() == id)
                 exportRenderCore_->requestCancel();
             return;
         }
         auto* track = appCore_.getTrackManager().getTrack(id);
         auto chain = appCore_.findPresetChain(id).lock();
         if (!track || track->isMaster() || !chain) return;
+        if (through != 0 && (!chain->canFreezeThrough(through)
+            || appCore_.getAudioEngine().freezes().isFrozen(id))) return;
         auto& transport = appCore_.getTransport();
         if (transport.isRecording() || appCore_.getRecordingEngine().isRecording()
             || appCore_.isProjectStateRestoreSuspended())
@@ -4664,15 +4640,18 @@ MainComponent::MainComponent()
         if (chain->getNumActiveSlots() == 0) return;
         DAW::ExportSettings settings;
         settings.freezeTrack = id;
+        settings.freezeThrough = through;
         settings.freezeName = track->getName();
         settings.freezeBudget = store.remaining();
        #if JUCE_ANDROID
-        __android_log_print(ANDROID_LOG_INFO, "APEX_FREEZE", "action=render slots=%d role=%d",
-            chain->getNumActiveSlots(), static_cast<int>(track->getRole()));
+        __android_log_print(ANDROID_LOG_INFO, "APEX_FREEZE", "action=render slots=%d role=%d through=%d",
+            chain->getNumActiveSlots(), static_cast<int>(track->getRole()), through);
        #endif
         chain->closeAllEditors();
         startAudioExport(std::move(settings), {});
     };
+    pluginSidePanel_->onFreezeTrackRequested = [freeze](const DAW::TrackID& id) { freeze(id, 0); };
+    pluginSidePanel_->onFreezeThroughRequested = freeze;
     pluginSidePanel_->presetChain = [this](const DAW::TrackID& id) { return appCore_.findPresetChain(id); };
     pluginSidePanel_->onChainPresetLoaded = [this](DAW::PluginChainCore& chain, const juce::ValueTree& before,
                                                    const juce::ValueTree& after)
@@ -10524,10 +10503,6 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
                 validInputChannels);
         });
 
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE && defined(APEX_OBOE_BOOST_DELIVERY)
-    if (DAW::lite::finishDelivery (context.apexFramesRemaining, numSamples, context.apexDeliveryFrames))
-        boostHints_.completed (context.apexDeliveryStart, context.apexDeliveryFrames, appCore_.getCurrentSampleRate());
-   #endif
    #if JUCE_ANDROID && defined(APEX_OBOE_IDLE_RECOVERY)
     if (idleBefore && idleForInput())
         *context.apexIdleFrames += numSamples;
@@ -12046,20 +12021,9 @@ void MainComponent::positionChanged(DAW::SamplePosition newPosition)
         updateTimelineViewportContentBounds();
 }
 
-#if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-void MainComponent::syncLiteBoost()
-{
-    auto& transport = appCore_.getTransport();
-    boostHints_.setActive (DAW::graphics::boost()
-                           && (transport.isPlaying() || transport.isRecording()));
-}
-#endif
 
 void MainComponent::transportStateChanged()
 {
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-    syncLiteBoost();
-   #endif
     if (mixerPanel_ != nullptr)
     {
         auto& transport = appCore_.getTransport();

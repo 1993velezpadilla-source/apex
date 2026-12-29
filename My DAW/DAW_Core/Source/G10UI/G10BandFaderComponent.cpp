@@ -119,7 +119,7 @@ void G10BandFaderComponent::paint (juce::Graphics& g)
 {
     const int w = getWidth();
     const int x = w / 2;
-    if constexpr (G10Colors::lite)
+    if (G10Colors::lite())
     {
         const auto bounds = getLocalBounds().reduced (2, 1);
         g.setColour (G10Colors::panel());
@@ -161,7 +161,7 @@ void G10BandFaderComponent::paint (juce::Graphics& g)
         if (hgt > 0.5f)
         {
             const auto core = G10Colors::bandCore (bandIndex_);
-            g.setColour (G10Colors::lite
+            g.setColour (G10Colors::lite()
                 ? (core.getPerceivedBrightness() > 0.6f ? core : G10Colors::bandHalo (bandIndex_))
                 : core.withAlpha (0.35f));
             g.fillRect (juce::Rectangle<float> ((float) x - 1.0f, top, 2.0f, hgt));

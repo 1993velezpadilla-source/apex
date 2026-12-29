@@ -276,7 +276,7 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
     const double elapsedMs = timerStart - lastCablePresentationMs_;
     if (lastCablePresentationMs_ > 0.0 && elapsedMs < intervalMs)
         return;
-    if ((graphics::boost() || quality != graphics::Quality::High) && lastCablePresentationMs_ > 0.0)
+    if (quality != graphics::Quality::High && lastCablePresentationMs_ > 0.0)
         deltaSeconds = elapsedMs * 0.001;
     lastCablePresentationMs_ = timerStart;
 
