@@ -11,7 +11,7 @@ namespace
 using APEX::G10::G10ButterworthAA;
 using APEX::G10::G10OversamplerCore;
 
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
 template<int Factor>
 bool checkRate (double rate, unsigned& checked)
 {
@@ -63,7 +63,7 @@ bool checkRate (double rate, unsigned& checked)
 
 int main()
 {
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     unsigned checked = 0;
     for (int rate : { 8000, 44100, 48000, 96000, 192000, 384000 })
         if (! checkRate<2> (rate, checked) || ! checkRate<4> (rate, checked))
@@ -73,6 +73,6 @@ int main()
         }
     std::printf ("APEX_LITE_G10_AA_EXACT samples=%u\n", checked);
 #else
-    std::puts ("Lite oversampling test requires APEX_LITE=1");
+    std::puts ("Lite oversampling test requires APEX_DSP_OPTIMIZED=1");
 #endif
 }

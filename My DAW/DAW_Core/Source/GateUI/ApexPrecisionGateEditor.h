@@ -27,7 +27,12 @@ public:
         if(active==active_)return;
         active_=active;
         auto& clock=DAW::ApexPresentationClock::instance();
-        if(active){lastSequence_=processor_.getMeterSnapshot().sequence;idleSeconds_=1;clock.requestContinuousUpdate(this);}
+        if(active){
+            lastSequence_=processor_.getMeterSnapshot().sequence;
+            levels_.fill(-80.0f);next_=0;elapsed_=0;detector_=-80;reduction_=0;idleSeconds_=1;
+            running_=open_=false;
+            clock.requestContinuousUpdate(this);
+        }
         else {finishGesture();clock.releaseContinuousUpdate(this);}
     }
     juce::Rectangle<float> plotBounds() const {
@@ -133,9 +138,11 @@ private:
     bool active_=false,running_=false,open_=false,dragging_=false,gesture_=false;
 };
 
-class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
+class Editor final : public juce::AudioProcessorEditor, private juce::Timer,
+                     private juce::ComponentMovementWatcher {
 public:
-    explicit Editor(Processor& p):juce::AudioProcessorEditor(&p),processor_(p),history_(p,skin_) {
+    explicit Editor(Processor& p):juce::AudioProcessorEditor(&p),juce::ComponentMovementWatcher(this),
+                                  processor_(p),history_(p,skin_) {
         setOpaque(true);setLookAndFeel(&skin_);
         addAndMakeVisible(content_);
         content_.addAndMakeVisible(history_);
@@ -239,11 +246,17 @@ public:
         }
         content_.repaint();
     }
-    void visibilityChanged() override {
-        history_.setPresentationActive(isVisible());
-        if(isVisible())startTimerHz(20);else stopTimer();
-    }
 private:
+    // Embedded hosts can hide the panel without changing the editor's
+    // visible flag. Only keep a meter subscription while on screen.
+    void componentMovedOrResized(bool,bool) override {}
+    void componentPeerChanged() override {}
+    void componentVisibilityChanged() override {
+        const bool showing=isShowing();
+        history_.setPresentationActive(showing);
+        if(showing){updatePresetCaption();startTimerHz(20);}
+        else stopTimer();
+    }
     class Content final : public juce::Component {
     public:
         explicit Content(Editor& editor):editor_(editor){}

@@ -19,7 +19,7 @@ bool check(double sr, int count, int& checked) {
     std::uint32_t seed=49;
     auto random=[&](){seed=1664525u*seed+1013904223u;return float(seed>>8)*0x1p-24f;};
     double t=0;
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     Modulation::TapFrame frames[Modulation::tileSize];
     int next=0, prepared=0;
    #endif
@@ -32,7 +32,7 @@ bool check(double sr, int count, int& checked) {
         const float mix=sweep?100*random():77.f;
         const float dry[2]{random()-.5f,random()-.5f};
         float actual[2]{dry[0],dry[1]};
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         if (Modulation::canTile && !sweep) {
             if (next==prepared) {
                 next=0;

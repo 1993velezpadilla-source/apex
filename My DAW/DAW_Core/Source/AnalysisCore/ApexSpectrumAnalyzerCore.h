@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 
 #include <JuceHeader.h>
 
@@ -51,7 +52,7 @@ public:
             return false;
         }
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // At most two contiguous copies per channel. Publish both channels together.
         const auto offset = static_cast<int> (write & (kCapacity - 1));
         const auto first = std::min (numberOfSamples, kCapacity - offset);
@@ -98,7 +99,7 @@ public:
         const auto count = static_cast<int> (std::min (
             available, static_cast<std::uint32_t> (maximumSamples)));
         const auto start = write - static_cast<std::uint32_t> (count);
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         const auto offset = static_cast<int> (start & (kCapacity - 1));
         const auto first = std::min (count, kCapacity - offset);
         std::copy_n (left_.data() + offset, first, destinationLeft);

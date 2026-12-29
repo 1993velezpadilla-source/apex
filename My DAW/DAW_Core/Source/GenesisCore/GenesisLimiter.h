@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -48,7 +49,7 @@ public:
         // Monotone deque over [n-delay, n]. Ring slots are reused immediately
         // after expiry. Each index is inserted and removed at most once.
         if (head != tail && indices[head] == write) head = (head + 1) & mask;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Every peak at or below the ceiling requests exactly unity.
         // Such peaks can never displace a limiting peak. Keep the delay,
         // detector timing and both attack averages active on every frame.

@@ -1,5 +1,5 @@
-// Compile this file twice with the same compiler and flags (-std=c++17
-// -O3 -DAPEX_LITE=1), changing only -I"<checkout>/My DAW/DAW_Core/Source".
+// Build twice with -std=c++17 -O3 -I"My DAW/DAW_Core/Source", first with
+// -DAPEX_DSP_OPTIMIZED=0 and then with the shared production defaults.
 // Give each executable an output path, then compare the two files with cmp.
 // This offline test writes all samples and meter readings, including signed
 // zero. It uses deterministic calibration signals only, no session data.
@@ -13,10 +13,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
-
-#if !defined(APEX_LITE) || !APEX_LITE
-#error "Compile with APEX_LITE=1"
-#endif
 
 namespace {
 struct Output

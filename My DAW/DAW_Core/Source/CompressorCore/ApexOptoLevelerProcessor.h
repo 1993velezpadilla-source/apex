@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 
 // APEX Opto 2A — experimental native insert wrapper.
 // The DSP is an original optical-inspired prototype, NOT yet a measured
@@ -170,7 +171,7 @@ public:
         const bool requestedMonitoring = params_[Monitoring]->getUnits() > 0.5f;
         bool knownTransport = false;
         bool playing = false;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // Only latency mode changes need the transport state.
         if(requestedMonitoring!=monitoringActive_)
 #endif

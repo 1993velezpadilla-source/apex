@@ -86,6 +86,7 @@ def main() -> int:
         f"APEX_ANDROID_UI_BENCHMARK={int(args.benchmark_x86)}",
         f"APEX_ANDROID_GPU_ARRANGER={int(gpu_arranger)}",
         "APEX_ANDROID_DIRECT_TIMELINE=1",
+        "APEX_RUNTIME_PROFILES=1",
     ])
     if args.lite:
         defines.append("APEX_LITE=1")

@@ -68,6 +68,12 @@ public:
         blockSeconds_ = 0.f;
     }
 
+    void clearPresentation() noexcept
+    {
+        left_ = right_ = {};
+        lastTickMs_ = -1.;
+    }
+
     void setPeakWindow(float left, float right, bool fresh, float blockSeconds) noexcept
     {
         setLevels(left, right);

@@ -17,7 +17,7 @@ namespace DAW::graphics
                 clock.reset();
                 return true;
             }
-            return clock.due(juce::Time::getMillisecondCounterHiRes(), q);
+            return clock.due(juce::Time::getMillisecondCounterHiRes(), Quality::Medium);
         }
 
     private:

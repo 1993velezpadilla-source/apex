@@ -1,10 +1,12 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include "ApexLimiterCore.h"
 #include "ApexLimiterLoudness.h"
 #include "ApexLimiterOversampling.h"
 #include "ApexLimiterTruePeakReserve.h"
 #include "../MeteringCore/LufsMeterCore.h"
+#include "../MeteringCore/MixerPeakCore.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -157,7 +159,7 @@ public:
         const int dryCapacity=getLatencySamples()
                             +juce::jlimit(64,8192,juce::roundToInt(rate/100.0))+8;
         for(auto& ch:hostDry_)
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             ch.assign(factor>1?static_cast<size_t>(dryCapacity):0,0.0f);
 #else
             ch.assign(static_cast<size_t>(dryCapacity),0.0f);
@@ -171,6 +173,7 @@ public:
         loudnessRange_.store(0.0f,std::memory_order_relaxed);
         gainReduction_.store(0,std::memory_order_relaxed);
         for(auto& peak : peakOutput_) peak.store(0,std::memory_order_relaxed);
+        clearDisplayPeaks();
         peakInput_.store(0,std::memory_order_relaxed);
         // Fixed time-base (~100 history frames/second), independent of host
         // buffer size. Reinitialised outside the audio callback.
@@ -295,6 +298,9 @@ public:
         gainReduction_.store(blockReduction,std::memory_order_relaxed);
         for(size_t ch=0;ch<blockOutput.size();++ch)
             peakOutput_[ch].store(blockOutput[ch],std::memory_order_relaxed);
+        // Keep transient L/R maxima until the editor paints. meterOutput()
+        // remains the exact last callback for hosts and diagnostics.
+        displayPeaks_.push(blockOutput[0],blockOutput[1],float(total/getSampleRate()));
         peakInput_.store(blockInput,std::memory_order_relaxed);
     }
     int activeAudioOversampling() const noexcept
@@ -310,6 +316,13 @@ public:
     float meterShortTermLufs() const noexcept { return shortTermLufs_.load(std::memory_order_relaxed); }
     float meterIntegratedLufs() const noexcept { return integratedLufs_.load(std::memory_order_relaxed); }
     float meterLoudnessRange() const noexcept { return loudnessRange_.load(std::memory_order_relaxed); }
+    bool consumeDisplayPeaks(float& l,float& r,float& seconds) noexcept
+    { return displayPeaks_.consume(l,r,seconds); }
+    void clearDisplayPeaks() noexcept
+    {
+        float l,r,seconds;
+        consumeDisplayPeaks(l,r,seconds);
+    }
     float meterInput() const noexcept { return peakInput_.load(std::memory_order_relaxed); }
     float meterOutput(size_t channel) const noexcept { return peakOutput_[channel].load(std::memory_order_relaxed); }
     float meterOutput() const noexcept { return juce::jmax(meterOutput(0),meterOutput(1)); }
@@ -441,17 +454,17 @@ private:
     {
         const auto capacity=static_cast<int64_t>(hostDry_[0].size());
         if(capacity<=0)return;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         size_t slot=static_cast<size_t>(hostDryFrames_%capacity);
        #endif
         for(int i=0;i<frames;++i,++hostDryFrames_)
         {
-           #if !defined(APEX_LITE) || !APEX_LITE
+           #if !APEX_DSP_OPTIMIZED
             const size_t slot=static_cast<size_t>(hostDryFrames_%capacity);
            #endif
             hostDry_[0][slot]=std::isfinite(left[i])?left[i]:0.0f;
             if(right)hostDry_[1][slot]=std::isfinite(right[i])?right[i]:0.0f;
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             if(++slot==static_cast<size_t>(capacity))slot=0;
            #endif
         }
@@ -461,7 +474,7 @@ private:
     {
         const auto capacity=static_cast<int64_t>(hostDry_[0].size());
         if(capacity<=0)return;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         if(!bypass && hostBypassBlend_==0.0)return;
 #endif
         const int delay=getLatencySamples();
@@ -573,7 +586,7 @@ private:
     int64_t hostDryFrames_=0;
     double hostBypassBlend_=0.0,hostBypassCoeff_=0.0;
     LoudnessSummary summary_;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     // LoudnessSummary owns the stereo integrated and LRA gates. Only
     // momentary and short-term readings are requested from each channel.
     // Match LufsMeterCore's float boundary between K stages and the exact
@@ -652,6 +665,7 @@ private:
     std::atomic<float> integratedLufs_{-120},loudnessRange_{0};
     std::atomic<float> gainReduction_{0},peakInput_{0};
     std::array<std::atomic<float>,2> peakOutput_{{0.0f,0.0f}};
+    DAW::MixerPeakWindow displayPeaks_;
     std::atomic<float> displayFrameSeconds_{0.01f};
     std::array<std::atomic<float>,kDisplayHistory> displayInput_{};
     std::array<std::atomic<float>,kDisplayHistory> displayOutput_{};

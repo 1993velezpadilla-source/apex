@@ -1,11 +1,11 @@
-// Standalone C++17 regression probe, compile with -DAPEX_LITE=1 and
+// Standalone C++17 regression probe, compile with -DAPEX_DSP_OPTIMIZED=1 and
 // -I"My DAW/DAW_Core/Source". No project files or live audio are used.
 #include "RestorationCore/RestorationDsp.h"
 #include <cstdio>
 #include <cstring>
 
 int main() {
-#if defined(APEX_LITE) && APEX_LITE && (defined(__aarch64__) || defined(__SSE2__)) \
+#if APEX_DSP_OPTIMIZED && (defined(__aarch64__) || defined(__SSE2__)) \
     && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)) \
     && !defined(SIGNALSMITH_USE_ACCELERATE) && !defined(SIGNALSMITH_USE_IPP) \
     && !defined(SIGNALSMITH_USE_PFFFT) && !defined(SIGNALSMITH_USE_PFFFT_DOUBLE)

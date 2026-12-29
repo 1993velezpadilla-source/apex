@@ -11,7 +11,7 @@ inline void drawOrbGlass(juce::Graphics& g, juce::Point<float> centre, float rad
                          const BubblegumOrbDripCore::DripState& edge,
                          float glow, float light, bool active, double seconds)
 {
-    const bool detailed = graphics::quality() != graphics::Quality::Low;
+    const bool detailed = !::DAW::graphics::reduced();
     const float x = centre.x, y = centre.y, r = radius;
     const auto pink = juce::Colour(0xffff21ab), cyan = juce::Colour(0xff05eaff);
     const auto white = juce::Colours::white;

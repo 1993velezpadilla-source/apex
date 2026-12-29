@@ -1,11 +1,12 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <cstring>
 #include "../ThirdParty/signalsmith-linear/fft.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
-#if defined(APEX_LITE) && APEX_LITE && (defined(__aarch64__) || defined(__SSE2__)) \
+#if APEX_DSP_OPTIMIZED && (defined(__aarch64__) || defined(__SSE2__)) \
     && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)) \
     && !defined(SIGNALSMITH_USE_ACCELERATE) && !defined(SIGNALSMITH_USE_IPP) \
     && !defined(SIGNALSMITH_USE_PFFFT) && !defined(SIGNALSMITH_USE_PFFFT_DOUBLE)
@@ -27,14 +28,14 @@ public:
     void reset() {
         std::fill(clean.begin(),clean.end(),0.f); std::fill(original.begin(),original.end(),0.f);
         position=0; flatLength=0; pending=0;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         lastOriginal=0;
        #endif
     }
     int latency() const { return delay; }
     void tick(float x,float& dry,float& wet) {
         if(pending) { repair(x,pending); pending=0; }
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // repair() only changes the clean ring, so the last original
         // sample stays valid across edits, wraparound and host blocks.
         const float previous=lastOriginal;
@@ -42,7 +43,7 @@ public:
        #else
         const float previous=original[back(1)];
        #endif
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // The relative test rejects non-flat pairs, including silence.
         // Only the rare remaining candidates need the amplitude gate.
         if(std::abs(x-previous)<.000003f*std::abs(previous) && std::abs(previous)>=.015f)
@@ -77,7 +78,7 @@ private:
         }
     }
     int delay=0,position=0,flatLength=0,pending=0;
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     float lastOriginal=0;
    #endif
     std::vector<float> original,clean;
@@ -108,7 +109,7 @@ public:
         pos=(pos+1)%size;
         if(pos%hop==0) analyze(channels,detail);
     }
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Work on contiguous portions of the rings. Stop before every hop
     // and analyse exactly the same complete history as the sample path.
     template<class Mix>
@@ -133,7 +134,7 @@ public:
 private:
     void analyze(int channels,float detail) {
         std::array<float,bins> power{};
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Matching only the latest hop could collapse stereo history.
         // A preceding stereo tail still belongs to its own overlap ring.
         const bool shared = channels==2 && std::memcmp(input[0].data(),input[1].data(),size*sizeof(float))==0;
@@ -163,7 +164,7 @@ private:
         // Broadband flatness steers adaptation away from pitched foreground.
         // Room Lift tracks decaying peaks, so only Still Voice needs spectral flatness.
         float speed=0;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // The flatness of an all-zero spectrum is unity. Advance the
         // estimate and gain history as usual, without 254 log calls.
         if(mode==Mode::Noise && !active[0] && !active[1]) speed=learn;
@@ -196,7 +197,7 @@ private:
             }
             smooth[k]+=(gain-smooth[k])*(gain>smooth[k]?.73f:.32f);
         }
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         for(int c=0;c<spectra;++c) {
             if(!active[c]) continue;
             for(int k=0;k<bins;++k) { re[c][k]*=smooth[k]; im[c][k]*=smooth[k]; }
@@ -216,7 +217,7 @@ private:
         }
        #endif
     }
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     static bool concentrated(const std::array<float,bins>& power) {
         // AM-GM on equal halves bounds flatness by 2*sqrt(a*b)/(a+b)
         // for half sums a,b. A 100:1 ratio guarantees at most 0.199,
@@ -237,7 +238,7 @@ private:
     signalsmith::linear::SimpleRealFFT<float> fft;
    #endif
     std::array<std::array<float,size>,2> input{},overlap{};
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     std::array<std::array<float,bins>,2> re{},im{};
    #else
     std::array<std::array<std::complex<float>,bins>,2> spec{};

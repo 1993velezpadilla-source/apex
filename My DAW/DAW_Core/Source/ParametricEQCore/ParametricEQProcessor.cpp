@@ -1,3 +1,4 @@
+#include "../UtilityCore/PluginDspPolicy.h"
 #include "ParametricEQProcessor.h"
 #include "ParametricEQDenseLinearPhase.h"
 #include "../ParametricEQUI/ApexQ4Editor.h"
@@ -438,7 +439,7 @@ void ParametricEQParameter::setValue (float newValue)
         return;
     value_.store (std::clamp (newValue, 0.0f, 1.0f),
                   std::memory_order_relaxed);
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Keep concurrent publishers in one release sequence. A plain store
     // here could break the handoff from another parameter's writer.
     if (settingsDirty_ != nullptr)
@@ -673,7 +674,7 @@ Processor::Processor()
         auto parameter = std::make_unique<ParametricEQParameter> (
             juce::ParameterID (getParameterId (index), 1), name, kind,
             minimum, maximum, defaultValue);
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         parameter->settingsDirty_ = &settingsDirty_;
        #endif
         parameters_[static_cast<std::size_t> (index)] = parameter.get();
@@ -1048,7 +1049,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
     if (channels <= 0 || samples <= 0)
         return;
 
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Keep one consistent auto-gain choice for the input and output RMS windows.
     const bool useAutoGain = readOutputAutoGain();
     const float inputRmsDb = useAutoGain ? measureRmsDb (buffer, channels, samples) : -180.f;
@@ -1058,7 +1059,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
     analyzer_.pushPre (buffer, channels, samples);
 
     const bool bypassTarget = readBypassParameter();
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Skip the 24-band parameter scan between edits. Never consume an edit
     // during a filter crossfade: adoption can be deferred until it finishes.
     // Clear BEFORE reading so a racing write always requests another scan.
@@ -1133,7 +1134,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer,
         wetStateResetForBypass_ = true;
     }
 
-   #if !defined(APEX_LITE) || !APEX_LITE
+   #if !APEX_DSP_OPTIMIZED
     const bool useAutoGain = readOutputAutoGain();
    #endif
     applyOutputStage (buffer, channels, samples, inputRmsDb, useAutoGain,

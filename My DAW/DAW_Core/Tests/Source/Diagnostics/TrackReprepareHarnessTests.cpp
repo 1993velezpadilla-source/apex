@@ -1571,7 +1571,7 @@ public:
                         + "/" + juce::String ((int) hotState.connectionRampCount));
             expect (! coldState.engineWasPlaying && hotState.engineWasPlaying,
                     "only HOT state retains the unconsumed play-to-stop engine edge");
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             expectEquals ((int) coldState.clipAudioCacheCount, (int) hotState.clipAudioCacheCount,
                           "Lite prepared all clip snapshots before playback");
            #else

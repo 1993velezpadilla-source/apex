@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "SamplePeakMeterCore.h"
+#include "MixerPeakCore.h"
 #include "TruePeakMeterCore.h"
 #include "RmsMeterCore.h"
 #include "LufsMeterCore.h"
@@ -57,6 +58,8 @@ public:
                      numSamples);
     }
 
+    // DSP state belongs to the audio thread. The master strip consumes
+    // complete snapshots, independently of the mixer's peak window.
     Metrics getMetrics() const noexcept
     {
         Metrics m;
@@ -70,7 +73,40 @@ public:
     void setPreFaderMetrics(const Metrics& m) noexcept { preFaderMetrics_ = m; }
     void setPostFaderMetrics(const Metrics& m) noexcept { postFaderMetrics_ = m; }
 
+    void publishDisplay(float left, float right, float blockSeconds) noexcept
+    {
+        displayPeaks_.push(left, right, blockSeconds);
+        displays_[writer_] = postFaderMetrics_;
+        writer_ = exchange_.exchange(writer_ | pending, std::memory_order_acq_rel) & slotMask;
+    }
+
+    Metrics readDisplay(double nowMs) noexcept
+    {
+        if (exchange_.load(std::memory_order_acquire) & pending)
+            reader_ = exchange_.exchange(reader_, std::memory_order_acq_rel) & slotMask;
+        Metrics m = displays_[reader_];
+        float left, right, seconds;
+        const bool fresh = displayPeaks_.consume(left, right, seconds);
+        if (displayPeak_.missedFrames(nowMs)) displayPeak_ = {};
+        else displayPeak_.advance(nowMs, fresh, left, right, seconds);
+        m.left.samplePeak = displayPeak_.gain.left;
+        m.right.samplePeak = displayPeak_.gain.right;
+        m.left.samplePeakDb = MixerPeakReadout::decibels(m.left.samplePeak);
+        m.right.samplePeakDb = MixerPeakReadout::decibels(m.right.samplePeak);
+        return m;
+    }
+
 private:
+    // A slot is either private to the writer, private to the UI or in
+    // transit. No waiting, allocation or concurrent access to any slot.
+    static constexpr unsigned pending = 4u, slotMask = 3u;
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    Metrics displays_[3] {};
+    unsigned reader_ = 0, writer_ = 2;
+    std::atomic<unsigned> exchange_ { 1 };
+    MixerPeakWindow displayPeaks_;
+    MixerPeakReadout displayPeak_;
+
     void fillChannel(ChannelMetrics& m, int ch) const noexcept
     {
         m.samplePeak = samplePeak_[ch].getPeak();

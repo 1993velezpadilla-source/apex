@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -129,7 +130,7 @@ public:
             return;
         }
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // At the native rate, fully covered blocks already land on integer samples.
         // Preserve the interpolator for rate conversion, boundaries and edit ramps.
         if (correction && rate == correction->rate && remaining_ == 0 && frames > 0

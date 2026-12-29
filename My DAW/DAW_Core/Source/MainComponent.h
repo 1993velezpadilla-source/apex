@@ -137,6 +137,7 @@ public:
    #endif
    #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
     juce::Rectangle<int> androidUiBenchmarkBounds() const;
+    void enableAndroidSeekProbe();
    #endif
    #if JUCE_ANDROID && defined(APEX_ANDROID_GPU_ARRANGER) && APEX_ANDROID_GPU_ARRANGER
     void enableAndroidGpuPresentation();

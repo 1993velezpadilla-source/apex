@@ -125,7 +125,6 @@ private:
     int blinkNextMs_[10] = {};
     int schedulerElapsedMs_ = 0;
     bool pausedByParent_ = false;
-    bool skipLowAnalysisTick_ = false;
     double lastCurveRate_ = -1.0;
     juce::Rectangle<int> lastCurveBounds_;
     float lastCurveValues_[kNumParams - kHpf] {};

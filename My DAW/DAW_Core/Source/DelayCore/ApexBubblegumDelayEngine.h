@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 // APEX Bubblegum Delay — original delay DSP, not Waves source or an H-Delay emulation.
 // C++17 standalone engine. Allocate ONLY in prepare(), never in process().
 #include <algorithm>
@@ -70,13 +71,13 @@ public:
         smoothCoeff_=std::exp(-1.0/(rate_*0.008));
         timeCoeff_=std::exp(-1.0/(rate_*0.018));
         reset();
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         wrapped_=true; // prepare just cleared both channels
        #endif
     }
     void reset() noexcept
     {
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // The whole 16 second history is logically silent until rewritten.
         // Clearing both rings here would touch 6.15 MB at 48 kHz on a seek.
         wrapped_=false;
@@ -86,7 +87,7 @@ public:
         highpassState_.fill(0.0);
         lowpassState_.fill(0.0);
         lofiHold_.fill(0.0f);
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         heldColour_.fill(-1);
        #endif
         write_=0;
@@ -136,7 +137,7 @@ public:
         const bool highEnabled=settings_.highpassHz>20.01f;
         const bool lowEnabled=settings_.lowpassHz<19999.0f;
         const std::size_t length=ring_[0].size();
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Check the actual double recurrence, not a tolerance. Only a
         // fixed point can skip updates for the rest of this snapshot.
         const auto stationary=[](double now,double goal,double c) noexcept {
@@ -156,7 +157,7 @@ public:
        #else
         constexpr bool steady=false, clean=false;
        #endif
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // A settled, unmodulated stereo echo has one exact tap offset.
         // Keep the original fractional subtraction, wrap and interpolation:
         // advancing a rounded fraction across the ring can change a sample.
@@ -224,7 +225,7 @@ public:
             const std::size_t b=a+1==length ? 0 : a+1;
             const float fraction=static_cast<float>(pos-static_cast<double>(a));
             const auto read=[&](int ch,std::size_t index) noexcept {
-               #if defined(APEX_LITE) && APEX_LITE
+               #if APEX_DSP_OPTIMIZED
                 if(!wrapped_ && index>=write_) return 0.0f;
                #endif
                 return ring_[ch][index];
@@ -248,14 +249,14 @@ public:
             }
             ring_[0][write_]=boundFeedback(feedL);
             if(stereo) ring_[1][write_]=boundFeedback(feedR);
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             else if(!wrapped_) ring_[1][write_]=0.0f; // mono since reset
            #endif
             ++write_;
             if(write_==length)
             {
                 write_=0;
-               #if defined(APEX_LITE) && APEX_LITE
+               #if APEX_DSP_OPTIMIZED
                 wrapped_=true;
                #endif
             }
@@ -307,11 +308,11 @@ private:
             if((sampleCounter_&3u)==0)
             {
                 lofiHold_[ch]=static_cast<float>(std::round(x*2048.0)/2048.0);
-               #if defined(APEX_LITE) && APEX_LITE
+               #if APEX_DSP_OPTIMIZED
                 heldColour_[ch]=-1;
                #endif
             }
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             // LoFi holds for four samples. The filters above still advance,
             // but only the analog setting can change the held output.
             if(heldColour_[ch]==settings_.analog) return heldValue_[ch];
@@ -324,7 +325,7 @@ private:
             x=std::tanh(x*drive)/normalizer;
         }
         const float out=finite(static_cast<float>(x));
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         if(settings_.lofi) { heldColour_[ch]=settings_.analog; heldValue_[ch]=out; }
        #endif
         return out;
@@ -347,7 +348,7 @@ private:
     double bypassBlend_=1.0,phase_=0.0;
     std::size_t write_=0;
     std::uint64_t sampleCounter_=0;
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     bool wrapped_=false;
     std::array<int,2> heldColour_ {};
     std::array<float,2> heldValue_ {};

@@ -3,8 +3,8 @@
 #include <cstdio>
 #include <cassert>
 
-#if !defined(APEX_LITE) || !APEX_LITE
-#error Compile with -DAPEX_LITE=1
+#if !APEX_DSP_OPTIMIZED
+#error Compile with -DAPEX_DSP_OPTIMIZED=1
 #endif
 
 int main()

@@ -1,3 +1,4 @@
+#include "../UICore/GraphicsQuality.h"
 #include "BubblegumCableRenderCore.h"
 
 namespace bubblegum
@@ -176,14 +177,8 @@ namespace bubblegum
 
         // ── Visibility filter ─────────────────────────────────────────────────
         std::vector<CableWorldSnapshot> visible;
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-        // The mobile painter consumes visible routes directly. Lite checks
-        // visibility in the paint loop to avoid a second vector every frame.
-        constexpr bool direct = true;
-       #else
-        constexpr bool direct = false;
-       #endif
-        if constexpr (!direct)
+        const bool direct = ::DAW::graphics::isLite();
+        if (!direct)
         {
             visible.reserve(snapshots.size());
 
@@ -207,7 +202,7 @@ namespace bubblegum
         // does not touch audio DSP, sidechain state or send automation.
         for (const auto& snapshot : direct ? snapshots : visible)
         {
-            if constexpr (direct)
+            if (direct)
             {
                 if (!visibilityCore.shouldRenderSnapshot(snapshot, visibilityInputs))
                     continue;
@@ -229,7 +224,7 @@ namespace bubblegum
                               ? 0.32f : 0.92f;
             const auto accent = snapshot.isMasterTarget
                 ? juce::Colour(0xffff4da1) : juce::Colour(0xffae6aff);
-            if constexpr (!direct)
+            if (!direct)
             {
                 g.setColour(juce::Colours::black.withAlpha(alpha * 0.88f));
                 g.strokePath(cable, juce::PathStrokeType(7.0f,

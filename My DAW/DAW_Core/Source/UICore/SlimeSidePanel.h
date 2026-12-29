@@ -1,7 +1,6 @@
 #pragma once
-#if defined(APEX_LITE) && APEX_LITE
+#include "GraphicsQuality.h"
 #include "ApexLitePaint.h"
-#endif
 
 #include <JuceHeader.h>
 #include "FxHologram.h"
@@ -203,28 +202,34 @@ inline void SlimeSidePanel::closePanel()
 {
     if (isOpen())
     {
-       #if defined(APEX_LITE) && APEX_LITE
-        setAnimationState(0.f);
-       #else
-        state_ = VisualState::Closing;
-        startTimer(kTimerIntervalMs);
-       #endif
+        if (::DAW::graphics::isLite())
+        {
+            setAnimationState(0.f);
+        }
+        else
+        {
+            state_ = VisualState::Closing;
+            startTimer(kTimerIntervalMs);
+        }
     }
 }
 
 inline void SlimeSidePanel::openPanel()
 {
     if (isOpen()) return;
-   #if defined(APEX_LITE) && APEX_LITE
-    // Place the real rack and its hit targets immediately. On slow Canvas
-    // devices the intermediate droplet can hide controls for many ticks.
-    setAnimationState(1.f);
-   #else
-    prepareOpenBounds();
-    state_ = VisualState::Opening;
-    syncBoundsAndContent();
-    startTimer(kTimerIntervalMs);
-   #endif
+    if (::DAW::graphics::isLite())
+    {
+        // Place the real rack and its hit targets immediately. On slow Canvas
+        // devices the intermediate droplet can hide controls for many ticks.
+        setAnimationState(1.f);
+    }
+    else
+    {
+        prepareOpenBounds();
+        state_ = VisualState::Opening;
+        syncBoundsAndContent();
+        startTimer(kTimerIntervalMs);
+    }
 }
 
 inline void SlimeSidePanel::setAttachmentMode(AttachmentMode m)
@@ -361,77 +366,80 @@ inline void SlimeSidePanel::paint(juce::Graphics& g)
     const auto b = currentPath_.getBounds();
     if (b.isEmpty()) return;
     const float x = b.getX(), y = b.getY(), w = b.getWidth(), h = b.getHeight();
-#if defined(APEX_LITE) && APEX_LITE
-    g.setColour(lite::panel);
-    g.fillPath(currentPath_);
-    g.setColour(lite::rose);
-    g.strokePath(currentPath_, juce::PathStrokeType(1.25f));
-    if (animationT_ < .14f)
-        fxglass::eye(g, b.withSizeKeepingCentre(w*.78f, w*.306f));
-#else
-    const auto rose = juce::Colour(0xffff24ab), ice = juce::Colour(0xff0aeaff);
-    const auto violet = juce::Colour(0xff944aff);
-    const bool tiny = animationT_ < .14f;
-    const auto edge = [&](float width, float alpha)
+    if (::DAW::graphics::isLite())
     {
-        juce::ColourGradient rim(rose, x, y + h*.24f, ice, x + w, y + h*.68f, false);
-        rim.addColour(.18, juce::Colour(0xffff53d8));
-        rim.addColour(.42, violet);
-        rim.addColour(.68, juce::Colour(0xff656bff));
-        rim.addColour(.91, juce::Colour(0xff58faff));
-        rim.multiplyOpacity(alpha);
-        g.setGradientFill(rim);
-        g.strokePath(currentPath_, juce::PathStrokeType(width));
-    };
-    const auto light = [&](juce::Colour c, float u, float v, float radius, float alpha)
-    {
-        const float cx = x + u*w, cy = y + v*h, r = radius*w;
-        g.setGradientFill(juce::ColourGradient(c.withAlpha(alpha),cx,cy,
-                          c.withAlpha(0.f),cx+r,cy,true));
-        g.fillEllipse(cx-r,cy-r,r*2.f,r*2.f);
-    };
-    edge(7.f, .10f);
-    edge(4.f, .13f);
-    juce::ColourGradient body(juce::Colour(0xfc211027), x,y,
-                              juce::Colour(0xfd060a19), x+w*.38f,y+h, false);
-    body.addColour(.28, juce::Colour(0xfd0b0a19));
-    body.addColour(.70, juce::Colour(0xfd0c091c));
-    g.setGradientFill(body);
-    g.fillPath(currentPath_);
-    {
-        juce::Graphics::ScopedSaveState clip(g);
-        g.reduceClipRegion(currentPath_);
-        light(rose, .06f,.01f,.39f,.18f);
-        light(rose, .08f,.87f,.27f,.13f);
-        light(violet, .86f,.05f,.33f,.17f);
-        light(ice, .96f,.83f,.31f,.15f);
-        light(violet, .53f,1.08f,.27f,.18f);
-        edge(tiny ? 10.f : 32.f,.018f);
-        edge(tiny ? 6.f : 20.f,.026f);
-        edge(tiny ? 3.f : 12.f,.050f);
-        edge(tiny ? 3.f : 8.f,.061f);
-        edge(5.f,.13f);
-        light(rose,.01f,.22f,.09f,.26f);
-        light(ice,.97f,.53f,.095f,.20f);
+        g.setColour(lite::panel);
+        g.fillPath(currentPath_);
+        g.setColour(lite::rose);
+        g.strokePath(currentPath_, juce::PathStrokeType(1.25f));
+        if (animationT_ < .14f)
+            fxglass::eye(g, b.withSizeKeepingCentre(w*.78f, w*.306f));
     }
-    edge(1.25f, .98f);
-    g.setColour(juce::Colours::white.withAlpha(.51f));
-    g.strokePath(currentPath_, juce::PathStrokeType(.45f));
-    // Small specular catches follow the rim as the drop expands.
-    for (int index : {1, 5, 8, 13, 17})
+    else
     {
-        const auto point = currentPts_.pts[index];
-        const float u = (point.x-x)/w, v = (point.y-y)/h;
-        light(index < 6 || index == 17 ? rose : ice,u,v,tiny ? .10f : .047f,.26f);
-        light(juce::Colours::white,u,v,tiny ? .035f : .012f,.84f);
+        const auto rose = juce::Colour(0xffff24ab), ice = juce::Colour(0xff0aeaff);
+        const auto violet = juce::Colour(0xff944aff);
+        const bool tiny = animationT_ < .14f;
+        const auto edge = [&](float width, float alpha)
+        {
+            juce::ColourGradient rim(rose, x, y + h*.24f, ice, x + w, y + h*.68f, false);
+            rim.addColour(.18, juce::Colour(0xffff53d8));
+            rim.addColour(.42, violet);
+            rim.addColour(.68, juce::Colour(0xff656bff));
+            rim.addColour(.91, juce::Colour(0xff58faff));
+            rim.multiplyOpacity(alpha);
+            g.setGradientFill(rim);
+            g.strokePath(currentPath_, juce::PathStrokeType(width));
+        };
+        const auto light = [&](juce::Colour c, float u, float v, float radius, float alpha)
+        {
+            const float cx = x + u*w, cy = y + v*h, r = radius*w;
+            g.setGradientFill(juce::ColourGradient(c.withAlpha(alpha),cx,cy,
+                              c.withAlpha(0.f),cx+r,cy,true));
+            g.fillEllipse(cx-r,cy-r,r*2.f,r*2.f);
+        };
+        edge(7.f, .10f);
+        edge(4.f, .13f);
+        juce::ColourGradient body(juce::Colour(0xfc211027), x,y,
+                                  juce::Colour(0xfd060a19), x+w*.38f,y+h, false);
+        body.addColour(.28, juce::Colour(0xfd0b0a19));
+        body.addColour(.70, juce::Colour(0xfd0c091c));
+        g.setGradientFill(body);
+        g.fillPath(currentPath_);
+        {
+            juce::Graphics::ScopedSaveState clip(g);
+            g.reduceClipRegion(currentPath_);
+            light(rose, .06f,.01f,.39f,.18f);
+            light(rose, .08f,.87f,.27f,.13f);
+            light(violet, .86f,.05f,.33f,.17f);
+            light(ice, .96f,.83f,.31f,.15f);
+            light(violet, .53f,1.08f,.27f,.18f);
+            edge(tiny ? 10.f : 32.f,.018f);
+            edge(tiny ? 6.f : 20.f,.026f);
+            edge(tiny ? 3.f : 12.f,.050f);
+            edge(tiny ? 3.f : 8.f,.061f);
+            edge(5.f,.13f);
+            light(rose,.01f,.22f,.09f,.26f);
+            light(ice,.97f,.53f,.095f,.20f);
+        }
+        edge(1.25f, .98f);
+        g.setColour(juce::Colours::white.withAlpha(.51f));
+        g.strokePath(currentPath_, juce::PathStrokeType(.45f));
+        // Small specular catches follow the rim as the drop expands.
+        for (int index : {1, 5, 8, 13, 17})
+        {
+            const auto point = currentPts_.pts[index];
+            const float u = (point.x-x)/w, v = (point.y-y)/h;
+            light(index < 6 || index == 17 ? rose : ice,u,v,tiny ? .10f : .047f,.26f);
+            light(juce::Colours::white,u,v,tiny ? .035f : .012f,.84f);
+        }
+        if (tiny)
+        {
+            const auto c = b.getCentre();
+            light(violet,.5f,.55f,.51f,.36f);
+            fxglass::eye(g, {c.x-w*.39f, c.y-h*.116f, w*.78f, w*.306f});
+        }
     }
-    if (tiny)
-    {
-        const auto c = b.getCentre();
-        light(violet,.5f,.55f,.51f,.36f);
-        fxglass::eye(g, {c.x-w*.39f, c.y-h*.116f, w*.78f, w*.306f});
-    }
-#endif
 }
 
 inline void SlimeSidePanel::resized()

@@ -224,7 +224,7 @@ public:
         // JUCE changes the image cache without forcing a repaint. Restore
         // the full header after a pinch, including on unbuffered take rows.
         if (enabled && !headerImageBufferRequested_ && inlineMixer_ == nullptr
-            && graphics::quality() == graphics::Quality::Low)
+            && ::DAW::graphics::reduced())
             repaint(0, 0, getWidth(), getPrimaryHeight());
        #endif
         headerImageBufferRequested_=enabled;
@@ -485,8 +485,8 @@ public:
     bool needsPresentationTick() const
     {
         if (inlineMixer_ != nullptr) return true;
-        if (graphics::quality() == graphics::Quality::Low) return false;
-        return (!hardware::liteHardware && selected_ && !quickSendModeActive_)
+        if (::DAW::graphics::reduced()) return false;
+        return (!hardware::liteHardware() && selected_ && !quickSendModeActive_)
             || (foldedNumber_ < 0 && (track_.isMaster()
                 || (!automationBounds_.isEmpty() && hasTrackAutomation())));
     }
@@ -503,7 +503,7 @@ public:
         if (!isShowing()) return false;
         if (inlineMixer_ != nullptr) return tickInlineMeter();
         const auto quality = graphics::quality();
-        if (quality == graphics::Quality::Low) return false;
+        if (::DAW::graphics::reduced(quality)) return false;
         const float dt = (float) juce::jlimit(0.0, 0.25, deltaSeconds);
 
         const auto now = juce::Time::getMillisecondCounter();
@@ -520,7 +520,7 @@ public:
         }
        #endif
         const auto oldPulse = selectionPulse_;
-        if (!hardware::liteHardware && selected_ && !quickSendModeActive_ && selectionPulse_.advance(pulseTime))
+        if (!hardware::liteHardware() && selected_ && !quickSendModeActive_ && selectionPulse_.advance(pulseTime))
         {
             const auto band = getLocalBounds().withHeight(getPrimaryHeight());
             hardware::bezel::rowRim((float)getWidth(), (float)band.getHeight(), true)
@@ -604,32 +604,35 @@ public:
             {
                 const auto tint = master ? masterAccentColour() : track_.getColor();
                 const bool selected = selected_ && !quickSendModeActive_;
-               #if defined(APEX_LITE) && APEX_LITE
-                // A single solid strip is cheap even during a vertical pinch.
-                hardware::headerChassis(g, lane.getWidth(), primaryHeight, tint, selected);
-               #else
-               #if JUCE_ANDROID
-                // During a vertical pinch each intermediate row height would
-                // rebuild all the metal gradients. Keep its silhouette,
-                // selection and live controls until HeightZoomPaint settles.
-                if (!headerImageBufferRequested_ && graphics::quality() == graphics::Quality::Low)
+                if (::DAW::graphics::isLite())
                 {
-                    const auto outline = hardware::bezel::rowRim((float)lane.getWidth(),
-                                                                 (float)primaryHeight, true).path();
-                    g.setColour(juce::Colour(0xff19191e));
-                    g.fillPath(outline);
-                    g.setColour(selected ? champagne::highlight() : tint.withAlpha(0.72f));
-                    g.strokePath(outline, juce::PathStrokeType(selected ? 2.0f : 1.0f));
+                    // A single solid strip is cheap even during a vertical pinch.
+                    hardware::headerChassis(g, lane.getWidth(), primaryHeight, tint, selected);
                 }
                 else
-               #endif
                 {
-                    headerFace_.paint(g, lane.getWidth(), primaryHeight, tint, selected,
+               #if JUCE_ANDROID
+                    // During a vertical pinch each intermediate row height would
+                    // rebuild all the metal gradients. Keep its silhouette,
+                    // selection and live controls until HeightZoomPaint settles.
+                    if (!headerImageBufferRequested_ && ::DAW::graphics::reduced())
+                    {
+                        const auto outline = hardware::bezel::rowRim((float)lane.getWidth(),
+                                                                     (float)primaryHeight, true).path();
+                        g.setColour(juce::Colour(0xff19191e));
+                        g.fillPath(outline);
+                        g.setColour(selected ? champagne::highlight() : tint.withAlpha(0.72f));
+                        g.strokePath(outline, juce::PathStrokeType(selected ? 2.0f : 1.0f));
+                    }
+                    else
+                   #endif
+                    {
+                        headerFace_.paint(g, lane.getWidth(), primaryHeight, tint, selected,
                                       headerImageBufferRequested_ && (selected || master)
-                                          && graphics::quality() != graphics::Quality::Low,
-                                      selectionPulse_);
+                                          && !::DAW::graphics::reduced(),
+                                          selectionPulse_);
+                    }
                 }
-               #endif
                 if (foldedNumber_ >= 0)
                 {
                     g.setColour(selected ? champagne::highlight() : a.color.textPrimary);
@@ -666,7 +669,7 @@ public:
             auto pinkCol = a.color.pink;
             auto rowBounds = bounds;
 
-            if (graphics::quality() != graphics::Quality::Low)
+            if (!::DAW::graphics::reduced())
             {
                 // Source: outer glow halo
                 g.setColour(pinkCol.withAlpha(0.08f));
@@ -696,7 +699,7 @@ public:
             g.setColour(pinkCol.withAlpha(0.25f * intensity));
             g.drawRect(rowBounds.reduced(0.5f), 1.f);
 
-            if (graphics::quality() != graphics::Quality::Low)
+            if (!::DAW::graphics::reduced())
             {
                 // Left edge glow
                 g.setColour(pinkCol.withAlpha(0.40f * intensity));
@@ -719,7 +722,7 @@ public:
              auto goldCol = juce::Colour(0xFFFFC94D);
              auto rowBounds = bounds;
 
-             if (graphics::quality() != graphics::Quality::Low)
+             if (!::DAW::graphics::reduced())
              {
                  // Outer glow halo
                  g.setColour(goldCol.withAlpha(0.10f));
@@ -756,7 +759,7 @@ public:
              auto cyanCol = juce::Colour(0xFF00FFFF);
              auto rowBounds = bounds;
 
-             if (graphics::quality() != graphics::Quality::Low)
+             if (!::DAW::graphics::reduced())
              {
                  // Outer glow halo
                  g.setColour(cyanCol.withAlpha(0.15f));
@@ -817,7 +820,7 @@ public:
             else if (master)
             {
                 if (g.clipRegionIntersects(masterEyeBounds_.getSmallestIntegerContainer()))
-                    hardware::apexEye(g, masterEyeBounds_, graphics::quality() == graphics::Quality::Low ? 1.f : masterLid_);
+                    hardware::apexEye(g, masterEyeBounds_, ::DAW::graphics::reduced() ? 1.f : masterLid_);
             }
             else
             {
@@ -2477,7 +2480,7 @@ public:
         g.reduceClipRegion(bounds.getSmallestIntegerContainer());
         const auto b = bounds.withSizeKeepingCentre(bounds.getWidth() - 1.f,
                                                       juce::jmin(28.f, bounds.getHeight() * .83f));
-        if constexpr (hardware::liteHardware)
+        if (hardware::liteHardware())
         {
             g.setColour(hovered ? accent : juce::Colour(0xff424755));
             g.fillRect(b);
@@ -2612,7 +2615,7 @@ public:
         // visible but empty lane. It remains inside the key's hit target.
         if (hasTrackAutomation())
         {
-            const float alpha = visible || muted ? .95f : graphics::quality() == graphics::Quality::Low
+            const float alpha = visible || muted ? .95f : ::DAW::graphics::reduced()
                 ? .79f : .58f + .42f * (.5f + .5f * std::sin(autoPulsePhase_));
             const float y = face.getBottom() - .15f * face.getHeight();
             g.setColour(accent.interpolatedWith(juce::Colours::white, .18f).withAlpha(alpha));
@@ -3379,7 +3382,7 @@ public:
                         getWidth(), targetRow->getHeight()).toFloat();
                     const auto folderBrown = Theme::getInstance().apex.color.folderTimber;
 
-                    if (graphics::quality() != graphics::Quality::Low)
+                    if (!::DAW::graphics::reduced())
                     {
                         // Outer glow halo
                         for (int i = 3; i >= 1; --i)

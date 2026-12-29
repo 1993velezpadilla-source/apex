@@ -13,7 +13,7 @@ inline void matrixSwitch(G& g, Box hit, bool matrix, bool hot, bool pressed)
     const auto x = box.getX(), y = box.getCentreY();
     const bool text = box.getWidth() > 56.f;
     const float cx = text ? x + 11.f : box.getCentreX();
-    if constexpr (hardware::liteHardware)
+    if (hardware::liteHardware())
     {
         g.setColour(Ink(hot || pressed ? 0xffff4788 : 0xff424755));
         g.fillRect(box);
@@ -66,7 +66,7 @@ inline void matrixSource(G& g, Box frame, Box rows, int number, const juce::Stri
     g.reduceClipRegion(frame.toNearestInt());
     lens(g,frame,true);
     // Scrolling a destination row cannot change the card header.
-    if constexpr (hardware::liteHardware)
+    if (hardware::liteHardware())
         if (!g.clipRegionIntersects(frame.withHeight(66.f).getSmallestIntegerContainer())) return;
     const auto x=frame.getX(), y=frame.getY();
     const auto ink=accent.withAlpha(1.f).withMultipliedBrightness(1.38f);
@@ -92,7 +92,7 @@ inline void matrixSource(G& g, Box frame, Box rows, int number, const juce::Stri
     if (frame.getRight()>left+16.f)
         g.drawFittedText(name,Box(left,y+11.f,frame.getRight()-left-16.f,24.f).toNearestInt(),
                          juce::Justification::centredLeft,1,.83f);
-    if constexpr (hardware::liteHardware)
+    if (hardware::liteHardware())
     {
         g.setColour(Ink(0xffff4788));
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,7 +32,7 @@ public:
         std::array<float,2400> smoothed{};
         for (int i=1;i<n-1;++i) smoothed[i]=raw(i-1)+2*raw(i)+raw(i+1);
         std::array<double, 130> score{};
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Work on four adjacent lags together. Each dot product and
         // sum of squares still accumulates samples in the original order.
         // The reference energy always starts at index zero, so each

@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 // APEX Reverie: original modulated 8-line Hadamard FDN algorithmic reverb.
 // Pure C++17 DSP; prepare() owns all allocation. process() is realtime safe.
 // Inspired by published FDN/diffusion techniques, not a third-party code port.
@@ -26,7 +27,7 @@ class Engine final
     {
         std::vector<float> samples;
         int write = 0;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Rings never resize between prepare calls. Reuse their length for
         // fractional tap bounds and write wrap without dropping either guard.
         int length = 0;
@@ -35,13 +36,13 @@ class Engine final
         {
             samples.assign(static_cast<size_t>(capacity),0.0f);
             write=0;
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             length=capacity;
            #endif
         }
         int ringSize() const noexcept
         {
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             return length;
            #else
             return static_cast<int>(samples.size());
@@ -78,7 +79,7 @@ class Engine final
         Delay line;
         float process(float input,float feedback) noexcept
         {
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             // This diffuser always taps exactly one full ring before
             // writing. No fractional offset or interpolation is involved.
             const float old=line.samples[static_cast<size_t>(line.write)];
@@ -136,7 +137,7 @@ public:
         s.ducking=clamp(s.ducking,0.0f,1.0f);
         // The audio host supplies a full snapshot every callback. Mixing,
         // ducking, width and modulation do not change the filter poles or FDN.
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         const bool reuseNetwork=coefficientsReady_ && settings_.mode==s.mode
             && settings_.size==s.size && settings_.decaySeconds==s.decaySeconds;
        #endif
@@ -148,7 +149,7 @@ public:
         if(reuse) return;
         coefficientsReady_=true;
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // prepare() invalidates coefficients on every sample rate change.
         if (!reuseNetwork)
        #endif
@@ -214,7 +215,7 @@ public:
         {
             smoothedDelay_[i]+=smoothAlpha_*(delayTargets_[i]-smoothedDelay_[i]);
             phase_[i]+=phaseSteps_[i];
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             phase_[i]-=phase_[i]>=1.0f?1.0f:0.0f;
         }
         for(int i=0;i<8;++i)
@@ -226,7 +227,7 @@ public:
             const float wobble=settings_.modulation==0.f ? 0.f : std::sin(6.283185307179586f*phase_[i])
                 *settings_.modulation*static_cast<float>(sampleRate_)
                 *0.00022f*(settings_.era==2?0.75f:1.0f);
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             taps[i]=smoothedDelay_[i]+wobble;
         }
         // All eight feedback lines are prepared together and advance once
@@ -260,7 +261,7 @@ public:
 
         // Normalized 8x8 Hadamard feedback mixing (orthogonal, bounded).
         std::array<float,8> mixed=taps;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Fixed eight-line butterfly. Keep the three sum/difference stages in order.
         const auto butterfly=[&mixed](int a,int b) noexcept
         {
@@ -293,7 +294,7 @@ public:
         // Four decorrelated early reflections per channel (no other buffers).
         constexpr float erMs[4]={8.7f,19.3f,37.9f,59.1f};
         float erL=0,erR=0;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Both predelay lines advance in lockstep. Compute all eight
         // fractional read positions before gathering their stereo samples.
         float reflections[8];

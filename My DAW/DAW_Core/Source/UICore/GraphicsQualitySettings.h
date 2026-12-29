@@ -65,6 +65,9 @@ namespace DAW::graphics
                                    deviceModel().equalsIgnoreCase ("SM-P610"));
         }();
         return detected;
+       #elif JUCE_IOS
+        static const auto totalMiB = juce::SystemStats::getMemorySizeInMegabytes();
+        return totalMiB > 0 && totalMiB <= 4096 ? Quality::Lite : Quality::High;
        #else
         return Quality::High;
        #endif
@@ -72,12 +75,16 @@ namespace DAW::graphics
 
     inline void restoreQuality()
     {
+        // The boot view and DAW share a single preference read per launch.
+        static bool restored = false;
+        if (restored) return;
+        restored = true;
         juce::PropertiesFile settings (settingsOptions());
        #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
         boostEnabled.store (settings.getBoolValue ("audioBoost", false), std::memory_order_relaxed);
        #endif
         const auto saved = settings.getValue ("graphicsQuality").toStdString();
-       #if JUCE_ANDROID
+       #if JUCE_ANDROID || JUCE_IOS
         select (preferenceId (saved, true), deviceDefault());
        #else
         select (preferenceId (saved, false), Quality::High);

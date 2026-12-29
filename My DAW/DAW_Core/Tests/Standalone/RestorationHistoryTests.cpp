@@ -23,7 +23,7 @@ int main() {
     std::mt19937 rng(83);
     for (int rate : {32000, 44100, 48000, 96000, 192000}) {
         for (auto mode : {Mode::Noise, Mode::Room}) {
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             // Alternate contiguous reads with per-frame processing like
             // an automation ramp starting or ending partway through a hop.
             SpectralRepair block(mode), scalar(mode);

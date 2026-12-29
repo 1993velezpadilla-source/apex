@@ -13,7 +13,7 @@
 #include "../RecordingCore/LiveRecordWaveformCore.h"
 #include <atomic>
 #include <cmath>
-#if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+#if JUCE_ANDROID
  #include "../../../../Android/Source/ApexOboePlayback.h"
 #endif
 
@@ -236,11 +236,55 @@ public:
     }
     float getPeakLevelLeft() const  { return peakLevelLeft_.load(std::memory_order_relaxed); }
     float getPeakLevelRight() const { return peakLevelRight_.load(std::memory_order_relaxed); }
-    float getPendingPeakLevel() const noexcept { return mixerPeaks_.maximum(); }
-    bool hasPendingPeakLevel() const noexcept { return getPendingPeakLevel() > 0.0f; }
-    bool consumePeakLevels(float& left, float& right, float& blockSeconds) noexcept
+    // A dedicated pre-fader FX OUT tap. Only the strip selected in the FX
+    // panel needs an additional scan. The UI renews demand and the audio
+    // thread lets it expire even if a window is destroyed without notification.
+    float readFxOutputDb() noexcept
     {
-        return mixerPeaks_.consume(left, right, blockSeconds);
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        float l, r, seconds;
+        const bool fresh = fxOutput_.consume(l, r, seconds);
+        if (fxReading_.missedFrames(now)) fxReading_ = {};
+        else fxReading_.advance(now, fresh, l, r, seconds);
+        fxFramesWanted_.store(24000, std::memory_order_relaxed);
+        return fxReading_.db();
+    }
+    void publishFxOutput(const float* left, const float* right, int samples, float seconds) noexcept
+    {
+        if (samples <= 0 || fxFramesWanted_.load(std::memory_order_relaxed) <= 0) return;
+        fxFramesWanted_.fetch_sub(samples, std::memory_order_relaxed);
+        const auto peak = [samples](const float* data)
+        {
+            const auto range = juce::FloatVectorOperations::findMinAndMax(data, samples);
+            return std::max(std::abs(range.getStart()), std::abs(range.getEnd()));
+        };
+        fxOutput_.push(peak(left), peak(right), seconds);
+    }
+
+    float getPendingPeakLevel() const noexcept
+    {
+        return std::max(mixerPeaks_.maximum(), previewPeaks_.maximum());
+    }
+    bool hasPendingPeakLevel() const noexcept { return getPendingPeakLevel() > 0.0f; }
+    bool consumePeakLevels(float& left, float& right, float& blockSeconds,
+                           float* outputOnly = nullptr) noexcept
+    {
+        const bool fresh = mixerPeaks_.consume(left, right, blockSeconds);
+        if (outputOnly) *outputOnly = std::max(left, right);
+        // Preserve the armed, monitor-off mic preview in its LED ladder.
+        // That signal never enters the channel or its numeric output level.
+        if (previewPeaks_.maximum() > 0.f)
+        {
+            float inL, inR, duration;
+            if (previewPeaks_.consume(inL, inR, duration))
+            {
+                left = std::max(left, inL);
+                right = std::max(right, inR);
+                if (!fresh) blockSeconds = duration;
+                return true;
+            }
+        }
+        return fresh;
     }
     void consumePeakLevels(float& left, float& right) noexcept
     {
@@ -257,14 +301,19 @@ public:
         const float safeRight = MixerPeakWindow::safe(right);
         peakLevelLeft_.store(safeLeft, std::memory_order_relaxed);
         peakLevelRight_.store(safeRight, std::memory_order_relaxed);
-        publishMixerPeaks(safeLeft, safeRight, blockSeconds);
+        mixerPeaks_.push(safeLeft, safeRight, blockSeconds);
+        latchMixerPeak(safeLeft, safeRight);
     }
 
-    // Feed the UI peak hold from either audible output or an armed,
-    // monitor-off input. Never feed the meter-only signal into the graph.
+    // The monitor-off input is independent of the audible output.
     void publishMixerPeaks(float left, float right, float blockSeconds = 0.f) noexcept
     {
-        mixerPeaks_.push(left, right, blockSeconds);
+        previewPeaks_.push(left, right, blockSeconds);
+        latchMixerPeak(left, right);
+    }
+
+    void latchMixerPeak(float left, float right) noexcept
+    {
         const float over = juce::jmax(MixerPeakWindow::safe(left), MixerPeakWindow::safe(right));
         if (std::isfinite(over) && over > 1.0f)
         {
@@ -420,10 +469,12 @@ private:
     bool isMaster_ = false;
     std::atomic<float> peakLevelLeft_{0.f};
     std::atomic<float> peakLevelRight_{0.f};
-    MixerPeakWindow mixerPeaks_;
+    MixerPeakWindow mixerPeaks_, previewPeaks_, fxOutput_;
+    MixerPeakReadout fxReading_; // message thread only
+    std::atomic<int> fxFramesWanted_ { 0 };
     std::atomic<float> clipOverDb_{0.f};
     class PluginChainCore* pluginChain_ = nullptr; // Non-owning pointer — owned by ApplicationCore
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     friend class TrackManager;
     apex_oboe::LiveTracks::Membership liveMembership_;
    #endif
@@ -478,7 +529,7 @@ public:
     Track* getTrack(const TrackID& id) const;
     Track* getTrack(int index) const;
     int getNumTracks() const { return tracks_.size(); }
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     bool hasLiveTracksRT() const noexcept { return liveTracks_.any(); }
    #endif
     
@@ -524,7 +575,7 @@ public:
 private:
     juce::Colour nextTrackColour() const;
     void appendTrack(Track* track);
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     apex_oboe::LiveTracks liveTracks_; // Outlives every owned track.
    #endif
     juce::OwnedArray<Track> tracks_;

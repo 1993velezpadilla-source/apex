@@ -66,6 +66,38 @@ private:
     std::atomic<float> duration_ { 0.f };
 };
 
+// An exact numeric sample peak for one UI observation interval. Unlike the
+// LED release envelope, a lower peak or a silent callback takes effect now.
+// An empty poll between long audio callbacks is not a measurement of silence.
+struct MixerPeakReadout
+{
+    static constexpr float floorDb = -160.f;
+    static float decibels(float gain) noexcept
+    {
+        return MixerPeakWindow::safe(gain) > 0.f
+            ? std::max(floorDb, 20.f * std::log10(gain)) : floorDb;
+    }
+
+    bool missedFrames(double nowMs) const noexcept { return seen_ && nowMs - lastPoll_ > 250.; }
+    void advance(double nowMs, bool fresh, float left, float right, float blockSeconds) noexcept
+    {
+        lastPoll_ = nowMs;
+        seen_ = true;
+        if (fresh)
+        {
+            gain = { MixerPeakWindow::safe(left), MixerPeakWindow::safe(right) };
+            // Allow for callback jitter, then expire readings if the device stopped.
+            expires_ = nowMs + std::max(50., 1.5e3 * std::min(.5f, MixerPeakWindow::safe(blockSeconds)));
+        }
+        else if (nowMs >= expires_) gain = {};
+    }
+    float db() const noexcept { return decibels(std::max(gain.left, gain.right)); }
+    MixerPeakWindow::Levels gain {};
+private:
+    double lastPoll_ = 0., expires_ = 0.;
+    bool seen_ = false;
+};
+
 // UI only. Match the original 60 Hz release and 45-frame hold in elapsed time.
 // Sample peaks attack immediately. Between callbacks only the latest measured
 // level is supported, never an old peak or an indefinitely cached last value.
@@ -76,18 +108,27 @@ struct MixerPeakEnvelope
     static constexpr float peakDecayDbPerSecond = 21.f;
     float level = 0.f, peak = 0.f;
 
-    void advance(float elapsed, bool fresh, float input, float blockSeconds) noexcept
+    void advance(float elapsed, bool fresh, float input, float blockSeconds,
+                 bool exactReadout = false) noexcept
     {
         const auto dt = MixerPeakWindow::safe(elapsed);
         if (fresh)
         {
             sample_ = MixerPeakWindow::safe(input);
             remaining_ = std::min(.5f, MixerPeakWindow::safe(blockSeconds));
+            if (exactReadout) remaining_ = std::max(.05f, 1.5f * remaining_);
         }
         else
         {
             remaining_ = std::max(0.f,remaining_-dt);
             if (remaining_ <= 0.f) sample_ = 0.f;
+        }
+        if (exactReadout)
+        {
+            // TrackLens shows the actual interval PK and TP numerically.
+            // It has its own HOLD. LED decay belongs only to the ladders.
+            level = sample_;
+            return;
         }
         level = std::max(sample_, decay(level, releaseDbPerSecond, dt));
         if (fresh && sample_ >= peak)

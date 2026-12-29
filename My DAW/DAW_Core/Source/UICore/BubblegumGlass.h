@@ -15,7 +15,7 @@ inline Box disc(float x, float y, float r) noexcept { return { x-r, y-r, 2*r, 2*
 
 inline void glow(G& g, float x, float y, float r, Ink tint)
 {
-    if constexpr (hardware::liteHardware) return;
+    if (hardware::liteHardware()) return;
     g.setGradientFill(juce::ColourGradient(tint, x, y, tint.withAlpha(0.f), x+r, y, true));
     g.fillEllipse(disc(x,y,r));
 }
@@ -24,7 +24,7 @@ inline void lens(G& g, Box bounds, bool compact)
 {
     const auto b = bounds.reduced(3.f);
     if (b.getWidth() < 8.f || b.getHeight() < 8.f) return;
-    if constexpr (hardware::liteHardware)
+    if (hardware::liteHardware())
     {
         g.setColour(Ink(0xff424755));
         g.drawRect(b, 1.f);
@@ -80,7 +80,7 @@ inline void lens(G& g, Box bounds, bool compact)
 
 inline void emblem(G& g, Box b)
 {
-    if constexpr (!hardware::liteHardware)
+    if (!hardware::liteHardware())
     {
         const auto x=b.getCentreX(), y=b.getCentreY();
         glow(g,x,y,b.getWidth()*.53f,Ink(0x82eb00d2));
@@ -109,7 +109,7 @@ inline void labels(G& g, Box area)
 
 inline void scrollbar(G& g, Box track, Box thumb)
 {
-    if constexpr (hardware::liteHardware)
+    if (hardware::liteHardware())
     {
         g.setColour(Ink(0xff424755));
         g.fillRect(track);
@@ -138,7 +138,7 @@ struct ScrollSkin final : juce::LookAndFeel_V4
 inline void sidechain(G& g,float x,float y,bool on)
 {
     const Box key(x-13.5f,y-12.5f,27.f,25.f);
-    if constexpr (hardware::liteHardware)
+    if (hardware::liteHardware())
     {
         g.setColour(Ink(on ? 0xff00cbff : 0xff424755));
         g.fillRect(key);
@@ -169,7 +169,7 @@ inline void bubble(G& g,float x,float y,float r,float gain,bool active)
     if (r<1.f) return;
     const auto b=disc(x,y,r);
     const Ink hue(active?0xff00e8ff:0xffb9bfce);
-    if constexpr (hardware::liteHardware)
+    if (hardware::liteHardware())
     {
         g.setColour(Ink(0xff424755));
         g.fillEllipse(b);
@@ -203,9 +203,9 @@ inline void bubble(G& g,float x,float y,float r,float gain,bool active)
             g.setColour(colour);
             g.fillPath(arc);
         };
-        if (!hardware::liteHardware && active) band(halfWidth*2.15f,hue.withAlpha(.18f));
+        if (!hardware::liteHardware() && active) band(halfWidth*2.15f,hue.withAlpha(.18f));
         band(halfWidth,hue);
-        if constexpr (!hardware::liteHardware) band(halfWidth*.32f,Ink(active?0xffccffff:0xffd3d6df));
+        if (!hardware::liteHardware()) band(halfWidth*.32f,Ink(active?0xffccffff:0xffd3d6df));
     }
     // Taper the index to the exact endpoint so its width cannot mask the arc.
     const Point centre(x,y);
@@ -227,7 +227,7 @@ inline void pulse(G& g,float x,float y,float radius,float t,bool creating)
 {
     if(t>=1.f || t<0.f) return;
     const float amount=creating?1.f-t:t,fade=std::sin(t*juce::MathConstants<float>::pi);
-    if constexpr (hardware::liteHardware)
+    if (hardware::liteHardware())
     {
         g.setColour(Ink(creating ? 0xff4feaff : 0xffff4788).withAlpha(fade));
         g.drawEllipse(disc(x, y, radius * (.82f + .3f * amount)), 1.f);
@@ -264,7 +264,7 @@ inline void row(G& g,Box b,const juce::String& name, int number,Ink colour,const
     const float radius=juce::jmin(18.8f,b.getHeight()*.36f,layout.hitHalf*.86f);
     const float ringRadius=radius*.61f;
     const auto tint=colour.withAlpha(1.f).withMultipliedBrightness(1.38f);
-    if constexpr (hardware::liteHardware)
+    if (hardware::liteHardware())
     {
         auto face = b.reduced(1.f);
         g.setColour(tint);
@@ -317,7 +317,7 @@ inline void row(G& g,Box b,const juce::String& name, int number,Ink colour,const
         else
         {
             const auto circle=disc(dx,cy,ringRadius);
-            if constexpr (hardware::liteHardware) g.setColour(Ink(0xff252833));
+            if (hardware::liteHardware()) g.setColour(Ink(0xff252833));
             else g.setGradientFill(juce::ColourGradient(Ink(0xff422448),circle.getTopLeft(),Ink(0xff18102c),circle.getBottomRight(),false));
             g.fillEllipse(circle);g.setColour(Ink(0x9cbf86db)); g.drawEllipse(circle,.8f);
             g.setColour(Ink(0xfffaf7ff));const float d=ringRadius*.37f;

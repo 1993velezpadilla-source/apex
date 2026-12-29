@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../My DAW/DAW_Core/Source/UtilityCore/PluginDspPolicy.h"
 // APEX V3 independent experimental frame detector; no vendor implementation.
 // Standalone: c++ -std=c++17 -O2 -Wall -Wextra -Werror PitchDetector.cpp -o pitch && ./pitch
 #include <array>
@@ -16,7 +17,7 @@
 
 // GCC can contract the vector and scalar products differently on FMA
 // targets. Keep the original product there until parity is established.
-#if defined(APEX_LITE) && APEX_LITE && (defined(__SSE2__) || defined(__aarch64__)) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12 && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
+#if APEX_DSP_OPTIMIZED && (defined(__SSE2__) || defined(__aarch64__)) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12 && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
 #define APEX_LITE_PITCH_PACKED_PAIR 1
 #endif
 
@@ -252,7 +253,7 @@ public:
     bool forceReference=false;
 #endif
     bool liteSchedule() const noexcept {
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     #if defined(APEX_VOCAL_REST_TEST)
         return !forceReference;
     #else

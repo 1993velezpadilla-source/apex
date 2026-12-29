@@ -1,4 +1,5 @@
 #pragma once
+#include "GraphicsQuality.h"
 #include <JuceHeader.h>
 #include <array>
 #include "ApexBrand.h"
@@ -25,9 +26,10 @@ public:
     explicit StartupPanel(bool mobileLayout = kDefaultMobileLayout) : mobileLayout_(mobileLayout)
     {
         setAlwaysOnTop(true);
-       #if defined(APEX_LITE) && APEX_LITE
-        setOpaque(true);
-       #endif
+        if (::DAW::graphics::isLite())
+        {
+            setOpaque(true);
+        }
         (void) ApexBrand::get();
         loadRecentFiles();
         addAction(0, "New Project", [this] { if (onNewProject) onNewProject(); });
@@ -90,13 +92,16 @@ public:
     // transition from the actual handoff, independent of plug-in scanning.
     void beginEntrance()
     {
-#if defined(APEX_LITE) && APEX_LITE
-        black_ = 0.f;
-#else
-        revealStart_ = juce::Time::getMillisecondCounterHiRes();
-        black_ = 1.f;
-        startTimerHz(60);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            black_ = 0.f;
+        }
+        else
+        {
+            revealStart_ = juce::Time::getMillisecondCounterHiRes();
+            black_ = 1.f;
+            startTimerHz(60);
+        }
         repaint();
     }
 
@@ -167,44 +172,46 @@ public:
     void paint(juce::Graphics& g) override
     {
         using C = juce::Colour;
-#if defined(APEX_LITE) && APEX_LITE
-        g.fillAll(lite::canvas);
-        const auto r = card_.toFloat(), hero = hero_.toFloat();
-        const float ax = hero.getCentreX(), ay = hero.getCentreY();
-        g.setColour(lite::panel);
-        g.fillRoundedRectangle(r, 9.f);
-        g.setColour(lite::edge);
-        g.drawRoundedRectangle(r.reduced(.5f), 9.f, 1.f);
-        g.setColour(lite::rose);
-        g.fillRect(r.getX()+12.f,r.getY(),r.getWidth()-24.f,2.f);
-#else
-        g.fillAll(C(0xe8030409));
-        const auto r = card_.toFloat();
-        const auto cx = r.getCentreX(), y = r.getY();
-        for (int i = 1; i <= 5; ++i)
-        {
-            g.setColour(C(0x16000000));
-            g.fillRoundedRectangle(r.expanded(i * 2.f).translated(0, 4.f), 18.f + i);
-        }
-        g.setGradientFill(juce::ColourGradient(C(0xff171725), cx, y, C(0xff0a0b12), cx, r.getBottom(), false));
-        g.fillRoundedRectangle(r, 19.f);
         const auto hero = hero_.toFloat();
         const float ax = hero.getCentreX(), ay = hero.getCentreY();
-        g.setGradientFill(juce::ColourGradient(C(0x35592882), ax + 36, ay, C(0x00491465), ax + 215, ay, true));
-        g.fillRoundedRectangle(r, 19.f);
-        g.setGradientFill(juce::ColourGradient(C(0x32ae1455), ax - 48, ay, C(0x00bf286d), ax - 210, ay, true));
-        g.fillRoundedRectangle(r, 19.f);
-        juce::ColourGradient edge(C(0xff494352), cx, y, C(0xff282936), cx, r.getBottom(), false);
-        edge.addColour(.35, C(0xff353344));
-        g.setGradientFill(edge);
-        g.drawRoundedRectangle(r.reduced(.5f), 19.f, 1.f);
-        juce::ColourGradient shine(C(0x00ff4d98), r.getX(), y, C(0x009e7bff), r.getRight(), y, false);
-        shine.addColour(.32, C(0xffff4196));
-        shine.addColour(.5, C(0xffffbbd6));
-        shine.addColour(.68, C(0xffa479ff));
-        g.setGradientFill(shine);
-        g.fillRect(r.getX(), y, r.getWidth(), 1.5f);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            g.fillAll(lite::canvas);
+            const auto r = card_.toFloat();
+            g.setColour(lite::panel);
+            g.fillRoundedRectangle(r, 9.f);
+            g.setColour(lite::edge);
+            g.drawRoundedRectangle(r.reduced(.5f), 9.f, 1.f);
+            g.setColour(lite::rose);
+            g.fillRect(r.getX()+12.f,r.getY(),r.getWidth()-24.f,2.f);
+        }
+        else
+        {
+            g.fillAll(C(0xe8030409));
+            const auto r = card_.toFloat();
+            const auto cx = r.getCentreX(), y = r.getY();
+            for (int i = 1; i <= 5; ++i)
+            {
+                g.setColour(C(0x16000000));
+                g.fillRoundedRectangle(r.expanded(i * 2.f).translated(0, 4.f), 18.f + i);
+            }
+            g.setGradientFill(juce::ColourGradient(C(0xff171725), cx, y, C(0xff0a0b12), cx, r.getBottom(), false));
+            g.fillRoundedRectangle(r, 19.f);
+            g.setGradientFill(juce::ColourGradient(C(0x35592882), ax + 36, ay, C(0x00491465), ax + 215, ay, true));
+            g.fillRoundedRectangle(r, 19.f);
+            g.setGradientFill(juce::ColourGradient(C(0x32ae1455), ax - 48, ay, C(0x00bf286d), ax - 210, ay, true));
+            g.fillRoundedRectangle(r, 19.f);
+            juce::ColourGradient edge(C(0xff494352), cx, y, C(0xff282936), cx, r.getBottom(), false);
+            edge.addColour(.35, C(0xff353344));
+            g.setGradientFill(edge);
+            g.drawRoundedRectangle(r.reduced(.5f), 19.f, 1.f);
+            juce::ColourGradient shine(C(0x00ff4d98), r.getX(), y, C(0x009e7bff), r.getRight(), y, false);
+            shine.addColour(.32, C(0xffff4196));
+            shine.addColour(.5, C(0xffffbbd6));
+            shine.addColour(.68, C(0xffa479ff));
+            g.setGradientFill(shine);
+            g.fillRect(r.getX(), y, r.getWidth(), 1.5f);
+        }
         const bool subtitle = hero.getHeight() >= 70;
         const float width = juce::jmin(182.f, hero.getWidth() * .68f, hero.getHeight() * 2.45f);
         ApexBrand::get().wordmark(g, {ax - width / 2, ay - (subtitle ? 33.f : 19.f), width, 36.f}, false);
@@ -276,20 +283,23 @@ private:
                 g.drawLine(x-4, mid+4, x+4, mid-4, 1.6f);
                 return;
             }
-#if defined(APEX_LITE) && APEX_LITE
-            lite::button(g, b, id == 0 || down, hot);
-#else
-            g.setGradientFill(juce::ColourGradient(C(id == 0 ? 0xff3a1b31 : utility ? 0xff14151f : 0xff1c1d2b),
-                0, mid, C(id == 0 ? 0xff221724 : 0xff13141e), b.getRight(), mid, false));
-            g.fillRoundedRectangle(b, 11.f);
-            if (down || hot)
+            if (::DAW::graphics::isLite())
             {
-                g.setColour(accent.withAlpha(down ? .20f : .09f));
-                g.fillRoundedRectangle(b, 11.f);
+                lite::button(g, b, id == 0 || down, hot);
             }
-            g.setColour(hot ? accent : id == 0 ? C(0xff8c345e) : C(0xff303140));
-            g.drawRoundedRectangle(b, 11.f, 1.f);
-#endif
+            else
+            {
+                g.setGradientFill(juce::ColourGradient(C(id == 0 ? 0xff3a1b31 : utility ? 0xff14151f : 0xff1c1d2b),
+                    0, mid, C(id == 0 ? 0xff221724 : 0xff13141e), b.getRight(), mid, false));
+                g.fillRoundedRectangle(b, 11.f);
+                if (down || hot)
+                {
+                    g.setColour(accent.withAlpha(down ? .20f : .09f));
+                    g.fillRoundedRectangle(b, 11.f);
+                }
+                g.setColour(hot ? accent : id == 0 ? C(0xff8c345e) : C(0xff303140));
+                g.drawRoundedRectangle(b, 11.f, 1.f);
+            }
             const float x = tight ? 16.f : 29.f;
             const bool icon = !tight || getWidth() >= 155;
             if (icon)

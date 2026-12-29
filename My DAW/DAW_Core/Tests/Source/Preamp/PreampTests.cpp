@@ -13,7 +13,7 @@ public:
     void runTest() override {
         juce::ScopedJuceInitialiser_GUI init;
         testAudio();testDualMono();testState();testLayout();
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         testRampPartition();
        #endif
     }
@@ -107,7 +107,7 @@ private:
             }
         }
     }
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     void testRampPartition(){
         beginTest("4x resampling during control ramps matches scalar chunks and peak meters");
         for(double rate:{44100.,48000.,96000.}){
@@ -168,7 +168,8 @@ private:
         ui->setCharacter(2);expectEquals(p.settings().character,2);ui->choosePreset(3);expectEquals(p.getCurrentProgram(),3);expect(!p.modified());
         ui->getToggle(1).setToggleState(true,juce::sendNotificationSync);expect(p.settings().phase,"polarity toggle bound");
         ui->setVisible(false);expect(!ui->getVisual().isActive(),"hidden editor releases presentation clock");
-        ui->setVisible(true);expect(ui->getVisual().isActive(),"visible editor resumes presentation");
+        ui->setVisible(true);
+        expect(!ui->getVisual().isActive(),"unattached preamp preview leaves the presentation clock idle");
     }
 };
 static PreampTests preampTests;

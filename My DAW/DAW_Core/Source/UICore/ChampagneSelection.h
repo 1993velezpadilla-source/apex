@@ -15,7 +15,7 @@ struct Pulse
     {
         constexpr unsigned movingFrames = 84;
         const auto quality = graphics::quality();
-        if (quality == graphics::Quality::Low)
+        if (::DAW::graphics::reduced(quality))
         {
             const bool changed = strength > 0.f;
             phase = strength = 0.f;
@@ -73,7 +73,7 @@ inline void contour(juce::Graphics& g, const juce::Path& outer, float line, juce
     };
     const TrackTones tones(track);
     auto rim = trackGradient(outer.getBounds(), tones);
-    if (graphics::quality() != graphics::Quality::Low)
+    if (!::DAW::graphics::reduced())
     {
         auto glow = rim;
         glow.multiplyOpacity(.20f);
@@ -161,7 +161,7 @@ struct Rim
     void paint(juce::Graphics& g, Pulse pulse, juce::Colour track) const
     {
         // The track-coloured contour is already present in the static face.
-        if (pulse.strength <= 0.f || graphics::quality() == graphics::Quality::Low) return;
+        if (pulse.strength <= 0.f || ::DAW::graphics::reduced()) return;
         const TrackTones tones(track);
         visit(pulse, [&](size_t, const Span& s)
         {

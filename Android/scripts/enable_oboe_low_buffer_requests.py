@@ -1396,7 +1396,7 @@ revise(OBOE_EDITS, 'void resolveInitialLimit (int preference)',
 revise(OBOE_EDITS, 'void resolveInitialLimit (int preference)',
        '                    SystemStats::getMemorySizeInMegabytes(), true);',
        '''                    SystemStats::getMemorySizeInMegabytes(), true);
-           #if defined(APEX_LITE) && APEX_LITE
+           #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
             standardMixer.automatic = bufferSize == 256;
            #endif''')
 revise(OBOE_EDITS, 'startupInput.reset();',
@@ -1420,7 +1420,7 @@ revise(OBOE_EDITS, 'startupInput.reset();',
 revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
        '                if (smallDuplex) apexContext.apexIdleFrames = &idleFrames;',
        '''                if (smallDuplex) apexContext.apexIdleFrames = &idleFrames;
-               #if defined(APEX_LITE) && APEX_LITE
+               #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
                 apexContext.apexStandardGroup = bufferSize == 256 && autoGroup.load (std::memory_order_relaxed) == 512;
                #endif''')
 
@@ -1428,7 +1428,7 @@ revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
 # The timing probe may assist playback only after the whole delivery was
 # approved by the client. Keep control-thread calls out of onAudioReady.
 revise(OBOE_EDITS, 'auto silence = [&]', '                std::fill_n (static_cast<SampleType*> (audioData),',
-       '''               #if defined(APEX_LITE) && APEX_LITE
+       '''               #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
                 if (autoGroup.load (std::memory_order_relaxed) == 512)
                     playbackEvidence.observe (false);
                #endif
@@ -1443,12 +1443,12 @@ revise(MANAGER_EDITS, '*context.apexIdleFrames = -1;', '            *context.ape
             *context.apexPlainFrames = -1;''')
 revise(OBOE_EDITS, 'std::atomic<int> nativeCalls', '        std::atomic<int> autoGroup { 0 };',
        '''        std::atomic<int> autoGroup { 0 };
-       #if defined(APEX_LITE) && APEX_LITE
+       #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
         apex_oboe::PlaybackInterval playbackEvidence;
        #endif''')
 revise(OBOE_EDITS, 'startupInput.reset();', '            startupInput.reset();',
        '''            startupInput.reset();
-           #if defined(APEX_LITE) && APEX_LITE
+           #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
             playbackEvidence.reset();
            #endif''')
 revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
@@ -1460,7 +1460,7 @@ revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
 revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
        '                               numFrames, apexContext);',
        '''                               numFrames, apexContext);
-               #if defined(APEX_LITE) && APEX_LITE
+               #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
                 if (apexContext.apexStandardGroup)
                     playbackEvidence.observe (plainFrames == numFrames);
                #endif''')
@@ -1489,7 +1489,7 @@ revise(OBOE_EDITS, 'struct LatencyProbe final',
 
 revise(OBOE_EDITS, 'struct LatencyProbe final',
        '                            const int target = guard.observe (outErrors, sink->getBufferSizeInFrames(),',
-       '''                           #if defined(APEX_LITE) && APEX_LITE
+       '''                           #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
                             if (standard && requested == 256 && sessionRef.autoGroup.load() == 512)
                                 guard.playbackEvidence (sessionRef.playbackEvidence.consume());
                            #endif
@@ -1499,7 +1499,7 @@ revise(OBOE_EDITS, 'struct LatencyProbe final',
 # JUCE splitter forwards this context to all slices and never owns it.
 revise(DEVICE_EDITS, 'int* apexIdleFrames', '    int* apexPlainFrames = nullptr;',
        '''    int* apexPlainFrames = nullptr;
-   #if defined(APEX_LITE) && APEX_LITE
+   #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
     #define APEX_OBOE_BOOST_DELIVERY 1
     int* apexFramesRemaining = nullptr;
     int apexDeliveryFrames = 0;
@@ -1514,7 +1514,7 @@ revise(OBOE_EDITS, 'if (smallDuplex) apexContext.apexIdleFrames',
                 int plainFrames = 0;''')
 revise(MANAGER_EDITS, '*context.apexIdleFrames = -1;', '            *context.apexPlainFrames = -1;',
        '''            *context.apexPlainFrames = -1;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
         if (context.apexFramesRemaining != nullptr && (callbacks.size() != 1 || testSound != nullptr))
             *context.apexFramesRemaining = -1;
        #endif''')
@@ -1527,7 +1527,7 @@ OBOE_EDITS.append((PLANAR_CTOR + """
         {
         }""", PLANAR_CTOR + """
         {
-           #if defined(APEX_LITE) && APEX_LITE
+           #if (defined(APEX_RUNTIME_PROFILES) && APEX_RUNTIME_PROFILES) || (defined(APEX_LITE) && APEX_LITE)
             if (numInputChannels > 0)
                 inputStreamSampleBuffer.clear();
             if (numOutputChannels > 0)

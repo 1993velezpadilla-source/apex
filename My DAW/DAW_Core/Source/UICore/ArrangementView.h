@@ -412,6 +412,15 @@ trackManager_.addListener(this);
 
     double getEngineSampleRate() const noexcept { return currentEngineSampleRate_; }
 
+    // Explicit commands are notified on the message thread. Jump immediately
+    // even when the ordinary playback clock is throttled by graphics quality.
+    void positionChanged(SamplePosition samples) override
+    {
+        playbackDisplayClock_.reset();
+        if (core_ != nullptr)
+            core_->setPlayheadPosition(double(samples) / currentEngineSampleRate_);
+    }
+
     // Transport controller listener - update UI tempo when transport tempo changes
     void tempoChanged(double newTempo) override
     {
@@ -545,7 +554,7 @@ trackManager_.addListener(this);
     std::function<void(bool heightChanged)> onZoomLayout;
     std::function<void()> onZoomPresented;
     // Mobile message-thread transport sample: the audio callback advances
-    // position with setPositionFromAudioThread(), which deliberately sends
+    // position with tryAdvancePlayback(), which deliberately sends
     // NO positionChanged notification. Use this lightweight callback to
     // extend the virtual viewport ahead of a long in-progress recording.
     std::function<void()> onTransportTick;

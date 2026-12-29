@@ -5,9 +5,6 @@
 #ifndef JUCE_ANDROID
 #define JUCE_ANDROID 1
 #endif
-#ifndef APEX_LITE
-#define APEX_LITE 1
-#endif
 #define APEX_VOCAL_REST_TEST 1
 #include "../../Research/LiveTuneV3/Prototype/VocalPlaybackCache.h"
 #include <cassert>
@@ -51,7 +48,7 @@ static void check(int rate,int block,int onset) {
     }
 }
 
-#if APEX_LITE
+#if APEX_DSP_OPTIMIZED
 // Check the exact write cursor and all retained samples independently of
 // the engine. The same helper is used by both active and bypassed inserts.
 static void historyWrap(){
@@ -277,7 +274,7 @@ static void wholeBlocks(int sr, int prepared) {
 #endif
 
 int main() {
-#if APEX_LITE
+#if APEX_DSP_OPTIMIZED
     historyWrap();
     recentSilence();
     comparePeaks();

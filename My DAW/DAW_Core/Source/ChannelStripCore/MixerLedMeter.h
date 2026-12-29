@@ -24,7 +24,7 @@ public:
         // stops as the thumb centre and the marks (including odd cap heights).
         const float pad = horizontal ? 0.f : verticalTravelInset;
         if (area.getHeight() <= 2.f * pad) return;
-        const bool glow = graphics::quality() != graphics::Quality::Low;
+        const bool glow = !::DAW::graphics::reduced();
         if (area != area_ || horizontal != horizontal_ || warning != warning_ || unity != unity_
             || scale != scale_ || pad != pad_ || glow != glow_)
             prepare(area, horizontal, warning, unity, scale, pad, glow);

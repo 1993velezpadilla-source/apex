@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include <array>
 #include <cmath>
@@ -50,28 +51,21 @@ public:
         low.fill(0); envelope = 0;
         reductionPeak.store(0, std::memory_order_relaxed);
         blockReduction.store(0, std::memory_order_relaxed);
-       #if defined(APEX_LITE) && APEX_LITE
         detectorGain.store(0, std::memory_order_relaxed);
-       #endif
     }
     struct Meter
     {
         float reductionDb, blockDb;
         uint32_t sequence;
-       #if defined(APEX_LITE) && APEX_LITE
         float detectorGain;
-       #endif
     };
     // One audio writer, one UI reader. Preserve transients between UI frames.
     Meter consumeMeter() noexcept
     {
         const auto n = sequence.load(std::memory_order_acquire);
         return { reductionPeak.exchange(0, std::memory_order_relaxed),
-                 blockReduction.load(std::memory_order_relaxed), n
-                #if defined(APEX_LITE) && APEX_LITE
-                 , detectorGain.load(std::memory_order_relaxed)
-                #endif
-               };
+                 blockReduction.load(std::memory_order_relaxed), n,
+                 detectorGain.load(std::memory_order_relaxed) };
     }
     juce::AudioProcessorValueTreeState& parameters() noexcept { return state; }
     inline static constexpr const char* ids[] = {"frequency", "threshold", "range"};
@@ -132,7 +126,7 @@ public:
         coefficientsValid = true;
         float minimumGain = 1;
         auto samples = audio.getArrayOfWritePointers();
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED || (defined(APEX_LITE) && APEX_LITE)
         // Resolve stereo width once and keep each pole in a register.
         // Both channels feed the same peak envelope, including dry spans.
         auto process = [&](auto width)
@@ -141,24 +135,33 @@ public:
             auto* left = samples[0];
             auto* right = stereo ? samples[1] : nullptr;
             float l = low[0], r = low[1], env = envelope;
+            const auto split = [&](float& input, float& stateLow) noexcept
+            {
+                if (!std::isfinite(input)) input = 0.0f;
+               #if defined(APEX_LITE) && APEX_LITE
+                // Legacy standalone Lite has a different crossover response.
+                const float delta = input - stateLow;
+                const float high = highScale * delta;
+                stateLow += stateStep * delta;
+                return high;
+               #else
+                // The integrated app must retain the original project sound
+                // regardless of the graphics preset selected by the user.
+                stateLow = input + pole * (stateLow - input);
+                return input - stateLow;
+               #endif
+            };
             for (int i = 0; i < audio.getNumSamples(); ++i)
             {
-                if (!std::isfinite(left[i])) left[i] = 0.0f;
-                const float deltaL = left[i] - l;
-                const float hl = highScale * deltaL;
-                l += stateStep * deltaL;
+                const float hl = split(left[i], l);
                 float hr = 0.0f;
-                if constexpr (stereo)
-                {
-                    if (!std::isfinite(right[i])) right[i] = 0.0f;
-                    const float deltaR = right[i] - r;
-                    hr = highScale * deltaR;
-                    r += stateStep * deltaR;
-                }
+                if constexpr (stereo) hr = split(right[i], r);
                 const float peak = std::max(std::abs(hl), std::abs(hr));
                 env = peak + (peak > env ? attack : release) * (env - peak);
+               #if defined(APEX_LITE) && APEX_LITE
                 if (env <= onset) continue;
-                const float gain = std::max(floorGain, onset / env);
+               #endif
+                const float gain = env > onset ? std::max(floorGain, onset / env) : 1.f;
                 minimumGain = std::min(minimumGain, gain);
                 left[i] += (gain - 1.f) * hl;
                 if constexpr (stereo) right[i] += (gain - 1.f) * hr;
@@ -188,7 +191,7 @@ public:
                 samples[ch][i] += (gain - 1.f) * high[ch];
         }
 #endif
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED || (defined(APEX_LITE) && APEX_LITE)
         // The detector often stays at unity or at exactly the range floor
         // for many blocks. Cache only the conversion on the audio thread.
         // Publish every block, including a peak consumed by the UI mid-run.
@@ -207,11 +210,9 @@ public:
         if (db > previous && !reductionPeak.compare_exchange_strong(
                 previous, db, std::memory_order_relaxed))
             reductionPeak.store(db, std::memory_order_relaxed);
-       #if defined(APEX_LITE) && APEX_LITE
         // Snapshot the envelope already computed by the linked detector.
         // The editor converts it to dB. No extra filtering or sample scan.
         detectorGain.store(envelope, std::memory_order_relaxed);
-       #endif
         blockReduction.store(db, std::memory_order_relaxed);
         sequence.fetch_add(1, std::memory_order_release);
     }
@@ -277,9 +278,11 @@ private:
     double sampleRate = 48000;
     bool coefficientsValid = false;
     float lastCrossover = 0, lastThreshold = 0, lastRange = 0;
-   #if defined(APEX_LITE) && APEX_LITE
-    float lastMeterGain = -1.0f, lastMeterDb = 0.0f;
     std::atomic<float> detectorGain {0};
+   #if APEX_DSP_OPTIMIZED || (defined(APEX_LITE) && APEX_LITE)
+    float lastMeterGain = -1.0f, lastMeterDb = 0.0f;
+   #endif
+   #if defined(APEX_LITE) && APEX_LITE
     float highScale = 0, stateStep = 0;
    #else
     float pole = 0;

@@ -344,7 +344,7 @@ void BubblegumCableOverlayComponent::onPresentationTick(double deltaSeconds)
     const bool nowRendering = shouldRender();
     // The pulse sits above the static cable. Erase its last frame once when
     // switching to Low, without invalidating the route or its hit targets.
-    const bool enablePulse = quality != graphics::Quality::Low;
+    const bool enablePulse = !::DAW::graphics::reduced(quality);
     if (pulseEnabled_ && !enablePulse && nowRendering && !pulseDamage_.isEmpty())
         repaint(pulseDamage_);
     pulseEnabled_ = enablePulse;
@@ -1130,7 +1130,7 @@ void BubblegumCableOverlayComponent::paint(juce::Graphics& g)
     g.setOpacity(1.0f);
    #endif
 
-    if (pulseEnabled_ && graphics::quality() != graphics::Quality::Low
+    if (pulseEnabled_ && !::DAW::graphics::reduced()
         && !draggingWetDry_ && !bgV2_->sidechainCable.reducedMotion)
         for (size_t i=0; i<cachedSnapshots_.size(); ++i)
         {

@@ -1,7 +1,5 @@
 #pragma once
-#if defined(APEX_LITE) && APEX_LITE
 #include "ApexLitePaint.h"
-#endif
 #include <JuceHeader.h>
 #include "NotesAppearance.h"
 #include "ApexBrand.h"
@@ -408,9 +406,10 @@ private:
         const auto& a = Theme::getInstance().apex;
         g.fillAll(a.color.deepestB);
         g.setColour(a.color.magenta);
-#if !defined(APEX_LITE) || !APEX_LITE
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xffffc8eb), 0, 8, a.color.magenta, 0, 33, false));
-#endif
+        if (!::DAW::graphics::isLite())
+        {
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xffffc8eb), 0, 8, a.color.magenta, 0, 33, false));
+        }
         ApexBrand::get().wordmark(g, {8.f, 0.f, (float)projectButton_.getX() - 15.f, (float)getHeight()}, true);
         g.setColour(a.color.borderSoftB);
         g.fillRect(0, getHeight()-1, getWidth(), 1);
@@ -424,14 +423,17 @@ private:
         {
             const auto& a = Theme::getInstance().apex;
             auto b = getLocalBounds().toFloat().reduced(3.f, 5.f);
-#if defined(APEX_LITE) && APEX_LITE
-            lite::button(g,b,down,over);
-#else
-            g.setColour(down || over ? a.color.panelC : a.color.panelB);
-            g.fillRoundedRectangle(b, 10.f);
-            g.setColour(a.color.borderSoftA);
-            g.drawRoundedRectangle(b.reduced(.5f), 10.f, 1.f);
-#endif
+            if (::DAW::graphics::isLite())
+            {
+                lite::button(g,b,down,over);
+            }
+            else
+            {
+                g.setColour(down || over ? a.color.panelC : a.color.panelB);
+                g.fillRoundedRectangle(b, 10.f);
+                g.setColour(a.color.borderSoftA);
+                g.drawRoundedRectangle(b.reduced(.5f), 10.f, 1.f);
+            }
             if (b.getWidth() < 64.f && getName() != "Notes")
             {
                 g.setColour(a.color.textPrimary);

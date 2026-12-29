@@ -1,9 +1,10 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include "../G10Core/G10AnalogEngineCore.h"
 #include <array>
 #include <cmath>
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
  #include <cstdint>
  #include <cstring>
  #include <type_traits>
@@ -11,7 +12,7 @@
 
 // GCC with FMA can contract the generic ramp differently when this
 // specialisation is inlined. Retain the original loop on those builds.
-#if defined(APEX_LITE) && APEX_LITE && (defined(__clang__) || (!defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
+#if APEX_DSP_OPTIMIZED && (defined(__clang__) || (!defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
  #define APEX_PREAMP_FIXED_WARM 1
 #else
  #define APEX_PREAMP_FIXED_WARM 0
@@ -64,7 +65,7 @@ public:
     }
     void process(float* left,float* right,int samples) noexcept {
         if(!prepared_ || left==nullptr || samples<=0)return;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Dual mono can share the 4x colour stage only while the full IIR
         // history also agrees. Returning to mono input after stereo is not
         // enough. Keep aliased buffers on the original per-channel path.
@@ -78,7 +79,7 @@ public:
         if(mirror)right=nullptr;
        #endif
         inputPeak_=outputPeak_=0;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // A one-pole can settle a few ULPs short of target, especially
         // for large gain values. Test the exact next step, including the
         // existing endpoint rule. Never snap a stalled ramp to its target.
@@ -131,7 +132,7 @@ public:
                 outputPeak_=juce::jmax(outputPeak_,std::abs(sample));
             }
         }
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         if(duplicate){
             std::memcpy(duplicate,left,bytes);
             channels_[1]=channels_[0];
@@ -176,7 +177,7 @@ private:
         const float wet=(coloured-c.dc)*compensation;
         return interpolated+(wet-interpolated)*controls[Mix];
     }
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Keep the same packed 4x filter path during automation. Advance
     // each control once per base-rate frame, before either channel, and
     // reuse that row for all four colour samples and the final blend.

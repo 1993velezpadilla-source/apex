@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../My DAW/DAW_Core/Source/UtilityCore/PluginDspPolicy.h"
 #include "PitchDetector.h"
 #include "TonalTarget.h"
 
@@ -36,7 +37,7 @@ struct Controls {
 };
 // Research-only acquisition profile; no change to audio transport delay.
 enum class AcquisitionProfile { Standard40ms, ExperimentalRangeAware, ExperimentalFilteredRangeAware, ExperimentalOctaveAware, ExperimentalConservativeOctave, ExperimentalStrictVoicing, ExperimentalFiltered40ms, ExperimentalRecentVoicing, ExperimentalRecent10ms, ExperimentalRaw10ms };
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
 namespace detail {
 // Copy in contiguous spans, keeping the same finite-value policy and
 // ring position even when a host chunk crosses the end of a history.
@@ -65,13 +66,13 @@ class CorrectionController {
     int length = 0, hop = 0, write = 0, count = 0, since = 0;
     int note = -1, held = 0;
     double coeff = 0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     double lastTimeScale = -1;
 #endif
     void advanceRatio() noexcept {
         // A compiler can otherwise contract only one of the live and
         // silent loops, changing the smoothing state by one ulp.
-#if defined(APEX_LITE) && APEX_LITE && defined(FP_FAST_FMA)
+#if APEX_DSP_OPTIMIZED && defined(FP_FAST_FMA)
         logRatio=std::fma(coeff,desired-logRatio,logRatio);
 #else
         logRatio+=coeff*(desired-logRatio);
@@ -82,7 +83,7 @@ class CorrectionController {
         // A 1 ms minimum is a safety floor, not a latency claim.
         const double sustain = held >= int(sr * 0.12) ? controls.humanize : 0;
         const double tau = std::max(1.0, controls.retuneMs + 120.0 * sustain);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         const double timeScale = sr * tau;
         if (timeScale == lastTimeScale) return;
         lastTimeScale = timeScale;
@@ -125,7 +126,7 @@ class CorrectionController {
         const double minimumCorrelation = .65 + (50.0 - controls.tracking) * .003;
         return balance >= .08 && corr >= minimumCorrelation;
     }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     bool silentRecentWindow(int window) const noexcept {
         // recentVoicing() always rejects a zero-variance suffix of this
         // length or shorter. Older voiced samples still need to reach the
@@ -143,7 +144,7 @@ class CorrectionController {
     void analyze(int window) noexcept {
         const int begin=(write+length-window)%length;
         const int first=std::min(window,length-begin);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // This profile uses the unfiltered frame. A rejected silent suffix
         // needs no linear copy; the unvoiced state update still runs below.
         const bool skip=detector.liteSchedule() && acquisition==AcquisitionProfile::ExperimentalRecent10ms &&
@@ -173,7 +174,7 @@ class CorrectionController {
         }
         const bool conservative=acquisition==AcquisitionProfile::ExperimentalConservativeOctave||acquisition==AcquisitionProfile::ExperimentalStrictVoicing;
         PitchEstimate p{false,0,0};
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
 #if defined(APEX_VOCAL_REST_TEST)
         if(skip)++skippedRecentAnalyses;
 #endif
@@ -196,7 +197,7 @@ class CorrectionController {
         updateCoefficient();
     }
 public:
-#if defined(APEX_LITE) && APEX_LITE && defined(APEX_VOCAL_REST_TEST)
+#if APEX_DSP_OPTIMIZED && defined(APEX_VOCAL_REST_TEST)
     unsigned skippedRecentAnalyses=0;
 #endif
     bool setControls(Controls c) noexcept {
@@ -227,7 +228,7 @@ public:
     }
     // Keep the current input window available for immediate reacquisition.
     void ingestBypassed(const float* input, int samples) noexcept {
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         detail::writeVoiceHistory(ring.data(),length,write,input,samples);
 #else
         for (int i = 0; i < samples; ++i) {
@@ -255,7 +256,7 @@ public:
                 analyze(window); analyzed=true; since=0;
             }
             advanceRatio();
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             ratio[i]=logRatio == 0. ? 1. : std::exp2(logRatio);
 #else
             ratio[i]=std::exp2(logRatio);

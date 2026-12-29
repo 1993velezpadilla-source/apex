@@ -26,19 +26,14 @@ inline juce::Point<float> headerInsets(float w, float h) noexcept
     return {juce::jmin(side, w*.20f), juce::jmin(rail, h*.12f)};
 }
 
-#if defined(APEX_LITE) && APEX_LITE
-inline constexpr bool liteHardware = true;
-#else
-inline constexpr bool liteHardware = false;
-#endif
-
+inline bool liteHardware() noexcept { return graphics::isLite(); }
 // Android Low keeps the control geometry and live indicators but skips
 // the machined finishes, including when Auto resolves to Low.
 inline bool flatAndroidFinish() noexcept
 {
-    if constexpr (liteHardware) return true;
+    if (liteHardware()) return true;
    #if JUCE_ANDROID
-    return graphics::quality() == graphics::Quality::Low;
+    return ::DAW::graphics::reduced();
    #else
     return false;
    #endif
@@ -87,7 +82,7 @@ inline void edge(juce::Graphics& g, const juce::Path& path, Ink ink, float width
 // follow the same machined edge and are stable at fractional display scales.
 inline void seam(juce::Graphics& g, const juce::Path& path, Point hot, Ink hue, float width)
 {
-    if (graphics::quality() != graphics::Quality::Low)
+    if (!::DAW::graphics::reduced())
     {
         const float r = width * 14.f;
         Ramp bloom(hue.withAlpha(.46f), hot, hue.withAlpha(0.f), hot.translated(r, 0.f), true);
@@ -114,7 +109,7 @@ inline void enamel(juce::Graphics& g, const juce::Path& face, float w, float h, 
     black.addColour(.85, Ink(selected ? 0xff242038 : 0xff151517));
     g.setGradientFill(black);
     g.fillPath(face);
-    if (graphics::quality() != graphics::Quality::Low)
+    if (!::DAW::graphics::reduced())
         edge(g, face, Ink(0xb5000000), line * 2.7f);
     edge(g, face, Ink(0x608c8b96), line * .66f);
 }
@@ -163,7 +158,7 @@ inline Ramp charcoal(Point start, Point end)
 
 inline void row(juce::Graphics& g, float w, float h, Ink track, bool selected, bool header = false)
 {
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         liteStrip(g, w, h, track, selected, true);
         return;
@@ -263,7 +258,7 @@ inline void cableJoint(juce::Graphics& g, Point tip, float w, float lift,
 
 inline void column(juce::Graphics& g, float w, float h, float head, float foot, Ink track, bool selected)
 {
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         liteStrip(g, w, h, track, selected, false);
         const auto joint = MixerCableGeometry::tip(w, h);

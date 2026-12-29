@@ -107,14 +107,14 @@ void Track::setPolarityInverted(bool inverted)
 
 void Track::setArmed(bool shouldBeArmed)
 {
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     if (shouldBeArmed) liveMembership_.set(true);
    #endif
     const bool wasArmed = armed_.exchange(shouldBeArmed, std::memory_order_relaxed);
     // Only an arm transition changes monitoring. Direct monitor toggles stay independent.
     if (shouldBeArmed != wasArmed)
         monitoringState_.setMode(shouldBeArmed ? InputMonitorMode::On : InputMonitorMode::Off);
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     if (!shouldBeArmed) liveMembership_.set(isMonitoring());
    #endif
     notifyPropertyChanged();
@@ -122,11 +122,11 @@ void Track::setArmed(bool shouldBeArmed)
 
 void Track::setMonitoring(bool shouldBeMonitoring)
 {
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     if (shouldBeMonitoring) liveMembership_.set(true);
    #endif
     monitoringState_.setMode(shouldBeMonitoring ? InputMonitorMode::On : InputMonitorMode::Off);
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     if (!shouldBeMonitoring) liveMembership_.set(isArmed());
    #endif
     notifyPropertyChanged();
@@ -291,7 +291,7 @@ void Track::restoreState(const juce::ValueTree& state)
     soloed_.store((bool)state.getProperty(IDs::SOLOED, false), std::memory_order_relaxed);
     manualSolo_.store(soloed_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     polarityInverted_.store((bool)state.getProperty("polarityInverted", false), std::memory_order_relaxed);
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     liveMembership_.set(true); // In-place restore may change both flags.
    #endif
     armed_.store((bool)state.getProperty(IDs::ARMED, false), std::memory_order_relaxed);
@@ -344,7 +344,7 @@ void Track::restoreState(const juce::ValueTree& state)
         (int)(oldMonitorButton ? InputMonitorMode::On : InputMonitorMode::Off));
     const bool enabled = mode == InputMonitorMode::On || (mode == InputMonitorMode::Auto && isArmed());
     monitoringState_.setMode(enabled ? InputMonitorMode::On : InputMonitorMode::Off);
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     liveMembership_.set(isArmed() || enabled);
    #endif
     if (state.hasProperty("inputTrimDb"))
@@ -383,7 +383,7 @@ TrackManager::~TrackManager()
 
 void TrackManager::appendTrack(Track* track)
 {
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID
     track->liveMembership_.attach(liveTracks_, track->isArmed() || track->isMonitoring());
    #endif
     tracks_.add(track);

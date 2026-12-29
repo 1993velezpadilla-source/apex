@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -28,7 +29,7 @@ public:
         target_ = interpolated_ = first_ = output_ = std::isfinite(gain) ? gain : 0.f;
         remaining_ = 0;
         increment_ = 0.0;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         flatSamples_ = 0;
        #endif
     }
@@ -58,7 +59,7 @@ public:
                 first_ = output_ = target_;
             ramp_[static_cast<size_t>(s++)] = static_cast<float>(output_);
         }
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // s == 0 means both poles were settled for the entire block. Even
         // a one-sample transition overwrites the start of the cached prefix.
         if (s == 0 && numSamples <= flatSamples_)
@@ -76,7 +77,7 @@ private:
     double target_ = 1.0, interpolated_ = 1.0, first_ = 1.0, output_ = 1.0;
     double increment_ = 0.0, coefficient_ = 1.0;
     int remaining_ = 0, glideFrames_ = 1;
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     int flatSamples_ = 0;
    #endif
     std::vector<float> ramp_;

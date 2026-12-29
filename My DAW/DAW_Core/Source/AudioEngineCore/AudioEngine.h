@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include "../TrackCore/Track.h"
 #include "../ClipCore/Clip.h"
@@ -358,7 +359,7 @@ public:
             const auto panIt=clipPanRampMap_.find(clip.getID());
             const auto targetPan=juce::jlimit(-1.0f,1.0f,pan);
             const bool gainSteady=gainIt!=lastClipGain_.end()
-               #if defined(APEX_LITE) && APEX_LITE
+               #if APEX_DSP_OPTIMIZED
                 && gainIt->second.has_value()
                #endif
                 ? gainIt->second==gain
@@ -864,7 +865,7 @@ public:
         return currentBpm_.load(std::memory_order_relaxed);
     }
 
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Control thread only. Never reset these on ordinary seek/play/pause,
     // a change of device period or an automated mute during a pass.
     void beginIndependentMutePass() noexcept
@@ -876,7 +877,7 @@ public:
 
     void resetOfflineRenderBuffers(int blockSize)
     {
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         beginIndependentMutePass();
        #endif
         const int capacity = juce::jmax(blockSize, blockSize_);
@@ -1033,7 +1034,7 @@ public:
     /** Supply the FolderBus state model so the audio thread reads pre-baked mute/solo. */
     void setFolderBusStateModel(FolderBusStateModel* model) { folderBusStateModel_ = model; }
 
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Called only while project restore has drained the device and barred
     // offline renders. IDs can be reused by a completely unrelated song.
     void releaseClipSourcesForProjectChange() noexcept
@@ -1114,7 +1115,7 @@ public:
         constexpr size_t kMaxEdges = 4096;
         connectionGainRamps_.reserve(kMaxEdges);
         clipAudioCacheMap_.reserve(kMaxClips);
-       #if !defined(APEX_LITE) || !APEX_LITE
+       #if !APEX_DSP_OPTIMIZED
         if (audioFiles_) audioFiles_->collectRetiredAudioOnControlThread();
        #endif
 
@@ -1142,7 +1143,7 @@ public:
         // getOrCreateClipPitchSmoother(). Cores are freshly constructed (no
         // stale ring/filter state) and receive their render state on the
         // audio thread exactly as before.
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+       #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
         // Touch the large pitch buffers while the callback gate is drained.
         // Leave a running device reconfiguration and its stop fade alone.
         const bool primeClipResets = transport_ && !transport_->isPlaying()
@@ -1156,14 +1157,14 @@ public:
                 {
                     const auto id = clip->getID();
                     prewarmClipDSP(id);
-                   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+                   #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
                     if (primeClipResets)
                     {
                         getOrCreateClipDSP(id).reset();
                         getOrCreateClipPitchCore(id).reset();
                     }
                    #endif
-                   #if defined(APEX_LITE) && APEX_LITE
+                   #if APEX_DSP_OPTIMIZED
                     // The device/project gate is drained here. reserve() alone
                     // does not create map nodes, and the first source snapshot
                     // takes a read lock. Do both before a stack of clips starts.
@@ -1174,7 +1175,7 @@ public:
                    #endif
                 }
         }
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Retire replaced sources after the last prewarmed handle with the
         // same clip ID was refreshed, even for muted or unplayed clips.
         if (audioFiles_) audioFiles_->collectRetiredAudioOnControlThread();
@@ -1822,8 +1823,12 @@ public:
             }
         }
 
-        bool isPlaying = transport_->isPlaying();
-        auto position  = transport_->getPosition();
+        // Snapshot the command generation before reading the block's cursor.
+        // User seeks arriving during DSP own the next block, even when this
+        // callback takes longer than a display frame.
+        const auto playbackEpoch = transport_->playlistTransportEpoch();
+        const bool isPlaying = transport_->isPlaying();
+        const auto position  = transport_->getPosition();
         int  numSamples = output.numSamples;
 
         // ── Transport fade state machine (click-free start/stop/seek) ────
@@ -1886,7 +1891,7 @@ public:
         {
             auto* profile=playlistGraphProfileForTests_;
             const auto start=profile ? juce::Time::getHighResolutionTicks() : 0;
-           #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+           #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
             resetAllClipDSPState(profile == nullptr && !inOfflineVocalRender_
                 && !offlineStemRenderMask_ && transport_ && !transport_->isRecording());
            #else
@@ -1949,7 +1954,7 @@ public:
                     if(crosses)playlistCallbackAudit_->skipLoopBoundary();
                     else playlistCallbackAudit_->begin(effectivePosition,numSamples,sampleRate_,
                         effectivePlaying,transportDiscontinuous || playlistExplicitSeek,
-                        transport_->playlistTransportEpoch());
+                        playbackEpoch);
                 }
                 auto* profile=playlistGraphProfileForTests_;
                 const auto routeStart=profile ? juce::Time::getHighResolutionTicks() : 0;
@@ -2049,7 +2054,7 @@ public:
                     newPos = ls + (newPos - le) % juce::jmax((SamplePosition)1, le - ls);
             }
 
-            transport_->setPositionFromAudioThread(newPos);
+            transport_->tryAdvancePlayback(position, newPos, playbackEpoch);
         }
 
         // ── Master peak metering (for legacy compatibility) ─────────────
@@ -2067,6 +2072,7 @@ public:
             const auto* l = output.buffer->getReadPointer(0, output.startSample);
             const auto* r = output.buffer->getNumChannels() > 1
                 ? output.buffer->getReadPointer(1, output.startSample) : l;
+            master->publishFxOutput(l, r, numSamples, seconds);
             master->trackLens().publish(l, r, numSamples, seconds, masterPeakL, masterPeakR);
         }
     }
@@ -2244,6 +2250,25 @@ private:
     TrackFreezeStore freezes_;
     TrackFreezeAudio* freezeCapture_ = nullptr;
 
+    // Publish the samples actually routed from a strip, including the mute
+    // envelope. Its gain is monotone, so a unity block can reuse the exact
+    // peaks already computed during the fader multiply. No second DSP pass.
+    void publishStripOutput(Track& track, const juce::AudioBuffer<float>& data,
+                            int count, VolumeRampCore::StereoPeaks peaks,
+                            const float* mute, bool silent = false) noexcept
+    {
+        if (inOfflineVocalRender_ || offlineStemRenderMask_ || count < 1) return;
+        const int other = juce::jmin(1, data.getNumChannels() - 1);
+        if (silent) peaks = {};
+        else if (mute && (mute[0] != 1.f || mute[count - 1] != 1.f))
+            peaks = { data.getMagnitude(0, 0, count), data.getMagnitude(other, 0, count) };
+        const auto seconds = static_cast<float>(count / sampleRate_);
+        track.setPeakLevels(peaks.left, peaks.right, seconds);
+        const float scale = silent ? 0.f : 1.f;
+        track.trackLens().publish(data.getReadPointer(0), data.getReadPointer(other),
+                                  count, seconds, peaks.left, peaks.right, false, scale, scale);
+    }
+
     bool freezeMatches(const TrackFreezeAudio& asset, const RoutingSnapshot& graph,
                        const AutomationSnapshot* automation) const noexcept
     {
@@ -2348,7 +2373,7 @@ private:
     // Per-block clip gain ramp buffer — prevents zipper when clip gain automation
     // or the gain slider changes. Filled once per clip before the per-sample loop.
     std::vector<float> clipGainRamp_;
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     std::unordered_map<ClipID, std::optional<float>, JuceStringHash> lastClipGain_;
    #else
     std::unordered_map<ClipID, float, JuceStringHash> lastClipGain_;
@@ -3081,7 +3106,7 @@ private:
         for (auto& [id, dsp] : clipDspMap_)
             if (dsp)
             {
-               #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+               #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
                 if (reuseCleanPitchResets)
                     dsp->resetIfRequired();
                 else
@@ -3094,7 +3119,7 @@ private:
             {
                 auto* profile=playlistGraphProfileForTests_;
                 const auto tick=profile?juce::Time::getHighResolutionTicks():0;
-               #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+               #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
                 if (reuseCleanPitchResets)
                     core->resetIfRequired();
                 else
@@ -3927,7 +3952,7 @@ private:
 
        #if JUCE_ANDROID
         // Isolated clip plane only. The sequential graph owns these slots.
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // A failed clip-list try-lock drops this track's whole block during
         // playback too. Only declick a confirmed miss and its first recovery.
         if (plainPlayback && clips_ && transport_)
@@ -4208,14 +4233,8 @@ private:
         // block. Pre-fader sends must see the original signal first.
         auto* tbL = trackBuf.getWritePointer(0);
         auto* tbR = trackBuf.getWritePointer(juce::jmin(1, trackBuf.getNumChannels() - 1));
-        const auto applyFaderAndMeter = [&]
-        {
-            const auto peak = volumeRamp.applyAndMeasure(tbL, tbR, numSamples);
-            track->setPeakLevels(peak.left, peak.right, (float)(numSamples / sampleRate_));
-            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
-                track->trackLens().publish(tbL, tbR, numSamples, float(numSamples / sampleRate_),
-                                           peak.left, peak.right);
-        };
+        if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
+            track->publishFxOutput(tbL, tbR, numSamples, float(numSamples / sampleRate_));
 
         // Mute/solo
         bool audible;
@@ -4251,7 +4270,8 @@ private:
         const float* muteRamp = muteFade.generate(!audible, numSamples);
         if (!audible && muteFade.isFullyMuted())
         {
-            applyFaderAndMeter(); // The strip still meters before mute.
+            volumeRamp.applyToStereoBuffer(tbL, tbR, numSamples);
+            publishStripOutput(*track, trackBuf, numSamples, {}, nullptr, true);
             return;
         }
 
@@ -4283,11 +4303,12 @@ private:
         }
 
         // ── Apply gain to trackBuffer for post-fader routing ─────────────
-        applyFaderAndMeter();
-       #if defined(APEX_LITE) && APEX_LITE
+        const auto postFaderPeaks = volumeRamp.applyAndMeasure(tbL, tbR, numSamples);
+       #if APEX_DSP_OPTIMIZED
         if (!muteFade.isUnityBlock(numSamples))
        #endif
             SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(tbL, tbR, muteRamp, numSamples);
+        publishStripOutput(*track, trackBuf, numSamples, postFaderPeaks, muteRamp);
 
         // Record mode taps the already-processed channel output. This is a
         // read-only copy point: no second plugin pass and no audible summing.
@@ -4493,6 +4514,11 @@ private:
         if (busTrack != nullptr)
             busTrack->applyPolarityTo(nodeBuf, numSamples);
 
+        if (busTrack && !inOfflineVocalRender_ && !offlineStemRenderMask_)
+            busTrack->publishFxOutput(nodeBuf.getReadPointer(0),
+                nodeBuf.getReadPointer(juce::jmin(1, nodeBuf.getNumChannels() - 1)),
+                numSamples, float(numSamples / sampleRate_));
+
         // Bus mute — snapshot-aware
         float busGain = busTrack ? busTrack->getVolume() : 1.0f;
         if (busTrack && hasRenderLanes(automationSnap))
@@ -4523,20 +4549,7 @@ private:
 
         if (busMuted && busMuteFade != nullptr && busMuteFade->isFullyMuted())
         {
-            // No ramp runs in this state. Preserve the pre-mute meter without
-            // advancing the smoother or touching the audio that will unmute.
-            const float pan = resolveNativePanRT(*busTrack, busTrack->getPan());
-            const float angle = (juce::jlimit(-1.f, 1.f, pan) + 1.f) * .25f * juce::MathConstants<float>::pi;
-            const float peakL = nodeBuf.getMagnitude(0, 0, numSamples);
-            const float peakR = nodeBuf.getMagnitude(juce::jmin(1, nodeBuf.getNumChannels()-1), 0, numSamples);
-            const float scaleL = busGain * std::abs(std::cos(angle));
-            const float scaleR = busGain * std::abs(std::sin(angle));
-            const auto seconds = float(numSamples / sampleRate_);
-            busTrack->setPeakLevels(peakL * scaleL, peakR * scaleR, seconds);
-            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
-                busTrack->trackLens().publish(nodeBuf.getReadPointer(0),
-                    nodeBuf.getReadPointer(juce::jmin(1, nodeBuf.getNumChannels() - 1)),
-                    numSamples, seconds, peakL * scaleL, peakR * scaleR, false, scaleL, scaleR);
+            publishStripOutput(*busTrack, nodeBuf, numSamples, {}, nullptr, true);
             return;
         }
 
@@ -4548,20 +4561,14 @@ private:
             auto& busRamp = getOrCreateVolumeRamp(busTrack->getID());
             busRamp.setTargetVolume(busGain);
             busRamp.setTargetPan(resolveNativePanRT(*busTrack, busTrack->getPan()));
-            // Same tap as audio tracks, after the actual fader/pan ramp and
-            // before the mute envelope. Target gain alone misses pan and ramps.
             const auto peaks = busRamp.applyAndMeasure(bufL, bufR, numSamples);
-            busTrack->setPeakLevels(peaks.left, peaks.right, (float)(numSamples / sampleRate_));
-            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
-                busTrack->trackLens().publish(bufL, bufR, numSamples, float(numSamples / sampleRate_),
-                                              peaks.left, peaks.right);
-
             if (busMuteRamp != nullptr
-               #if defined(APEX_LITE) && APEX_LITE
+               #if APEX_DSP_OPTIMIZED
                 && !busMuteFade->isUnityBlock(numSamples)
                #endif
                 )
                 SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(bufL, bufR, busMuteRamp, numSamples);
+            publishStripOutput(*busTrack, nodeBuf, numSamples, peaks, busMuteRamp);
         }
 
         const auto outgoing = snap->outgoingEdges(nodeMeta->id);
@@ -4591,7 +4598,7 @@ private:
                 (int)masterPdcScratchL_.size() >= numSamples &&
                 (int)masterPdcScratchR_.size() >= numSamples)
             {
-               #if defined(APEX_LITE) && APEX_LITE
+               #if APEX_DSP_OPTIMIZED
                 // Bus routes never override monitoring delay. At zero delay
                 // processEdge returns before touching the ring or scratch.
                 if (masterPdc_.getEdgeDelay(edge.id) > 0)
@@ -4735,6 +4742,9 @@ private:
                     it->second->processBlock(trackBuffer_, numSamples);
             }
 
+            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
+                track->publishFxOutput(trackBuffer_.getReadPointer(0), trackBuffer_.getReadPointer(1),
+                                       numSamples, float(numSamples / sampleRate_));
             // Preserve the same Ø contract in graph-free fallback processing.
             track->applyPolarityTo(trackBuffer_, numSamples);
 
@@ -4743,15 +4753,13 @@ private:
             volumeRamp.setTargetPan(resolveNativePanRT(*track, track->getPan()));
             const auto peak = volumeRamp.applyAndMeasure(trackBuffer_.getWritePointer(0),
                                                          trackBuffer_.getWritePointer(1), numSamples);
-            track->setPeakLevels(peak.left, peak.right, (float)(numSamples / sampleRate_));
-            if (!inOfflineVocalRender_ && !offlineStemRenderMask_)
-                track->trackLens().publish(trackBuffer_.getReadPointer(0), trackBuffer_.getReadPointer(1),
-                    numSamples, float(numSamples / sampleRate_), peak.left, peak.right);
-
             auto& muteFade = getOrCreateMuteFade(track->getID());
             const float* muteRamp = muteFade.generate(!audible, numSamples);
             if (!audible && muteFade.isFullyMuted())
+            {
+                publishStripOutput(*track, trackBuffer_, numSamples, {}, nullptr, true);
                 continue;
+            }
 
             if (audible || !muteFade.isFullyMuted())
             {
@@ -4765,6 +4773,12 @@ private:
                     outL[s] += srcL[s] * muteRamp[s];
                     outR[s] += srcR[s] * muteRamp[s];
                 }
+                // The fallback sums the ramp directly into the destination.
+                // Reuse its scratch after summation only when a fade is moving.
+                if (numSamples > 0 && (muteRamp[0] != 1.f || muteRamp[numSamples-1] != 1.f))
+                    SoundEngine::ApexMixFanoutCore::applyStereoMuteRamp(
+                        trackBuffer_.getWritePointer(0), trackBuffer_.getWritePointer(1), muteRamp, numSamples);
+                publishStripOutput(*track, trackBuffer_, numSamples, peak, muteRamp);
             }
         }
 
@@ -4797,7 +4811,7 @@ private:
             || clipRegionPluginBuffer_.getNumSamples() < numSamples)
             return;
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Skip composing empty regions only for ordinary playback. A region
         // insert may still emit a tail, and track FX always run downstream.
         if (plainPlayback)
@@ -5071,7 +5085,7 @@ private:
                 // A new clip/ramp/transform always goes through the normal
                 // dispatch. Source generation and effective automation are
                 // checked again even when this slice falls inside a window.
-               #if defined(APEX_LITE) && APEX_LITE
+               #if APEX_DSP_OPTIMIZED
                 const bool publishedVocal = tuned.hasRenderedSource;
                #else
                 constexpr bool publishedVocal = false;
@@ -5182,7 +5196,7 @@ private:
                         auto [ins, _] = lastClipGain_.emplace(clip->getID(), SoundEngine::ApexClipGainFadeCore::initialGain(clipGain, bakedStereo, tuned.hasRenderedSource));
                         gainIt = ins;
                     }
-                   #if defined(APEX_LITE) && APEX_LITE
+                   #if APEX_DSP_OPTIMIZED
                     if (!gainIt->second.has_value())
                         gainIt->second = SoundEngine::ApexClipGainFadeCore::initialGain(
                             clipGain, bakedStereo, tuned.hasRenderedSource);
@@ -5895,7 +5909,7 @@ private:
                         // cursor. Consecutive direct reads haven't touched the
                         // six time/pitch processors, so reuse their clean reset.
                         if (!inOfflineVocalRender_ && !offlineStemRenderMask_
-                           #if defined(APEX_LITE) && APEX_LITE
+                           #if APEX_DSP_OPTIMIZED
                             // A first identity read can follow a clean transport
                             // reset. The DSP itself checks for intervening edits.
                             && ((plainPlayback && !renderHistory.pathValid && transport_ && !transport_->isRecording())

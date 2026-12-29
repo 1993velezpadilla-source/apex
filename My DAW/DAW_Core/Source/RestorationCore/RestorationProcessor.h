@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include <cstdint>
 #include <memory>
@@ -112,7 +113,7 @@ private:
     static void publishPeak(std::atomic<float>& meter,float value) {
         if(value>meter.load(std::memory_order_relaxed)) meter.store(value,std::memory_order_relaxed);
     }
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     static bool overlap(const float* a, const float* b, int n) noexcept {
         const auto x=reinterpret_cast<std::uintptr_t>(a), y=reinterpret_cast<std::uintptr_t>(b);
         return (x<y?y-x:x-y)<std::size_t(n)*sizeof(float);
@@ -129,7 +130,7 @@ private:
         difference.setTargetValue(diffRaw->load());
         enabled.setTargetValue(1-bypassRaw->load());
         auto samples=b.getArrayOfWritePointers();
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         if (!amount.isSmoothing() && !trim.isSmoothing()
             && !difference.isSmoothing() && !enabled.isSmoothing()
             && (channels==1 || !overlap(samples[0],samples[1],b.getNumSamples()))) {

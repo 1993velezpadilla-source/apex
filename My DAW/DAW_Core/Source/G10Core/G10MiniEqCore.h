@@ -1,7 +1,8 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include <complex>
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
  #include <cstdint>
  #include <cstring>
  #include <type_traits>
@@ -343,7 +344,7 @@ public:
                     auto& svf = lpfSvf_[ch];
                     float low, band, high;
                     svf.process (x, low, band, high);
-                   #if defined(APEX_LITE) && APEX_LITE
+                   #if APEX_DSP_OPTIMIZED
                     // Only fade this stage. Returning to the original input
                     // would bypass the HPF and bells until the ramp completes.
                     x = x * (1.0f - lpfMix_) + low * lpfMix_;
@@ -357,7 +358,7 @@ public:
             }
         };
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         if (controlsStationary (targets))
         {
             const auto bytes = static_cast<std::size_t> (numSamples) * sizeof (float);
@@ -462,7 +463,7 @@ public:
             }
 
             render (sample, channels);
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             // Freeze at the first fully dry sample. Advancing the cutoff
             // for the remainder of this block makes the next activation
             // depend on which callback size happened to finish the fade.
@@ -585,7 +586,7 @@ private:
         return std::abs (next - target) < 1.0e-7f ? target : next;
     }
 
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // The stereo bus often carries identical centered vocals. A return
     // to identical input may still have stereo tails, so compare every
     // delay line as well as the current samples. Never fold an aliased view.

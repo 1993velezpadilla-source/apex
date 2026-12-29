@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 // APEX Bubblegum Limiter — experimental real AUDIO 2x..32x rate conversion.
 // Unlike the ISP detector, this actually generates and processes additional
 // audio frames, then filters and decimates before returning to the host rate.
@@ -15,7 +16,7 @@
 #include <cstdint>
 #include <vector>
 
-#if defined(APEX_LITE) && APEX_LITE && !defined(APEX_LIMITER_OS_REFERENCE_FIR) && !defined(APEX_LIMITER_OS_REFERENCE_PAIR_DECIMATE)
+#if APEX_DSP_OPTIMIZED && !defined(APEX_LIMITER_OS_REFERENCE_FIR) && !defined(APEX_LIMITER_OS_REFERENCE_PAIR_DECIMATE)
  #define APEX_LIMITER_TILED_FIR 1
 #else
  #define APEX_LIMITER_TILED_FIR 0
@@ -49,7 +50,7 @@ public:
         for(int index=0;index<=kMaxStages;++index)
         {
             // Each 2x stage writes to its own preallocated float buffers.
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             // Skip unused conversion levels. A change to the audio rate
             // factor always requires another prepare(), outside process().
             const int levelFrames=index<=stages_ && stages_>0 ? baseChunk_*(1<<index):0;

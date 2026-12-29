@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include "../AudioEngineCore/TrackFreezeEdits.h"
 #include "../UICore/GraphicsQuality.h"
 #include "ApexLitePluginPaint.h"
@@ -2078,7 +2079,7 @@ public:
         // tiny audio block otherwise reloads the same shared map twice per
         // parameter. Gesture state and the actual binding are still live.
         const auto parameterMap = registry.getSnapshotRT();
-        #if defined(APEX_LITE) && APEX_LITE
+        #if APEX_DSP_OPTIMIZED
         const bool noLanes = (automationSnap == nullptr || automationSnap->lanes.empty())
             && (ppqLaneMap == nullptr || ppqLaneMap->empty());
         #endif
@@ -2113,7 +2114,7 @@ public:
                 if (it != parameterMap->end())
                     mirrored = it->second.get();
             }
-            #if defined(APEX_LITE) && APEX_LITE
+            #if APEX_DSP_OPTIMIZED
             // On a stacked vocal session there can be hundreds of idle
             // controls. With both lane sets empty, a matching parameter has
             // only one job: keep its smoother at the current manual value.
@@ -2358,7 +2359,7 @@ public:
         auto& keyRegistry = apex::automation::AutomationParameterKeyRegistry::getInstance();
         auto& laneStore = apex::automation::AutomationLaneStore::getInstance();
         const auto ppqLaneMap = laneStore.getEffectiveLaneSnapshotRT();
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Only skip the slice probe. Gesture and binding updates are still
         // performed by applyAutomationAtSample at the block boundary.
         if ((automationSnap == nullptr || automationSnap->lanes.empty())
@@ -3349,7 +3350,7 @@ private:
             return;
         }
 
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+       #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
         // The usual Live Tune insert receives stereo and processes mono.
         // Fill its single scratch channel once, retaining the order of both
         // half-gain adds. No stale tail, even on a short automation slice.

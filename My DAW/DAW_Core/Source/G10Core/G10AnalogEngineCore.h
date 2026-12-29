@@ -1,6 +1,7 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
  #include <cstdint>
  #include <cstring>
  #include <type_traits>
@@ -8,7 +9,7 @@
 #include "G10Types.h"
 #include "G10CurveEngineCore.h"
 
-#if defined(APEX_LITE) && APEX_LITE && (defined(__aarch64__) || defined(__SSE2__)) \
+#if APEX_DSP_OPTIMIZED && (defined(__aarch64__) || defined(__SSE2__)) \
     && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12 && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
  #define APEX_G10_PACKED_AA 1
 #else
@@ -133,7 +134,7 @@ public:
             sections_[i].reset();
     }
 
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
 private:
     // Use compile-time section counts for the two designs. State and
     // operation order are unchanged, including zero-stuffed samples.
@@ -357,7 +358,7 @@ public:
         {
             const float* src = in.getReadPointer (ch);
             float* dst = out.getWritePointer (ch);
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             if (factor_ == 2)
                 aa_[ch].interpolate<2> (src, dst, numSamples);
             else
@@ -386,7 +387,7 @@ public:
         {
             const float* src = in.getReadPointer (ch);
             float* dst = out.getWritePointer (ch);
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             if (factor_ == 2)
                 aa_[ch].decimate<2> (src, dst, numSamples);
             else
@@ -404,7 +405,7 @@ public:
     }
 
 private:
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     friend class G10AnalogChainCore;
    #endif
     double baseRate_ = 48000.0;
@@ -484,7 +485,7 @@ public:
     float getDcState (int ch) const noexcept { return dcState_[ch]; }
 
 private:
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     friend class G10AnalogChainCore;
    #endif
     double sampleRate_ = 48000.0;
@@ -561,7 +562,7 @@ public:
     float getFlux (int ch) const noexcept { return std::tanh (fluxRaw_[ch]); }
 
 private:
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     friend class G10AnalogChainCore;
    #endif
     double sampleRate_ = 48000.0;
@@ -697,7 +698,7 @@ public:
                 dryScratch_.copyFrom (ch, 0, buffer, ch, 0, numSamples);
 
         // 2. Input trim (base rate, smoothed once per sample, shared).
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // The one-pole can converge to a nearby float instead of the
         // target. Reuse the gain only at a true fixed point of this block's
         // recurrence, without changing its residual or snapping the ramp.
@@ -731,7 +732,7 @@ public:
             }
         }
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Centered mono sources often arrive as two identical channels.
         // Compare the actual floats (including signed zero) and every delay
         // cell. A one-sample pan change can leave tails for many blocks.
@@ -760,7 +761,7 @@ public:
         // 7. Downsample back to the base rate.
         down_.processDown (osBuffer_, workChannels, numSamples, buffer);
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         if (dualMono)
         {
             visitChannelPairs ([] (auto& pair) noexcept { pair[1] = pair[0]; return true; });
@@ -769,7 +770,7 @@ public:
        #endif
 
         // 8. Output trim + bypass crossfade (per-sample, shared).
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         if (! unityWetOutput && ! bypassTarget_ && bypassMix_ == 0.0f
             && trimIsStatic (outputSmoothDb_, outputTargetDb_))
         {
@@ -811,7 +812,7 @@ public:
     }
 
 private:
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     bool canShareProcessing (const juce::AudioBuffer<float>& buffer, int samples) noexcept
     {
         // JUCE buffer views can overlap. copyFrom requires disjoint ranges.

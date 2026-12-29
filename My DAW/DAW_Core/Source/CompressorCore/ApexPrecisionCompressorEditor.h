@@ -1313,7 +1313,7 @@ private:
     void timerCallback() override
     {
         if(!isShowing()) return;
-        visualPhase_ += ::DAW::graphics::visualHz(30);
+        visualPhase_ += ::DAW::graphics::analyzerHz(30);
         if (visualPhase_ < 30 && !isMouseButtonDown(true)) return;
         visualPhase_ = 0;
         const auto next=snapshot();

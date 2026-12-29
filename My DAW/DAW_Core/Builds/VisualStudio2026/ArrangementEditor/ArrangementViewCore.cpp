@@ -2460,7 +2460,7 @@ namespace ArrangementEditor
             const auto accent = juce::Colour(0xFFFF1678);
             const int top = m_ruler.getBottom();
 
-            if (DAW::graphics::quality() != DAW::graphics::Quality::Low)
+            if (!::DAW::graphics::reduced())
             {
                 g.setColour(accent.withAlpha(0.24f));
                 g.fillRect(x - 2, top, 5, juce::jmax(0, getHeight() - top));
@@ -9512,57 +9512,63 @@ namespace ArrangementEditor
             const auto glass  = clip.colour.interpolatedWith(juce::Colours::white, m_drag.duplicate ? 0.34f : 0.20f);
 
             // ── Drop shadow ──────────────────────────────────────────────
-#if defined(APEX_LITE) && APEX_LITE
-            constexpr bool decorateGhost = false;
-            g.setColour(glass.withAlpha(m_drag.duplicate ? .79f : .56f));
-            g.fillRect(ghostRect);
-#else
-            const bool decorateGhost = DAW::graphics::quality() != DAW::graphics::Quality::Low;
-            if (decorateGhost)
+            const bool decorateGhost = !::DAW::graphics::reduced();
+            if (::DAW::graphics::isLite())
             {
-                g.setColour(juce::Colours::black.withAlpha(m_drag.duplicate ? 0.42f : 0.22f));
-                g.fillRoundedRectangle(ghostRect.translated(0.f, 6.f).expanded(2.0f, 2.0f), 7.f);
+                g.setColour(glass.withAlpha(m_drag.duplicate ? .79f : .56f));
+                g.fillRect(ghostRect);
             }
-
-            // ── Body gradient ─────────────────────────────────────────────
-            const float gradBot = ghostRect.getBottom();
-            const float gradTop = ghostRect.getY();
-            juce::ColourGradient body(glass.withAlpha(m_drag.duplicate ? 0.88f : 0.64f),
-                                      0.f, gradTop,
-                                      clip.colour.darker(0.50f).withAlpha(m_drag.duplicate ? 0.68f : 0.36f),
-                                      0.f, juce::jmax(gradTop + 1.f, gradBot), false);
-            g.setGradientFill(body);
-            g.fillRoundedRectangle(ghostRect, 7.f);
-
-            // ── Gloss sheen ───────────────────────────────────────────────
-            const float sheenH = juce::jmin(18.f, ghostRect.getHeight() * 0.42f);
-            if (decorateGhost && sheenH > 1.f)
+            else
             {
-                g.setColour(juce::Colours::white.withAlpha(m_drag.duplicate ? 0.28f : 0.12f));
-                g.fillRoundedRectangle(ghostRect.reduced(2.f).withHeight(sheenH), 5.f);
-            }
 
-#endif
+                if (decorateGhost)
+                {
+                    g.setColour(juce::Colours::black.withAlpha(m_drag.duplicate ? 0.42f : 0.22f));
+                    g.fillRoundedRectangle(ghostRect.translated(0.f, 6.f).expanded(2.0f, 2.0f), 7.f);
+                }
+
+                // ── Body gradient ─────────────────────────────────────────────
+                const float gradBot = ghostRect.getBottom();
+                const float gradTop = ghostRect.getY();
+                juce::ColourGradient body(glass.withAlpha(m_drag.duplicate ? 0.88f : 0.64f),
+                                          0.f, gradTop,
+                                          clip.colour.darker(0.50f).withAlpha(m_drag.duplicate ? 0.68f : 0.36f),
+                                          0.f, juce::jmax(gradTop + 1.f, gradBot), false);
+                g.setGradientFill(body);
+                g.fillRoundedRectangle(ghostRect, 7.f);
+
+                // ── Gloss sheen ───────────────────────────────────────────────
+                const float sheenH = juce::jmin(18.f, ghostRect.getHeight() * 0.42f);
+                if (decorateGhost && sheenH > 1.f)
+                {
+                    g.setColour(juce::Colours::white.withAlpha(m_drag.duplicate ? 0.28f : 0.12f));
+                    g.fillRoundedRectangle(ghostRect.reduced(2.f).withHeight(sheenH), 5.f);
+                }
+
+            }
             // ── Header strip ──────────────────────────────────────────────
             const float headerH = juce::jmin(16.f, ghostRect.getHeight() * 0.45f);
             if (headerH > 2.f)
             {
                 const juce::Rectangle<float> header(ghostRect.getX(), ghostRect.getY(),
                                                     ghostRect.getWidth(), headerH);
-#if defined(APEX_LITE) && APEX_LITE
-                g.setColour(accent.withAlpha(m_drag.duplicate ? .96f : .74f));
-                g.fillRect(header);
-#else
-                juce::ColourGradient hg(accent.withAlpha(m_drag.duplicate ? 0.98f : 0.74f),
-                                        0.f, header.getY(),
-                                        clip.colour.withAlpha(m_drag.duplicate ? 0.74f : 0.44f),
-                                        0.f, juce::jmax(header.getY() + 1.f, header.getBottom()), false);
-                g.setGradientFill(hg);
-                g.fillRoundedRectangle(header, 7.f);
-                if (headerH > 7.f)
-                    g.fillRect(header.withTrimmedTop(7.f));
+                if (::DAW::graphics::isLite())
+                {
+                    g.setColour(accent.withAlpha(m_drag.duplicate ? .96f : .74f));
+                    g.fillRect(header);
+                }
+                else
+                {
+                    juce::ColourGradient hg(accent.withAlpha(m_drag.duplicate ? 0.98f : 0.74f),
+                                            0.f, header.getY(),
+                                            clip.colour.withAlpha(m_drag.duplicate ? 0.74f : 0.44f),
+                                            0.f, juce::jmax(header.getY() + 1.f, header.getBottom()), false);
+                    g.setGradientFill(hg);
+                    g.fillRoundedRectangle(header, 7.f);
+                    if (headerH > 7.f)
+                        g.fillRect(header.withTrimmedTop(7.f));
 
-#endif
+                }
                 // ── Clip name ─────────────────────────────────────────────
                 g.setColour(juce::Colours::white.withAlpha(0.94f));
                 g.setFont(juce::Font("Segoe UI", 9.5f, juce::Font::bold));

@@ -8,10 +8,11 @@
 
 namespace APEX::EssentialFX {
 template<Kind K> class Editor final : public juce::AudioProcessorEditor,
-                                    private DAW::ApexPresentationClock::TickReceiver {
+                                    private DAW::ApexPresentationClock::TickReceiver,
+                                    private juce::ComponentMovementWatcher {
     using AP=juce::AudioProcessorValueTreeState;
 public:
-    explicit Editor(Processor<K>& p) : AudioProcessorEditor(&p),processor(p) {
+    explicit Editor(Processor<K>& p) : AudioProcessorEditor(&p),juce::ComponentMovementWatcher(this),processor(p) {
         setOpaque(true);setLookAndFeel(&skin);
         const auto& spec=profile(K);
         for(int i=0;i<spec.controls;++i) {
@@ -52,8 +53,10 @@ public:
         for (auto& dial : dials) dial.finishTouch();
         DAW::ApexPresentationClock::instance().removeReceiver(this);setLookAndFeel(nullptr);
     }
-    void visibilityChanged() override { updateClock(); }
-    void parentHierarchyChanged() override { updateClock(); }
+    // Embedded hosts add the editor before their window becomes visible.
+    void componentVisibilityChanged() override { updateClock(); }
+    void componentPeerChanged() override { updateClock(); }
+    void componentMovedOrResized(bool,bool) override {}
     juce::Slider* control(int i) noexcept { return i>=0&&i<profile(K).controls?&dials[size_t(i)]:nullptr; }
     juce::Rectangle<int> plotBounds() const noexcept { return plot; }
     juce::Rectangle<int> presetBounds() const noexcept { return preset.getBounds(); }
@@ -286,10 +289,8 @@ private:
     }
     DAW::graphics::VisualRepaint paintClock;
     void onPresentationTick(double delta) override {
-       #if defined(APEX_LITE) && APEX_LITE
         // A different receiver may be keeping the shared clock active.
-        if(!isShowing()) return;
-       #endif
+        if(!clockActive || !isShowing()) return;
         advance(delta);
     }
     void paintWide(juce::Graphics& g,juce::Rectangle<float> a) {
@@ -337,7 +338,7 @@ private:
             }
             const auto colour=channel==0?skin.trace:skin.paper;
 #if !defined(APEX_LITE) || !APEX_LITE
-            if (DAW::graphics::quality()!=DAW::graphics::Quality::Low) {
+            if (!::DAW::graphics::reduced()) {
                 g.setColour(colour.withAlpha(.07f));g.strokePath(path,juce::PathStrokeType(7));
             }
 #endif

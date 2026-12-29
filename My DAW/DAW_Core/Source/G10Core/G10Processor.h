@@ -1,8 +1,9 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include "G10Types.h"
 #include <atomic>
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
 #include "../MeteringCore/LiteSamplePeak.h"
 #endif
 #include "G10CurveEngineCore.h"
@@ -544,7 +545,7 @@ public:
         juce::AudioBuffer<float> chunk (buffer.getArrayOfWritePointers(),
                                         numChannels, offset, numSamples);
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Internal Color is fully wet in normal operation. At the exact
         // endpoint the clean signal has zero weight for the entire chunk.
         // A quality change still needs its own dry copy and both chains.
@@ -853,7 +854,7 @@ private:
         for (int ch = 0; ch < numChannels; ++ch)
         {
             const float* d = buffer.getReadPointer (ch);
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             peak = std::max (peak, DAW::lite::samplePeak<false> (d, numSamples));
            #else
             for (int s = 0; s < numSamples; ++s)

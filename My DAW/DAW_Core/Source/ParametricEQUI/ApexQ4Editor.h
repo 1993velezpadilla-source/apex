@@ -3897,7 +3897,7 @@ private:
             if (peakHoldEnabled_ && ! analyzerFrozen_) refreshMeasuredSpectrum (false);
             return;
         }
-        visualPhase_ += ::DAW::graphics::visualHz (60);
+        visualPhase_ += ::DAW::graphics::analyzerHz (60);
         const bool draw = visualPhase_ >= 60 || dragBand_ >= 0 || isMouseButtonDown (true);
         if (draw) visualPhase_ = 0;
         if (dragBand_ < 0) ++controlTick_;

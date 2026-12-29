@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../My DAW/DAW_Core/Source/UtilityCore/PluginDspPolicy.h"
 #include "CorrectionController.h"
 
 namespace apex::v3 {
@@ -89,7 +90,7 @@ class PitchShifterAtRate {
     static float outputSample(double y) noexcept {
         return std::isfinite(y)?float(std::clamp(y,-double(std::numeric_limits<float>::max()),double(std::numeric_limits<float>::max()))):0;
     }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     // Prepared Live750us voice with a fixed detected pitch. The unvoiced
     // counter and period were set once for this run. Keep alignment, fades
     // (including returns to the short tap) and splice starts on the full path.
@@ -122,7 +123,7 @@ public:
     }
     int nominalDelaySamples() const noexcept { return nominal; }
     void ingestBypassed(const float* input, int samples) noexcept {
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         detail::writeVoiceHistory(history.data(),capacity,write,input,samples);
 #else
         for (int i = 0; i < samples; ++i) {
@@ -209,7 +210,7 @@ class VocalCorrectionPrototype {
     CorrectionController controller;
     PitchShifter shifter;
     bool ready=false;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     // Between live analysis samples, pitch and retune controls are
     // constant. Consume only that prefix, leaving the analysis sample
     // itself (including a possible reacquisition) on the normal path.
@@ -286,7 +287,7 @@ public:
         std::array<double,256> ratios, pitches;
         for(int offset=0;offset<n;){
             int count=std::min(256,n-offset);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             const int run=processLiveRun(input+offset,output+offset,count);
             if(run){
                 offset+=run;

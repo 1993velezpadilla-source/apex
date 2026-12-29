@@ -50,6 +50,7 @@ namespace DAW
 }
 #endif
 #include "SplashScreen.h"
+#include "UICore/GraphicsQualitySettings.h"
 #include "UICore/BootEyeView.h"
 #include "UICore/ApexPresentationClock.h"
 #include "PluginScanCore/PluginScanWorkerProcessCore.h"
@@ -1943,6 +1944,7 @@ public:
             // Paint the movie before constructing the DAW.
             // Paint a real, branded JUCE surface before beginning its startup.
             // The activity/peer owns phone dimensions, never a child component.
+            DAW::graphics::restoreQuality();
             intro = std::make_unique<DAW::BootEyeView>();
             setContentNonOwned (intro.get(), false);
            #else
@@ -2070,10 +2072,11 @@ public:
         int untilPanel() const { return 125; }
         void prepareBootHandoff() {}
 #else
-        int untilPanel() const { return intro->remainingMs(DAW::BootMedia::durationMs); }
+        int untilPanel() const { return intro->isLightweight() ? 125 : intro->remainingMs(DAW::BootMedia::durationMs); }
 
         void prepareBootHandoff()
         {
+            if (intro->isLightweight()) return;
             const juce::Component::SafePointer<MainWindow> safe(this);
             // Give the first movie frame a chance to paint. Prepare the real
             // startup UI while hidden so construction need not follow black.
@@ -2113,6 +2116,8 @@ public:
             setContentOwned (daw, false);
            #if defined(APEX_LITE) && APEX_LITE
             intro.reset();
+           #else
+            if (intro && intro->isLightweight()) intro.reset();
            #endif
             daw->revealStartupPanel();
             resized(); // JUCE derives owned content bounds from the actual peer
@@ -2130,6 +2135,7 @@ public:
            #endif
            #if defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
             const auto scene = DAW::androidLaunchExtra("apex_scene");
+            if (scene == "seek-probe") daw->enableAndroidSeekProbe();
             const auto renderer = DAW::androidLaunchExtra("apex_renderer");
             using BenchmarkTransport = MainComponent::TimelineBenchmarkTransport;
             const auto mode = scene == "recording" ? BenchmarkTransport::Recording

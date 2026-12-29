@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 
 // APEX Precision C — independent C++17 laboratory for a REAL bandlimited
 // 2x character-saturation path. No JUCE, heap allocations, locks, or state
@@ -96,7 +97,7 @@ private:
     {
         if (!std::isfinite(input)) input = 0.0;
         input = std::clamp(input,-32.0,32.0);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // The upsampler inserts an exact zero at every odd phase.
         // Evaluate both non-zero polyphase sums in ascending tap order.
         // Mirrored history keeps both FIR windows contiguous at wrap.
@@ -177,7 +178,7 @@ private:
     }
 
     std::array<double,kTaps> coeff_ {};
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     std::array<double,kTaps+1> upHistory_ {};
     std::array<double,2*kTaps> downHistory_ {};
 #else

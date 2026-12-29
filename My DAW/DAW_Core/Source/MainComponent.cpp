@@ -1,3 +1,4 @@
+#include "UICore/GraphicsQuality.h"
 #include "UICore/BootAudioHandoff.h"
 #include "UICore/MixerOverlayStackingCore.h"
 #include "Bubblegum/BubblegumSendLevelCommand.h"
@@ -51,7 +52,7 @@
 #include <cstdlib>
 #if JUCE_ANDROID
  #include <android/log.h>
- #if defined(APEX_LITE) && APEX_LITE && defined(APEX_OBOE_STANDARD_GROUP)
+ #if defined(APEX_OBOE_STANDARD_GROUP)
   #include "../../../Android/Source/ApexOboePlayback.h"
  #endif
 #endif
@@ -1197,6 +1198,11 @@ MainComponent::MainComponent()
 {
     appendMainStartupTrace("ctor.begin");
     DAW::graphics::restoreQuality();
+   #if JUCE_ANDROID
+    __android_log_print(ANDROID_LOG_INFO, "APEX_PROFILE", "ramMiB=%d selected=%d effective=%s",
+        juce::SystemStats::getMemorySizeInMegabytes(), DAW::graphics::selectedId(),
+        DAW::graphics::name(DAW::graphics::quality()));
+   #endif
     DAW::StartupProgressCore::reach(8);
     // Global spacebar -> transport authority. Installed here (message thread)
     // so space toggles play/stop no matter which window has focus — including
@@ -1586,13 +1592,19 @@ MainComponent::MainComponent()
         const int current = DAW::graphics::selectedId();
         using Sheet = DAW::UI::ApexSelectionSheet;
         std::vector<Sheet::Choice> choices;
-       #if JUCE_ANDROID
+       #if JUCE_ANDROID || JUCE_IOS
         const auto automatic = juce::String("Auto (") + DAW::graphics::name(DAW::graphics::deviceDefault()) + ")";
+       #if JUCE_ANDROID
         const auto model = DAW::graphics::deviceModel();
+       #else
+        const auto model = juce::SystemStats::getDeviceDescription();
+       #endif
         choices.push_back({ DAW::graphics::autoId, automatic,
             model.isEmpty() ? juce::String("Device default") : model + " (device default)",
             false, true, current == DAW::graphics::autoId });
        #endif
+        choices.push_back({DAW::graphics::liteId, "Lite", "Lightweight mixer and timeline, full audio quality",
+                           false, true, current == DAW::graphics::liteId});
         choices.push_back({1, "Low", "Simple visuals, minimal animation", false, true, current == 1});
         choices.push_back({2, "Medium", "Reduced animation", false, true, current == 2});
         choices.push_back({3, "High", "Full detail", false, true, current == 3});
@@ -1610,9 +1622,9 @@ MainComponent::MainComponent()
             {
                 if (!safe || id < 1) return;
                #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
-                if (id > DAW::graphics::boostId) return;
+                if (id > DAW::graphics::liteId) return;
                #else
-                if (id > DAW::graphics::autoId) return;
+                if (id > DAW::graphics::autoId && id != DAW::graphics::liteId) return;
                #endif
                 const bool saved = DAW::graphics::applyPreference(id);
                #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
@@ -1634,6 +1646,11 @@ MainComponent::MainComponent()
                 {
                     if (safe->trackList_) safe->trackList_->graphicsQualityChanged();
                     if (safe->mixerPanel_) safe->mixerPanel_->graphicsQualityChanged();
+                    if (safe->pluginSidePanel_) safe->pluginSidePanel_->repaint();
+                   #if JUCE_ANDROID
+                    __android_log_print(ANDROID_LOG_INFO, "APEX_PROFILE", "selected=%d effective=%s saved=%d",
+                        DAW::graphics::selectedId(), DAW::graphics::name(DAW::graphics::quality()), int(saved));
+                   #endif
                     safe->repaint();
                 }
                 if (!saved)
@@ -3636,7 +3653,7 @@ MainComponent::MainComponent()
     // window, pattern snapshots, 60 Hz transport poll and unused drum voices.
     // Never change these owners from a quality switch during playback.
    #if JUCE_ANDROID
-    if (DAW::graphics::deviceDefault() != DAW::graphics::Quality::Low)
+    if (!DAW::graphics::reduced(DAW::graphics::deviceDefault()))
    #endif
     {
         stepSequencerWindow_ = std::make_unique<DAW::StepSequencerWindow>();
@@ -10427,12 +10444,12 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
     const int validInputChannels = DAW::RecordingInputValidityCore::clampCallbackChannels(
         numInputChannels, liveCallbackInputBuffer_.getNumChannels());
 
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE && defined(APEX_OBOE_STANDARD_GROUP)
+   #if JUCE_ANDROID && defined(APEX_OBOE_STANDARD_GROUP)
     // Group only plain playback. Reuse the existing prepared-chunk adapter
     // for the original 256-frame live cadence, including any partial tail.
     if (context.apexStandardGroup && maximumPreparedSamples > 256)
     {
-        const bool plain = apex_oboe::canGroupPlayback(appCore_,
+        const bool plain = DAW::graphics::isLite() && apex_oboe::canGroupPlayback(appCore_,
             apex::automation::AutomationLaneStore::getInstance(),
             apex::automation::AutomationTransportState::getInstance().isRecordArmed());
         if (!plain)
@@ -11366,12 +11383,15 @@ void MainComponent::paintWindowEdges(juce::Graphics& g, int w, int h) const
         {
             const int top = getY() + transportBar_->getY();
             const int bottom = getY() + transportBar_->getBottom();
-#if defined(APEX_LITE) && APEX_LITE
-            g.setColour(c.deepestB);
-#else
-            g.setGradientFill(juce::ColourGradient(c.deepestB, 0.0f, (float)top,
-                                                   c.deepestA, 0.0f, (float)bottom, false));
-#endif
+            if (::DAW::graphics::isLite())
+            {
+                g.setColour(c.deepestB);
+            }
+            else
+            {
+                g.setGradientFill(juce::ColourGradient(c.deepestB, 0.0f, (float)top,
+                                                       c.deepestA, 0.0f, (float)bottom, false));
+            }
             g.fillRect(side.x, top, side.width, bottom - top);
             if (transportBar_->getBottom() <= mobileSafeBounds().getBottom())
                 band(transportBar_->getBottom() - 2, 2, c.borderSoftB);
@@ -11457,16 +11477,19 @@ void MainComponent::paint(juce::Graphics& g)
     {
         const int x = trackListWindow_->getRight();
         const float top = (float)(kMenuH + kTransportH);
-#if defined(APEX_LITE) && APEX_LITE
-        g.setColour(apex.color.borderSoftB);
-#else
-        g.setColour(apex.color.deepestB.withAlpha(0.9f));
-        g.fillRect((float)x - 2.0f, top, 4.0f, (float)getHeight() - top);
+        if (::DAW::graphics::isLite())
+        {
+            g.setColour(apex.color.borderSoftB);
+        }
+        else
+        {
+            g.setColour(apex.color.deepestB.withAlpha(0.9f));
+            g.fillRect((float)x - 2.0f, top, 4.0f, (float)getHeight() - top);
 
-        juce::ColourGradient sep(apex.color.magenta.withAlpha(0.60f), (float)x, top,
-                                 apex.color.violet.withAlpha(0.45f),  (float)x, (float)getHeight(), false);
-        g.setGradientFill(sep);
-#endif
+            juce::ColourGradient sep(apex.color.magenta.withAlpha(0.60f), (float)x, top,
+                                     apex.color.violet.withAlpha(0.45f),  (float)x, (float)getHeight(), false);
+            g.setGradientFill(sep);
+        }
         g.drawLine((float)x, top, (float)x, (float)getHeight(), 1.5f);
     }
 }
@@ -12727,6 +12750,34 @@ void MainComponent::replayTimelineWheel(float horizontal, float vertical, juce::
 #endif
 
 #if JUCE_ANDROID && defined(APEX_ANDROID_UI_BENCHMARK) && APEX_ANDROID_UI_BENCHMARK
+// Explicit emulator replay only. Compare three independent points on the
+// existing message-thread tick: command, device cursor and hosted FX clock.
+// All logging stays outside the audio thread and outside device builds.
+void MainComponent::enableAndroidSeekProbe()
+{
+    if (!arrangement_) return;
+    auto previous = std::move(arrangement_->onTransportTick);
+    arrangement_->onTransportTick = [this, previous = std::move(previous), last = juce::uint32{}]() mutable
+    {
+        if (previous) previous();
+        const auto now = juce::Time::getMillisecondCounter();
+        if (now - last < 100u) return;
+        last = now;
+        const auto& transport = appCore_.getTransport();
+        const auto snapshot = appCore_.getPluginPlayheadInfoCore().getPlayhead()->getPosition();
+        if (!snapshot || !snapshot->getTimeInSamples()) return;
+        __android_log_print(ANDROID_LOG_INFO, "APEX_SEEK",
+            "epoch=%u target=%lld cursor=%lld plugin=%lld rate=%d callbacks=%u ms=%u playing=%d",
+            static_cast<unsigned>(transport.playlistTransportEpoch()),
+            static_cast<long long>((juce::int64)appCore_.getState().transportPosition.getValue()),
+            static_cast<long long>(transport.getPosition()),
+            static_cast<long long>(*snapshot->getTimeInSamples()),
+            juce::roundToInt(appCore_.getCurrentSampleRate()),
+            static_cast<unsigned>(audioCallbackTickCounter_.load(std::memory_order_relaxed)),
+            static_cast<unsigned>(now), transport.isPlaying() ? 1 : 0);
+    };
+}
+
 juce::Rectangle<int> MainComponent::androidUiBenchmarkBounds() const
 {
     if (timelineViewport_ == nullptr)

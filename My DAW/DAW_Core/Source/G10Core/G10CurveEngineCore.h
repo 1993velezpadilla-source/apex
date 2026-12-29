@@ -1,10 +1,11 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include "G10Types.h"
 
 // Clang vectors lower to NEON on ARM64 and SSE on the emulator. GCC with
 // FP contraction can select a different fused product in the scalar SVF.
-#if defined(APEX_LITE) && APEX_LITE && (defined(__aarch64__) || defined(__SSE2__)) \
+#if APEX_DSP_OPTIMIZED && (defined(__aarch64__) || defined(__SSE2__)) \
     && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12 && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
  #define APEX_G10_PACKED_SVF 1
 #else
@@ -301,7 +302,7 @@ public:
     }
 
 private:
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     friend class G10AnalogChainCore;
     friend class G10CurveEngineCore;
    #endif
@@ -530,7 +531,7 @@ private:
             }
         }
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // During a ramp only section A's Q or the AIR shelf can change.
         // All SVF frequencies, SHINE's Q, secondary and support tunings are
         // fixed for this family and rate. prepare() always designs them all.

@@ -39,7 +39,7 @@ namespace DAW {
  * True peak readout turns red when it exceeds 0 dBTP (intersample clip).
  *
  * Threading: UI thread, repaints at 30 Hz. Reads from the audio-thread
- * MeteringFacadeCore which exposes atomic Metrics struct.
+ * MeteringFacadeCore which publishes complete output snapshots.
  */
 class MasterStripMeteringSection : public juce::Component
 {
@@ -61,7 +61,7 @@ public:
         if (postMeter_ == nullptr || !isShowing())
             return;
 
-        const auto m = postMeter_->getMetrics();
+        const auto m = postMeter_->readDisplay(juce::Time::getMillisecondCounterHiRes());
         const float lpeak = m.left.samplePeakDb;
         const float rpeak = m.right.samplePeakDb;
         const float ltp   = m.left.truePeakDb;
@@ -102,7 +102,7 @@ public:
         // Title
         g.setColour(juce::Colour(0xFFFF4F8A));
         g.setFont(juce::Font(9.0f, juce::Font::bold));
-        g.drawText("METERING / POST", bounds.toNearestInt().reduced(8, 4),
+        g.drawText("METERING / OUTPUT", bounds.toNearestInt().reduced(8, 4),
                    juce::Justification::topLeft, false);
 
         if (postMeter_ == nullptr)
@@ -110,7 +110,7 @@ public:
             return;
         }
 
-        const auto m = postMeter_->getMetrics();
+        const MeteringFacadeCore::Metrics m { lastLeft_, lastRight_ };
 
         paintBar(g, leftBarBounds_,  m.left.samplePeakDb,  m.left.truePeakDb);
         paintBar(g, rightBarBounds_, m.right.samplePeakDb, m.right.truePeakDb);

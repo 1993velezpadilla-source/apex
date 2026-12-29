@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include <atomic>
 #include <cmath>
@@ -12,7 +13,7 @@ public:
     void prepare(double sampleRate, int maxBlockSize)
     {
         sampleRate_ = juce::jmax(1.0, sampleRate);
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Initial construction can receive the device period. Match the
         // engine's prepared capacity, as sends read the entire callback.
         maxBlockSize_ = juce::jmax(8192, maxBlockSize);
@@ -21,7 +22,7 @@ public:
        #endif
         smoothingCoeff_ = computeSmoothingCoefficient();
         ramp_.resize((size_t) maxBlockSize_, currentGain_);
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         flatSamples_ = 0;
        #endif
     }
@@ -31,7 +32,7 @@ public:
         currentGain_ = muted ? 0.0f : 1.0f;
         targetGain_ = currentGain_;
         std::fill(ramp_.begin(), ramp_.end(), currentGain_);
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         flatSamples_ = (int) ramp_.size();
         hasRenderedGain_ = true;
        #endif
@@ -46,7 +47,7 @@ public:
         const int safeSamples = juce::jmin(numSamples, (int) ramp_.size());
         jassert(safeSamples == numSamples);
         targetGain_ = muted ? 0.0f : 1.0f;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // New strips can already be muted on the first audio block. Never
         // leak an initial fade from unity. Re-prepare keeps a live fade.
         if (!hasRenderedGain_ && safeSamples > 0)
@@ -81,7 +82,7 @@ public:
         return ramp_.data();
     }
 
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Only at an unrelated project or render boundary, with callbacks
     // drained. Keep the storage, but wait for the actual solo/mute decision.
     void beginIndependentPass() noexcept
@@ -101,7 +102,7 @@ public:
 
     bool isFullyMuted() const noexcept
     {
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Called after generate(). The ramp towards zero is monotone.
         // A silent last sample does not imply a silent first sample.
         return targetGain_ == 0.f && currentGain_ == 0.f
@@ -123,7 +124,7 @@ private:
     double smoothingCoeff_ = 1.0;
     float currentGain_ = 1.0f;
     float targetGain_ = 1.0f;
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     int flatSamples_ = 0;
     bool hasRenderedGain_ = false;
    #endif

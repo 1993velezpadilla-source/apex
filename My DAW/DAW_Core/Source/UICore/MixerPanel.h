@@ -561,8 +561,8 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     bool needsSelectionPulse() const noexcept
     {
-        return !hardware::liteHardware && selectionVisual_.isSelected() && !quickSendModeActive_
-            && graphics::quality() != graphics::Quality::Low;
+        return !hardware::liteHardware() && selectionVisual_.isSelected() && !quickSendModeActive_
+            && !::DAW::graphics::reduced();
     }
 
     void tickSelectionPulse(juce::uint32 now, juce::Rectangle<int> visible)
@@ -579,8 +579,23 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
         if (quickMix_ && needsSelectionPulse())
             tickSelectionPulse(juce::Time::getMillisecondCounter(), getLocalBounds());
         float peakLeft = 0.0f, peakRight = 0.0f;
-        float blockSeconds = 0.f;
-        const bool fresh = track_.consumePeakLevels(peakLeft, peakRight, blockSeconds);
+        float blockSeconds = 0.f, output = 0.f;
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const bool fresh = track_.consumePeakLevels(peakLeft, peakRight, blockSeconds, &output);
+        if (fresh && outputPeak_.missedFrames(now))
+        {
+            // A hidden strip may have accumulated an entire song. Resume
+            // at the latest block, without flashing an old transient.
+            peakLeft = track_.getPeakLevelLeft();
+            peakRight = track_.getPeakLevelRight();
+            output = std::max(peakLeft, peakRight);
+            meter_.clearPresentation();
+        }
+        outputPeak_.advance(now, fresh, output, output, blockSeconds);
+        const auto nextDb = outputPeak_.db();
+        if (!draggingFader_ && juce::roundToInt(nextDb * 10.f) != juce::roundToInt(outputDb_ * 10.f))
+            repaint(clipIndicator_.getBounds());
+        outputDb_ = nextDb;
         meter_.setPeakWindow(peakLeft, peakRight, fresh, blockSeconds);
         const auto over = track_.getClipOverDb();
         const bool wasClipped = meter_.isClipLatched();
@@ -595,7 +610,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
 
     bool needsMeterPresentationTick() const noexcept
     {
-        return meter_.needsAnimationTick()
+        return meter_.needsAnimationTick() || outputDb_ > MixerPeakReadout::floorDb
             || track_.hasPendingPeakLevel()
             || track_.isArmed()
             || track_.getMonitoringState().getMode() == InputMonitorMode::On;
@@ -613,6 +628,10 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
     }
 
     bool isFaderDragging() const noexcept { return draggingFader_; }
+    float displayedLevelDb() const noexcept
+    {
+        return draggingFader_ ? FaderRangeCore::gainToDb(track_.getVolume()) : outputDb_;
+    }
 
     /** Authoritative, production mixer action, shared by the visible button
         and keyboard/touch UI. Reads live mode state rather than stale paint
@@ -767,7 +786,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             auto goldCol  = juce::Colour(0xFFFFC94D);
             auto rowBounds = getLocalBounds().toFloat();
 
-            if (!hardware::liteHardware && graphics::quality() != graphics::Quality::Low)
+            if (!hardware::liteHardware() && !::DAW::graphics::reduced())
             {
                 // Outer glow halo
                 g.setColour(goldCol.withAlpha(0.10f));
@@ -795,7 +814,7 @@ BgRole getBubblegumRole() const noexcept   { return bgRole_; }
             auto cyanCol = juce::Colour(0xFF00FFFF);
             auto stripBounds = getLocalBounds().toFloat();
 
-            if (!hardware::liteHardware && graphics::quality() != graphics::Quality::Low)
+            if (!hardware::liteHardware() && !::DAW::graphics::reduced())
             {
                 // Outer glow halo
                 g.setColour(cyanCol.withAlpha(0.15f));
@@ -1475,13 +1494,13 @@ private:
     void paintQuickMix(juce::Graphics& g)
     {
         const auto row = mobile::hardwareRow(getWidth(), getHeight(), false);
-        if (!hardware::liteHardware || !row.fitted)
+        if (!hardware::liteHardware() || !row.fitted)
             g.fillAll(juce::Colour(0xff06070a));
         if (!row.fitted) return;
         paintMetalBase(g, selectionVisual_.isSelected() && !quickSendModeActive_);
         hardware::title(g, hardware::rect(row.name), track_.getName(), channelNumber_,
                         track_.getColor(), track_.isMaster(), true);
-        hardware::readout(g, hardware::rect(row.value), FaderRangeCore::gainToDb(track_.getVolume()),
+        hardware::readout(g, hardware::rect(row.value), displayedLevelDb(),
                           meter_.getClipOverDb(), draggingFader_);
         hardware::rail(g, faderTrackBounds_, getFaderThumbBounds(), true, draggingFader_);
     }
@@ -1505,6 +1524,9 @@ private:
             return;
 
         draggingFader_ = dragging;
+        if (!dragging) tickMeter();
+        // Switch units immediately, including a tap/release with no travel.
+        repaintFaderRegion();
         setViewportIgnoreDragFlag(dragging);
         if (!dragging)
             activeFaderPointerIndex_ = -1;
@@ -2164,6 +2186,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
         MixerClipIndicator()
         {
             setComponentID("mixer.clip-indicator");
+            setTooltip("Output peak in dBFS. Drag the fader to see gain in dB.");
             startTimerHz(15);
         }
 
@@ -2211,7 +2234,7 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
                 setTooltip(latched
                     ? juce::String("Sample peak is ") + juce::String(overDb, 1)
                         + " dB above 0 dBFS. Click to reset."
-                    : juce::String("No sample clip. Click after a clip to reset."));
+                    : juce::String("Output peak in dBFS. Drag the fader to see gain in dB."));
                 if (auto* strip = getParentComponent()) strip->repaint(getBounds());
             }
         }
@@ -2230,6 +2253,8 @@ SmallButton  muteBtn_ { "M", juce::Colour(0xFFFF3333) };
     bool quickVerticalDrag_ = false;
     SmallButton quickMenu_ { juce::String::fromUTF8("\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2"), juce::Colour(0xffff168d) };
     LevelMeter   meter_;
+    MixerPeakReadout outputPeak_;
+    float outputDb_ = MixerPeakReadout::floorDb;
     MixerClipIndicator clipIndicator_;
     CompactVuNeedle vu_;
 
@@ -2438,8 +2463,8 @@ private:
         const int w = verticalWidth();
         readoutBounds_ = hardware::valueArea(w,l).toNearestInt();
 
-        // A latched peak replaces the readout until reset, away from the
-        // fader travel and the M/S/R controls.
+        // The red clip latch and its reset target remain active while the
+        // numeric output keeps updating independently.
         clipIndicator_.setMeter(&meter_);
         clipIndicator_.setEnabledForStrip(true);
         clipIndicator_.setBounds(readoutBounds_.withSizeKeepingCentre(
@@ -2613,7 +2638,7 @@ private:
                           ? getFolderFamilyColour()
                           : folderParentColour_;
 
-        if constexpr (hardware::liteHardware)
+        if (hardware::liteHardware())
         {
             // The opaque strip already carries the child's own top colour.
             g.setColour(family);
@@ -2682,7 +2707,7 @@ private:
         if (familyColour.isTransparent())
             return;
 
-        if constexpr (hardware::liteHardware)
+        if (hardware::liteHardware())
         {
             g.setColour(familyColour);
             g.fillRect(bounds.withWidth(3.f));
@@ -2723,7 +2748,7 @@ private:
             return;
 
         const auto capBody = cap.withTrimmedLeft(3.0f);
-        if constexpr (hardware::liteHardware)
+        if (hardware::liteHardware())
         {
             if (!g.clipRegionIntersects(cap.getSmallestIntegerContainer())) return;
             g.setColour(juce::Colour(0xff252833).interpolatedWith(familyColour, selected ? .35f : .18f));
@@ -2778,7 +2803,7 @@ private:
         g.setColour(familyColour.brighter(0.45f).withAlpha(0.95f));
         g.fillPath(folderGlyph);
 
-        if (!hardware::liteHardware && graphics::quality() != graphics::Quality::Low)
+        if (!hardware::liteHardware() && !::DAW::graphics::reduced())
         {
             // Track name with text shadow for contrast
             g.setColour(juce::Colours::black.withAlpha(0.60f));
@@ -2790,7 +2815,7 @@ private:
         g.setFont(juce::Font(11.0f, juce::Font::bold));
         g.drawText(track_.getName(), nameBounds.toNearestInt(), juce::Justification::centredLeft, true);
 
-        if (!hardware::liteHardware && folderShimmerProgress_ >= 0.0f && folderShimmerProgress_ <= 1.0f)
+        if (!hardware::liteHardware() && folderShimmerProgress_ >= 0.0f && folderShimmerProgress_ <= 1.0f)
         {
             juce::Graphics::ScopedSaveState save(g);
             juce::Path clip;
@@ -2818,7 +2843,7 @@ private:
         const auto accent = track_.isMaster() ? juce::Colour(0xffff168d) : track_.getColor();
         const auto density = juce::jlimit(1.f,4.f,g.getInternalContext().getPhysicalPixelScaleFactor());
         const auto quality = graphics::quality();
-        const bool staticEye = quality == graphics::Quality::Low;
+        const bool staticEye = ::DAW::graphics::reduced(quality);
         const PremiumBaseKey key {w,h,selected,quickMix_,density,faderRange_.getMaxDb(),accent,
                                   staticEye,staticEye && eyeState_.openness(quality) == 0.f};
         const auto l = verticalLayout();
@@ -2855,7 +2880,7 @@ private:
                 cachedPremiumBaseKey_ = key;
                 // Lite's opaque rectangular face needs no alpha channel. Keep the
                 // scale and eye cached even on partial meter/fader repaints.
-                constexpr auto format = hardware::liteHardware ? juce::Image::RGB : juce::Image::ARGB;
+                const auto format = hardware::liteHardware() ? juce::Image::RGB : juce::Image::ARGB;
                 cachedPremiumBase_ = juce::Image(format,px,py,true,juce::SoftwareImageType{});
                 juce::Graphics ig(cachedPremiumBase_);
                 ig.addTransform(juce::AffineTransform::scale(density));
@@ -3315,7 +3340,7 @@ inputBtn_.onClick = [this]
         if (faderTrackBounds_.getHeight() <= 8.f) return;
 
         hardware::rail(g, faderTrackBounds_, getFaderThumbBounds(), false, draggingFader_);
-        hardware::readout(g, readoutBounds_.toFloat(), FaderRangeCore::gainToDb(track_.getVolume()),
+        hardware::readout(g, readoutBounds_.toFloat(), displayedLevelDb(),
                           meter_.getClipOverDb(), draggingFader_);
     }
 
@@ -4582,7 +4607,7 @@ void bindRouting(RoutingGraph* graph, void*)
             const float inset = juce::jmin(6.0f, 2.0f + (float) folderDepth * 2.0f);
             auto laneBody = lane.reduced(0.0f, 0.0f).withTrimmedLeft(inset * 0.5f);
 
-            if constexpr (hardware::liteHardware)
+            if (hardware::liteHardware())
             {
                 g.setColour(familyColour);
                 g.drawRect(laneBody, 1.f);

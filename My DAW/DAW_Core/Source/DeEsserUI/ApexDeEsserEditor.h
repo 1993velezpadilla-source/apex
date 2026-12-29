@@ -16,11 +16,8 @@ class ReductionView final : public juce::Component
 public:
     explicit ReductionView(const SpaceUI::InstrumentEffectLook& look) : skin(look)
     {
-       #if defined(APEX_LITE) && APEX_LITE
         resetHistory();
-       #endif
     }
-   #if defined(APEX_LITE) && APEX_LITE
     void resetHistory() noexcept
     {
         history.fill(0);
@@ -33,15 +30,11 @@ public:
     }
     float displayedDetectorDb() const noexcept { return detectorDb; }
     void advance(float measuredDb, bool receiving, double delta, float detectorGain)
-   #else
-    void advance(float measuredDb, bool receiving, double delta)
-   #endif
     {
         const float dt = float(juce::jlimit(.001, .1, delta));
         const float target = receiving ? measuredDb : 0;
         reduction += (target - reduction) * (1 - std::exp(-dt / (target > reduction ? .018f : .18f)));
         active = receiving;
-       #if defined(APEX_LITE) && APEX_LITE
         detectorDb = juce::Decibels::gainToDecibels(receiving ? detectorGain : 0.f, detectorFloor);
         // Keep peaks between 30 Hz columns, including ticks too short to
         // advance a column. Advance by elapsed time even at low refresh rates.
@@ -63,16 +56,6 @@ public:
             pendingReduction = 0;
             pendingDetector = detectorFloor;
         }
-       #else
-        accumulator += dt;
-        // Fixed eight-second history, independent of display refresh rate.
-        if (accumulator >= 1.0f / 30)
-        {
-            accumulator = std::fmod(accumulator, 1.0f / 30);
-            history[write] = receiving ? measuredDb : 0;
-            write = (write + 1) % history.size();
-        }
-       #endif
         if (paintClock.due()) repaint();
     }
     float displayedReduction() const noexcept { return reduction; }
@@ -107,6 +90,18 @@ public:
             g.drawHorizontalLine(juce::roundToInt(y(float(db))), plot.getX(), right);
             text(g, juce::String(db), {juce::roundToInt(right + 5), juce::roundToInt(y(float(db))) - 7, 22, 14}, 9, skin.paper.withAlpha(.8f));
         }
+        // Reduction is flat below threshold. Show measured side-band activity
+        // as a second, unfilled trace while preserving the existing GR scale.
+        juce::Path detector;
+        for (size_t i=0; i<levels.size(); ++i)
+        {
+            const float x=plot.getX()+float(i)/float(levels.size()-1)*(right-plot.getX());
+            const float db=juce::jlimit(detectorFloor,0.f,levels[(write+i)%levels.size()]);
+            const float py=plot.getY()+plot.getHeight()*db/detectorFloor;
+            if (i==0) detector.startNewSubPath(x,py); else detector.lineTo(x,py);
+        }
+        g.setColour(skin.paper.withAlpha(.58f));
+        g.strokePath(detector,juce::PathStrokeType(1.25f));
         juce::Path line;
         for (size_t i = 0; i < history.size(); ++i)
         {
@@ -121,18 +116,18 @@ public:
         g.fillPath(fill);
         g.setColour(skin.trace.withAlpha(.10f)); g.strokePath(line, juce::PathStrokeType(6));
         g.setColour(skin.trace); g.strokePath(line, juce::PathStrokeType(1.8f));
-        text(g, "8 seconds", {inset, getHeight() - 24, 100, 16}, 9, skin.paper.withAlpha(.8f));
+        text(g, "8 s    /    DET    /    GR", {inset, getHeight() - 24, 126, 16}, 9, skin.paper.withAlpha(.8f));
         text(g, "NOW", {getWidth() - inset - 58, getHeight() - 24, 58, 16}, 9, skin.paper.withAlpha(.8f), juce::Justification::centredRight);
        #endif
     }
 private:
-   #if defined(APEX_LITE) && APEX_LITE
     void append(float attenuationDb, float levelDb) noexcept
     {
         history[write] = attenuationDb;
         levels[write] = levelDb;
         write = (write + 1) % history.size();
     }
+   #if defined(APEX_LITE) && APEX_LITE
     void paintLite(juce::Graphics& g) const
     {
         using namespace APEX::SpaceUI;
@@ -186,14 +181,12 @@ private:
         drawTrace(levels, detectorFloor, detectorInk);
         drawTrace(history, 18.f, skin.trace);
     }
+   #endif
     static constexpr float detectorFloor = -72.f;
     std::array<float, 240> levels{};
     double accumulator = 0;
     float detectorDb = detectorFloor, pendingDetector = detectorFloor;
     float pendingReduction = 0;
-   #else
-    float accumulator = 0;
-   #endif
     const SpaceUI::InstrumentEffectLook& skin;
     std::array<float, 240> history{};
     size_t write = 0;
@@ -203,15 +196,11 @@ private:
 
 class Editor final : public juce::AudioProcessorEditor,
                      private DAW::ApexPresentationClock::TickReceiver
-                    #if defined(APEX_LITE) && APEX_LITE
                    , private juce::ComponentMovementWatcher
-                    #endif
 {
 public:
     explicit Editor(Processor& p) : juce::AudioProcessorEditor(&p),
-       #if defined(APEX_LITE) && APEX_LITE
         juce::ComponentMovementWatcher(this),
-       #endif
         processor(p)
     {
         setOpaque(true); setLookAndFeel(&skin);
@@ -318,51 +307,34 @@ public:
         }
         repaint();
     }
-   #if !defined(APEX_LITE) || !APEX_LITE
-    void visibilityChanged() override { updateActivity(); }
-    void parentHierarchyChanged() override { updateActivity(); }
-   #endif
     void advance(double delta)
     {
         const auto meter = processor.consumeMeter();
-       #if defined(APEX_LITE) && APEX_LITE
         // A peak may have been exchanged just before the audio writer
         // published the next sequence number.
         const bool fresh = meter.sequence != lastSequence || meter.reductionDb > 0;
-       #else
-        const bool fresh = meter.sequence != lastSequence;
-       #endif
         idleSeconds = fresh ? 0 : idleSeconds + delta;
         if (fresh) lastMeasured = juce::jmax(meter.reductionDb, meter.blockDb);
         lastSequence = meter.sequence;
-       #if defined(APEX_LITE) && APEX_LITE
         reduction.advance(lastMeasured, idleSeconds < .2, delta, meter.detectorGain);
-       #else
-        reduction.advance(lastMeasured, idleSeconds < .2, delta);
-       #endif
         syncPreset();
     }
     juce::Slider& control(int i) { return knobs[size_t(i)]; }
     ReductionView& visual() { return reduction; }
     juce::TextButton& presetButton() { return preset; }
 private:
-   #if defined(APEX_LITE) && APEX_LITE
     // The mobile host attaches the editor before showing its embedded
     // window. Watch ancestor visibility, including minimise and restore.
     void componentMovedOrResized(bool, bool) override {}
     void componentPeerChanged() override {}
     void componentVisibilityChanged() override { updateActivity(); }
     void onPresentationTick(double delta) override { if (active) advance(delta); }
-   #else
-    void onPresentationTick(double delta) override { advance(delta); }
-   #endif
     void updateActivity()
     {
         const bool showing = isShowing();
         if (showing == active) return;
         active = showing;
         auto& clock = DAW::ApexPresentationClock::instance();
-       #if defined(APEX_LITE) && APEX_LITE
         if (showing)
         {
             // Start from the next audio block. A peak collected while the
@@ -372,7 +344,6 @@ private:
             idleSeconds = 1;
             reduction.resetHistory();
         }
-       #endif
         if (showing) clock.requestContinuousUpdate(this); else clock.releaseContinuousUpdate(this);
     }
     void syncPreset()

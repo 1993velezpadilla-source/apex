@@ -37,8 +37,8 @@ int main()
     static_assert (androidDefault (0, false, true) == Quality::Low); // SM-P610
     static_assert (androidDefault (0, false, false) == Quality::High);
     static_assert (androidDefault (8192, true, false) == Quality::Low);
-    static_assert (androidDefault (4008348 / 1024, false, false) == Quality::Low);
-    static_assert (androidDefault (4096, false, false) == Quality::Low);
+    static_assert (androidDefault (4008348 / 1024, false, false) == Quality::Lite);
+    static_assert (androidDefault (4096, false, false) == Quality::Lite);
     static_assert (androidDefault (4097, false, false) == Quality::Medium);
     static_assert (androidDefault (6144, false, false) == Quality::Medium);
     static_assert (androidDefault (6145, false, false) == Quality::High);
@@ -47,14 +47,25 @@ int main()
     static_assert (preferenceId ("", true) == autoId);
     static_assert (preferenceId ("bad", true) == autoId);
     select (preferenceId ("Auto", true), androidDefault (3800, false, false));
-    if (selectedId() != autoId || quality() != Quality::Low || visualHz (60) != 15) return 6;
+    if (selectedId() != autoId || quality() != Quality::Lite || visualHz (60) != 15) return 6;
+    static_assert (androidDefault (2048,true,false)==Quality::Lite);
+    static_assert (preferenceId ("Lite",true)==liteId && preferenceId ("Lite",false)==liteId);
+    for (int id : { 1,2,3,liteId })
+    {
+        select (id, Quality::Lite);
+        const auto label = name(quality());
+        select (preferenceId(label,true), Quality::Lite);
+        if (selectedId()!=id || quality()!=fromId(id)) return 12;
+    }
+    select(autoId,Quality::Lite);
+    if (!isLite() || !reduced() || !trimImages()) return 13;
     select (preferenceId ("High", true), Quality::Low);
     if (selectedId() != 3 || quality() != Quality::High || visualHz (60) != 60) return 7;
     select (preferenceId ("Medium", true), Quality::Low);
     if (selectedId() != 2 || quality() != Quality::Medium) return 8;
     select (preferenceId ("Low", true), Quality::High);
     if (selectedId() != 1 || quality() != Quality::Low) return 9;
-    for (const auto q : {Quality::High, Quality::Medium, Quality::Low, Quality::High})
+    for (const auto q : {Quality::High, Quality::Medium, Quality::Low, Quality::Lite, Quality::High})
     {
         setQuality (q);
         if (fromName (name (q)) != q || fromId (static_cast<int> (q)) != q

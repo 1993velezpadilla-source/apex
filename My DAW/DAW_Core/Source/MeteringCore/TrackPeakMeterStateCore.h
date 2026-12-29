@@ -80,7 +80,7 @@ public:
 
     Snapshot read(float elapsed) noexcept
     {
-        update(window_, sample_, true_, elapsed);
+        update(window_, sample_, true_, elapsed, true);
         update(inputs_, input_, sidechain_, elapsed);
         const auto held = hold_.load(std::memory_order_relaxed);
         return { db(sample_.level), db(true_.level), db(held), held >= 1.f,
@@ -91,12 +91,12 @@ private:
     static float db(float peak) noexcept { return juce::Decibels::gainToDecibels(peak, -120.f); }
 
     static void update(MixerPeakWindow& window, MixerPeakEnvelope& a,
-                       MixerPeakEnvelope& b, float elapsed) noexcept
+                       MixerPeakEnvelope& b, float elapsed, bool exactReadout = false) noexcept
     {
         float l, r, seconds;
         const bool fresh = window.consume(l, r, seconds);
-        a.advance(elapsed, fresh, l, seconds);
-        b.advance(elapsed, fresh, r, seconds);
+        a.advance(elapsed, fresh, l, seconds, exactReadout);
+        b.advance(elapsed, fresh, r, seconds, exactReadout);
     }
 
     void clearDisplay() noexcept

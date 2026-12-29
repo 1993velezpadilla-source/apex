@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - "feature/android-port-unified-lite-20261228"
       - "feature/android-port-lite-*"
       - "feature/android-port-workflow-20261226"
       - "feature/android-port-4gb-20261226"

@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include "GenesisLimiter.h"
 #include "GenesisColour.h"
 #include <array>
@@ -69,7 +70,7 @@ class Engine
             {
                 // 8 dB soft knee. Envelope runs independently of character
                 // amount to prevent a cold start on automation.
-               #if defined(APEX_LITE) && APEX_LITE
+               #if APEX_DSP_OPTIMIZED
                 // All three knees start at or above -30 dB. Below -30.04
                 // dB the original target is zero, including the log floor.
                 const float over=(power<.00099f && kneeStart>=-30.f) ? 0.f

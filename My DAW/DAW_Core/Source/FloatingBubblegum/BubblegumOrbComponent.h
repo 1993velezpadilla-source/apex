@@ -56,7 +56,7 @@ public:
         // 54-pixel slot as well as in the original 64-pixel component.
         const float r = juce::jmin(kOrbSize * .5f, .41f * juce::jmin(bounds.getWidth(), bounds.getHeight()));
         if (r <= 0.f) return;
-        if (graphics::quality() == graphics::Quality::Low)
+        if (::DAW::graphics::reduced())
         {
             // Keep the native open eye and active rim without running idle motion.
             orbGlass::drawOrbGlass(g, bounds.getCentre(), r, {}, 0.f, 0.f,
@@ -151,7 +151,7 @@ public:
 
         bool active = bgV2_ && bgV2_->isActive();
         motion_.setActive(active);
-        if (graphics::quality() == graphics::Quality::Low)
+        if (::DAW::graphics::reduced())
         {
             lastActive_ = active;
             repaint();
@@ -180,7 +180,7 @@ private:
         const auto hz = graphics::decorationHz(60);
         if (getTimerInterval() != 1000 / hz) startTimerHz(hz);
         const bool active = bgV2_ && bgV2_->isActive();
-        if (graphics::quality() == graphics::Quality::Low)
+        if (::DAW::graphics::reduced())
         {
             if (!staticOrb_ || active != lastActive_) repaint();
             staticOrb_ = true;

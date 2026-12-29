@@ -23,7 +23,7 @@ namespace DAW::hardware
                 frame_ = 0;
                 return true;
             }
-            if (closed_ || quality == graphics::Quality::Low)
+            if (closed_ || ::DAW::graphics::reduced(quality))
             {
                 const bool restore = frame_ != 0;
                 frame_ = 0;
@@ -43,7 +43,7 @@ namespace DAW::hardware
         {
             constexpr float frames[] = { 1.f, .56f, .09f, .46f, .88f };
             if (closed_) return 0.f;
-            return quality == graphics::Quality::Low ? 1.f : frames[frame_];
+            return ::DAW::graphics::reduced(quality) ? 1.f : frames[frame_];
         }
 
     private:

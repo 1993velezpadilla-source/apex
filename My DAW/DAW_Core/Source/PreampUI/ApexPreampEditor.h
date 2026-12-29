@@ -12,7 +12,16 @@ class Visual final : public juce::Component,private DAW::ApexPresentationClock::
 public:
     explicit Visual(Processor& p,const SpaceUI::InstrumentEffectLook& look):processor_(p),skin(look){DAW::ApexPresentationClock::instance().addReceiver(this);}
     ~Visual() override {DAW::ApexPresentationClock::instance().removeReceiver(this);}
-    void setActive(bool active){if(active==active_)return;active_=active;auto& c=DAW::ApexPresentationClock::instance();if(active)c.requestContinuousUpdate(this);else c.releaseContinuousUpdate(this);}
+    void setActive(bool active){
+        if(active==active_)return;
+        active_=active;
+        auto& clock=DAW::ApexPresentationClock::instance();
+        if(active){
+            sequence_=processor_.meter().sequence;
+            input_=output_=-90;idle_=1;clipHold_=0;
+            clock.requestContinuousUpdate(this);
+        }else clock.releaseContinuousUpdate(this);
+    }
     bool isActive() const noexcept {return active_;}
     void advance(double delta){
         const auto meter=processor_.meter();const float dt=(float)juce::jlimit(.001,.1,delta);
@@ -65,7 +74,7 @@ public:
             if(i==0)curve.startNewSubPath(px,py);else curve.lineTo(px,py);
         }
 #if !defined(APEX_LITE) || !APEX_LITE
-        if(DAW::graphics::quality()!=DAW::graphics::Quality::Low) {
+        if(!::DAW::graphics::reduced()) {
             g.setColour(skin.paper.withAlpha(.12f));g.strokePath(curve,juce::PathStrokeType(7));
         }
 #endif
@@ -81,9 +90,11 @@ private:
     const SpaceUI::InstrumentEffectLook& skin;float input_=-90,output_=-90,idle_=1,clipHold_=0;uint32_t sequence_=0;bool active_=false;
 };
 
-class Editor final : public juce::AudioProcessorEditor,private juce::Timer {
+class Editor final : public juce::AudioProcessorEditor, private juce::Timer,
+                     private juce::ComponentMovementWatcher {
 public:
-    explicit Editor(Processor& p):juce::AudioProcessorEditor(&p),processor_(p),visual_(p,skin_){
+    explicit Editor(Processor& p):juce::AudioProcessorEditor(&p),juce::ComponentMovementWatcher(this),
+                                  processor_(p),visual_(p,skin_){
         setOpaque(true);setLookAndFeel(&skin_);addAndMakeVisible(content_);content_.addAndMakeVisible(visual_);
         for(int i=0;i<6;++i){
             auto& knob=knobs_[(size_t)i];knob.setName(labels_[i]);knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -152,8 +163,17 @@ public:
         }
         content_.repaint();
     }
-    void visibilityChanged() override {visual_.setActive(isVisible());if(isVisible())startTimerHz(20);else stopTimer();}
 private:
+    // Embedded hosts can hide the panel without changing the editor's
+    // visible flag. Only keep a meter subscription while on screen.
+    void componentMovedOrResized(bool,bool) override {}
+    void componentPeerChanged() override {}
+    void componentVisibilityChanged() override {
+        const bool showing=isShowing();
+        visual_.setActive(showing);
+        if(showing){sync();startTimerHz(20);}
+        else stopTimer();
+    }
     class Content final : public juce::Component {
     public:explicit Content(Editor& e):editor_(e){}
         void paint(juce::Graphics& g) override {editor_.skin_.heading(g,{0,0,getWidth(),editor_.headerHeight_},"Preamp");for(int i=0;i<6;++i)editor_.skin_.caption(g,editor_.knobs_[(size_t)i],labels_[i]);}

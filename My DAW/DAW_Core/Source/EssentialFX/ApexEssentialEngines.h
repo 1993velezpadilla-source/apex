@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -6,7 +7,7 @@
 #include <vector>
 
 // Framework-independent DSP. prepare() owns all allocation; tick() is bounded.
-#if defined(APEX_LITE) && APEX_LITE && (defined(__aarch64__) || defined(__SSE2__)) \
+#if APEX_DSP_OPTIMIZED && (defined(__aarch64__) || defined(__SSE2__)) \
     && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12 && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
  #define APEX_ESSENTIAL_STEREO 1
  #if defined(__aarch64__)
@@ -51,7 +52,7 @@ struct Delay {
     float readModulated(float samples) const noexcept {
         if (samples < 2) return read(samples);
         const float delay = std::min(samples, float(data.size()-3));
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // The clamped index fits in a signed integer (it indexes a vector
         // of floats). SSE2 can convert it in either direction directly.
         const auto integral = static_cast<std::int64_t>(delay);
@@ -66,7 +67,7 @@ struct Delay {
         const auto cubic = [u](float a,float b,float c,float d) noexcept {
             return b + .5f*u*((c-a) + u*((2*a-5*b+4*c-d) + u*(3*(b-c)+d-a)));
         };
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         if(i>=2 && i+1<n)
             return cubic(data[i+1],data[i],data[i-1],data[i-2]);
        #endif
@@ -117,7 +118,7 @@ public:
         constexpr double ms[] = {3.17, 7.43, 11.73};
         for (size_t i = 0; i < lines.size(); ++i) {
             const size_t samples = size_t(std::ceil(sr * ms[i] / 1000));
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             // Integral allpass delay. The read position is the slot we
             // overwrite next. Match the old minimum capacity of 4 minus 2.
             lines[i].data.assign(std::max(size_t(2), samples), 0);
@@ -131,7 +132,7 @@ public:
     void tick(float& left, float& right, float width, float lowHz, bool mono) noexcept {
         float decorrelated = (left + right) * .5f;
         for (auto& d : lines) {
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             const float delayed = d.data[d.write];
            #else
             const float delayed = d.read(float(d.data.size() - 2));
@@ -284,7 +285,7 @@ private:
         return std::max(.05f, delayMs*(1.f + depth*.0095f*shape));
     }
 public:
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     void tick(float& left, float& right, bool chorus, float hz, float depth,
               float delayMs, float spreadOrFeedback, float mix) noexcept {
         if(chorus) render<true>(left,right,hz,depth,delayMs,spreadOrFeedback,mix);
@@ -343,7 +344,7 @@ public:
             frame=&immediate;
         }
         const auto& taps=frame->ms;
-       #elif defined(APEX_LITE) && APEX_LITE
+       #elif APEX_DSP_OPTIMIZED
         // Each singer has its own drift, common to the two sides at this
         // sample. Keep the stereo offsets and the delay lines independent.
         double drift[3]{};
@@ -381,7 +382,7 @@ public:
                #else
                 constexpr float weight[] = {.34f, .38f, .28f};
                 for (int v=0; v<3; ++v) {
-                   #if defined(APEX_LITE) && APEX_LITE
+                   #if APEX_DSP_OPTIMIZED
                     const float ms = chorusTapMs(phase,v,c == 0 ? -.5 : .5,drift[v],
                                                  hz,depth,delayMs,spreadOrFeedback);
                    #else
@@ -471,7 +472,7 @@ class DeClick {
     struct Channel {
         std::vector<float> raw;
         size_t wrap(int64_t index) const noexcept {
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             return size_t(index) & (raw.size()-1);
            #else
             return size_t(index) % raw.size();
@@ -486,7 +487,7 @@ class DeClick {
 public:
     void prepare(double sr) {
         rate = sr; warmup = std::max(32, int(std::ceil(sr / 1500))); slopeAlpha = float(1.0-std::pow(.975,48000.0/sr)); lookahead = int(std::ceil(sr * .001)) + 4;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Only samples t through t+lookahead are read. A power-of-two
         // ring avoids integer division for every sample and candidate.
         size_t capacity = 1;
@@ -512,7 +513,7 @@ public:
 private:
     static float median(float a, float b, float c) noexcept { return std::max(std::min(a,b), std::min(std::max(a,b),c)); }
     // Keep the shared controls in the caller across both channels.
-   #if defined(APEX_LITE) && APEX_LITE && (defined(__clang__) || defined(__GNUC__))
+   #if APEX_DSP_OPTIMIZED && (defined(__clang__) || defined(__GNUC__))
     __attribute__((always_inline))
    #endif
     float channel(Channel& c, float& sample, float sensitivity, float widthMs, float strength, bool countRepairs) noexcept {
@@ -533,7 +534,7 @@ private:
                 const float r = c.at(t+n), last = c.at(t+n-1);
                 const float s1 = c.at(t+n+1)-r;
                 const float exit = r - last - s1;
-               #if defined(APEX_LITE) && APEX_LITE
+               #if APEX_DSP_OPTIMIZED
                 // local >= baseline. A smaller exit than this lower bound
                 // cannot pass, regardless of the next two slopes.
                 if (edge * exit >= 0 || std::abs(exit) < baseline * ratio) continue;
@@ -541,7 +542,7 @@ private:
                 const float s2 = c.at(t+n+2)-c.at(t+n+1), s3 = c.at(t+n+3)-c.at(t+n+2);
                 const float after = median(std::abs(s1), std::abs(s2), std::abs(s3));
                 const float local = std::max(baseline, after);
-               #if !defined(APEX_LITE) || !APEX_LITE
+               #if !APEX_DSP_OPTIMIZED
                 if (edge * exit >= 0) continue;
                #endif
                 if (std::abs(exit) < local * ratio || std::abs(edge) < local * ratio) continue;

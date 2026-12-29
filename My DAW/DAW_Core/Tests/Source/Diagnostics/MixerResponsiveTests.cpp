@@ -1705,7 +1705,14 @@ public:
                 sendUpdate (faderRange.dbToNorm ((beforeDb + afterDb) * 0.5f));
             }
             sendUpdate (finalNorm);
+            track.setPeakLevels (.25f, .125f);
+            strip.tickMeter();
+            expectWithinAbsoluteError (strip.displayedLevelDb(), afterDb, .001f,
+                                       label + " shows gain during a drag");
+            track.setPeakLevels (.125f, .5f);
             strip.mouseUp (makeEvent (&strip, hit));
+            expectWithinAbsoluteError (strip.displayedLevelDb(), -6.0206f, .001f,
+                                       label + " restores live output at release");
 
             expectEquals (callbackCount, 1,
                           label + ": one physical drag must emit one commit callback");
@@ -1731,7 +1738,10 @@ public:
             const auto thumb = beginFaderDrag(strip);
             expect(thumb.x >= 0, label + ": thumb is reachable before reset");
             if (thumb.x < 0) return;
+            expectWithinAbsoluteError(strip.displayedLevelDb(), afterDb, .001f);
+            track.setPeakLevels(.25f, .125f);
             strip.mouseUp(makeEvent(&strip, thumb));
+            expectWithinAbsoluteError(strip.displayedLevelDb(), -12.0412f, .001f);
             strip.mouseDoubleClick(makeEvent(&strip, thumb));
             expectWithinAbsoluteError(track.getVolume(), 1.f, 0.000001f, label + ": reset must be 0 dB");
             expectWithinAbsoluteError(parameter->getNormalizedValue(), faderRange.dbToNorm(0.f), 0.000001f);
@@ -2147,7 +2157,15 @@ public:
             const auto gain = owner.getVolume();
             other.setPeakLevels(1.1f, 0.f);
             owner.setPeakLevels(.2f, 1.5f);
+            owner.setPeakLevels(.1f, .1f);
             strip.tickMeter();
+            expectWithinAbsoluteError(strip.displayedLevelDb(), 3.521825f, .001f);
+            owner.setPeakLevels(.125f, 0.f);
+            strip.tickMeter();
+            expectWithinAbsoluteError(strip.displayedLevelDb(), -18.0618f, .001f);
+            owner.setPeakLevels(0.f, 0.f);
+            strip.tickMeter();
+            expectEquals(strip.displayedLevelDb(), DAW::MixerPeakReadout::floorDb);
             const auto p = box->getLocalBounds().getCentre().toFloat();
             const auto now = juce::Time::getCurrentTime();
             auto tap = [=](bool dragged) {
@@ -2315,6 +2333,9 @@ public:
                 auto result = lens.getMeterSnapshot(id, .016f);
                 expectWithinAbsoluteError(result.samplePeakDb, -12.0412f, .001f);
                 expect(result.truePeakDb >= result.samplePeakDb);
+                channel->trackLens().publish(left, left, 64, .002f, 0.f, 0.f);
+                result = lens.getMeterSnapshot(id, .016f);
+                expect(result.samplePeakDb <= -119.f && result.peakHoldDb > -13.f);
                 for (int i = 0; i < 300; ++i)
                     result = lens.getMeterSnapshot(id, 1.f / 60);
                 expect(result.samplePeakDb < -119.f && result.peakHoldDb > -13.f);

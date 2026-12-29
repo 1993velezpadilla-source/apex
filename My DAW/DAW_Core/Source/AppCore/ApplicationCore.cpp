@@ -1,3 +1,4 @@
+#include "../UtilityCore/PluginDspPolicy.h"
 #include "../AudioEngineCore/AudioImportFormatsCore.h"
 #include "PlaylistCallbackSafetyCore.h"
 #include "ApplicationCore.h"
@@ -1795,7 +1796,7 @@ void ApplicationCore::endProjectStateRestore(bool restoreSucceeded) noexcept
         // thread, stalling the callback and cracking.
         if (currentSampleRate_ > 0.0 && currentBlockSize_ > 0)
             audioEngine_.prepare(currentSampleRate_, currentBlockSize_);
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // A restored strip can reuse an ID that was audible in the previous song.
         audioEngine_.beginIndependentMutePass();
        #endif
@@ -2301,7 +2302,7 @@ bool ApplicationCore::renderOfflineBlock(juce::AudioBuffer<float>& output, int n
         ? 0.5f * (output.getRMSLevel(0, 0, numSamples) + output.getRMSLevel(1, 0, numSamples))
         : 0.0f;
     if (applyMasterProcessing)
-        masterBus_.processBlock(L, R, numSamples);
+        masterBus_.processBlock(L, R, numSamples, 0, false);
     if (logMaster)
     {
         --offlineMasterDebugBlocksRemaining_;
@@ -2341,7 +2342,7 @@ void ApplicationCore::endOfflineRender()
     offlineRestoreBlockSize_ = 0;
     offlineMasterDebugBlocksRemaining_ = 0;
 
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // The last stem mask must not define the first live block after export.
     audioEngine_.beginIndependentMutePass();
    #endif
@@ -2401,7 +2402,7 @@ void ApplicationCore::reloadAudioFiles(std::function<void(int, int, const juce::
                                        juce::StringArray* mediaIssues,
                                        const AudioFileManager::PreparedSources* preparedAudio)
 {
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     if (isProjectStateRestoreSuspended())
         audioEngine_.releaseClipSourcesForProjectChange();
    #endif

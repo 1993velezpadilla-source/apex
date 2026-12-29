@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <algorithm>
 #include <cmath>
 namespace APEX::Gate {
@@ -6,7 +7,7 @@ struct Settings { float threshold=-40, range=80, ratio=10, attack=1, hold=50, re
 class Engine {
  Settings s; double sr=48000; float env=0,gain=1,low[2]{},high[2]{}; int remaining=0; bool open=false;
  float coeff(float ms) const { return std::exp(-1.0f/(float(sr)*std::max(ms,0.01f)*0.001f)); }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
  // Conservative guard strictly above the opening threshold. Around
  // either decision boundary the original dB computation still runs.
  float openGuard=0,closedGuard=0;
@@ -38,7 +39,7 @@ public:
  void prepare(double rate){sr=std::max(1.0,rate);reset();}
  void reset(){env=0;gain=1;remaining=0;open=false;low[0]=low[1]=high[0]=high[1]=0;}
  void process(float* l,float* r,int n){
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
  updatePoles();
  const float a=attackPole, rel=releasePole, detector=detectorPole;
  const float h=hpPole, p=lpPole, closedGain=rangeGain;
@@ -51,7 +52,7 @@ public:
  const int hold=int(sr*s.hold*.001);
  // Open gate and fully closed gate are the common plateaus. The variable
  // part of the expander still uses the original dB curve for every sample.
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
  if(!guardValid || s.threshold!=guard.threshold || s.range!=guard.range
        || s.ratio!=guard.ratio || s.hysteresis!=guard.hysteresis){
     guard=s;
@@ -66,7 +67,7 @@ public:
  }
 #endif
  for(int i=0;i<n;++i){
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
  // A single invalid upstream sample must not poison the key filters.
  if(!std::isfinite(l[i]))l[i]=0.0f;
  if(!std::isfinite(r[i]))r[i]=0.0f;
@@ -74,7 +75,7 @@ public:
  float x[2]={l[i],r[i]}, peak=0;
  for(int c=0;c<2;++c){low[c]+=h*(x[c]-low[c]);high[c]+=p*(x[c]-low[c]-high[c]);peak=std::max(peak,std::abs(high[c]));}
  env=std::max(peak,env*detector);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
  if(env>openGuard){
     open=true;
     remaining=hold;

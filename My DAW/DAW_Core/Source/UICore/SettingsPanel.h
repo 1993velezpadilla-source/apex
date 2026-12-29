@@ -1,4 +1,5 @@
 #pragma once
+#include "GraphicsQuality.h"
 #include "ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include <array>
@@ -99,24 +100,27 @@ private:
             for (const auto& card : cards_)
             {
                 auto bounds = card.bounds.toFloat();
-#if defined(APEX_LITE) && APEX_LITE
-                if (!g.clipRegionIntersects(bounds.getSmallestIntegerContainer().expanded(1))) continue;
-                g.setColour(t.colors.charcoal);
-                g.fillRoundedRectangle(bounds, 14.f);
-#else
-                g.setColour(t.colors.shadow.withAlpha(0.22f));
-                g.fillRoundedRectangle(bounds.translated(0.0f, 5.0f), 14.0f);
+                if (::DAW::graphics::isLite())
+                {
+                    if (!g.clipRegionIntersects(bounds.getSmallestIntegerContainer().expanded(1))) continue;
+                    g.setColour(t.colors.charcoal);
+                    g.fillRoundedRectangle(bounds, 14.f);
+                }
+                else
+                {
+                    g.setColour(t.colors.shadow.withAlpha(0.22f));
+                    g.fillRoundedRectangle(bounds.translated(0.0f, 5.0f), 14.0f);
 
-                juce::ColourGradient fill(t.colors.graphite.withAlpha(0.97f), bounds.getTopLeft(),
-                                          t.colors.charcoal.withAlpha(0.95f), bounds.getBottomRight(), false);
-                g.setGradientFill(fill);
-                g.fillRoundedRectangle(bounds, 14.0f);
+                    juce::ColourGradient fill(t.colors.graphite.withAlpha(0.97f), bounds.getTopLeft(),
+                                              t.colors.charcoal.withAlpha(0.95f), bounds.getBottomRight(), false);
+                    g.setGradientFill(fill);
+                    g.fillRoundedRectangle(bounds, 14.0f);
 
-                auto sheen = bounds.reduced(1.0f);
-                g.setColour(juce::Colours::white.withAlpha(0.04f));
-                g.fillRoundedRectangle(sheen.removeFromTop(16.0f), 14.0f);
+                    auto sheen = bounds.reduced(1.0f);
+                    g.setColour(juce::Colours::white.withAlpha(0.04f));
+                    g.fillRoundedRectangle(sheen.removeFromTop(16.0f), 14.0f);
 
-#endif
+                }
                 g.setColour(card.highlighted ? t.colors.champagne.withAlpha(0.72f)
                                              : t.colors.pewter.withAlpha(0.72f));
                 g.drawRoundedRectangle(bounds, 14.0f, 1.1f);
@@ -214,24 +218,27 @@ public:
             auto& t = Theme::getInstance();
             auto r = getLocalBounds().toFloat().reduced(0.75f);
 
-#if defined(APEX_LITE) && APEX_LITE
-            g.setColour(selected_ ? t.colors.controlActive : hovered_ ? t.colors.smoke : t.colors.charcoal);
-            g.fillRoundedRectangle(r,10.f);
-#else
-            juce::Colour top = selected_ ? t.colors.champagne.withAlpha(0.22f)
-                                         : hovered_ ? t.colors.smoke.withAlpha(0.98f)
-                                                    : t.colors.graphite.withAlpha(0.96f);
-            juce::Colour bottom = selected_ ? t.colors.copper.withAlpha(0.16f)
-                                            : hovered_ ? t.colors.charcoal.withAlpha(0.97f)
-                                                       : t.colors.charcoal.withAlpha(0.99f);
+            if (::DAW::graphics::isLite())
+            {
+                g.setColour(selected_ ? t.colors.controlActive : hovered_ ? t.colors.smoke : t.colors.charcoal);
+                g.fillRoundedRectangle(r,10.f);
+            }
+            else
+            {
+                juce::Colour top = selected_ ? t.colors.champagne.withAlpha(0.22f)
+                                             : hovered_ ? t.colors.smoke.withAlpha(0.98f)
+                                                        : t.colors.graphite.withAlpha(0.96f);
+                juce::Colour bottom = selected_ ? t.colors.copper.withAlpha(0.16f)
+                                                : hovered_ ? t.colors.charcoal.withAlpha(0.97f)
+                                                           : t.colors.charcoal.withAlpha(0.99f);
 
-            g.setGradientFill(juce::ColourGradient(top, r.getTopLeft(), bottom, r.getBottomLeft(), false));
-            g.fillRoundedRectangle(r, 10.0f);
+                g.setGradientFill(juce::ColourGradient(top, r.getTopLeft(), bottom, r.getBottomLeft(), false));
+                g.fillRoundedRectangle(r, 10.0f);
 
-            g.setColour(juce::Colours::white.withAlpha(selected_ ? 0.10f : 0.05f));
-            g.fillRoundedRectangle(r.withHeight(10.0f), 10.0f);
+                g.setColour(juce::Colours::white.withAlpha(selected_ ? 0.10f : 0.05f));
+                g.fillRoundedRectangle(r.withHeight(10.0f), 10.0f);
 
-#endif
+            }
             g.setColour(selected_ ? t.colors.champagne.withAlpha(0.90f)
                                   : hovered_ ? t.colors.copper.withAlpha(0.52f)
                                              : t.colors.pewter.withAlpha(0.78f));
@@ -682,20 +689,23 @@ public:
     {
         auto& t = Theme::getInstance();
         auto bounds = getLocalBounds().toFloat().reduced(1.0f);
-#if defined(APEX_LITE) && APEX_LITE
-        g.setColour(t.colors.graphite);
-        g.fillRoundedRectangle(bounds, 16.f);
-#else
-        juce::ColourGradient shellFill(t.colors.obsidian, bounds.getTopLeft(),
-                                       t.colors.graphite.brighter(0.05f), bounds.getBottomRight(), false);
-        g.setGradientFill(shellFill);
-        g.fillRoundedRectangle(bounds, 16.0f);
+        if (::DAW::graphics::isLite())
+        {
+            g.setColour(t.colors.graphite);
+            g.fillRoundedRectangle(bounds, 16.f);
+        }
+        else
+        {
+            juce::ColourGradient shellFill(t.colors.obsidian, bounds.getTopLeft(),
+                                           t.colors.graphite.brighter(0.05f), bounds.getBottomRight(), false);
+            g.setGradientFill(shellFill);
+            g.fillRoundedRectangle(bounds, 16.0f);
 
-        auto topSheen = bounds;
-        g.setColour(juce::Colours::white.withAlpha(0.05f));
-        g.fillRoundedRectangle(topSheen.removeFromTop(20.0f), 16.0f);
+            auto topSheen = bounds;
+            g.setColour(juce::Colours::white.withAlpha(0.05f));
+            g.fillRoundedRectangle(topSheen.removeFromTop(20.0f), 16.0f);
 
-#endif
+        }
         g.setColour(t.colors.pewter.withAlpha(0.90f));
         g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 16.0f, 1.0f);
 

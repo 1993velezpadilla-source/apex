@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include "../PluginStorageCore/PluginDescriptionPersistenceCore.h"
 #include "PluginInstanceCore.h"
@@ -3333,7 +3334,7 @@ private:
         }
 
         ensureBypassScratch(copyChannels, numSamples);
-       #if defined(APEX_LITE) && APEX_LITE && !(defined(APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC) && APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC)
+       #if APEX_DSP_OPTIMIZED && !(defined(APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC) && APEX_ENABLE_EXPERIMENTAL_HOST_DRY_PDC)
         // A local stereo insert can write its wet result straight into this
         // slice. Keep a distinct dry snapshot even at 100% wet so a bypass
         // change during DSP can still crossfade in the same block.

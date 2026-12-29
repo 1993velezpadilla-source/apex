@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include "ApexEssentialEngines.h"
 
@@ -99,7 +100,7 @@ public:
             && (out==in || (in==juce::AudioChannelSet::mono() && out==juce::AudioChannelSet::stereo()));
     }
     void prepareToPlay(double sr,int) override {
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         previousDb=0.f; gain=1.f;
        #endif
         const double rate = std::isfinite(sr) && sr>0 ? sr : 48000;
@@ -157,7 +158,7 @@ public:
     struct Meter { float input, output, correlation, side; uint64_t repairs; uint32_t sequence; };
     Meter meter() const noexcept { return {inputPeak.load(),outputPeak.load(),correlation.load(),sideLevel.load(),repairCount.load(),sequence.load()}; }
 private:
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Audio thread only. Reuse the identical converted gain across calls.
     float previousDb=0.f, gain=1.f;
    #endif
@@ -169,7 +170,7 @@ private:
     void process(juce::AudioBuffer<float>& b,bool hostBypass) noexcept {
         juce::ScopedNoDenormals guard;
         if(!prepared || b.getNumChannels()<1 || b.getNumSamples()==0)return;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         constexpr int count=K==Kind::Wide?3:K==Kind::DeClick?4:6;
         jassert(count==profile(K).controls);
        #else
@@ -181,10 +182,10 @@ private:
         auto* l=b.getWritePointer(0);auto* r=b.getNumChannels()>1?b.getWritePointer(1):nullptr;
         const bool monoInput=getTotalNumInputChannels()==1;
         float inPeak=0,outPeak=0;double ll=0,rr=0,lr=0,ss=0;
-       #if !defined(APEX_LITE) || !APEX_LITE
+       #if !APEX_DSP_OPTIMIZED
         float previousDb=0.f, gain=1.f;
        #endif
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Keep exact sample ramps while a control moves. Once settled,
         // use the same values throughout this block.
         std::array<float,6> v{};
@@ -199,7 +200,7 @@ private:
         for(int n=0;n<b.getNumSamples();++n) {
             const float dryL=finite(l[n]),dryR=monoInput||!r?dryL:finite(r[n]);
             float left=dryL,right=dryR,refL=dryL,refR=dryR;
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             if(moving)for(int i=0;i<count;++i)v[size_t(i)]=ramps[size_t(i)].next();
            #else
             std::array<float,6> v{};for(int i=0;i<count;++i)v[size_t(i)]=ramps[size_t(i)].next();
@@ -211,7 +212,7 @@ private:
             } else if constexpr(K==Kind::DeClick) {
                 click.tick(left,right,v[0],v[1],v[2],refL,refR,active>.0001f);
                 left+=opt*((refL-left)-left);right+=opt*((refR-right)-right);
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             } else {
                 const Modulation::TapFrame* frame=nullptr;
                 if constexpr (Modulation::canTile) {

@@ -111,7 +111,8 @@ public:
      * Processes the master bus in-place.
      * Called from audio thread after all tracks have been mixed.
      */
-    void processBlock(float* L, float* R, int numSamples, int renderOffset = 0) noexcept
+    void processBlock(float* L, float* R, int numSamples, int renderOffset = 0,
+                      bool liveMeters = true) noexcept
     {
         juce::ScopedNoDenormals noDenormals;
         jassert(L != nullptr && R != nullptr && numSamples > 0);
@@ -152,7 +153,9 @@ public:
 
         // 3. Master pre-fader meter tap
         if (segmented) captureMeterSlice(segmentedPre_, L, R, renderOffset, numSamples);
-        else publishPreMeter(L, R, numSamples);
+        else if (liveMeters) publishPreMeter(L, R, numSamples);
+        if (liveMeters && masterTrack_)
+            masterTrack_->publishFxOutput(L, R, numSamples, (float)(numSamples / sampleRate_));
 
         // 4. Master fader gain + mute on the same final signal path.
         // Mute is handled by ramping the gain to 0 (preventing the click
@@ -162,14 +165,18 @@ public:
         gainRamp_.setTargetGain(mute ? 0.0f : gain);
         gainRamp_.applyToStereoBuffer(L, R, numSamples);
 
-        // 5. Master post-fader meter tap, then ceiling and final dither.
-        if (segmented) captureMeterSlice(segmentedPost_, L, R, renderOffset, numSamples);
-        else publishPostMeter(L, R, numSamples);
+        // 5. All output displays use the exact rendered signal, including
+        // the master ceiling and dither. The FX tap above stays pre-fader.
         ceiling_.process(L, R, numSamples);
         dither_.process(L, R, numSamples);
 
-        // 6. Legacy master meter bridge (post-fader, post-mute, post-ceiling)
-        if (!segmented) publishFinalMeter(L, R, numSamples);
+        // 6. A bounce must not leave offline peaks in the live UI.
+        if (segmented) captureMeterSlice(segmentedPost_, L, R, renderOffset, numSamples);
+        else if (liveMeters)
+        {
+            publishPostMeter(L, R, numSamples);
+            publishFinalMeter(L, R, numSamples);
+        }
 
         // 7. Render source capture (BEFORE monitor section)
         renderSource_.captureBlock(L, R, numSamples, renderOffset);
@@ -211,6 +218,7 @@ private:
     void publishFinalMeter(const float* L, const float* R, int numSamples) noexcept
     {
         meter_.pushBlock(L, R, numSamples);
+        postMeter_.publishDisplay(meter_.getPeakL(), meter_.getPeakR(), (float)(numSamples / sampleRate_));
         state_.peakL.store(meter_.getPeakL(), std::memory_order_relaxed);
         state_.peakR.store(meter_.getPeakR(), std::memory_order_relaxed);
         if (meter_.isClipped())

@@ -1,4 +1,5 @@
 #pragma once
+#include "GraphicsQuality.h"
 #include <JuceHeader.h>
 #include "ApexContextMenuStyle.h"
 #include "ApexSelectionSheet.h"
@@ -123,12 +124,8 @@ public:
     {
         const auto bounds=wheelPaintBounds().getIntersection(getLocalBounds());
         if (bounds.isEmpty()) return;
-       #if defined(APEX_LITE) && APEX_LITE
-        constexpr int scale = 1;
-       #else
-        constexpr int scale = 2;
-       #endif
-        if (!cachedWheel_.isValid() || cachedBounds_!=bounds)
+        const int scale = ::DAW::graphics::isLite() ? 1 : 2;
+        if (!cachedWheel_.isValid() || cachedBounds_!=bounds || cachedWheel_.getWidth()!=scale*bounds.getWidth())
         {
             cachedBounds_=bounds;
             // Supersample only the small wheel, not the full DAW window.
@@ -187,21 +184,24 @@ public:
             const bool active = enabled && (selected || (!more && item->isTicked));
             const auto accent = !more && item->subMenu ? c.violetBright : c.magentaBright;
             const auto base = c.panelB.interpolatedWith(accent, active ? 0.23f : 0.035f);
-#if defined(APEX_LITE) && APEX_LITE
-            g.setColour(base);
-            g.fillPath(sector);
-#else
-            juce::ColourGradient surface(base.brighter(active ? 0.20f : 0.045f),
-                centre.x,centre.y-outer,c.deepestA.interpolatedWith(accent,active ? 0.16f : 0.025f),
-                centre.x,centre.y+outer,false);
-            g.setGradientFill(surface);
-            g.fillPath(sector);
-            if (active)
+            if (::DAW::graphics::isLite())
             {
-                g.setColour(accent.withAlpha(0.12f*appear));
-                g.strokePath(sector,juce::PathStrokeType(5.f));
+                g.setColour(base);
+                g.fillPath(sector);
             }
-#endif
+            else
+            {
+                juce::ColourGradient surface(base.brighter(active ? 0.20f : 0.045f),
+                    centre.x,centre.y-outer,c.deepestA.interpolatedWith(accent,active ? 0.16f : 0.025f),
+                    centre.x,centre.y+outer,false);
+                g.setGradientFill(surface);
+                g.fillPath(sector);
+                if (active)
+                {
+                    g.setColour(accent.withAlpha(0.12f*appear));
+                    g.strokePath(sector,juce::PathStrokeType(5.f));
+                }
+            }
             g.setColour((active ? accent : c.borderSoftB).withAlpha(enabled ? 0.95f : 0.45f));
             g.strokePath(sector,juce::PathStrokeType(active ? 1.8f : 1.f));
 

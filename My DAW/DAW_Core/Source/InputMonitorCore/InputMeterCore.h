@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include <atomic>
 #include <cmath>
@@ -20,7 +21,7 @@ public:
     {
         sampleRate_ = juce::jmax(1.0, sampleRate);
         peakDecayPerSample_ = std::pow(10.0f, -17.0f / 20.0f / (float) sampleRate_);
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         decayFrames_ = {};
        #endif
         vuL_.prepare(sampleRate_);
@@ -49,7 +50,7 @@ public:
         int first = 0;
         if (vuL_.atRest() && vuR_.atRest())
         {
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             // At rest, untouched strips can skip complete runs of +0.
             // Any differing byte (including -0) resumes the scalar scan.
             static constexpr int chunk = 512;
@@ -68,7 +69,7 @@ public:
                 ++first;
         }
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // A mono recording is often presented as two identical planes.
         // After any stereo material keep both releases independent until
         // their states match exactly, even if the current block is silent.
@@ -112,7 +113,7 @@ public:
         const std::array<float, 5> vuMax { juce::jmax(maxL, maxR), maxL, maxR,
                                            0.5f * maxSum, maxSum };
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         const float decayMult = decayFor(numSamples);
        #else
         const float decayMult = std::pow(peakDecayPerSample_, (float) numSamples);
@@ -225,7 +226,7 @@ public:
     }
 
 private:
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // Common Android deliveries alternate a full block and a short tail.
     // Audio-owner only. prepare() invalidates both lengths on rate changes.
     float decayFor(int frames) noexcept

@@ -4,9 +4,7 @@
 #include "ClipRenderCore.h"
 #if JUCE_ANDROID
  #include "WaveformColumnCache.h"
- #if defined(APEX_LITE) && APEX_LITE
-  #include "LiteWaveformPeakCache.h"
- #endif
+ #include "LiteWaveformPeakCache.h"
 #endif
 #include "../../../Source/UICore/GraphicsQuality.h"
 #include "../../../Source/UICore/BeatMakingFeaturePolicy.h"
@@ -1385,18 +1383,21 @@ namespace ArrangementEditor
        #if defined(APEX_LITE) && APEX_LITE
         constexpr bool flatClip = true;
        #else
-        const bool flatClip = DAW::graphics::quality() == DAW::graphics::Quality::Low;
+        const bool flatClip = ::DAW::graphics::reduced();
        #endif
         if (flatClip)
         {
             // Cheap rectangular chrome. Leave the waveform, edits and hit areas intact.
             g.setColour(bodyCol);
-           #if defined(APEX_LITE) && APEX_LITE
-            // The solid header covers these pixels. Avoid writing them twice.
-            g.fillRect(dirty.getIntersection(getLocalBounds().withTrimmedTop(clipHeaderHeight())));
-           #else
-            g.fillRect(dirty);
-           #endif
+            if (::DAW::graphics::isLite())
+            {
+                // The solid header covers these pixels. Avoid writing them twice.
+                g.fillRect(dirty.getIntersection(getLocalBounds().withTrimmedTop(clipHeaderHeight())));
+            }
+            else
+            {
+                g.fillRect(dirty);
+            }
             g.setColour(headerCol);
             g.fillRect(dirty.getIntersection(getLocalBounds().withHeight(clipHeaderHeight())));
             g.setColour(fromU32(Col::border));
@@ -1600,7 +1601,7 @@ namespace ArrangementEditor
         // Replay the exact submitted geometry until its visible range changes.
         using Cache = WaveformColumnCache<juce::RectangleList<float>>;
         Cache::Result cached;
-        if (batchColumns && DAW::graphics::quality() == DAW::graphics::Quality::Low
+        if (batchColumns && ::DAW::graphics::reduced()
             && juce::MessageManager::getInstance()->isThisTheMessageThread())
         {
             static Cache cache;
@@ -1626,11 +1627,11 @@ namespace ArrangementEditor
         float prevTop = 0.f, prevBot = 0.f;
         bool  havePrev = false;
 
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+       #if JUCE_ANDROID
         LiteWaveformPeakCache::Window raw;
         // Acquire only when the full interval will be read. A pan can
         // bypass its entire overlap and must not publish a partial array.
-        if (cached.columns && !cached.previous && (detail || peaksPerPixel >= 4.0))
+        if (DAW::graphics::isLite() && cached.columns && !cached.previous && (detail || peaksPerPixel >= 4.0))
         {
             static LiteWaveformPeakCache peakCache;
             raw = peakCache.acquire(peaksSnapshot, { startPx, endPx, columns,
@@ -1669,7 +1670,7 @@ namespace ArrangementEditor
 
             float rawMin, rawMax;
 
-           #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+           #if JUCE_ANDROID
             const auto rawIndex = static_cast<size_t>(px - startPx + 1);
             if (raw.hit)
             {
@@ -1718,7 +1719,7 @@ namespace ArrangementEditor
             }
 
             // â”€â”€ APPLY VISUAL TRANSFORMS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-           #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+           #if JUCE_ANDROID
             if (raw.peaks && !raw.hit)
                 raw.peaks[rawIndex] = { rawMin, rawMax };
            #endif
@@ -1867,11 +1868,12 @@ namespace ArrangementEditor
         const int badgeY = (int)(b.getBottom() - 13.f);
         const int badgeH = 11;
 
-       #if defined(APEX_LITE) && APEX_LITE
-        if (!m_frozen && !m_hqRendered && !m_cpuDraft
-            && !(static_cast<int>(m_model->timePitch.mode) == 6 && (m_renderingStretch || m_usingFallback)))
-            return;
-       #endif
+        if (::DAW::graphics::isLite())
+        {
+            if (!m_frozen && !m_hqRendered && !m_cpuDraft
+                && !(static_cast<int>(m_model->timePitch.mode) == 6 && (m_renderingStretch || m_usingFallback)))
+                return;
+        }
         g.setFont(juce::Font("Segoe UI", 7.5f, juce::Font::bold));
 
         auto drawBottomBadge = [&](const char* label, juce::Colour col)
@@ -1927,7 +1929,7 @@ namespace ArrangementEditor
     {
         auto b = getLocalBounds().toFloat();
         g.setColour(fromU32(Col::accent));
-        if (DAW::graphics::quality() == DAW::graphics::Quality::Low)
+        if (::DAW::graphics::reduced())
             g.drawRect(getLocalBounds(), 2);
         else
             g.drawRoundedRectangle(b.reduced(.8f), 3.f, 1.6f);

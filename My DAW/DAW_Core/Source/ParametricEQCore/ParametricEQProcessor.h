@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 
 #include <JuceHeader.h>
 
@@ -184,7 +185,7 @@ private:
     const float maximumUnits_;
     const float defaultUnits_;
     std::atomic<float> value_;
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     friend class Processor;
     // Bound once before the host sees this parameter. Standalone parameters
     // have no owning processor and need no adoption notification.
@@ -393,7 +394,7 @@ private:
     void invalidateAudition (bool incrementEpoch) noexcept;
 
     std::array<ParametricEQParameter*, kNumParameters> parameters_ {};
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     static_assert (std::atomic<bool>::is_always_lock_free);
     std::atomic<bool> settingsDirty_ { true };
    #endif

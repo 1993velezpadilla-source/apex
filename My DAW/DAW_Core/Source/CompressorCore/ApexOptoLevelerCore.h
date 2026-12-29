@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 
 // APEX Opto Leveler: original, clean-room optical-inspired model.
 // Not an extracted or verified Teletronix / UAD algorithm. Calibration and
@@ -75,7 +76,7 @@ public:
         fastReduction_ = slowReduction_ = compressionMemory_ = 0.0;
         releaseDriver_ = 0.0;
         releaseState_.fill (0.0);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         releaseAtRest_=true;
 #endif
         scLowL_ = scLowR_ = 0.0;
@@ -103,7 +104,7 @@ public:
     {
         // Call only at a safe control boundary; parent processor owns the
         // atomic parameter snapshot and automation handoff.
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         const auto prior=parameters_;
         parameters_ = OptoParameters::sanitise(requested);
         if(!hasProcessed_ || prior.peakReduction!=parameters_.peakReduction
@@ -169,7 +170,7 @@ public:
         const double emphasis = std::clamp((parameters_.emphasis - 0.5) * 2.0, 0.0, 1.0);
         const double highPass = 1.0 - emphasis;
         const double pr = parameters_.peakReduction * 0.01;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // Both calibration rows and their weight depend only on the
         // block's Peak Reduction. The signal still selects the input
         // interval independently on every detector sample.
@@ -247,7 +248,7 @@ public:
             detL += scBandGain_ * (scBandHiL_ - scBandLoL_);
             detR += scBandGain_ * (scBandHiR_ - scBandLoR_);
 
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             if (controlsMoving)
 #endif
             {
@@ -279,7 +280,7 @@ public:
             scEnvR_ = (rectR > scEnvR_ ? scEnvAttackCoeff_ : scEnvReleaseCoeff_) * scEnvR_
                     + (rectR > scEnvR_ ? (1.0 - scEnvAttackCoeff_)
                                        : (1.0 - scEnvReleaseCoeff_)) * rectR;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             // Both curves in the first row pair remain zero through
             // -20 dB. Every curve extrapolates to zero below -60 dB.
             const auto envelope=std::max(scEnvL_,scEnvR_);
@@ -297,7 +298,7 @@ public:
                 adaptiveSamplesUntilRefresh_ = 256;
             }
             const double reduction = fastReduction_ + slowReduction_;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             if (releaseAtRest_ && targetReduction==0.0)
             {
                 // All five release states remain zero until the first
@@ -313,7 +314,7 @@ public:
                                + (1.0 - attackSlowCoeff_) * (targetReduction * attackSlowWeight_);
                 gainReductionDb_ = std::clamp(fastReduction_ + slowReduction_, 0.0, 90.0);
                 releaseState_.fill (gainReductionDb_);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                 releaseAtRest_=false;
 #endif
             }
@@ -334,12 +335,12 @@ public:
                                                               : memoryReleaseCoeff_;
             compressionMemory_ = mc * compressionMemory_ + (1.0 - mc) * memTarget;
 
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             const double appliedGain = gainReductionDb_==0.0 ? 1.0 : dbToGain(-gainReductionDb_);
 #else
             const double appliedGain = dbToGain(-gainReductionDb_);
 #endif
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             stage[n-base]={dryL,dryR,appliedGain};
         }
         for (int n = base; n < end; ++n)
@@ -353,7 +354,7 @@ public:
                 const double drive = currentColorDrive_ * colorDriveScale_;
                 const double slope = 0.5 + 2.2 * std::max (0.0, drive - 0.375);
                 const double coloredL = color(wetL, slope, biasBase, baseTanh, 0.020);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                 // The transfer is memoryless. Centered vocals often
                 // arrive as equal samples, even on a stereo bus.
                 const double coloredR = wetR==wetL ? coloredL
@@ -382,7 +383,7 @@ public:
                     return x * x * (3.0 - 2.0 * x);
                 };
                 const double postBiasNow =
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                     outputEnv_ <= 0.45 ? 0.08 :
 #endif
                     0.08 * (1.0 - 0.9915 * smooth ((outputEnv_ - 0.45) / 0.55));
@@ -402,7 +403,7 @@ public:
             if (outHfHiGain_ != 0.0)
             {
                 const double t =
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                     outputEnv_ <= 0.80 ? 0.0 :
 #endif
                     std::clamp ((outputEnv_ - 0.80) / 0.70, 0.0, 1.0);
@@ -418,7 +419,7 @@ public:
             if (stereo)
                 right[n] = static_cast<float>(dryR * (1.0 - effectiveMix) + wetR * effectiveMix);
         }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             base=end;
         }
 #endif
@@ -500,7 +501,7 @@ private:
         const double lookaheadSamples = (86.0 - 36.0 * prRaw) * sampleRate_ / 48000.0;
         detectorLookahead_ = std::clamp ((int) std::lround (lookaheadSamples), 0,
                                          std::max (0, latencySamples_ - 1));
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         calibratedLookahead_=detectorLookahead_;
 #endif
         const double longWeight = parameters_.limit
@@ -532,7 +533,7 @@ private:
 
     // Refreshes are infrequent. Keep their calls to pow and their
     // temporaries out of the detector's steady-state loop.
-   #if defined(APEX_LITE) && APEX_LITE && (defined(__clang__) || defined(__GNUC__))
+   #if APEX_DSP_OPTIMIZED && (defined(__clang__) || defined(__GNUC__))
     __attribute__((noinline))
    #endif
     void updateAdaptiveCoefficients (double targetReduction, double currentReduction) noexcept
@@ -573,7 +574,7 @@ private:
             releaseCoeff_[i] = std::pow (releaseBaseCoeff_[i], 1.0 / (releaseScale * memReleaseScale));
     }
 
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
    #if defined(__clang__) || defined(__GNUC__)
     __attribute__((always_inline))
    #endif
@@ -598,7 +599,7 @@ private:
             {4.40, 15.60, 21.20, 26.83, 31.30, 35.83, 41.37}
         };
 
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // Both adjacent rows address the same input interval. Search
         // once and share its exact interpolation coordinate.
         const auto& table = limit?lim:comp;
@@ -683,7 +684,7 @@ private:
     {
         // A simple level-dependent asymmetric saturation, not a validated
         // transformer/tube circuit clone. DC-free at zero input.
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         if(input==0.0)return 0.0;
         // Below the asymmetric knee the bias and its tanh are already
         // known. Preserve the subtraction and division order.
@@ -711,14 +712,14 @@ private:
             if (a <= knee) return z;
             return std::copysign (knee + soft * std::tanh ((a - knee) / soft), z);
         };
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // postBiasNow is bounded by 0.08, well inside the linear knee.
         return shape (input + bias) - bias;
 #else
         return shape (input + bias) - shape (bias);
 #endif
     }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     int calibratedLookahead_=0;
     bool releaseAtRest_=true;
 #endif

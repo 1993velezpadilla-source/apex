@@ -68,7 +68,7 @@ inline void paintFaderFinish(juce::Graphics& g, const juce::Path& body,
         g.strokePath(body, juce::PathStrokeType(stroke));
         return;
     }
-    if (!liteHardware && graphics::quality() != graphics::Quality::Low)
+    if (!liteHardware() && !::DAW::graphics::reduced())
     {
         g.setColour(Colour(0x96000000));
         g.strokePath(body, juce::PathStrokeType(stroke*2.5f, juce::PathStrokeType::curved));
@@ -129,7 +129,7 @@ inline void fader(juce::Graphics& g, Box b, bool horizontal, bool down)
     const float h = juce::jmin(axis, across * (horizontal ? 1.56f : 1.96f));
     const float w = juce::jmin(across, axis * (horizontal ? .84f : .66f));
     if (w < 1.f || h < 1.f) return;
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         const auto cap = b.withSizeKeepingCentre(horizontal ? h : w, horizontal ? w : h);
         g.setColour(Colour(down ? 0xffffd4e3 : 0xffe1e5ee));
@@ -176,7 +176,7 @@ inline void key(juce::Graphics& g, Box b, const juce::String& label, bool active
     const auto outline = b.withSizeKeepingCentre(w,h);
     const auto top = outline.reduced(.071f*h).translated(0.f, (active ? .008f : -.026f)*h);
     const auto ink = arm ? Colour(0xffff233e) : accent;
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         g.setColour(active ? ink : Colour(hovered ? 0xff929bad : 0xff424755));
         g.fillRect(outline);
@@ -188,7 +188,7 @@ inline void key(juce::Graphics& g, Box b, const juce::String& label, bool active
     {
         const auto edge = octagon(outline, .17f*h);
         const auto cap = octagon(top, .135f*h);
-        if (!liteHardware && graphics::quality() != graphics::Quality::Low)
+        if (!liteHardware() && !::DAW::graphics::reduced())
         {
             g.setColour(Colour(0x96000000));
             g.strokePath(edge, juce::PathStrokeType(juce::jmin(3.f, .085f*h)));
@@ -224,7 +224,7 @@ inline void key(juce::Graphics& g, Box b, const juce::String& label, bool active
         const auto led = top.withSizeKeepingCentre(.395f*h,.395f*h);
         if (active)
         {
-            if (!liteHardware && graphics::quality() != graphics::Quality::Low)
+            if (!liteHardware() && !::DAW::graphics::reduced())
             {
                 g.setColour(ink.withAlpha(.26f)); g.fillEllipse(led.expanded(.08f*h));
             }
@@ -263,12 +263,12 @@ inline void dial(juce::Graphics& g, Box b, float value)
     const auto rim = b.withSizeKeepingCentre(d,d).translated(0.f,.047f*d);
     const float cx = rim.getCentreX(), cy = rim.getCentreY();
     const auto cyan = Colour(0xff01f1fa);
-    if (!liteHardware && graphics::quality() != graphics::Quality::Low)
+    if (!liteHardware() && !::DAW::graphics::reduced())
     {
         g.setColour(Colour(0xb5000000));
         g.fillEllipse(rim.expanded(.025f*d).translated(0.f,.016f*d));
     }
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         g.setColour(Colour(0xff252833));
         g.fillEllipse(rim);
@@ -334,7 +334,7 @@ inline void dial(juce::Graphics& g, Box b, float value)
     const auto pointer = juce::Point<float>(std::sin(angle), -std::cos(angle)) * d;
     const juce::Line<float> index(rim.getCentre()+pointer*.135f, rim.getCentre()+pointer*.484f);
     const float width = juce::jmax(1.3f,.061f*d);
-    if (!liteHardware && graphics::quality() != graphics::Quality::Low)
+    if (!liteHardware() && !::DAW::graphics::reduced())
     {
         g.setColour(cyan.withAlpha(.14f)); g.drawLine(index, 1.75f*width);
     }
@@ -385,7 +385,7 @@ inline void pan(juce::Graphics& g, Box b, float value)
     arc.startNewSubPath(cx-half,y);
     arc.quadraticTo(cx,y+2.f*drop,cx+half,y);
     const float line = juce::jlimit(.87f, 2.2f, h*.028f);
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         g.setColour(Colour(0xffff4788));
     }
@@ -395,7 +395,7 @@ inline void pan(juce::Graphics& g, Box b, float value)
         auto neon = Ramp::horizontal(magenta,cx-half,violet,cx+half);
         neon.addColour(.42, Colour(0xffff70ce));
         neon.addColour(.66, Colour(0xffd185ff));
-        if (!liteHardware && graphics::quality() != graphics::Quality::Low)
+        if (!liteHardware() && !::DAW::graphics::reduced())
         {
             auto halo = neon;
             halo.multiplyOpacity(.085f);
@@ -419,7 +419,7 @@ inline void pan(juce::Graphics& g, Box b, float value)
     const float x = cx + value*half;
     // Keep the tab under the L/R legends even at full deflection.
     const float cy = y + .059f*h + .38f*drop*(1.f-value*value);
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         g.setColour(Colour(0xffe1e5ee));
         g.fillRect(x - .5f*tw, cy - .5f*th, tw, th);

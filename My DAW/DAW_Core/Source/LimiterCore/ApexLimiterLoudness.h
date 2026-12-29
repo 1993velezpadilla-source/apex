@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 // APEX-native stereo loudness summary: BS.1770 K-weighted, 400 ms blocks
 // on 100 ms hops, absolute (-70 LUFS) and relative (-10 LU) integration gates.
 // LRA uses gated 3-second observations and 10th/95th percentiles (0.1 LU bins).
@@ -42,7 +43,7 @@ public:
         shortBins_.fill(0);
         write_=0;
         samples_=0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         nextBlock_=static_cast<uint64_t>(window400_);
         nextRange_=static_cast<uint64_t>(window3s_);
 #endif
@@ -69,7 +70,7 @@ public:
                 e+=y*y;
             }
             if(!std::isfinite(e))e=0.0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             // The 400 ms window is shorter than the 3 second ring. Every
             // sample index needs at most one wrap, no integer division.
             const auto w=static_cast<size_t>(window400_);
@@ -83,14 +84,14 @@ public:
             sum400_=std::max(0.0,sum400_+e-outgoing400);
             sum3s_=std::max(0.0,sum3s_+e-outgoing3s);
             ring_[write_]=e;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             if(++write_==ring_.size())write_=0;
 #else
             write_=(write_+1)%ring_.size();
 #endif
             ++samples_;
 
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             if(samples_==nextBlock_)
             {
                 nextBlock_+=static_cast<uint64_t>(hop_);
@@ -112,7 +113,7 @@ public:
                 }
                 updateIntegrated();
             }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             if(samples_==nextRange_)
             {
                 nextRange_+=static_cast<uint64_t>(shortHop_);
@@ -256,7 +257,7 @@ private:
     std::array<std::array<Biquad,2>,2> filter_{};
     std::vector<double> ring_;
     size_t write_=0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     uint64_t nextBlock_=0,nextRange_=0;
 #endif
     uint64_t samples_=0,totalCount_=0;

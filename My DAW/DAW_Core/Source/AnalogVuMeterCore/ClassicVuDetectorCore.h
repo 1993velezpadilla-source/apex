@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <cmath>
 #include <cstring>
 
@@ -44,7 +45,7 @@ public:
     // A zero needle reading alone cannot identify a finished release.
     bool atRest() const noexcept { return z1_ == 0.0 && z2_ == 0.0; }
 
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     // InputMeterCore prepares the pair together. Compare history bits,
     // including signed zero, before sharing a dual-mono update.
     bool hasSameHistory(const ClassicVuDetectorCore& other) const noexcept

@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../My DAW/DAW_Core/Source/UtilityCore/PluginDspPolicy.h"
 #include "PitchShifter.h"
 #include <atomic>
 #include <cstring>
@@ -55,7 +56,7 @@ class VocalPlaybackCache {
     const std::unique_ptr<float[]> pcm;
     float* const dry;
     float* const wet;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     // The host splits buffers into at most 256-frame pieces. At 256 frames,
     // 576 entries cover the full 147456-frame ring on a 4 GiB device.
     // Shorter-than-planned slices may evict an entry earlier, in which case
@@ -79,7 +80,7 @@ class VocalPlaybackCache {
     explicit VocalPlaybackCache(unsigned size, int block) noexcept
         : frames(size), pcm(new(std::nothrow) float[2*size]{}),
           dry(pcm.get()), wet(dry ? dry+size : nullptr)
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
           , strideHint(preparedStride(block)),
           slotCount(strideHint ? std::min(slots,(size+strideHint-1)/strideHint) : slots),
           index(new(std::nothrow) Entry[slotCount]{})
@@ -147,7 +148,7 @@ class VocalPlaybackCache {
         return false;
     }
 public:
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     static constexpr int dryHistoryLimit=historySize;
     // Coalesce empty native callbacks, including the engine clock. No gate:
     // a negative zero, tiny transient or unconsumed delay tail falls back to
@@ -165,7 +166,7 @@ public:
     }
 #endif
     static constexpr std::size_t maximumIndexBytes() noexcept {
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         return sizeof(Entry)*slots;
 #else
         return 0; // regular index is already counted by sizeof
@@ -182,7 +183,7 @@ public:
         if(users.fetch_add(1,std::memory_order_relaxed)<32){
             if(auto* p=new(std::nothrow) VocalPlaybackCache(replayFrames(androidMemoryMiB),block)){
                 std::unique_ptr<VocalPlaybackCache> cache(p);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                 if(!p->index)return {};
 #endif
                 if(!p->pcm)return {}; // destructor releases the reserved insert
@@ -204,7 +205,7 @@ public:
     unsigned rests=0;
     std::size_t allocatedBytes() const noexcept {
         auto bytes=sizeof(*this)+sizeof(float)*2*frames;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         bytes+=sizeof(Entry)*slotCount;
 #endif
         return bytes;
@@ -261,7 +262,7 @@ public:
             e.process(x,x,n);return;
         }
         const unsigned stride=n==16?16:(n<64?32:64);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         const auto step=strideHint?std::min(unsigned(n),strideHint):stride;
         auto& entry=index[(std::uint64_t(position)/step)%slotCount];
 #else

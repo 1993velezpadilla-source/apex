@@ -256,7 +256,7 @@ void G10SpectrumAnalyzerComponent::onPresentationTick (double deltaSeconds)
     if (quality != DAW::graphics::Quality::High)
     {
         pendingPresentationSeconds_ += deltaSeconds;
-        const double period = quality == DAW::graphics::Quality::Low ? 1.0 / 15.0 : 1.0 / 30.0;
+        const double period = 1.0 / 30.0;
         if (pendingPresentationSeconds_ + 0.0005 < period) return;
         deltaSeconds = pendingPresentationSeconds_;
     }
@@ -630,7 +630,7 @@ void G10SpectrumAnalyzerComponent::paint (juce::Graphics& g)
 
         // ---- Refined spectrum: depth shadow → translucent fill → bright trace --
         // On Low draw the same curve and fill with a single outline pass.
-        const bool low = DAW::graphics::quality() == DAW::graphics::Quality::Low;
+        const bool low = ::DAW::graphics::reduced();
         if (! low)
         {
             g.setColour (G10Colors::analyzerDeep().withAlpha (0.38f));

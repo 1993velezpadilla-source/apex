@@ -275,7 +275,6 @@ void G10Editor::visibilityChanged()
 {
     pausedByParent_ = false;
     lastCurveRate_ = -1.0;
-    skipLowAnalysisTick_ = false;
     if (isVisible())
     {
         // Visible: enable the analyzer producer, the UI scheduler and the
@@ -320,7 +319,7 @@ void G10Editor::timerCallback()
         return;
     }
     if (pausedByParent_) visibilityChanged();
-    const bool low = DAW::graphics::quality() == DAW::graphics::Quality::Low;
+    const bool low = ::DAW::graphics::reduced();
 
     // Consume parameter-change dirty flags on the message thread.
     consumeDirtyFlags();
@@ -331,8 +330,7 @@ void G10Editor::timerCallback()
     // with stale frequency mapping are never displayed.
     const double rate = processor_.getSampleRate();
     analyzer_.setSampleRate (rate);
-    if (! low || ! skipLowAnalysisTick_) analyzer_.tick();
-    skipLowAnalysisTick_ = low && ! skipLowAnalysisTick_;
+    analyzer_.tick();
 
     // Mini Clean EQ surface: re-read the parameter model so host automation
     // moves nodes / the nominal curve without any mouse interaction, and the

@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <cmath>
 
 namespace APEX::Genesis {
@@ -34,7 +35,7 @@ class Colour
     template<int N>
     struct HalfBand
     {
-       #if defined(APEX_LITE) && APEX_LITE && (defined(__clang__) || defined(__GNUC__)) && (defined(__aarch64__) || defined(__SSE2__))
+       #if APEX_DSP_OPTIMIZED && (defined(__clang__) || defined(__GNUC__)) && (defined(__aarch64__) || defined(__SSE2__))
         // The return FIR uses the previous transform. Interleave both
         // independent stereo histories in one mirrored ring. Each lane
         // preserves the original tap order.

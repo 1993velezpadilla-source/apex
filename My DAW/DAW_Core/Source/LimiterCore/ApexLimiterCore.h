@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 // APEX Bubblegum Limiter — original C++17 predictive peak limiting DSP.
 // NOT a clone of FabFilter's proprietary algorithms. No JUCE dependency.
 // All ring/deque storage is allocated in prepare(), never in process().
@@ -188,7 +189,7 @@ public:
 
     void process(float* left, float* right, int frames) noexcept
     {
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // A native, fully wet stereo bus with linked attack AND release
         // needs only one peak-to-dB conversion. Requalify every block so
         // automation and independent envelope histories stay authoritative.
@@ -239,7 +240,7 @@ private:
                 settings_.releaseMs * 0.004 * rate_ * releaseScale[style]))
             : releaseCoeff;
         const double link = settings_.channelLink;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         constexpr bool cachePeak=true;
 #else
         const bool cachePeak=useHighRateGainTable_;
@@ -260,7 +261,7 @@ private:
         peakInput_ = 0.0;
         peakOutput_.fill(0.0);
         blockReductionMaxDb_ = 0.0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // The extra eight ring slots let us stage exactly eight input
         // frames without overwriting any unread delayed audio. Leave
         // overlapping channel views and a short remainder on the scalar path.
@@ -279,7 +280,7 @@ private:
 #endif
         for (int i=0; i<frames; ++i, ++index_)
         {
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             if (grouped && remaining==0 && index_>=kFirTaps-1 && frames-i>=kGroup)
             {
                 double gain=runningGain_;
@@ -308,7 +309,7 @@ private:
             for (int ch=0; ch<active; ++ch)
             {
                 auto& c = channel_[static_cast<size_t>(ch)];
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                 if (remaining==0)
 #endif
                 {
@@ -368,7 +369,7 @@ private:
                 }
                 peakInput_ = std::max(peakInput_,std::abs(raw[ch]));
             }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             if (remaining>0)--remaining;
 #endif
             const double maximum=std::max(required[0],required[1]);
@@ -378,7 +379,7 @@ private:
             for (int ch=0; ch<active; ++ch)
             {
                 auto& c = channel_[static_cast<size_t>(ch)];
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                 if(sharedEnvelope && ch==1)
                 {
                     // Only the gain is shared. Each channel still runs its
@@ -571,7 +572,7 @@ private:
             c.dry[static_cast<size_t>(w)] = static_cast<float>(raw);
         c.peak[static_cast<size_t>(w)] = static_cast<float>(std::abs(x));
     }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     static constexpr int kDetectorSpan=kFirTaps+kGroup-1;
     void stageInput(Channel& c,const float* source,const double* gains,
                     int capacity,double dcPole) noexcept

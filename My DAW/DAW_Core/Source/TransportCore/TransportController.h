@@ -45,7 +45,22 @@ public:
         userCursorPosition_ = playStartPosition_ = samples;
         setPosition(samples);
     }
+    // Absolute audio-thread command (e.g. a hosted plugin's explicit seek).
     void setPositionFromAudioThread(SamplePosition samples) noexcept;
+
+    // An in-flight render owns only the cursor it actually read. A ruler
+    // tap or Return to Zero can replace it at any point before publication.
+    // Guard repeated seeks to the same frame with the command epoch, then
+    // use a single CAS to close the check/store race. Never retry over a
+    // newer target. Ordinary playback does not create a command epoch.
+    bool tryAdvancePlayback(SamplePosition renderedFrom, SamplePosition next,
+                            uint32_t commandEpoch) noexcept
+    {
+        static_assert(std::atomic<SamplePosition>::is_always_lock_free);
+        return playlistTransportEpoch() == commandEpoch
+            && currentPosition_.compare_exchange_strong(renderedFrom, next,
+                                                        std::memory_order_relaxed);
+    }
     void setPositionBarBeat(BarBeatPosition barBeat);
     SamplePosition getPosition() const;
     // Explicit transport commands only; ordinary audio-thread position

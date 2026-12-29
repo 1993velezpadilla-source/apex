@@ -1,10 +1,11 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <vector>
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
 #include <cstdint>
 #include "../MeteringCore/LiteSamplePeak.h"
 #endif
@@ -37,7 +38,7 @@ public:
         maxBlockSize_   = juce::jmax(1, maxBlockSize);
         validSamples_ = 0;
         smoothingCoeff_ = computeSmoothingCoefficient();
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         flatSamples_ = 0;
        #endif
 
@@ -53,7 +54,7 @@ public:
     void reset()
     {
         validSamples_ = 0;
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         flatSamples_ = 0;
        #endif
         smoothedVolume_ = targetVolume_.load(std::memory_order_relaxed);
@@ -92,7 +93,7 @@ public:
         const float vTarget = targetVolume_.load(std::memory_order_relaxed);
         const float pTarget = targetPan_   .load(std::memory_order_relaxed);
 
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // Reuse only the prefix last written with these exact targets.
         // A ramp in flight is never cached, even if its final value settled.
         if (flatSamples_ >= safeSamples && flatSamples_ > 0
@@ -105,7 +106,7 @@ public:
         const bool volSettled = std::abs(vTarget - smoothedVolume_) < 1.0e-5f;
         if (panSettled && volSettled)
         {
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             flatSamples_ = safeSamples;
            #endif
             smoothedPan_ = pTarget;
@@ -154,7 +155,7 @@ public:
     // capacity may be 8192 even when only 32 samples are rendered.
     StereoPeaks applyAndMeasure(float* left, float* right, int frames)
     {
-       #if defined(APEX_LITE) && APEX_LITE
+       #if APEX_DSP_OPTIMIZED
         // A caller can present a mono alias or partially overlapping views.
         // Those need both multiplies to finish before either peak is read.
         const auto l = reinterpret_cast<std::uintptr_t>(left);
@@ -205,7 +206,7 @@ private:
     double sampleRate_     = 44100.0;
     int    maxBlockSize_   = 512;
     int    validSamples_ = 0;
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     int flatSamples_ = 0;
    #endif
     double smoothingCoeff_ = 1.0;

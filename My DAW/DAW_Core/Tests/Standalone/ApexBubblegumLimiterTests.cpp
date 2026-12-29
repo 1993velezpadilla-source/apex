@@ -570,7 +570,7 @@ static void testAdaptiveAutoRelease()
         && "AUTO release must perform real audio gain shaping");
 }
 
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
 static void testGroupedDetector()
 {
     // Groups of eight use the tiled detector. One-frame calls force
@@ -644,7 +644,7 @@ static void testGroupedDetector()
 
 int main()
 {
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
     testGroupedDetector();
 #endif
     testAdaptiveAutoRelease();

@@ -257,6 +257,7 @@ public:
             updateBankButtons();
         });
         configureButton(resetMeter_,"RESET",[this]{
+            processor_.clearDisplayPeaks();
             heldOutput_.fill(0.0f);
             repaint();
         });
@@ -271,6 +272,7 @@ public:
         setResizeLimits(320,300,1840,1440);
         setSize(isMobile() ? 390 : 1060,isMobile() ? 680 : 640);
         reflectPreset();
+        processor_.clearDisplayPeaks();
         startTimerHz(30);
     }
     ~Editor() override
@@ -872,15 +874,19 @@ private:
         reflectToggle(dc_,DcFilter);
         reflectToggle(autoRelease_,AutoRelease);
         reflectPreset();
+        if (!paintClock_.due() && !isMouseButtonDown(true)) return;
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const auto elapsed = float((now-lastOutputMs_)*.001);
+        lastOutputMs_ = now;
+        std::array<float,2> peaks{};
+        float seconds = 0.f;
+        const bool fresh = processor_.consumeDisplayPeaks(peaks[0],peaks[1],seconds);
         for (size_t ch=0;ch<displayOutput_.size();++ch)
         {
-            const auto peak = processor_.meterOutput(ch);
-            displayOutput_[ch] = juce::jmax(peak,displayOutput_[ch]*0.91f);
-            heldOutput_[ch] = juce::jmax(heldOutput_[ch],peak);
+            outputEnvelope_[ch].advance(elapsed,fresh,peaks[ch],seconds);
+            displayOutput_[ch] = outputEnvelope_[ch].level;
+            heldOutput_[ch] = juce::jmax(heldOutput_[ch],peaks[ch]);
         }
-        // Preserve the 30 Hz peak hold and release. Invalidate just the moving
-        // plot and meters, skipping the full set of controls and the title.
-        if (!paintClock_.due() && !isMouseButtonDown(true)) return;
         const auto end = processor_.displayFramesPublished();
         const auto ceiling = ceiling_.getValue();
         const auto reduction = processor_.meterReduction();
@@ -926,6 +932,8 @@ private:
     int activeBank_=0;
     bool expanded_=false, portrait_=false, desktop_=false;
     juce::Rectangle<int> header_,footer_,plot_,meters_,meterBars_,loudness_,controls_,styleCaption_;
+    std::array<DAW::MixerPeakEnvelope,2> outputEnvelope_{};
+    double lastOutputMs_ = 0.;
     std::array<float,2> displayOutput_{},heldOutput_{};
 };
 

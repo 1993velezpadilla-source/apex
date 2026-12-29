@@ -247,7 +247,7 @@ bool checkNarrowView (double rate)
     return true;
 }
 
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
 // Reopening after all stages leave must start at the same point regardless
 // of how many samples remained in the block at the end of the fade.
 bool checkReentry (double rate)
@@ -313,7 +313,7 @@ int main()
 {
     for (double rate : { 44100., 48000., 96000., 192000. })
         if (! checkSettledCascade (rate) || ! checkNarrowView (rate)
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             || ! checkLowPassRamp (rate) || ! checkReentry (rate)
            #endif
             || ! checkBands (rate) || ! checkChannels (rate, 2) || ! checkChannels (rate, 4)

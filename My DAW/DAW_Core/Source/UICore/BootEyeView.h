@@ -20,6 +20,7 @@ public:
 };
 }
 #else
+#include "ApexBrand.h"
 #include "BootMedia.h"
 #include "BootAudioHandoff.h"
 
@@ -31,6 +32,7 @@ public:
     BootEyeView()
     {
         setOpaque(true);
+        if (lightweight) { released = true; return; }
         media = std::make_unique<BootMedia>();
         image = media->frame(0);
         if (media->valid())
@@ -62,6 +64,7 @@ public:
         BootAudioHandoff::finish(false);
         releaseAudio();
     }
+    bool isLightweight() const noexcept { return lightweight; }
     int remainingMs(int deadline) const
     {
         return juce::jmax(1, int(std::ceil(deadline - (juce::Time::getMillisecondCounterHiRes() - started))));
@@ -89,12 +92,22 @@ public:
     }
     void paint(juce::Graphics& g) override
     {
+        if (lightweight)
+        {
+            g.fillAll(lite::canvas);
+            auto b = getLocalBounds().toFloat();
+            const auto w = juce::jmin(228.f, b.getWidth()*.62f, b.getHeight()*1.2f);
+            lite::eye(g, b.withSizeKeepingCentre(w*.68f,w*.30f).translated(0,-w*.12f));
+            ApexBrand::get().wordmark(g, b.withSizeKeepingCentre(w,w*.2f).translated(0,w*.20f), false);
+            return;
+        }
         g.fillAll(juce::Colours::black);
         if (image.isValid())
             g.drawImageWithin(image, 0, 0, getWidth(), getHeight(),
                               juce::RectanglePlacement::centred);
     }
 private:
+    const bool lightweight = graphics::isLite();
     void timerCallback() override
     {
         const auto elapsed = juce::Time::getMillisecondCounterHiRes() - started;

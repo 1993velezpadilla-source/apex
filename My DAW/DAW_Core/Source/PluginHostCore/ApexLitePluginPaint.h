@@ -1,6 +1,5 @@
 #pragma once
 
-#if defined(APEX_LITE) && APEX_LITE
 #include "../UICore/ApexLitePaint.h"
 #include <cmath>
 
@@ -51,4 +50,3 @@ inline void dial (juce::Graphics& g, float cx, float cy, float radius,
     g.drawLine (cx + dx * .75f, cy + dy * .75f, cx + dx * .98f, cy + dy * .98f, 2.f);
 }
 }
-#endif

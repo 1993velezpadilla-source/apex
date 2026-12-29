@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../My DAW/DAW_Core/Source/UtilityCore/PluginDspPolicy.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "../Prototype/VocalPlaybackCache.h"
 #include "../../../My DAW/DAW_Core/Source/PluginHostCore/VocalPlaybackScope.h"
@@ -189,7 +190,7 @@ private:
         // a whole 256-frame scratch buffer for each small audio callback.
         std::array<float,256> delayed;
         int offset=0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // Range capture already saw the input. The cache proves that both
         // the new block and the entire retained bypass ring are silent.
         // Advance the dry write head, then publish normal meter telemetry.
@@ -206,7 +207,7 @@ private:
             // Between bypass fades the delayed tap is never audible. Keep
             // the complete dry history for a change on the very next frame.
             const bool steadyWet=!bypass && bypassBlend==0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             // Both settled states need the entire input in dry history.
             // Keep the per-sample delay tap for transitions only.
             if(steadyWet || (bypass && bypassBlend==fadeSamples)){
@@ -235,7 +236,7 @@ private:
             }
             if (bypass && bypassBlend == fadeSamples) {
                 engine->ingestBypassed(x + offset, count);
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                 // The 256-frame chunk plus the longest nominal tap (72
                 // samples) fits in the dry ring. Read the delayed span
                 // only after both the engine and ring consumed the input.

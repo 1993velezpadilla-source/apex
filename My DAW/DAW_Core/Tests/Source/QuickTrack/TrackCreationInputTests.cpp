@@ -1957,7 +1957,7 @@ public:
             clip->setSourceStartSample(0);clip->setSourceEndSample(4096);
             clip->setTimePitchMode(DAW::TimePitchModeIds::Resample);
             h.engine.prewarmClipDSP(clip->getID());
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             beginTest("Drained Lite prepare creates all clip nodes before the first callback");
             h.engine.prepare(44100.0,512);
             const auto before=h.engine.getClipResourceCountsForTesting();
@@ -1967,7 +1967,7 @@ public:
             juce::AudioBuffer<float> buffer(2,512);
             h.transport.setPosition(0);
             h.processInto(buffer);
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             expect(h.engine.getClipResourceCountsForTesting()==before);
            #endif
             auto counts=h.engine.getResampleReadStateCountsForTesting();
@@ -2054,7 +2054,7 @@ public:
             expect(h.engine.getResampleReadStateCountsForTesting().second==1);
             expect(h.engine.getClipRenderHistoryCountsForTesting().second==1);
             h.transport.stop();
-           #if defined(APEX_LITE) && APEX_LITE
+           #if APEX_DSP_OPTIMIZED
             beginTest("Muted, remapped and reused clip IDs release old playback snapshots");
             survivor->setPlaylistAudible(false);
             std::weak_ptr<const AudioFileManager::CachedAudio> previous =

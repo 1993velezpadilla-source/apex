@@ -11,7 +11,7 @@ using Box = juce::Rectangle<float>;
 
 inline void light(juce::Graphics& g, juce::Colour hue, juce::Line<float> line, float width)
 {
-    if (graphics::quality() != graphics::Quality::Low)
+    if (!::DAW::graphics::reduced())
     {
         g.setColour(hue.withAlpha(.10f));
         g.drawLine(line, width * 2.45f);
@@ -60,7 +60,8 @@ inline Box handle(const VerticalMixerLayout& l, float norm)
             (float)l.capWidth, (float)l.capHeight};
 }
 
-// Gain and the latched overload are two states of the same glass display.
+// Keep the clip latch as a red glass indicator. Neither a past overload nor
+// the fader setting should replace the measured output after release.
 // The separate reset hit area may be taller, but never determines its paint.
 inline void readout(juce::Graphics& g, Box b, float db, float clipOverDb, bool dragging)
 {
@@ -69,7 +70,7 @@ inline void readout(juce::Graphics& g, Box b, float db, float clipOverDb, bool d
     const bool clipped = clipOverDb > 0.f;
     const auto ink = juce::Colour(0xffff168d);
     const float radius = juce::jlimit(1.5f,7.f,b.getHeight()*.19f);
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         g.setColour(juce::Colour(clipped ? 0xffff5668 : dragging ? 0xffff4788 : 0xff424755));
         g.fillRect(b);
@@ -90,7 +91,7 @@ inline void readout(juce::Graphics& g, Box b, float db, float clipOverDb, bool d
         glass.addColour(.65,juce::Colour(clipped ? 0xffa40823 : 0xff080809));
         g.setGradientFill(glass);
         g.fillRoundedRectangle(b,radius*.86f);
-        if (graphics::quality() != graphics::Quality::Low)
+        if (!::DAW::graphics::reduced())
         {
             const auto top = b.getTopLeft();
             auto gloss = juce::ColourGradient(juce::Colour(0x37ebfaff),top,juce::Colour(0x00ebfaff),
@@ -100,25 +101,19 @@ inline void readout(juce::Graphics& g, Box b, float db, float clipOverDb, bool d
             g.fillRoundedRectangle(b,radius*.86f);
         }
     }
-    if (clipped)
-    {
-        const auto value = "CLIP +" + juce::String(clipOverDb, 1);
-        const auto size = juce::jlimit(7.f,22.f,juce::jmin(b.getHeight()*.78f, b.getWidth()*.215f));
-        g.setColour(juce::Colours::white);
-        g.setFont(juce::Font(juce::FontOptions(size,juce::Font::bold)));
-        g.drawFittedText(value,b.reduced(2.f,0.f).toNearestInt(),juce::Justification::centred,1,.62f);
-        return;
-    }
-    if (dragging && !liteHardware)
+    if (dragging && !liteHardware())
     {
         g.setColour(ink);
         g.drawRoundedRectangle(b,radius*.86f,.85f);
     }
-    const auto value = db <= -95.99f ? juce::String::fromUTF8("-\xe2\x88\x9e dB") :
-                        juce::String(std::abs(db) < .05f ? 0.f : db, 1) + " dB";
+    const auto suffix = dragging ? " dB" : " dBFS";
+    const bool silent = !std::isfinite(db) || db <= (dragging ? -95.99f : -160.f);
+    const auto value = (silent ? juce::String::fromUTF8("-\xe2\x88\x9e")
+                               : juce::String(std::abs(db) < .05f ? 0.f : db, 1)) + suffix;
     g.setColour(juce::Colour(0xffeff5f7));
-    g.setFont(juce::Font(juce::FontOptions(juce::jlimit(8.f,24.f,juce::jmin(b.getHeight()*.82f, b.getWidth()*.259f)))));
-    g.drawFittedText(value,b.reduced(1.f,0.f).toNearestInt(),juce::Justification::centred,1,.7f);
+    const float widthScale = dragging ? .259f : .205f;
+    g.setFont(juce::Font(juce::FontOptions(juce::jlimit(8.f,24.f,juce::jmin(b.getHeight()*.82f, b.getWidth()*widthScale)))));
+    g.drawFittedText(value,b.reduced(1.f,0.f).toNearestInt(),juce::Justification::centred,1,.64f);
 }
 
 inline void rail(juce::Graphics& g, Box lane, Box cap, bool horizontal, bool dragging)
@@ -126,13 +121,13 @@ inline void rail(juce::Graphics& g, Box lane, Box cap, bool horizontal, bool dra
     if (cap.isEmpty() || !g.clipRegionIntersects(lane.expanded(30,3).getSmallestIntegerContainer())) return;
     juce::Graphics::ScopedSaveState state(g);
     const float across = horizontal ? cap.getHeight() : cap.getWidth();
-    const auto pink = juce::Colour(liteHardware ? 0xffff4788 : 0xffff128a);
+    const auto pink = juce::Colour(liteHardware() ? 0xffff4788 : 0xffff128a);
     const float thickness = horizontal ? juce::jlimit(1.5f,4.f,across*.16f)
                                        : juce::jlimit(1.45f,3.8f,across*.079f);
     const float radius = juce::jlimit(2.f,10.f,across*.29f);
     const auto trough = horizontal ? lane.withSizeKeepingCentre(lane.getWidth()+across*.68f,across*.82f)
                                    : lane;
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         g.setColour(juce::Colour(0xff0b0d13));
         g.fillRect(trough);

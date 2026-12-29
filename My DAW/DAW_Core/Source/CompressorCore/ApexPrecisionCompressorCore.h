@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 
 // APEX Precision C3 - original clean-room dynamics DSP, not FabFilter source,
 // not a bit-identical/sonically calibrated Pro-C 3 model.
@@ -301,7 +302,7 @@ public:
                   const float* sideRight = nullptr) noexcept
     {
         if (left == nullptr || samples <= 0) return;
-#if defined(APEX_LITE) && APEX_LITE \
+#if APEX_DSP_OPTIMIZED \
     && (defined(__clang__) || !defined(__GNUC__) || (!defined(__FMA__) && !defined(__ARM_FEATURE_FMA)))
         // GCC fast FMA can choose different contractions after specialization.
         // Keep that configuration on the original per-sample path.
@@ -350,7 +351,7 @@ private:
         const auto activeTarget = parameters_.bypass ? 0.0 : 1.0;
         const double link = clean ? 1.0 : parameters_.stereoLinkPercent * 0.01;
         double inputPeak = 0.0, outputPeak = 0.0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
         // The first four styles have the same static knee transfer.
         // Parameters have already been sanitized in setParameters().
         const bool basic=style<4;
@@ -371,7 +372,7 @@ private:
 
         for (int i = 0; i < samples; ++i)
         {
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             if(moving)
 #endif
             {
@@ -472,7 +473,7 @@ private:
                 sideRight ? safe(sideRight[i]) : (sideLeft ? safe(sideLeft[i]) : triggerR)
             };
             double detectorDb[2] {};
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             double levels[2]{};
 #endif
             for (int c = 0; c < (stereo ? 2 : 1); ++c)
@@ -486,7 +487,7 @@ private:
                     filtered = state.lpLow;
                 // Four true parametric bells operate ONLY on the detector
                 // path, never the vocal/track audio. No block allocations.
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                 for(std::size_t k=0;k<count;++k)
                 {
                     const auto band=bands[k];
@@ -515,13 +516,13 @@ private:
                                          : std::abs(filtered);
                 const double feedback = (style == 7 || style == 8)
                     ? state.lastGain : 1.0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                 levels[c]=std::max(1.0e-9,level*feedback);
 #else
                 detectorDb[c] = amplitudeDb(level * feedback);
 #endif
             }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             const double hi=std::max(levels[0],levels[1]);
             const double lo=std::min(levels[0],levels[1]);
             // At full link, x + (y - x) equals y exactly when the
@@ -549,7 +550,7 @@ private:
             const double threshold = std::clamp(smoothedThreshold_ + smoothedAutoCorrection_, -72.0, 18.0);
             double gr[2] {};
             double firstLinkedDb = 0.0, firstTargetDb = 0.0;
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
             const bool sameEnvelope=stereo
                 && channels_[0].reductionDb==channels_[1].reductionDb
                 && holdRemaining_[0]==holdRemaining_[1];
@@ -562,13 +563,13 @@ private:
                 // values. Keep independent attack, hold and release states.
                 const double targetDb = c == 1 && linkedDb == firstLinkedDb
                     ? firstTargetDb
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                     : basic ? std::min(parameters_.rangeDb,
                         precisionKnee(linkedDb-threshold,amount,parameters_.kneeDb))
 #endif
                     : desiredReduction(linkedDb, threshold);
                 if (c == 0) { firstLinkedDb = linkedDb; firstTargetDb = targetDb; }
-#if defined(APEX_LITE) && APEX_LITE
+#if APEX_DSP_OPTIMIZED
                 else if(sameEnvelope && targetDb==firstTargetDb)
                 {
                     // The envelope recurrence depends on reduction, hold
@@ -595,7 +596,7 @@ private:
                     // all host block sizes (the state advances per sample).
                     const double adaptive = !clean && parameters_.autoRelease
                         ? (1.0 + std::clamp(state.reductionDb / 12.0, 0.0, 3.0)) : 1.0;
-                   #if defined(APEX_LITE) && APEX_LITE
+                   #if APEX_DSP_OPTIMIZED
                     const double release = adaptive != 1.0
                    #else
                     const double release = parameters_.autoRelease

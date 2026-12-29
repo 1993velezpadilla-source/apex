@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../Source/UtilityCore/PluginDspPolicy.h"
 #include <JuceHeader.h>
 #include <signalsmith-stretch.h>
 #include <cmath>
@@ -65,7 +66,7 @@ public:
 
     void prepare(double newSampleRate, int newMaxBlockSize, int newMaxChannels)
     {
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+       #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
         resetRequired_ = true;
        #endif
         sampleRate_    = juce::jmax(1.0, newSampleRate);
@@ -108,12 +109,12 @@ public:
         processingActive_  = false;
         bypassTailSamples_ = 0;
         activeInputLeadSamples_ = 0;
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+       #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
         resetRequired_ = false;
        #endif
     }
 
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
     // Only a completed reset of the entire core can establish this proof.
     // Even a bypass block or a direct sub-block call invalidates it.
     bool resetIfRequired()
@@ -130,7 +131,7 @@ public:
                       int numSamples,
                       const ClipPitchProcessParams& params)
     {
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+       #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
         resetRequired_ = true;
        #endif
         const int chans = juce::jmin(numChannels, maxChannels_);
@@ -247,7 +248,7 @@ public:
             || params.startupPreRollSamples <= 0
             || params.startupPreRollSamples > maxInputPreRollSamples_)
             return 0;
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+       #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
         resetRequired_ = true;
        #endif
         startProcessing(input, numChannels, params);
@@ -282,7 +283,7 @@ public:
                           int numSamples, int safeInputSamples,
                           const ClipPitchProcessParams& params, bool useRamp)
     {
-       #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+       #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
         resetRequired_ = true;
        #endif
         constexpr int kPitchSubBlock = 32;
@@ -455,7 +456,7 @@ private:
     int    maxInputPreRollSamples_ = 0;
     int    bypassTailSamples_= 0;
     bool   processingActive_ = false;
-   #if JUCE_ANDROID && defined(APEX_LITE) && APEX_LITE
+   #if JUCE_ANDROID && APEX_DSP_OPTIMIZED
     bool   resetRequired_ = true; // owned by the same thread as DSP state
    #endif
 

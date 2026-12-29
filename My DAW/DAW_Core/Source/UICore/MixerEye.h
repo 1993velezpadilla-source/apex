@@ -38,7 +38,7 @@ inline void apexEye(juce::Graphics& g, Box area, float openness)
         opening.closeSubPath();
     };
 
-    if constexpr (liteHardware)
+    if (liteHardware())
     {
         // The iris, pupil, lid travel and bypass silhouette use the same grid
         // as the metal eye, without the lens, fibres and reflected highlights.
@@ -99,7 +99,7 @@ inline void apexEye(juce::Graphics& g, Box area, float openness)
 
         // Tapered fibres are shared by all channels. Keep sub-pixel detail
         // off small strips to avoid shimmer while the mixer is resized.
-        if (scale >= .15f && graphics::quality() != graphics::Quality::Low)
+        if (scale >= .15f && !::DAW::graphics::reduced())
         {
             static const auto fibres = []
             {

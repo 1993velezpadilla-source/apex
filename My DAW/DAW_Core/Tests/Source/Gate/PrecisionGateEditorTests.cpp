@@ -17,7 +17,7 @@ public:
         expect(editor!=nullptr,"custom editor replaces generic parameter bars");
         if(editor==nullptr)return;
         editor->setVisible(true);
-        expect(editor->getHistory().isPresentationActive(),"visible editor owns presentation updates");
+        expect(!editor->getHistory().isPresentationActive(),"unattached editor leaves the display clock idle");
         const std::pair<int,int> sizes[]={{393,715},{360,640},{320,590},{740,300},{852,340},
             {1080,620},{1400,900},{700,700},{300,260},{600,260},{605,260},{610,260},{1000,480},{357,575},{357,590},{393,590},{360,520},{320,420}};
         for(auto size:sizes){
@@ -110,7 +110,8 @@ public:
             expect(processor.getParameterState().getRawParameterValue("threshold")->load()>before,"upward graph drag raises threshold");
         }
         editor->setVisible(false);expect(!editor->getHistory().isPresentationActive(),"hidden editor releases the display clock");
-        editor->setVisible(true);expect(editor->getHistory().isPresentationActive(),"showing editor resumes presentation");
+        editor->setVisible(true);
+        expect(!editor->getHistory().isPresentationActive(),"unattached gate preview stays idle after a visibility toggle");
 
         beginTest("UI observation leaves the established gate audio unchanged");
         for(int preset=0;preset<processor.getNumPrograms();++preset){

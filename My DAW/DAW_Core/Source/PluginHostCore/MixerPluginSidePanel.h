@@ -253,10 +253,37 @@ public:
         });
     }
 
+    // Count loaded insert rows once, including a single aggregate row
+    // for per-clip Vocal Tune. Empty slots and the chain mix are not FX.
+    struct RackCounts
+    {
+        int total = 0, bypassed = 0;
+        int active() const noexcept { return total-bypassed; }
+    };
+    RackCounts rackCounts() const noexcept
+    {
+        RackCounts result;
+        if (!track_ || !chain_) return result;
+        for (int i=0; i<chain_->getNumSlots(); ++i)
+            if (const auto* slot=chain_->getSlot(i))
+            {
+                ++result.total;
+                if (slot->isEffectBypassed()) ++result.bypassed;
+            }
+        for (auto* row : tuneRows_)
+            if (row)
+            {
+                ++result.total;
+                if (row->bypassed) ++result.bypassed;
+            }
+        return result;
+    }
+
     void setTrack(Track* track, PluginChainCore* chain)
     {
         if (track_ != track || chain_ != chain)
         {
+            fxTenths_ = -1600;
             ++presetEpoch_;
             freezeButton_.cancelPress();
         }
@@ -350,11 +377,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-#if defined(APEX_LITE) && APEX_LITE
-        const auto pink = ::APEX::LitePluginPaint::rose;
-#else
-        const auto pink = juce::Colour(0xffff27a2);
-#endif
+        const auto pink = graphics::isLite() ? ::APEX::LitePluginPaint::rose : juce::Colour(0xffff27a2);
         auto title = titleBounds_.reduced(2, 1);
         const bool compact = headerHeight() < 50;
         auto heading = title.removeFromTop(compact ? 15 : 21);
@@ -379,16 +402,19 @@ public:
             const bool hot = enabled && (hoverAction_ == id || pressedAction_ == id);
             auto pill = target.toFloat().reduced(1.5f,4.f);
             if (pill.isEmpty()) return;
-#if defined(APEX_LITE) && APEX_LITE
-            ::APEX::LitePluginPaint::plate(g,pill,::APEX::LitePluginPaint::control,
-                                            hot ? pink : ::APEX::LitePluginPaint::edge);
-#else
-            g.setGradientFill(juce::ColourGradient(juce::Colour(hot ? 0xff603053 : 0xff30243e),
-                              pill.getTopLeft(),juce::Colour(0xff101022),pill.getBottomLeft(),false));
-            g.fillRoundedRectangle(pill,8.f);
-            g.setColour(hot ? pink : juce::Colour(0xff554462));
-            g.drawRoundedRectangle(pill,8.f,.85f);
-#endif
+            if (::DAW::graphics::isLite())
+            {
+                ::APEX::LitePluginPaint::plate(g,pill,::APEX::LitePluginPaint::control,
+                                                hot ? pink : ::APEX::LitePluginPaint::edge);
+            }
+            else
+            {
+                g.setGradientFill(juce::ColourGradient(juce::Colour(hot ? 0xff603053 : 0xff30243e),
+                                  pill.getTopLeft(),juce::Colour(0xff101022),pill.getBottomLeft(),false));
+                g.fillRoundedRectangle(pill,8.f);
+                g.setColour(hot ? pink : juce::Colour(0xff554462));
+                g.drawRoundedRectangle(pill,8.f,.85f);
+            }
             g.setColour(juce::Colour(enabled ? 0xfffdf8ff : 0xffb1a8c1));
             g.setFont(juce::FontOptions(target.getWidth() < 43 ? 10.8f : 12.8f));
             g.drawText(label,target,juce::Justification::centred);
@@ -397,12 +423,15 @@ public:
         action(pasteBounds_,HeaderAction::paste,"Paste",canPaste());
 
         const auto close = closeBtnBounds_.toFloat().getCentre();
-#if defined(APEX_LITE) && APEX_LITE
-        g.setColour(closeHovered_ ? pink : ::APEX::LitePluginPaint::ink);
-#else
-        if (closeHovered_) fxglass::bloom(g,close,17.f,pink.withAlpha(.44f));
-        g.setColour(juce::Colour(0xfff6eaff));
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            g.setColour(closeHovered_ ? pink : ::APEX::LitePluginPaint::ink);
+        }
+        else
+        {
+            if (closeHovered_) fxglass::bloom(g,close,17.f,pink.withAlpha(.44f));
+            g.setColour(juce::Colour(0xfff6eaff));
+        }
         g.drawLine(close.x-5.f,close.y-5.f,close.x+5.f,close.y+5.f,1.5f);
         g.drawLine(close.x+5.f,close.y-5.f,close.x-5.f,close.y+5.f,1.5f);
         const bool pinned = phonePresentation_ ? isSlimePinned && isSlimePinned()
@@ -415,24 +444,30 @@ public:
         glyph.lineTo(-5.5f,3.f); glyph.lineTo(5.5f,3.f);
         glyph.lineTo(3.f,0.f); glyph.lineTo(3.f,-6.f);
         glyph.startNewSubPath(0.f,3.f); glyph.lineTo(0.f,8.f);
-#if defined(APEX_LITE) && APEX_LITE
-        g.setColour(pinned || detachHovered_ ? pink : ::APEX::LitePluginPaint::ink);
-#else
-        g.setColour(pinned ? pink : juce::Colour(0xffdfd7ed));
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            g.setColour(pinned || detachHovered_ ? pink : ::APEX::LitePluginPaint::ink);
+        }
+        else
+        {
+            g.setColour(pinned ? pink : juce::Colour(0xffdfd7ed));
+        }
         g.strokePath(glyph,juce::PathStrokeType(1.6f,juce::PathStrokeType::curved,
                      juce::PathStrokeType::rounded),
                      juce::AffineTransform::rotation(pinned ? 0.f : .63f).translated(pin.x,pin.y));
 
         const float y = float(headerHeight() - 1);
-#if defined(APEX_LITE) && APEX_LITE
-        g.setColour(::APEX::LitePluginPaint::edge);
-#else
-        juce::ColourGradient divider(pink.withAlpha(.58f),4.f,y,juce::Colour(0x445d73ee),float(getWidth()),y,false);
-        divider.addColour(.24,juce::Colour(0xffb4bfff));
-        divider.addColour(.47,juce::Colour(0x997d49b2));
-        g.setGradientFill(divider);
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            g.setColour(::APEX::LitePluginPaint::edge);
+        }
+        else
+        {
+            juce::ColourGradient divider(pink.withAlpha(.58f),4.f,y,juce::Colour(0x445d73ee),float(getWidth()),y,false);
+            divider.addColour(.24,juce::Colour(0xffb4bfff));
+            divider.addColour(.47,juce::Colour(0x997d49b2));
+            g.setGradientFill(divider);
+        }
         g.fillRect(4.f,y,float(juce::jmax(0,getWidth()-14)),.9f);
         if (!chain_)
         {
@@ -443,38 +478,54 @@ public:
         }
         const bool bypass = allEffectsBypassed();
         const auto tint = juce::Colour(bypass ? 0xffff5267 : 0xff02f69b);
-        const auto b = bypassBtnBounds_.toFloat().reduced(5.f,compact ? 5.f : 10.f);
-#if defined(APEX_LITE) && APEX_LITE
-        ::APEX::LitePluginPaint::plate(g,b,juce::Colour(bypass ? 0xff2a0c1b : 0xff061f1e),
-                                        tint.withAlpha(.68f));
-#else
-        g.setColour(juce::Colour(bypass ? 0xff2a0c1b : 0xff061f1e));
-        g.fillRoundedRectangle(b,8.f);
-        if (graphics::quality() != graphics::Quality::Low)
+        const auto b = bypassBtnBounds_.toFloat().reduced(3.f,compact ? 1.f : 5.f);
+        if (::DAW::graphics::isLite())
         {
-            g.setColour(tint.withAlpha(.09f));
-            g.drawRoundedRectangle(b,8.f,4.f);
+            ::APEX::LitePluginPaint::plate(g,b,juce::Colour(bypass ? 0xff2a0c1b : 0xff061f1e),
+                                            tint.withAlpha(.68f));
         }
-        g.setColour(tint.withAlpha(.68f));
-        g.drawRoundedRectangle(b,8.f,.95f);
-#endif
-        const auto lamp = b.getCentre().withX(b.getX()+13.f);
-        fxglass::bloom(g,lamp,11.f,tint.withAlpha(.40f));
-        g.setColour(tint);
-        g.fillEllipse(lamp.x-3.8f,lamp.y-3.8f,7.6f,7.6f);
+        else
+        {
+            g.setColour(juce::Colour(bypass ? 0xff2a0c1b : 0xff061f1e));
+            g.fillRoundedRectangle(b,8.f);
+            if (!::DAW::graphics::reduced())
+            {
+                g.setColour(tint.withAlpha(.09f));
+                g.drawRoundedRectangle(b,8.f,4.f);
+            }
+            g.setColour(tint.withAlpha(.68f));
+            g.drawRoundedRectangle(b,8.f,.95f);
+        }
+        const auto counts = rackCounts();
+        auto labels = b.toNearestInt().reduced(3,0);
+        auto first = labels.removeFromTop(labels.getHeight()/2);
+        const auto fontSize = compact ? 10.7f : 12.3f;
+        g.setFont(juce::FontOptions(fontSize,juce::Font::bold));
         g.setColour(juce::Colour(0xfff9f6ff));
-        g.setFont(juce::FontOptions(13.f,juce::Font::bold));
-        g.drawText(bypass ? "BYPASS" : "ACTIVE",b.withTrimmedLeft(21.f),juce::Justification::centred);
+        g.drawFittedText(juce::String(counts.total)+" FX  /  "+juce::String(counts.active())+" ON",
+                         first,juce::Justification::centred,1,.78f);
+        g.setColour(counts.bypassed ? juce::Colour(0xffff879b) : tint);
+        g.drawFittedText(juce::String(counts.bypassed)+" BYPASS",labels,juce::Justification::centred,1,.78f);
+
+        auto readout = fxReadout_.reduced(1,compact ? 1 : 4);
+        auto caption = readout.removeFromTop(readout.getHeight()/2);
+        g.setColour(juce::Colour(0xffbcbed0));
+        g.setFont(juce::FontOptions(compact ? 9.f : 10.4f,juce::Font::bold));
+        g.drawFittedText("FX OUT",caption,juce::Justification::centred,1,.77f);
+        g.setFont(juce::FontOptions(fontSize,juce::Font::bold));
+        g.setColour(juce::Colour(fxTenths_>0 ? 0xffff697b : 0xff75ebff));
+        const auto peakText = fxTenths_ <= -1600 ? juce::String::fromUTF8("-∞") : juce::String(fxTenths_*.1,1);
+        g.drawFittedText(peakText+" dB",readout,juce::Justification::centred,1,.72f);
         auto mix = mixSliderBounds_.toFloat();
         fxglass::wetDial(g,mix.removeFromRight(46.f),chainMixValue_,true);
-        g.drawText("MIX",mix,juce::Justification::centredRight);
+        if (mix.getWidth() >= 25.f) g.drawText("MIX",mix,juce::Justification::centredRight);
         if (hasRows())
             drawRail(g);
         else
         {
             juce::Graphics::ScopedSaveState saved(g);
             if (!g.reduceClipRegion(railBounds_.getUnion(viewport_.getBounds()))) return;
-            livingSeal_.setReducedMotion(graphics::quality() == graphics::Quality::Low);
+            livingSeal_.setReducedMotion(::DAW::graphics::reduced());
             if (!livingSeal_.isReducedMotion())
                 livingSeal_.setGazeTarget(getMouseXYRelative().toFloat(),isMouseOver(true));
             livingSeal_.paint(g);
@@ -489,8 +540,9 @@ public:
         body.removeFromTop(headerHeight() + presetRow());
         auto strip = body.removeFromTop(controlsHeight());
         strip.removeFromRight(8);
-        bypassBtnBounds_ = strip.removeFromLeft(99);
-        mixSliderBounds_ = strip.removeFromRight(78);
+        bypassBtnBounds_ = strip.removeFromLeft(juce::jlimit(74,103,strip.getWidth()*41/100));
+        mixSliderBounds_ = strip.removeFromRight(strip.getWidth() >= 132 ? 78 : 46);
+        fxReadout_ = strip;
         body.removeFromBottom(addHeight());
         if (body.getHeight() > getMaxViewportH())
             body = body.withSizeKeepingCentre(body.getWidth(),getMaxViewportH());
@@ -1037,6 +1089,9 @@ private:
 
     juce::Rectangle<int> closeBtnBounds_;
     juce::Rectangle<int> detachBtnBounds_;
+    RackCounts lastCounts_;
+    int fxTenths_ = -1600;
+    juce::Rectangle<int> fxReadout_;
     juce::Rectangle<int> bypassBtnBounds_;
     juce::Rectangle<int> mixSliderBounds_;
     juce::Point<int> dragStartPos_;
@@ -1059,11 +1114,14 @@ private:
         const float x = b.getCentreX(), y = b.getY() + rail.thumb(viewport_.getViewPositionY());
         const auto top = b.getY()+7.f, bottom = b.getBottom()-7.f;
         const auto pink = juce::Colour(0xffff228b), purple = juce::Colour(0xff9553ff);
-#if defined(APEX_LITE) && APEX_LITE
-        g.setColour(::APEX::LitePluginPaint::edge);
-#else
-        g.setGradientFill(juce::ColourGradient(pink,x,top,purple,x,bottom,false));
-#endif
+        if (::DAW::graphics::isLite())
+        {
+            g.setColour(::APEX::LitePluginPaint::edge);
+        }
+        else
+        {
+            g.setGradientFill(juce::ColourGradient(pink,x,top,purple,x,bottom,false));
+        }
         g.drawLine(x,top,x,bottom,1.5f);
         for (const auto point : {juce::Point<float>{x,top},juce::Point<float>{x,bottom}})
         {
@@ -1180,7 +1238,10 @@ private:
     void syncBypassHeader()
     {
         const bool current = allEffectsBypassed();
-        if (current == lastAllBypassed_) return;
+        const auto counts=rackCounts();
+        if (current == lastAllBypassed_ && counts.total==lastCounts_.total
+            && counts.bypassed==lastCounts_.bypassed) return;
+        lastCounts_=counts;
         lastAllBypassed_ = current;
         repaint(bypassBtnBounds_);
     }
@@ -1510,10 +1571,18 @@ private:
 
         if (!isShowing()) return;
 
+        // FX OUT is after inserts but before the channel fader, pan and
+        // master ceiling. Its peak window is independent of the mixer UI.
+        if (track_)
+        {
+            const auto db=track_->readFxOutputDb();
+            const int next=std::isfinite(db) ? juce::roundToInt(juce::jlimit(-160.f,160.f,db)*10.f) : -1600;
+            if (next != fxTenths_) { fxTenths_=next; repaint(fxReadout_); }
+        }
         // Keep kinetic scrolling and drag feedback on the original clock.
         swipe_.advance(eyeRail().limit);
         advanceDragAutoScroll();
-        visualPhase_ += ::DAW::graphics::visualHz(60);
+        visualPhase_ += ::DAW::graphics::analyzerHz(60);
         if (visualPhase_ < 60 && !swipe_.contact.active() && !dragAutoScrollActive_
             && !draggingHeaderMix_ && chain_->getNumSlots() == lastObservedSlotCount_)
             return;
@@ -1531,7 +1600,7 @@ private:
 
         // No animated background or idle repaints beneath an occupied rack.
         // Idle shimmer needs fewer frames than the opening or drag feedback.
-        const bool stationary = graphics::quality() == graphics::Quality::Low;
+        const bool stationary = ::DAW::graphics::reduced();
         if (livingSeal_.isReducedMotion() != stationary)
         {
             livingSeal_.setReducedMotion(stationary);

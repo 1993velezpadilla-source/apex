@@ -1,4 +1,5 @@
 #pragma once
+#include "../UtilityCore/PluginDspPolicy.h"
 
 #include "ParametricEQBiquad.h"
 
@@ -133,7 +134,7 @@ public:
             switch (band.settings.placement)
             {
                 case ChannelPlacement::Stereo:
-                   #if defined(APEX_LITE) && APEX_LITE
+                   #if APEX_DSP_OPTIMIZED
                     // Interleave two independent recurrences without changing
                     // coefficient precision, anti-denormal or reset behaviour.
                     if (channelCount == 2 && channels[0] && channels[1] && channels[0] != channels[1]
@@ -287,7 +288,7 @@ private:
              : (std::isfinite (input) ? input : 0.0f);
     }
 
-   #if defined(APEX_LITE) && APEX_LITE
+   #if APEX_DSP_OPTIMIZED
     static void processStereoSection (BandRuntime& band, float* left, float* right, int n) noexcept
     {
         const auto c = band.lower.sections[0];
