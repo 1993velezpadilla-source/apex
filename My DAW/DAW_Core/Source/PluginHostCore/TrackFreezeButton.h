@@ -35,7 +35,7 @@ public:
             ? "Restore live processing to edit this track and its effects."
             : next == rendering
             ? "Tap to stop rendering and keep the original track and effects."
-            : "Tap to freeze the full chain and save CPU. For a partial freeze, choose Freeze Through Here in an effect menu. Tap again to unfreeze.";
+            : "Render all clips and effects to save CPU. To freeze fewer effects, choose Freeze Track in an effect menu. Tap again to unfreeze.";
         setTitle(title);
         setName(title);
         setButtonText(title);
@@ -47,7 +47,6 @@ public:
 
     void cancelPress()
     {
-        mousePress_ = false;
         press_.cancel();
         setState(buttonNormal);
     }
@@ -64,30 +63,16 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (e.mods.isPopupMenu()) { cancelPress(); return; }
-        if (!ApexPointerPolicy::isDirect(e))
-        {
-            mousePress_ = isEnabled();
-            return juce::Button::mouseDown(e);
-        }
+        // A held mouse button, pen or finger requests help. Only a short
+        // release may start a render, cancel one, or thaw the current track.
         setState(press_.begin(e,getLocalBounds(),getTitle(),getDescription()) ? buttonDown : buttonNormal);
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (!ApexPointerPolicy::isDirect(e))
-        {
-            if (mousePress_) juce::Button::mouseDrag(e);
-            return;
-        }
         if (!press_.move(e)) setState(buttonNormal);
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
-        if (!ApexPointerPolicy::isDirect(e))
-        {
-            if (!mousePress_) return;
-            mousePress_ = false;
-            return juce::Button::mouseUp(e);
-        }
         setState(buttonNormal);
         // Dispatch synchronously so a queued click cannot target a later track.
         if (press_.release(e) && isShowing() && isEnabled()) internalClickCallback(e.mods);
@@ -123,21 +108,11 @@ public:
             g.fillRoundedRectangle(juce::Rectangle<float>(r*.85f,r*.85f).withCentre(c),1.f);
         }
         else
-        {
-            juce::Path arm;
-            arm.startNewSubPath(0,0); arm.lineTo(0,-r);
-            arm.startNewSubPath(-r*.30f,-r*.83f);
-            arm.lineTo(0,-r*.54f); arm.lineTo(r*.30f,-r*.83f);
-            const juce::PathStrokeType stroke(1.55f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded);
-            for (int i=0; i<6; ++i)
-                g.strokePath(arm,stroke,juce::AffineTransform::rotation(i*juce::MathConstants<float>::pi/3.f)
-                                            .translated(c.x,c.y));
-        }
+            phoneui::drawGlyph(g, phoneui::Glyph::Freeze, face.withSizeKeepingCentre(2.4f*r,2.4f*r), ink, 1.65f);
         press_.paint(g);
     }
 private:
     int state_ = ready;
-    bool mousePress_ = false;
     phoneui::ToolbarPress press_{*this};
 };
 }

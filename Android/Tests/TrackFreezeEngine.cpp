@@ -155,18 +155,27 @@ struct Graph {
         for (auto& chain:{sourceChain,busChain}) chain->prepare(48000,bs);
         FREEZE_CHECK(engine.freezes().publish(std::move(take)));
         FREEZE_CHECK(engine.freezes().isFrozen(id));
-        FREEZE_CHECK(engine.freezes().frozenThrough(id)==through);
+        const auto& target = id==bus->getID() ? busChain : sourceChain;
+        const int prefix=through>0 && target->hasInsertAfter(through) ? through : 0;
+        FREEZE_CHECK(engine.freezes().frozenThrough(id)==prefix);
         pos=0;
         for(auto* probe:probes) probe->processCalls=0;
     }
 };
 
-void checkBoundary(int block,bool onBus,int through=0) {
-    const int sourceSlots=!onBus && through>0 ? 9 : 1;
+void checkBoundary(int block,bool onBus,int through=0,int count=-1,bool omitEmpty=false) {
+    const int sourceSlots=count<0 ? (!onBus && through>0 ? 9 : 1) : (onBus ? 10-count : count);
     auto reference=std::make_unique<Graph>(block,sourceSlots);
     auto test=std::make_unique<Graph>(block,sourceSlots);
     const auto target=onBus?test->bus:test->source;
     const auto id=target->getID();
+    if (omitEmpty) {
+        FREEZE_CHECK(count==0);
+        auto chains=std::make_shared<DAW::AudioEngine::PluginChainSnapshotMap>();
+        if (onBus) (*chains)[test->source->getID()]=test->sourceChain;
+        else (*chains)[test->bus->getID()]=test->busChain;
+        test->engine.publishPluginChainsSnapshot(chains);
+    }
     test->renderCache(id,through);
     // An export or a second freeze republishes the same routing metadata.
     // This must not silently thaw the first track.
@@ -206,6 +215,8 @@ void checkBoundary(int block,bool onBus,int through=0) {
         i+=n;
     }
     FREEZE_CHECK(impulse && altered);
+    FREEZE_CHECK(test->engine.freezes().replayedFrames(id)==uint64_t(renderEnd));
+    if (sourceSlots==0) FREEZE_CHECK(test->pos==0); // no re-render of the cached clip source
     for(size_t i=0;i<test->probes.size();++i) {
         const size_t first=onBus ? size_t(sourceSlots) : 0;
         const size_t end=through>0 ? first+size_t(through) : (onBus ? 10u : size_t(sourceSlots));
@@ -235,7 +246,7 @@ void checkLiveSuffix() {
     auto test=std::make_unique<Graph>(block);
     const auto id=test->bus->getID();
     juce::String error;
-    for(int bad:{-1,9,10}) {
+    for(int bad:{-1,10}) {
         FREEZE_CHECK(!test->busChain->canFreezeThrough(bad));
         FREEZE_CHECK(!test->engine.prepareTrackFreeze(id,projectFrames,error,DAW::TrackFreezeStore::byteLimit,bad));
     }
@@ -284,6 +295,57 @@ void checkLiveSuffix() {
     reference->sourceChain->setSlotMix(0,0.25f);
     FREEZE_CHECK(!reference->engine.freezes().isFrozen(reference->bus->getID()));
     std::puts("PASS partial mix, live suffix bypass/wet, seek, export, prefix and upstream edits");
+}
+
+void checkSmallRacks() {
+    constexpr int block=256;
+    for (bool onBus : {false,true}) {
+        checkBoundary(block,onBus,0,0);
+        checkBoundary(block,onBus,0,0,true);
+        checkBoundary(block,onBus,1,1); // only slot
+        checkBoundary(block,onBus,1,2); // first of two
+        checkBoundary(block,onBus,2,2); // last of two
+    }
+    for (int count : {1,2,3}) {
+        for (int cut=1;cut<=count;++cut) {
+            auto reference=std::make_unique<Graph>(block,count);
+            auto test=std::make_unique<Graph>(block,count);
+            for (auto* g : {test.get(),reference.get()}) {
+                auto& chain=*g->sourceChain;
+                chain.setChainOutputMix(.67f);
+                // Include all-bypassed racks, a bypassed prefix followed by
+                // a live effect and the last effect after bypassed inserts.
+                for (int i=0;i<(count==3 ? 2 : count);++i) chain.setSlotBypassed(i,true);
+                FREEZE_CHECK(chain.canFreezeThrough(cut));
+                FREEZE_CHECK(chain.hasInsertAfter(cut)==(cut<count));
+            }
+            const auto id=test->source->getID();
+            test->renderCache(id,cut);
+            juce::AudioBuffer<float> expected(2,block),actual(2,block);
+            for (auto* g : {test.get(),reference.get()}) g->transport.applyPlayRT(0);
+            for (int i=0;i<projectFrames;i+=block) {
+                reference->engine.process(juce::AudioSourceChannelInfo(&expected,0,block));
+                test->engine.process(juce::AudioSourceChannelInfo(&actual,0,block));
+                for(int ch=0;ch<2;++ch)
+                    FREEZE_CHECK(!std::memcmp(actual.getReadPointer(ch),expected.getReadPointer(ch),size_t(block)*sizeof(float)));
+                FREEZE_CHECK(test->engine.freezes().isFrozen(id));
+            }
+            FREEZE_CHECK(test->engine.freezes().replayedFrames(id)>0);
+        }
+    }
+    auto none=std::make_unique<Graph>(block,0);
+    none->engine.publishPluginChainsSnapshot({});
+    const auto id=none->source->getID();
+    none->renderCache(id);
+    none->transport.applyPlayRT(0);
+    juce::AudioBuffer<float> out(2,block);
+    none->engine.process(juce::AudioSourceChannelInfo(&out,0,block));
+    FREEZE_CHECK(none->engine.freezes().replayedFrames(id)==block && none->pos==0);
+    DAW::TrackFreezeEdits::touch(id);
+    FREEZE_CHECK(!none->engine.freezes().isFrozen(id));
+    none->engine.process(juce::AudioSourceChannelInfo(&out,0,block));
+    FREEZE_CHECK(none->pos==block);
+    std::puts("PASS empty/unpublished racks, one insert, first/last and all bypassed");
 }
 
 void checkInvalidation() {
@@ -345,6 +407,7 @@ int main() {
             checkBoundary(block,true,6);
             checkBoundary(block,false,6);
         }
+        checkSmallRacks();
         checkLiveSuffix();
         checkInvalidation();
     } catch(const std::exception& e) {

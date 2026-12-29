@@ -159,13 +159,20 @@ public:
         auto result = std::make_unique<TrackFreezeAudio>();
         result->graph = routing_->getSnapshotPublisher().get();
         const auto chains = getPluginChainsSnapshotRT();
-        if (!result->graph || !chains || target.isEmpty())
+        if (!result->graph || target.isEmpty())
             return fail("The track is not available.");
-        auto targetChain = chains->find(target);
-        if (targetChain == chains->end() || !targetChain->second || !targetChain->second->getNumActiveSlots())
-            return fail("Add effects to the track or bus first.");
-        if (through != 0 && !targetChain->second->canFreezeThrough(through))
-            return fail("Choose an active range of APEX effects and leave at least one following effect live.");
+        const PluginChainCore* targetChain = nullptr;
+        if (chains)
+            if (auto it = chains->find(target); it != chains->end())
+                targetChain = it->second.get();
+        if (through != 0)
+        {
+            if (!targetChain || !targetChain->canFreezeThrough(through))
+                return fail("Select a loaded audio effect in a compatible chain.");
+            // A cache past the last insert must include the global wet/dry
+            // mix. There is no next slot at which to capture a prefix.
+            if (!targetChain->hasInsertAfter(through)) through = 0;
+        }
         result->through = through;
         const auto& graph = *result->graph;
         std::vector<juce::String> sources;
@@ -226,6 +233,9 @@ public:
             in.muted = t->isMuted();
             in.inverted = t->isPolarityInverted();
             result->inputs.push_back(in);
+            if (in.track == target && node->type == RoutingNodeType::Track)
+                result->clipsOnly = !targetChain || targetChain->getNumActiveSlots() == 0;
+            if (!chains) continue;
             auto chain = chains->find(in.track);
             if (chain == chains->end() || !chain->second) continue;
             // A live suffix owns its own latency and tails. Include only
@@ -2385,7 +2395,7 @@ private:
             return;
         // Regular exports always use all original inserts. Only a dedicated
         // freeze pass may record a cut point inside the rack.
-        auto* take = inOfflineVocalRender_ && freezeCapture_ && id == freezeCapture_->target
+        auto* take = inOfflineVocalRender_ && freezeCapture_ && !freezeCapture_->clipsOnly && id == freezeCapture_->target
                    ? freezeCapture_ : nullptr;
         if (take && !freezeMatches(*take, graph, automation)) take->valid.store(false);
         process(TrackFreezeInsertPass{take && take->through > 0 ? take : nullptr, nullptr, position, rolling});
@@ -3940,14 +3950,21 @@ private:
         else
 #endif
             trackBuf.clear();
+        // An unprocessed audio track has no insert CPU to save. Instead,
+        // replay its rendered clips here and leave routing, monitor, meters,
+        // trim, polarity and fader in the original live signal path.
+        const bool cachedClips = !inOfflineVocalRender_ && freezes_.replay(trackKey,
+            [&](const TrackFreezeAudio& asset) { return freezeMatches(asset, *snap, automationSnap); },
+            [&](const TrackFreezeAudio& asset) { return asset.copyTo(trackBuf, position, numSamples, isPlaying); },
+            true);
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT
         // Synthetic source follows the same plugin/fader/send route as clips.
-        if(graphPdcTrackInputForTests_!=nullptr)
+        if(!cachedClips && graphPdcTrackInputForTests_!=nullptr)
             graphPdcTrackInputForTests_(graphPdcTrackInputContext_,
                                         trackKey,trackBuf,numSamples);
 #endif
         bool liveInputWasAdded = false;
-        bool playlistLegacyComplete=false;
+        bool playlistLegacyComplete=cachedClips;
        #if JUCE_ANDROID
         const bool plainPlayback = isPlaying && !inOfflineVocalRender_ && !offlineStemRenderMask_
             && &trackBuf == &trackBuffer_ && track->getRole() == TrackRole::Audio
@@ -3955,7 +3972,7 @@ private:
        #else
         constexpr bool plainPlayback = false;
        #endif
-        if (clips_ && isPlaying)
+        if (!cachedClips && clips_ && isPlaying)
         {
             juce::ScopedTryLock cl(clips_->getLock());
             if (cl.isLocked())
@@ -3995,6 +4012,12 @@ private:
                 DBG("[AudioEngine] Skipped clip render for track " + trackKey
                     + ": clip manager locked by message thread");
             }
+        }
+
+        if (inOfflineVocalRender_ && freezeCapture_ && freezeCapture_->clipsOnly && freezeCapture_->target == trackKey)
+        {
+            if (!freezeMatches(*freezeCapture_, *snap, automationSnap)) freezeCapture_->valid.store(false);
+            freezeCapture_->append(trackBuf, position, numSamples);
         }
 
         // Audit only the sequential live path, before live input, track
@@ -4526,11 +4549,17 @@ private:
         }
 
         // Bus plugin chain — apply automation smoothing before processing
-        if (busTrack && pluginChainsBlockSnap_)
+        if (busTrack)
         {
-            auto it = pluginChainsBlockSnap_->find(busTrack->getID());
-            if (it != pluginChainsBlockSnap_->end() && it->second)
+            // Buses without inserts may not have an entry in the immutable
+            // chain map. Keep their summed audio eligible for whole freeze.
+            PluginChainCore* chain = nullptr;
+            if (pluginChainsBlockSnap_)
+                if (auto it = pluginChainsBlockSnap_->find(busTrack->getID()); it != pluginChainsBlockSnap_->end())
+                    chain = it->second.get();
+            processOrReplay(nodeMeta->trackId, *snap, automationSnap, nodeBuf, numSamples, position, isPlaying, [&](TrackFreezeInsertPass pass)
             {
+                if (!chain) return;
                 // Same sidechain contract as the track path: an active
                 // sidechain edge into this node must feed the chain's
                 // auxiliary bus instead of a plain processBlock. Bus
@@ -4548,14 +4577,11 @@ private:
                 }
 
                 auto* sc = hasSidechainInput ? localBuffers.sidechain : nullptr;
-                processOrReplay(nodeMeta->trackId, *snap, automationSnap, nodeBuf, numSamples, position, isPlaying, [&](TrackFreezeInsertPass pass)
-                {
-                    it->second->processBlockWithAutomation(
-                        nodeBuf, nullptr, sc, busTrack->getID(), automationSnap,
-                        (int64_t)position, sampleRate_,
-                        transport_ ? transport_->getTempo() : 120.0, numSamples, pass);
-                });
-            }
+                chain->processBlockWithAutomation(
+                    nodeBuf, nullptr, sc, busTrack->getID(), automationSnap,
+                    (int64_t)position, sampleRate_,
+                    transport_ ? transport_->getTempo() : 120.0, numSamples, pass);
+            });
         }
 
 #if defined(APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT) && APEX_ENABLE_EXPERIMENTAL_GRAPH_PDC_PREFLIGHT

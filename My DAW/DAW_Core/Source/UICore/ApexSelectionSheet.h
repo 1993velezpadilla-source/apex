@@ -1,6 +1,8 @@
 #pragma once
 #include <JuceHeader.h>
 #include "PickerTouch.h"
+#include "ApexPhoneToolsVisuals.h"
+#include <optional>
 #if JUCE_IOS && JUCE_PLUGINHOST_AU
  #include "../../../../Apple/AudioUnitHostSigning.h"
 #endif
@@ -30,6 +32,9 @@ inline void matchOverlayLayer(juce::Component& overlay, juce::Component& anchor,
    #endif
 }
 
+// Optional help for a single action. The public id is the original menu id.
+struct ApexMenuHint { int id = 0; juce::String text; };
+
 // One flat, virtualized, bounded choice surface. It stores item identity, never
 // returns a filtered row index, and commits on release rather than touch-down.
 class ApexSelectionSheet final : public juce::Component, private juce::ListBoxModel, private juce::Timer
@@ -42,7 +47,7 @@ public:
     static void show(juce::Component& anchor,juce::String title,
                      std::vector<Choice> choices,Completion completion,
                      int selected=0,bool pluginFilters=false,bool actionMenu=false,juce::Component* overlayParent=nullptr,bool notifyCancel=false,
-                     RefreshExternal refreshExternal={})
+                     RefreshExternal refreshExternal={}, ApexMenuHint hint={})
     {
         auto* root=anchor.getTopLevelComponent();
         if(auto* window=dynamic_cast<juce::ResizableWindow*>(root))
@@ -52,6 +57,8 @@ public:
         if(root==nullptr)return;
         auto* sheet=new ApexSelectionSheet(std::move(title),std::move(choices),
                                             std::move(completion),selected,pluginFilters,actionMenu);
+        if (hint.id > 0 && hint.text.isNotEmpty())
+            sheet->hint_ = std::make_unique<RowHint>(*sheet, std::move(hint));
         sheet->anchor_=&anchor;
         sheet->refreshExternal_=std::move(refreshExternal);
         sheet->notifyCancel_=notifyCancel;
@@ -70,7 +77,7 @@ public:
         sheet->startTimerHz(5);
     }
 
-    ~ApexSelectionSheet() override { stopTimer();list_.setModel(nullptr);setLookAndFeel(nullptr); }
+    ~ApexSelectionSheet() override { stopTimer();hint_.reset();list_.setModel(nullptr);setLookAndFeel(nullptr); }
     void parentSizeChanged() override
     { if(auto* p=getParentComponent())setBounds(p->getLocalBounds()); }
     void parentHierarchyChanged() override
@@ -145,6 +152,7 @@ public:
     void resized() override
     {
         touch_.cancel();
+        if (hint_) hint_->cancel();
         const int preferredHeight = actionMenu_ ? 64 + 48 * static_cast<int>(choices_.size()) : 560;
         surface_=juce::Rectangle<int>(std::max(1,std::min(actionMenu_ ? 320 : 620,getWidth()-16)),
                                       std::max(1,std::min(preferredHeight,getHeight()-16)))
@@ -210,6 +218,130 @@ public:
     }
 
 private:
+    // Observe the existing list gesture. The ListBox model remains the only
+    // place that runs an action, and decides before mouseUp reaches listeners.
+    class RowHint final : private juce::MouseListener, private juce::Timer
+    {
+    public:
+        RowHint(ApexSelectionSheet& s, ApexMenuHint h) : sheet(s), hint(std::move(h))
+        {
+            sheet.addChildComponent(card);
+            sheet.list_.addMouseListener(this,true);
+        }
+        ~RowHint() override { sheet.list_.removeMouseListener(this); cancel(); }
+
+        bool matches(int row) const
+        {
+            return juce::isPositiveAndBelow(row,sheet.visible_.size())
+                && sheet.choices_[sheet.visible_[row]].id == hint.id;
+        }
+        void cancel()
+        {
+            stopTimer();
+            card.dismiss();
+            ripple.cancel();
+            pressed.reset();
+            hovering = shown = false;
+        }
+        bool consumes(int row, const juce::MouseEvent& e)
+        {
+            if (!matches(row)) return false;
+            if (!stationary(e) || e.mods.isPopupMenu()) return true;
+            // The info icon is a separate target. Never run the action when
+            // a tap starts or ends on it. A slow UI may also deliver Up first.
+            const auto pos=e.getEventRelativeTo(&sheet.list_);
+            const int infoLeft=sheet.list_.getRowPosition(row,true).getRight()-38;
+            const bool info=pos.getMouseDownX()>=infoLeft || pos.x>=infoLeft;
+            if (!shown && (info || e.getLengthOfMousePress() >= holdMs)) reveal();
+            return shown;
+        }
+
+    private:
+        int rowAt(const juce::MouseEvent& e) const
+        {
+            auto& list=sheet.list_;
+            const auto p=e.getEventRelativeTo(&list).getPosition();
+            if (!list.getLocalBounds().contains(p)) return -1;
+            const int row=list.getRowContainingPosition(p.x,p.y);
+            return matches(row) && list.getRowPosition(row,true).contains(p) ? row : -1;
+        }
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            cancel();
+            rowIndex=rowAt(e);
+            if (rowIndex<0 || !sheet.touch_.accepts(e)
+                || juce::Desktop::getInstance().getNumDraggingMouseSources()>1) return;
+            pressed=e.source;
+            initialY=sheet.list_.getViewport()->getViewPositionY();
+            if (e.mods.isPopupMenu()) return reveal();
+            ripple.begin(e,holdMs,8);
+            startTimer(holdMs);
+        }
+        bool stationary(const juce::MouseEvent& e) const
+        {
+            return pressed && *pressed==e.source && rowAt(e)==rowIndex
+                && initialY==sheet.list_.getViewport()->getViewPositionY()
+                && e.getDistanceFromDragStart()<8 && sheet.touch_.accepts(e);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (!stationary(e)) cancel();
+        }
+        void mouseUp(const juce::MouseEvent&) override
+        {
+            stopTimer();
+            pressed.reset();
+            ripple.cancel();
+        }
+        void mouseMove(const juce::MouseEvent& e) override
+        {
+            if (!e.source.isMouse() || e.mods.isAnyMouseButtonDown() || pressed) return;
+            const int row=rowAt(e);
+            if (row<0) return cancel();
+            if (hovering || shown) return;
+            hovering=true;
+            rowIndex=row;
+            initialY=sheet.list_.getViewport()->getViewPositionY();
+            startTimer(holdMs);
+        }
+        void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
+        void mouseExit(const juce::MouseEvent&) override { if (hovering) cancel(); }
+        void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override { cancel(); }
+        void timerCallback() override
+        {
+            if ((!hovering && (!pressed || !pressed->isDragging()))
+                 || juce::Desktop::getInstance().getNumDraggingMouseSources()>1
+                 || initialY!=sheet.list_.getViewport()->getViewPositionY()) return cancel();
+            reveal();
+        }
+        void reveal()
+        {
+            stopTimer();
+            if (!matches(rowIndex) || !sheet.isShowing()) return cancel();
+            shown=true;
+            // Parent to the modal sheet, not its top-level window. The card
+            // must absorb a dismiss tap instead of triggering the row under it.
+            auto& list=sheet.list_;
+            const auto row=sheet.getLocalArea(&list,list.getRowPosition(rowIndex,true).getIntersection(list.getLocalBounds()));
+            const int w=juce::jmin(370,sheet.getWidth()-8);
+            const bool below=row.getY()<96;
+            const int h=juce::jmin(90,(below ? sheet.getHeight()-row.getBottom() : row.getY())-3);
+            if (w<100 || h<40) return;
+            card.setBounds((sheet.getWidth()-w)/2,below ? row.getBottom() : row.getY()-h,w,h);
+            card.setAnchor(w/2,below);
+            card.show(sheet.choices_[sheet.visible_[rowIndex]].name,hint.text);
+            card.toFront(false);
+        }
+        static constexpr int holdMs=480;
+        ApexSelectionSheet& sheet;
+        ApexMenuHint hint;
+        phoneui::ToolHintCard card;
+        ::apex::HoldRipple ripple;
+        std::optional<juce::MouseInputSource> pressed;
+        int rowIndex=-1, initialY=0;
+        bool hovering=false, shown=false;
+    };
+
     class SheetLook final : public juce::LookAndFeel_V4
     {
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down) override
@@ -288,6 +420,7 @@ private:
     void rebuild()
     {
         touch_.cancel();
+        if (hint_) hint_->cancel();
         list_.getViewport()->setViewPosition(0, 0);
         visible_.clear();const auto text=search_.getText().trim();
         for(std::size_t i=0;i<choices_.size();++i)
@@ -313,7 +446,17 @@ private:
         g.setColour(c.native?juce::Colour(0xffff389e):juce::Colour(0xffae82f4));g.fillRoundedRectangle(9,12,3,20,1);
         g.setColour(juce::Colour(0xfff3f1fa));g.setFont(juce::Font(juce::FontOptions(14.0f)));
         g.setOpacity(c.enabled ? 1.0f : 0.42f);
-        g.drawText((c.ticked ? juce::String::charToString(0x2713)+"  " : juce::String{})+c.name,20,3,width-40,c.detail.isEmpty()?height-6:21,juce::Justification::centredLeft,true);
+        const auto label = (c.ticked ? juce::String::charToString(0x2713)+"  " : juce::String{})+c.name;
+        if (hint_ && hint_->matches(row))
+        {
+            g.drawFittedText(label,20,3,width-54,c.detail.isEmpty()?height-6:21,juce::Justification::centredLeft,1,0.8f);
+            auto icon=juce::Rectangle<float>(16,16).withCentre({float(width-19),float(height)/2});
+            g.setColour(juce::Colour(0xff72e8ff));
+            g.drawEllipse(icon,1.f);
+            g.setFont(juce::Font(juce::FontOptions(12.f,juce::Font::bold)));
+            g.drawText("i",icon,juce::Justification::centred);
+        }
+        else g.drawText(label,20,3,width-40,c.detail.isEmpty()?height-6:21,juce::Justification::centredLeft,true);
         if(c.detail.isNotEmpty())
         {
             g.setFont(juce::Font(juce::FontOptions(10.5f)));g.setColour(juce::Colour(0xffa2a7bd));
@@ -322,6 +465,12 @@ private:
     }
     void listBoxItemClicked(int row,const juce::MouseEvent& e) override
     {
+        if (hint_ && hint_->consumes(row,e))
+        {
+            list_.deselectAllRows();
+            touch_.restoreAfterSuppressedClick(e);
+            return;
+        }
         if (e.source.isTouch())
         {
             if (touch_.accepts(e)) activate(row);
@@ -363,12 +512,13 @@ private:
     std::array<juce::TextButton,3> filtersButtons_;
     juce::ListBox list_;
     PickerTouch touch_ { *list_.getViewport() };
+    std::unique_ptr<RowHint> hint_;
 };
 
 // Preserve each action and its original menu ID when displaying a searchable
 // flat list. Section paths distinguish identically named plugin parameters.
 inline void showApexMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& options,
-                         std::function<void(int)> completion = {})
+                         std::function<void(int)> completion = {}, ApexMenuHint hint = {})
 {
     auto* anchor = options.getTargetComponent();
     if (!anchor) anchor = juce::Desktop::getInstance().findComponentAt(options.getTargetScreenArea().getCentre());
@@ -376,6 +526,7 @@ inline void showApexMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& 
     std::vector<ApexSelectionSheet::Choice> choices;
     struct Action { int menuId; std::function<void()> invoke; };
     std::vector<Action> actions;
+    int hintChoice=0;
     auto collect = [&](auto& visit, const juce::PopupMenu& level, juce::String path, bool enabled) -> bool {
         juce::String section;
         juce::PopupMenu::MenuItemIterator it(level);
@@ -391,6 +542,7 @@ inline void showApexMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& 
                            enabled && item.isEnabled)) return false;
             } else if (item.itemID || item.action) {
                 actions.push_back({item.itemID,item.action});
+                if (hint.id>0 && item.itemID==hint.id) hintChoice=int(actions.size());
                 if (item.shortcutKeyDescription.isNotEmpty())
                     detail+=(detail.isEmpty()?"":"  ")+item.shortcutKeyDescription;
                 choices.push_back({int(actions.size()),item.text,detail,true,enabled && item.isEnabled,item.isTicked});
@@ -411,7 +563,7 @@ inline void showApexMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& 
             const auto& entry=actions.at(size_t(id-1));
             if (done) done(entry.menuId);
             if (entry.invoke) entry.invoke();
-        },0,false,compact,nullptr,true);
+        },0,false,compact,nullptr,true,{}, {hintChoice, std::move(hint.text)});
 }
 
 class ApexChoiceBox : public juce::ComboBox

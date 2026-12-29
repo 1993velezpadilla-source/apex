@@ -8,7 +8,7 @@ namespace DAW::phoneui
 enum class Glyph { Select, Split, Razor, Eraser, Draw, Glue, Mute, Stretch, Zoom,
     Scrub, Snap, Lock, Eye, SelectAll, Duplicate, Delete, ZoomIn, ZoomOut, Start,
     Loop, Return, Automation, Meter, Metronome, CountIn, Volume, Arm, Playlist,
-    Fx, Mixer, Sends, Tools, Close, Normalize, Pin, MultiSelect, Brush, Play, Stop, Record, Undo, Redo };
+    Fx, Mixer, Sends, Tools, Close, Normalize, Pin, MultiSelect, Brush, Play, Stop, Record, Undo, Redo, Freeze };
 
 inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> bounds, juce::Colour ink, float stroke = 1.65f)
 {
@@ -28,6 +28,15 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> bou
     const auto speaker = [&] { chain({{3,9},{7,9},{11,5},{11,19},{7,15},{3,15},{3,9}}); };
     switch(glyph)
     {
+        case Glyph::Freeze:
+        {
+            juce::Path arm;
+            arm.startNewSubPath(12.f,12.f); arm.lineTo(12.f,2.f);
+            arm.startNewSubPath(9.f,3.7f); arm.lineTo(12.f,6.6f); arm.lineTo(15.f,3.7f);
+            for (int i=0; i<6; ++i)
+                p.addPath(arm, juce::AffineTransform::rotation(i * juce::MathConstants<float>::pi / 3.f, 12.f, 12.f));
+            break;
+        }
         case Glyph::MultiSelect:
         {
             // Two dashed outlines, with the nearer tile occluding the back one.

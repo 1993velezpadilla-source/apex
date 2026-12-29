@@ -13,6 +13,7 @@ namespace DAW::phoneui
 inline Glyph glyphFor(const juce::String& label)
 {
     const auto s = label.toLowerCase();
+    if (s.startsWith("freeze track") || s.startsWith("unfreeze track") || s == "cancel freeze") return Glyph::Freeze;
     if (s == "pin" || s == "pinned") return Glyph::Pin;
     if (s.startsWith("normalize")) return Glyph::Normalize;
     if (s.startsWith("multiple select")) return Glyph::MultiSelect;

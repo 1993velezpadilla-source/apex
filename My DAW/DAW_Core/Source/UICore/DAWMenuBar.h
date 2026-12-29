@@ -747,7 +747,14 @@ private:
             // Standard item with optional shortcut hint
             juce::PopupMenu::Item pi(item.label);
             if (item.label == "Graphics Quality...")
+            {
                 pi.text = qualityLabel() + "...";
+               #if !JUCE_ANDROID && !JUCE_IOS
+                // The desktop sheet searches the detail as well as the title.
+                // Keep Lite discoverable even when another profile is active.
+                pi.shortcutKeyDescription = "Lite, Low, Medium, High";
+               #endif
+            }
 
             // Resolve the effective action: prefer explicit action, otherwise dispatch via ActionManager
             auto effectiveAction = item.action;

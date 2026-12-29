@@ -7,7 +7,7 @@
 
 namespace DAW {
 
-// A session-only insert-boundary / pre-polarity snapshot. The original clips,
+// A session-only clip or insert-boundary snapshot. The original clips,
 // parameter state and routing stay in the project. No files are read on RT.
 struct TrackFreezeAudio
 {
@@ -25,6 +25,9 @@ struct TrackFreezeAudio
     // Zero captures the whole rack including the dry/wet blend. Positive
     // boundaries are one-based and stop before the chain's dry/wet blend.
     int through = 0;
+    // For a track without inserts, cache the isolated clips before input
+    // summation, trim and metering. Buses still use the post-rack tap.
+    bool clipsOnly = false;
     std::vector<uint64_t> insertRevisions;
     std::vector<Input> inputs;
     std::shared_ptr<const RoutingSnapshot> graph;
@@ -162,15 +165,21 @@ public:
     void collect()
     {
         if (!any.load() && retired.empty()) return;
-        bool live = false;
+        bool live = false, clipSources = false;
         for (size_t i=0; i<capacity; ++i)
         {
             auto& slot = owned[i];
             if (!slot) continue;
-            if (slot->valid.load() && slot->currentEdits()) { live = true; continue; }
+            if (slot->valid.load() && slot->currentEdits())
+            {
+                live = true;
+                clipSources |= slot->clipsOnly;
+                continue;
+            }
             view[i].store(nullptr);
             retired.push_back(std::move(slot));
         }
+        anyClips.store(clipSources);
         any.store(live);
         if (readers.load() == 0) retired.clear();
     }
@@ -192,22 +201,23 @@ public:
             {
                 owned[i] = std::move(asset);
                 view[i].store(owned[i].get());
+                if (owned[i]->clipsOnly) anyClips.store(true);
                 any.store(true);
                 return true;
             }
         return false;
     }
     template<class Matches, class Replay>
-    bool replay(const TrackID& id, Matches&& matches, Replay&& emit)
+    bool replay(const TrackID& id, Matches&& matches, Replay&& emit, bool clipsOnly = false)
     {
-        if (!any.load(std::memory_order_acquire)) return false;
+        if (!(clipsOnly ? anyClips : any).load(std::memory_order_acquire)) return false;
         readers.fetch_add(1);
         struct Release { std::atomic<int>& n; ~Release() { n.fetch_sub(1); } } release { readers };
         bool hit = false;
         for (auto& cell : view)
         {
             auto* asset = cell.load();
-            if (!asset || asset->target != id || !asset->valid.load()) continue;
+            if (!asset || asset->clipsOnly != clipsOnly || asset->target != id || !asset->valid.load()) continue;
             if (!asset->currentEdits() || !matches(*asset))
                 asset->valid.store(false);
             else
@@ -222,6 +232,6 @@ private:
     std::vector<std::unique_ptr<TrackFreezeAudio>> retired;
     std::array<std::atomic<TrackFreezeAudio*>,capacity> view {};
     std::atomic<int> readers { 0 };
-    std::atomic<bool> any { false };
+    std::atomic<bool> any { false }, anyClips { false };
 };
 }

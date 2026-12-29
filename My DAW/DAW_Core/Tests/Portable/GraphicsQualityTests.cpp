@@ -50,12 +50,25 @@ int main()
     if (selectedId() != autoId || quality() != Quality::Lite || visualHz (60) != 15) return 6;
     static_assert (androidDefault (2048,true,false)==Quality::Lite);
     static_assert (preferenceId ("Lite",true)==liteId && preferenceId ("Lite",false)==liteId);
-    for (int id : { 1,2,3,liteId })
+    // Selecting Lite must survive desktop relaunch with its High default,
+    // and changing back must restore the classic editors on either platform.
+    for (bool mobile : { false, true })
     {
-        select (id, Quality::Lite);
-        const auto label = name(quality());
-        select (preferenceId(label,true), Quality::Lite);
-        if (selectedId()!=id || quality()!=fromId(id)) return 12;
+        const auto defaultQuality = mobile ? Quality::Lite : Quality::High;
+        for (int id : { liteId, 1, 2, 3, liteId, 3 })
+        {
+            select (id, defaultQuality);
+            const auto saved = name(quality());
+            select (preferenceId("", mobile), defaultQuality);
+            select (preferenceId(saved, mobile), defaultQuality);
+            if (selectedId()!=id || quality()!=fromId(id) || followsDevice) return 12;
+            if (trimImages() != (id == 1 || id == liteId)) return 14;
+           #if defined(APEX_LITE) && APEX_LITE
+            if (!isLite()) return 15; // Standalone Lite always uses its own editors.
+           #else
+            if (isLite() != (id == liteId)) return 15;
+           #endif
+        }
     }
     select(autoId,Quality::Lite);
     if (!isLite() || !reduced() || !trimImages()) return 13;

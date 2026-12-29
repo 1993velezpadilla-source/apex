@@ -4596,8 +4596,9 @@ MainComponent::MainComponent()
         auto& store = appCore_.getAudioEngine().freezes();
         store.collect();
         if (store.isFrozen(id)) return 2;
-        const auto chain = appCore_.findPresetChain(id).lock();
-        return chain && chain->getNumActiveSlots() > 0 ? 0 : -1;
+        // A recorded track or bus can freeze its audio even without inserts.
+        // The render preflight validates the current sources and routing.
+        return 0;
     };
     pluginSidePanel_->frozenThrough = [this](const DAW::TrackID& id)
     {
@@ -4613,8 +4614,9 @@ MainComponent::MainComponent()
         }
         auto* track = appCore_.getTrackManager().getTrack(id);
         auto chain = appCore_.findPresetChain(id).lock();
-        if (!track || track->isMaster() || !chain) return;
-        if (through != 0 && (!chain->canFreezeThrough(through)
+        if (!track || track->isMaster() || track->getRole() == DAW::TrackRole::MIDI
+            || track->getRole() == DAW::TrackRole::Instrument) return;
+        if (through != 0 && (!chain || !chain->canFreezeThrough(through)
             || appCore_.getAudioEngine().freezes().isFrozen(id))) return;
         auto& transport = appCore_.getTransport();
         if (transport.isRecording() || appCore_.getRecordingEngine().isRecording()
@@ -4637,7 +4639,6 @@ MainComponent::MainComponent()
             store.remove(id);
             return;
         }
-        if (chain->getNumActiveSlots() == 0) return;
         DAW::ExportSettings settings;
         settings.freezeTrack = id;
         settings.freezeThrough = through;
@@ -4645,9 +4646,9 @@ MainComponent::MainComponent()
         settings.freezeBudget = store.remaining();
        #if JUCE_ANDROID
         __android_log_print(ANDROID_LOG_INFO, "APEX_FREEZE", "action=render slots=%d role=%d through=%d",
-            chain->getNumActiveSlots(), static_cast<int>(track->getRole()), through);
+            chain ? chain->getNumActiveSlots() : 0, static_cast<int>(track->getRole()), through);
        #endif
-        chain->closeAllEditors();
+        if (chain) chain->closeAllEditors();
         startAudioExport(std::move(settings), {});
     };
     pluginSidePanel_->onFreezeTrackRequested = [freeze](const DAW::TrackID& id) { freeze(id, 0); };

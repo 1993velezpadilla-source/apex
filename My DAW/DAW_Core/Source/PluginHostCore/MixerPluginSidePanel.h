@@ -1597,7 +1597,8 @@ private:
     {
         if (chain_ == nullptr)
         {
-            stopTimer();
+            if (track_ && isShowing()) syncFreezeState();
+            else stopTimer();
             return;
         }
 
@@ -1711,7 +1712,9 @@ private:
             dragAutoScrollActive_ = false;
             reorderDropIndex_ = -1;
             isCrossTrackDrag_ = false;
-            stopTimer();
+            // Tracks without a rack still need completion and thaw feedback.
+            if (track_ && isShowing()) startTimerHz(4);
+            else stopTimer();
         }
     }
 
@@ -1991,14 +1994,43 @@ private:
             auto* slot = chain ? chain->getSlot(index_) : nullptr;
             if (!slot) return;
 
+            const auto* track = owner_.track_;
+            if (!track) return;
+            const auto role = track->getRole();
+            const bool bus = role == TrackRole::Bus || role == TrackRole::Aux || role == TrackRole::FolderBus;
+            const int boundary = index_ + 1;
+            const int total = chain->getNumActiveSlots();
+            const bool partial = chain->hasInsertAfter(boundary);
+            int included = 0;
+            for (int i = 0; i < boundary; ++i)
+                if (chain->getSlot(i)) ++included;
+
             juce::PopupMenu menu;
+            ::DAW::UI::ApexMenuHint hint;
+            if (owner_.freezeButton_.locked())
+            {
+                menu.addItem(31, "Unfreeze Track");
+                hint = {31, "Restore live processing for the entire track so you can edit all its effects again."};
+            }
+            else
+            {
+                const bool available = owner_.freezeButton_.isEnabled() && owner_.onFreezeThroughRequested
+                                    && chain->canFreezeThrough(boundary);
+                const juce::String scope = total == 1 ? juce::String("1 Effect")
+                    : !partial ? "All " + juce::String(total) + " Effects"
+                    : included == 1 ? juce::String("First Effect")
+                    : "First " + juce::String(included) + " Effects";
+                menu.addItem(30, "Freeze Track (" + scope + ")", available);
+                const juce::String material = bus ? "Renders the bus audio" : "Renders every clip on this track";
+                const juce::String span = !partial ? " with the full chain to save CPU. "
+                    : " up to and including this effect. Later effects stay live. ";
+                hint = {30, available ? material + span + "Use the snowflake to unfreeze."
+                    : juce::String("Freeze needs a compatible audio track or bus. Check the source and effects in this chain.")};
+            }
             menu.addItem(1, "Open Editor");
             menu.addItem(2, slot->isEffectBypassed() ? "Enable" : "Bypass");
             if (!owner_.freezeButton_.locked())
             {
-                if (owner_.freezeButton_.isEnabled() && owner_.onFreezeThroughRequested
-                    && chain->canFreezeThrough(index_ + 1))
-                    menu.addItem(30, "Freeze Through Here");
                 menu.addSeparator();
                 menu.addItem(3, "Move Up",   index_ > 0);
                 menu.addItem(4, "Move Down", index_ < chain->getNumSlots() - 1);
@@ -2013,12 +2045,10 @@ private:
                 menu.addSeparator();
                 menu.addItem(10, "Remove Plugin");
             }
-            else
-                menu.addItem(31, "Unfreeze Track");
 
             juce::Component::SafePointer<SlotWidget> safeThis(this);
             ::DAW::UI::showApexMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
-                [safeThis, expectedId = slot->getPluginInstanceId()](int r)
+                [safeThis, expectedId = slot->getPluginInstanceId(), trackId = track->getID(), total, partial](int r)
                 {
                      if (!safeThis || !r) return;
                      auto& rack = safeThis->owner_;
@@ -2032,9 +2062,12 @@ private:
 
                      if (r == 30 || r == 31)
                      {
-                         if (!rack.track_ || !rack.freezeButton_.isEnabled()) return;
-                         const auto id = rack.track_->getID();
+                         if (!rack.track_ || rack.track_->getID() != trackId || !rack.freezeButton_.isEnabled()) return;
+                         const auto id = trackId;
                          const int through = safeThis->index_ + 1;
+                         // A delayed selection must never turn a partial freeze into a full one.
+                         if (r == 30 && (chain->getNumActiveSlots() != total
+                             || chain->hasInsertAfter(through) != partial)) return;
                          juce::Component::SafePointer<MixerPluginSidePanel> panel(&rack);
                          if (r == 30 && rack.onFreezeThroughRequested && chain->canFreezeThrough(through))
                              rack.onFreezeThroughRequested(id, through);
@@ -2060,7 +2093,7 @@ private:
                     else if (r == 3) { safeThis->owner_.requestSlotMove(safeThis->index_, safeThis->index_ - 1); safeThis->owner_.rebuildSlots(); }
                     else if (r == 4) { safeThis->owner_.requestSlotMove(safeThis->index_, safeThis->index_ + 1); safeThis->owner_.rebuildSlots(); }
                     else if (r == 10) { if (safeThis->owner_.onPluginChainEditRequested) safeThis->owner_.onPluginChainEditRequested(*chain, [chain, safeThis]() { chain->removePlugin(safeThis->index_); }, "Remove Plugin"); else chain->removePlugin(safeThis->index_); safeThis->owner_.rebuildSlots(); }
-                });
+                }, std::move(hint));
         }
     };
 
@@ -2211,7 +2244,8 @@ private:
                 g.setFont(juce::FontOptions(13.f,juce::Font::bold));
                 const bool exporting = owner_.freezeButton_.status() == fxpanel::TrackFreezeButton::exporting;
                 const auto label = owner_.frozenPrefix_ > 0
-                    ? juce::String("Frozen through FX ") + juce::String(owner_.frozenPrefix_) + "  /  Later FX live"
+                    ? (owner_.frozenPrefix_ == 1 ? juce::String("First effect frozen")
+                        : "First " + juce::String(owner_.frozenPrefix_) + " effects frozen")
                     : juce::String(exporting ? "Export in progress" : busy ? "Freezing track..." : "Unfreeze to edit FX");
                 g.drawFittedText(label, getLocalBounds(),
                                  juce::Justification::centred, 1);

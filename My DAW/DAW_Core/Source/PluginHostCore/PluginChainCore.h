@@ -1398,22 +1398,30 @@ public:
         return count;
     }
 
-    // Control thread only. Keep a live insert after the selected boundary.
-    // Hosted instruments and sandbox workers are outside partial freeze.
+    // Count is the one-based slot index, not the number of enabled FX.
+    // Empty or bypassed slots do not move a user's chosen boundary.
+    bool hasInsertAfter(int count) const noexcept
+    {
+        for (int i = std::max(0, count); i < getNumSlots(); ++i)
+            if (getSlot(i)) return true;
+        return false;
+    }
+
+    // Control/prepare thread only. The last occupied insert (including an
+    // only insert) uses the same full-rack path as the snowflake button.
     bool canFreezeThrough(int count) const
     {
-        if (count < 1 || count >= getNumSlots() || !getSlot(count-1)) return false;
-        bool audiblePrefix = false, liveSuffix = false;
-        for (int i=0; i<getNumSlots(); ++i)
+        if (count < 1 || count > getNumSlots() || !getSlot(count - 1)) return false;
+        const bool partial = hasInsertAfter(count);
+        for (int i = 0; i < getNumSlots(); ++i)
             if (const auto* slot = getSlot(i))
             {
-                if (slot->isSandboxed() || !slot->getProcessor()) return false;
-                const auto d = slot->getDescription();
-                if (d.isInstrument || d.pluginFormatName != "APEX Native") return false;
-                if (i >= count) liveSuffix = true;
-                else if (!slot->isEffectBypassed()) audiblePrefix = true;
+                if (slot->isSandboxed() || !slot->getProcessor() || slot->getDescription().isInstrument)
+                    return false;
+                // Stereo PCM cannot carry a generated MIDI stream to a later FX.
+                if (partial && i < count && slot->getProcessor()->producesMidi()) return false;
             }
-        return audiblePrefix && liveSuffix;
+        return true;
     }
 
     bool areAllActiveSlotsBypassed() const noexcept
