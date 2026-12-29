@@ -1,5 +1,5 @@
 #!/bin/sh
-# APEX Universal. Instalador para a-Shell mini, iOS y iPadOS 27+.
+# APEX Universal. Instalador de pruebas para a-Shell mini en iPhone y iPad.
 # Se guarda una copia del asistente en la carpeta privada de a-Shell.
 # El bloque completo debe llegar antes de comenzar.
 if [ "$TERM_PROGRAM" != "a-Shell" ] || [ ! -d "$HOME/Documents" ]; then
@@ -11,7 +11,8 @@ else
 
 Solo se usa el flujo público de Xziel. El paquete para dispositivo puede
 estar publicado antes de que terminen las pruebas del simulador.
-Se requiere iOS/iPadOS 27+, Wi-Fi, WireGuard y una cuenta Apple.
+La descarga no tiene filtro de versión. El método de emparejamiento,
+la compatibilidad y los permisos pertenecen a siboot e iOS.
 La firma y el emparejamiento se hacen en el dispositivo mediante siboot.
 El asistente de APEX no pide ni almacena contraseñas.
 https://github.com/FrizzleM/siboot/tree/ab05266b37d5551d46a9788cd7eeb5709e04f45b/ashell
@@ -26,6 +27,8 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
+import platform
 import ssl
 import subprocess
 import sys
@@ -36,49 +39,123 @@ import zipfile
 BUILD = '\''ab05266b37d5551d46a9788cd7eeb5709e04f45b'\''
 DIGEST = '\''f97ad844127ab6dd308da7a3e2c1f8ca1e9d96fb9d55478a63b3ab32e53cdb48'\''
 URL = '\''https://raw.githubusercontent.com/FrizzleM/siboot/'\'' + BUILD + '\''/ashell/bin/siboot.zip'\''
-MAX_HELPER = 4 * 1024 * 1024
+HELPER_SIZE = 1135055  # ZIP de siboot fijado por commit y SHA-256
 
 
 class Stop(Exception):
     pass
 
 
-def digest(path):
+class Progress:
+    """Una sola fila, incluso con una terminal estrecha. Velocidad media."""
+    def __init__(self, label, total, network):
+        self.size = total
+        self.network = network
+        self.done = self.last_bytes = 0
+        self.start = self.last = time.monotonic()
+        self.width = max(1, min(76, shutil.get_terminal_size((36, 24)).columns - 1))
+        self.prev = 0
+        self.complete = False
+        print(label, flush=True)
+        self.draw(False)
+
+    def add(self, count):
+        self.done += count
+        now = time.monotonic()
+        if now-self.last >= .12 or self.done-self.last_bytes >= self.size/100:
+            self.last, self.last_bytes = now, self.done
+            self.draw(False)
+
+    def draw(self, final):
+        n = 100 if final else min(99, self.done * 100 // max(1, self.size))
+        elapsed = max(.001, time.monotonic()-self.start)
+        speed = self.done / elapsed / 1e6
+        total = '\''%.1f'\'' % (self.size/1e6)
+        transfer = '\'' %*.1f/%s MB'\'' % (len(total), self.done/1e6, total)
+        rate = '\'''\''
+        if self.network:
+            rate = '\'' %5.1f MB/s'\'' % speed if speed < 999.95 else '\''  >999 MB/s'\''
+            if 0 < speed < .1:
+                rate = '\'' %5.1f kB/s'\'' % (1000*speed)
+            if self.width < 40:
+                transfer = transfer.replace('\'' MB'\'', '\''MB'\'')
+                rate = '\'' %4.1fMB/s'\'' % speed if speed < 99.95 else '\'' %4.0fMB/s'\'' % speed
+                if speed >= 999.95:
+                    rate = '\'' >999MB/s'\''
+                if 0 < speed < .1:
+                    rate = '\'' %4.1fkB/s'\'' % (1000*speed)
+        info = '\''%3d%%'\'' % n
+        if self.width >= len(info+transfer)+8:
+            info += transfer
+        if self.width >= len(info+rate)+7:
+            info += rate
+        if self.width >= len(info)+7:
+            cells = min(32, self.width-len(info)-3)
+            full, part = divmod(cells*n*8//100, 8)
+            fill = '\''█'\''*full + ('\'' ▏▎▍▌▋▊▉'\''[part] if part else '\'''\'')
+            info = '\''['\'' + fill.ljust(cells, '\''░'\'') + '\''] '\'' + info
+        print('\''\r'\'' + info.ljust(self.prev)[:self.width], end='\'''\'', flush=True)
+        self.prev = len(info)
+        if final:
+            self.complete = True
+            print('\'''\'', flush=True)
+            if rate and rate not in info:
+                print('\''Media · %.1f MB/s'\'' % speed, flush=True)
+
+    def finish(self, ok):
+        if ok and self.done == self.size:
+            self.draw(True)
+        elif not self.complete:
+            print('\'''\'', flush=True)
+
+
+def cached(path, expected, size, title):
+    if not path.is_file() or path.stat().st_size != size:
+        return False
     sha = hashlib.sha256()
-    with path.open('\''rb'\'') as handle:
-        for chunk in iter(lambda: handle.read(262144), b'\'''\''):
-            sha.update(chunk)
-    return sha.hexdigest()
+    progress = Progress('\''Comprobando '\'' + title + '\'' guardado…'\'', size, False)
+    valid = False
+    try:
+        with path.open('\''rb'\'') as handle:
+            for chunk in iter(lambda: handle.read(131072), b'\'''\''):
+                sha.update(chunk)
+                progress.add(len(chunk))
+        valid = sha.hexdigest() == expected
+        return valid
+    finally:
+        progress.finish(valid)
 
 
-def from_stream(source, target, expected, limit, show=False):
-    """Escribe solo el archivo solicitado y solo si coincide por completo."""
+def from_stream(source, target, expected, limit, title):
+    """Solo se llega al 100% tras verificar y guardar el archivo completo."""
     sha = hashlib.sha256()
     tmp = None
-    total, percent = limit, 25
+    valid = False
+    network = title != '\''IPA'\''
+    label = '\''Descargando '\'' + title + '\''…'\'' if network else '\''Extrayendo y verificando IPA…'\''
+    progress = Progress(label, limit, network)
     try:
         with tempfile.NamedTemporaryFile(dir=str(target.parent), delete=False) as out:
             tmp = out.name
-            for chunk in iter(lambda: source.read(262144), b'\'''\''):
+            for chunk in iter(lambda: source.read(65536), b'\'''\''):
                 limit -= len(chunk)
                 if limit < 0:
                     raise Stop('\''Descarga demasiado grande. Se detuvo el proceso.'\'')
                 sha.update(chunk)
                 out.write(chunk)
-                if show and percent < 100 and 100 * (total-limit) >= total * percent:
-                    print('\''  %d%%'\'' % percent, flush=True)
-                    percent += 25
-        if sha.hexdigest() != expected:
-            raise Stop('\''El archivo no coincide con la versión prevista. No se usará.'\'')
+                progress.add(len(chunk))
+        if limit or sha.hexdigest() != expected:
+            raise Stop('\''Archivo incompleto o diferente. No se usará.'\'')
         os.replace(tmp, target)
+        valid = True
         tmp = None
     finally:
+        progress.finish(valid)
         if tmp:
             try:
                 os.remove(tmp)
             except FileNotFoundError:
                 pass
-
 
 
 REPO = '\''1993velezpadilla-source/apex'\''
@@ -192,7 +269,7 @@ def fetch(urls, dest, sha, limit, title):
             with opener.open(url, timeout=50) as stream:
                 if stream.status != 200 or not allowed(stream.geturl()):
                     raise Stop('\''GitHub no devolvió el archivo solicitado.'\'')
-                from_stream(stream, dest, sha, limit, show=title == "APEX")
+                from_stream(stream, dest, sha, limit, title)
             return
         except urllib.error.HTTPError as err:
             last = err.code
@@ -208,9 +285,8 @@ def fetch(urls, dest, sha, limit, title):
 
 def helper(cache):
     path = cache / ('\''siboot-'\'' + DIGEST[:16] + '\''.zip'\'')
-    if not (path.is_file() and path.stat().st_size <= MAX_HELPER and digest(path) == DIGEST):
-        print('\''Descargando siboot 2.6.1…'\'', flush=True)
-        fetch((URL, URL), path, DIGEST, MAX_HELPER, '\''siboot'\'')
+    if not cached(path, DIGEST, HELPER_SIZE, '\''siboot'\''):
+        fetch((URL, URL), path, DIGEST, HELPER_SIZE, '\''siboot 2.6.1'\'')
     return path
 
 
@@ -224,10 +300,10 @@ def download_ipa(cache):
     target = cache / filename
     size = device['\''size_in_bytes'\'']
     expected = device['\''digest'\''][7:]
-    if target.is_file() and target.stat().st_size == size and digest(target) == expected:
+    if cached(target, expected, size, '\''IPA'\''):
         print('\''IPA local verificado.'\'', flush=True)
     else:
-        print('\''Descargando IPA de GitHub…'\'', flush=True)
+        print('\''Conectando con GitHub…'\'', flush=True)
         archive = cache / ('\''APEX-%d-download.zip'\'' % n)
         # nightly.link solo resuelve la descarga pública. Los dos SHA-256
         # llegan directamente desde GitHub y deben coincidir.
@@ -240,8 +316,8 @@ def download_ipa(cache):
                 if len(files) != 1 or files[0].file_size != size:
                     raise Stop('\''No coincide el IPA de esta versión.'\'')
                 with z.open(files[0]) as src:
-                    from_stream(src, target, expected, size)
-            print('\''  100% · IPA verificado'\'', flush=True)
+                    from_stream(src, target, expected, size, '\''IPA'\'')
+            print('\''IPA verificado.'\'', flush=True)
         finally:
             archive.unlink(missing_ok=True)
     if not apex_ipa(target):
@@ -315,32 +391,70 @@ def setup_wireguard(docs, wireguard, netinfo):
             return
 
 
+def system_release():
+    """Preferir la versión que declara el sistema. Darwin solo da una estimación."""
+    try:
+        info = platform.ios_ver()
+        if info.system in ('\''iOS'\'', '\''iPadOS'\'') and re.fullmatch(r'\''[0-9]+(?:[.][0-9]+){1,2}'\'', info.release):
+            return info.release
+    except (AttributeError, OSError, ImportError, TypeError, ValueError, RuntimeError):
+        pass
+    try:
+        with open('\''/System/Library/CoreServices/SystemVersion.plist'\'', '\''rb'\'') as src:
+            product = plistlib.load(src)
+        if product.get('\''ProductName'\'') in ('\''iPhone OS'\'', '\''iPhoneOS'\'', '\''iOS'\'', '\''iPadOS'\''):
+            text = product.get('\''ProductVersion'\'')
+            if isinstance(text, str) and re.fullmatch(r'\''[0-9]+(?:[.][0-9]+){1,2}'\'', text):
+                return text
+    except (OSError, AttributeError, ValueError, TypeError, plistlib.InvalidFileException):
+        pass
+    return None
+
+
 def run():
     if os.environ.get('\''TERM_PROGRAM'\'') != '\''a-Shell'\'':
         raise Stop('\''Abre a-Shell mini en el iPhone o iPad y ejecuta el comando allí.'\'')
     docs = Path.home() / '\''Documents'\''
     if not docs.is_dir():
         raise Stop('\''Abre a-Shell mini una vez y vuelve a intentarlo.'\'')
-    print('\''APEX  /  iPhone + iPad'\'', flush=True)
+    print('\''APEX  /  iPhone + iPad  ·  v2'\'', flush=True)
     print('\''Usa Wi-Fi. Acepta solo tu propio emparejamiento.'\'', flush=True)
     cache = docs / '\''.apex-setup'\''
     cache.mkdir(mode=0o700, exist_ok=True)
+    release = system_release()
+    if release:
+        print('\''Versión del sistema · '\'' + release, flush=True)
     ipa = download_ipa(cache)
     print('\''Preparando siboot, instalador de terceros…'\'', flush=True)
     tool = helper(cache)
     old_path = sys.path[:]
+    previous = os.environ.get('\''SIBOOT_IOS'\'')
     try:
+        # Usar la versión real informada por iOS, sin simular otro sistema.
+        if release:
+            os.environ['\''SIBOOT_IOS'\''] = release
         for key in list(sys.modules):
             if key == '\''siboot'\'' or key.startswith('\''siboot.'\''):
                 del sys.modules[key]
         sys.path.insert(0, str(tool))
         from siboot import ashell, launcher
         from siboot.device import wireguard
-        from siboot.pairing import netinfo
-        version = ashell.ios_version()
-        if version and version[0] < 27:
-            raise Stop('\''Sin computadora se requiere iOS o iPadOS 27 o posterior.'\'')
-        setup_wireguard(docs, wireguard, netinfo)
+        from siboot.pairing import flow, netinfo
+        if not release:
+            print('\''Versión estimada por siboot · '\'' + (ashell.ios_text() or '\''desconocida'\''), flush=True)
+        # Evitar el veto por versión. siboot comprueba qué permite este equipo
+        # y muestra la opción de importar si no hay emparejamiento guardado.
+        record = flow.load_record()
+        if record is None and not flow.can_self_pair():
+            print('\''Para firmar aquí, importa el emparejamiento de este dispositivo.'\'')
+            print('\''En siboot toca Tools → Pairing → Import pairing file.'\'')
+            print('\''Se crea una vez con iLoader en una computadora. No lo compartas.'\'', flush=True)
+        elif flow.opens_directly(record):
+            print('\''Emparejamiento disponible. siboot comprobará la conexión directa.'\'', flush=True)
+        else:
+            if netinfo.links().mobile_only:
+                print('\''Se detectaron datos móviles. Conecta el equipo a Wi-Fi.'\'', flush=True)
+            setup_wireguard(docs, wireguard, netinfo)
         print('\''Abriendo siboot para firmar APEX en este dispositivo.'\'', flush=True)
         print('\''Si iOS se reinicia, vuelve a pegar la misma línea.'\'')
         print('\''No compartas contraseñas ni códigos.'\'', flush=True)
@@ -348,6 +462,10 @@ def run():
             print('\''Revisa el aviso de siboot. Puedes repetir el comando.'\'')
     finally:
         sys.path[:] = old_path
+        if previous is not None:
+            os.environ['\''SIBOOT_IOS'\''] = previous
+        else:
+            os.environ.pop('\''SIBOOT_IOS'\'', None)
 
 
 if __name__ == '\''__main__'\'':
