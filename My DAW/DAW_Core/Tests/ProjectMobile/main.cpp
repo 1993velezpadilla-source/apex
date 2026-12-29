@@ -93,9 +93,22 @@ static void mixerSendSockets()
         require(int(kind) == int(Theme::CursorKind::Scissors)+tool-1,"wrong tool cursor");
         require(Theme::imageForDisplay(kind).getWidth() == 64,"stylus cursor resolution");
     }
-    auto rimAt = [&](int y) {return image.getPixelAt(2,y);};
-    require(rimAt(183).getGreen()>rimAt(183).getRed()
-        && rimAt(329).getBlue()>rimAt(329).getGreen(),"selected rail lost spectrum");
+    // A selected channel now follows its track hue at both ends of the
+    // strip. This production contour replaced the old rainbow spectrum.
+    juce::Image blue(juce::Image::ARGB, 100, 400, true);
+    {
+        juce::Graphics g(blue);
+        hardware::chassis(g,100,400,44,60,false,juce::Colours::blue,true);
+    }
+    for (int y : {183,329})
+    {
+        const auto redRail = image.getPixelAt(2,y);
+        const auto blueRail = blue.getPixelAt(2,y);
+        require(redRail.getRed() > redRail.getGreen() + 25 && redRail.getRed() > redRail.getBlue() + 25,
+                "red selected strip lost its track colour");
+        require(blueRail.getBlue() > blueRail.getGreen() + 25 && blueRail.getBlue() > blueRail.getRed() + 25,
+                "blue selected strip lost its track colour");
+    }
     const auto grey = image.getPixelAt(160,365);
     require(grey.getAlpha()>220 && std::abs(grey.getRed()-grey.getBlue())<32,
         "empty send indicator invisible or coloured");
