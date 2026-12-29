@@ -265,6 +265,7 @@ public:
                 {
                     if (clip->getType() != ClipType::Audio)
                         return fail("Render MIDI or patterns to audio before freezing.");
+                    result->observeClip(clip->getID());
                     hasSource = true;
                 }
             if (!hasSource) return fail("No active audio clips feed this track or bus.");

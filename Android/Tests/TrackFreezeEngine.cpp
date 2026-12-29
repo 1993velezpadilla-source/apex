@@ -348,6 +348,36 @@ void checkSmallRacks() {
     std::puts("PASS empty/unpublished racks, one insert, first/last and all bypassed");
 }
 
+void checkClipFxEdits()
+{
+    // Use the real edit/undo paths with a retained clip insert. Even a
+    // no-insert freeze must depend on the effects owned by its source clips.
+    DAW::ClipRegionPluginCore regions;
+    const DAW::ClipID a = "clip-a", b = "clip-b";
+    auto entry = std::make_shared<DAW::ClipRegionPluginCore::Entry>();
+    entry->clipId = a;
+    entry->instanceId = "test-delay";
+    entry->instance = std::make_unique<FreezeDelayProbe>();
+    auto chain = regions.retainEditChain(a);
+    chain.entries.push_back(entry);
+    DAW::TrackFreezeAudio empty, unrelated;
+    empty.observeClip(a);
+    unrelated.observeClip(b);
+    FREEZE_CHECK(regions.restoreRetainedEditChain(chain));
+    FREEZE_CHECK(!empty.currentEdits() && unrelated.currentEdits());
+    DAW::TrackFreezeAudio wet;
+    wet.observeClip(a);
+    regions.setBypassed(a, entry->instanceId, false);
+    FREEZE_CHECK(wet.currentEdits());
+    regions.setBypassed(a, entry->instanceId, true);
+    FREEZE_CHECK(!wet.currentEdits() && unrelated.currentEdits());
+    DAW::TrackFreezeAudio dry;
+    dry.observeClip(a);
+    regions.removeAllEntriesForClip(a);
+    FREEZE_CHECK(!dry.currentEdits() && unrelated.currentEdits());
+    std::puts("PASS Clip FX add, bypass and removal thaw only dependent freeze audio");
+}
+
 void checkInvalidation() {
     auto g=std::make_unique<Graph>(256);
     const auto id=g->bus->getID();
@@ -409,6 +439,7 @@ int main() {
         }
         checkSmallRacks();
         checkLiveSuffix();
+        checkClipFxEdits();
         checkInvalidation();
     } catch(const std::exception& e) {
         std::fprintf(stderr,"FAIL %s\n",e.what());

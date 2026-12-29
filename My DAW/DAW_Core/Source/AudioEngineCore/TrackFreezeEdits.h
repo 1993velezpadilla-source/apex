@@ -32,6 +32,22 @@ struct TrackFreezeEdits
         inserts[slotKey(i, static_cast<size_t>(slot))].fetch_add(1, std::memory_order_release);
         versions[i].fetch_add(1, std::memory_order_release);
     }
+    // Region effects belong to a ClipID, including before it has any FX.
+    // A generation lets unchanged blocks skip every per-clip comparison.
+    static void touchClipFx(const ClipID& clip) noexcept
+    {
+        if (clip.isEmpty()) return;
+        clipVersions[index(clip)].fetch_add(1, std::memory_order_release);
+        clipGeneration.fetch_add(1, std::memory_order_release);
+    }
+    static uint64_t clipFxGeneration() noexcept
+    {
+        return clipGeneration.load(std::memory_order_acquire);
+    }
+    static uint64_t clipFxRevision(size_t bucket) noexcept
+    {
+        return clipVersions[bucket].load(std::memory_order_acquire);
+    }
     static uint64_t inputRevision(size_t i) noexcept
     {
         return inputs[i].load(std::memory_order_acquire);
@@ -49,6 +65,7 @@ private:
     {
         return (bucket * 521u + slot) & (buckets - 1);
     }
-    inline static std::array<std::atomic<uint64_t>, buckets> versions {}, inputs {}, inserts {};
+    inline static std::array<std::atomic<uint64_t>, buckets> versions {}, inputs {}, inserts {}, clipVersions {};
+    inline static std::atomic<uint64_t> clipGeneration { 0 };
 };
 }

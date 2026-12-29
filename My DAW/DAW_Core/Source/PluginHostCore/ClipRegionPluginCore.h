@@ -3,6 +3,7 @@
 #include "PluginPlayheadInfoCore.h"
 #include "HostedPluginIsolationCore.h"
 #include "../ClipCore/Clip.h"
+#include "../AudioEngineCore/TrackFreezeEdits.h"
 #include "../CommandCore/PluginEditHistory.h"
 #include "../PluginSafetyCore/PluginSafeLoadWrapperCore.h"
 #include "../PluginSafetyCore/PluginSehGuardCore.h"
@@ -79,7 +80,10 @@ public:
         {
             if (!PluginParameterHistory::onMessageThread() || !current_) return;
             if (auto* param = processor->getParameters()[index]; isEditable(param))
+            {
+                TrackFreezeEdits::touchClipFx(clipId);
                 history_.value(*param, index, value, openEditor_ != nullptr || processor->getActiveEditor() != nullptr);
+            }
         }
 
         void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor* processor, int index) override
@@ -155,7 +159,8 @@ public:
                 if (!result.succeeded)
                 {
                     entry->processFaulted.store(true, std::memory_order_release);
-                    entry->bypassed.store(true, std::memory_order_release);
+                    if (!entry->bypassed.exchange(true, std::memory_order_acq_rel))
+                        TrackFreezeEdits::touchClipFx(entry->clipId);
                     continue;
                 }
                 configureEntryProcessBuffers(*entry);
@@ -196,7 +201,8 @@ public:
                 if (!result.succeeded)
                 {
                     entry->processFaulted.store(true, std::memory_order_release);
-                    entry->bypassed.store(true, std::memory_order_release);
+                    if (!entry->bypassed.exchange(true, std::memory_order_acq_rel))
+                        TrackFreezeEdits::touchClipFx(entry->clipId);
                     continue;
                 }
                 configureEntryProcessBuffers(*entry);
@@ -234,7 +240,8 @@ public:
                 if (!result.succeeded)
                 {
                     entry->processFaulted.store(true, std::memory_order_release);
-                    entry->bypassed.store(true, std::memory_order_release);
+                    if (!entry->bypassed.exchange(true, std::memory_order_acq_rel))
+                        TrackFreezeEdits::touchClipFx(entry->clipId);
                     continue;
                 }
                 configureEntryProcessBuffers(*entry);
@@ -712,7 +719,10 @@ public:
     {
         if (auto* entry = findEntryById(clipId, instanceId))
             if (entry->bypassed.exchange(bypassed, std::memory_order_acq_rel) != bypassed)
+            {
+                TrackFreezeEdits::touchClipFx(clipId);
                 ++editRevision_;
+            }
     }
 
     void editBypassed(const ClipID& clipId, const juce::String& instanceId, bool bypassed)
@@ -721,6 +731,7 @@ public:
         if (!entry) return;
         const bool before = entry->bypassed.exchange(bypassed, std::memory_order_acq_rel);
         if (before == bypassed) return;
+        TrackFreezeEdits::touchClipFx(clipId);
         ++editRevision_;
         PluginEdit::record(editRoute_, clipId, PluginEdit::Kind::Bypass, "Clip FX Bypass",
                            {{instanceId, {}, -1, float(before), float(bypassed)}}, PluginEditScope::next());
@@ -841,7 +852,8 @@ public:
                 || scratch.getNumSamples() < numSamples)
             {
                 entry->processFaulted.store(true, std::memory_order_release);
-                entry->bypassed.store(true, std::memory_order_release);
+                if (!entry->bypassed.exchange(true, std::memory_order_acq_rel))
+                    TrackFreezeEdits::touchClipFx(entry->clipId);
                 continue; // Keep dry clip audible; never allocate in callback.
             }
 
@@ -866,7 +878,8 @@ public:
             if (!safelyProcessBlock(entry->instance.get(), processView, scratchMidi_).succeeded)
             {
                 entry->processFaulted.store(true, std::memory_order_release);
-                entry->bypassed.store(true, std::memory_order_release);
+                if (!entry->bypassed.exchange(true, std::memory_order_acq_rel))
+                    TrackFreezeEdits::touchClipFx(entry->clipId);
                 continue; // Preserve input; avoid repeating a failing callback.
             }
 
@@ -905,6 +918,7 @@ private:
             entry->history_.refresh(entry->instance.get());
             entry->instance->updateHostDisplay();
             if (entry->openEditor_) entry->openEditor_->repaint();
+            TrackFreezeEdits::touchClipFx(edit.track);
             ++editRevision_;
             return ok;
         }
@@ -992,11 +1006,20 @@ private:
         // complete. Detached processors can outlive their clip in edit history.
         if (old)
             for (const auto& group : *old)
+            {
+                if (immutable->find(group.first) == immutable->end())
+                    TrackFreezeEdits::touchClipFx(group.first);
                 for (const auto& entry : group.second)
                     entry->current_ = false;
+            }
         for (const auto& group : *immutable)
+        {
+            // A republish for a different clip must leave this freeze intact.
+            if (!old || old->find(group.first) == old->end() || old->at(group.first) != group.second)
+                TrackFreezeEdits::touchClipFx(group.first);
             for (const auto& entry : group.second)
                 entry->current_ = true;
+        }
         retiredEntriesSnapshot_ = std::move (old);
         ++editRevision_;
     }

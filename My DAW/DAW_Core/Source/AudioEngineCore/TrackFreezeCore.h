@@ -30,6 +30,14 @@ struct TrackFreezeAudio
     bool clipsOnly = false;
     std::vector<uint64_t> insertRevisions;
     std::vector<Input> inputs;
+    struct ClipStamp { size_t bucket; uint64_t revision; };
+    std::vector<ClipStamp> clipStamps;
+    mutable std::atomic<uint64_t> checkedClipGeneration { TrackFreezeEdits::clipFxGeneration() };
+    void observeClip(const ClipID& id)
+    {
+        const auto bucket = TrackFreezeEdits::index(id);
+        clipStamps.push_back({bucket, TrackFreezeEdits::clipFxRevision(bucket)});
+    }
     std::shared_ptr<const RoutingSnapshot> graph;
     double rate = 0., tempo = 0.;
     uint64_t media = 0, automation = 0, lanes = 0;
@@ -50,6 +58,14 @@ struct TrackFreezeAudio
     bool complete() const noexcept { return frames > 0 && written == frames && valid.load(); }
     bool currentEdits() const noexcept
     {
+        const auto generation = TrackFreezeEdits::clipFxGeneration();
+        if (generation != checkedClipGeneration.load(std::memory_order_acquire))
+        {
+            for (const auto& clip : clipStamps)
+                if (TrackFreezeEdits::clipFxRevision(clip.bucket) != clip.revision)
+                    return false;
+            checkedClipGeneration.store(generation, std::memory_order_release);
+        }
         for (const auto& input : inputs)
         {
             if (through > 0 && input.track == target)
