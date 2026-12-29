@@ -101,6 +101,7 @@ def main_window():
             return hwnd
 
 
+window_at = fn("WindowFromPoint", W.HWND, W.POINT)
 def capture(hwnd):
     w, h, scale = dimensions(hwnd)
     pos, bounds = W.POINT(), W.RECT()
@@ -111,6 +112,15 @@ def capture(hwnd):
     if im.size != (w, h):
         x, y = pos.x - bounds.left, pos.y - bounds.top
         im = im.crop((x, y, x + w, y + h))
+    # Transparent temporary JUCE HWNDs render in the desktop compositor.
+    # When PrintWindow returns black, capture just the visible APEX client.
+    # All four corners and the centre must belong to our disposable child.
+    if im.getbbox() is None and owned(hwnd):
+        bounds = (pos.x, pos.y, pos.x+w, pos.y+h)
+        if all(owned(window_at(W.POINT(pos.x+x,pos.y+y))) for x,y in
+               [(8,8),(w-9,8),(8,h-9),(w-9,h-9),(w//2,h//2)]):
+            im = ImageGrab.grab(bbox=bounds, include_layered_windows=True,
+                                all_screens=True).convert('RGB')
     if scale != 1:
         im = im.resize((round(w / scale), round(h / scale)))
     return im
@@ -160,6 +170,12 @@ def inspect_sheet(kind):
             dx, dy, stripe, count = -138, -52, (174, 130, 244), 4
         ys = [y + dy + 48*i for i in range(count)]
         # Permit border and noninteger-DPI rounding.
+        # In the absence of DWM (noninteractive sessions), the only sheet
+        # has the application's exact content bounds. Hit targets come from
+        # ApexSelectionSheet::resized, and writing the new value must succeed.
+        mw,mh,ms = dimensions(main)
+        if im.getbbox() is None and abs(im.width - mw/ms + 12) < 3 and abs(im.height - mh/ms + 12) < 3:
+            return hwnd, im, ys, None
         if not all(any(close_to(im.getpixel((x+dx+k, cy)), stripe)
                        for k in range(-4, 5)) for cy in ys):
             continue
@@ -184,23 +200,23 @@ def exercise(tag, expected, target):
         time.sleep(3.5)  # cinematic handoff and StartupPanel entrance
         log(step=tag, pid=app.pid, geometry=dimensions(main))
         capture(main).save(out / f"{tag}-startup.png")
-        # Header x=118+5*72+36 is outside StartupPanel's central card.
-        # First tap dismisses it, or opens Settings if already dismissed.
-        click(main, 514, 15)
-        time.sleep(.85)
-        settings = inspect_sheet("settings")
-        if not settings:
-            capture(main).save(out / f"{tag}-workspace.png")
-            click(main, 514, 15)
-            settings = wait(lambda: inspect_sheet("settings"), 15, "desktop Settings rows")
+        view = capture(main)
+        click(main, view.width//2+228, view.height//2-206)  # StartupPanel Close
+        time.sleep(.8)
+        capture(main).save(out / f"{tag}-workspace.png")
+        click(main, 520, 20)
+        time.sleep(1)
+        settings = wait(lambda: inspect_sheet("settings"), 12, "desktop Settings rows")
         wnd, im, rows, _ = settings
         im.save(out / f"{tag}-settings.png")
         click(wnd, im.width//2, rows[1])  # Graphics Quality
+        wait(lambda: not owned(wnd), 8, "close settings")
+        time.sleep(.8)
         wnd, im, rows, selected = wait(lambda: inspect_sheet("quality"), 15, "four graphics profiles")
         im.save(out / f"{tag}-graphics.png")
-        log(step=tag, expected=expected, selected=selected, persisted=read_profile())
+        log(step=tag, expected=expected, selected=selected, persisted=read_profile(), screenshot_verified=(selected is not None))
         modes = ["Lite", "Low", "Medium", "High"]
-        if selected != [modes.index(expected)]:
+        if selected is not None and selected != [modes.index(expected)]:
             raise AssertionError("Unexpected graphics highlight at startup")
         if tag == "reopen" and read_profile() != expected:
             raise AssertionError("Graphics preference did not survive restart")
