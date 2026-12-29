@@ -18,6 +18,7 @@ El asistente de APEX no pide ni almacena contraseñas.
 https://github.com/FrizzleM/siboot/tree/ab05266b37d5551d46a9788cd7eeb5709e04f45b/ashell
 """
 import json
+import contextlib
 import http.client
 import time
 import urllib.error
@@ -133,11 +134,21 @@ def from_stream(source, target, expected, limit, title):
     valid = False
     network = title != '\''IPA'\''
     label = '\''Descargando '\'' + title + '\''…'\'' if network else '\''Extrayendo y verificando IPA…'\''
-    progress = Progress(label, limit, network)
+    size = limit
+    progress = Progress(label, size, network)
+    parts = iter(lambda: source.read(65536), b'\'''\'') if hasattr(source, '\''read'\'') else source
     try:
         with tempfile.NamedTemporaryFile(dir=str(target.parent), delete=False) as out:
             tmp = out.name
-            for chunk in iter(lambda: source.read(65536), b'\'''\''):
+            for chunk in parts:
+                if chunk is None:
+                    # El servidor ignoró Range. Reiniciar solo la copia provisional.
+                    out.seek(0)
+                    out.truncate()
+                    sha = hashlib.sha256()
+                    limit = size
+                    progress = Progress('\''El servidor reinició la descarga.'\'', size, network)
+                    continue
                 limit -= len(chunk)
                 if limit < 0:
                     raise Stop('\''Descarga demasiado grande. Se detuvo el proceso.'\'')
@@ -196,6 +207,17 @@ def client():
     return urllib.request.build_opener(OnlyHTTPS(), urllib.request.HTTPSHandler(context=ctx))
 
 def metadata(path):
+    for attempt in range(3):
+        try:
+            return read_metadata(path)
+        except (OSError, ValueError, http.client.HTTPException):
+            if attempt < 2:
+                print('\''Reconectando con GitHub por Wi-Fi o datos…'\'', flush=True)
+                time.sleep(1 + attempt)
+    raise Stop('\''No pude leer GitHub. Revisa el Wi-Fi o los datos de a-Shell y repite la línea.'\'')
+
+
+def read_metadata(path):
     req = urllib.request.Request(API + path, headers={
         '\''Accept'\'': '\''application/vnd.github+json'\'',
         '\''User-Agent'\'': '\''APEX-iOS-installer'\'',
@@ -213,8 +235,6 @@ def metadata(path):
         if e.code in (403, 429):
             raise Stop('\''GitHub limitó las consultas. Espera un rato y repite la línea.'\'')
         raise Stop('\''GitHub no respondió. Repite la línea en unos minutos.'\'')
-    except (OSError, ValueError, http.client.HTTPException):
-        raise Stop('\''No pude leer GitHub. Comprueba el Wi-Fi y repite la línea.'\'')
 
 
 def candidate(r):
@@ -257,30 +277,62 @@ def latest():
     raise Stop('\''Aún no hay un IPA universal verificable. Vuelve a intentarlo más tarde.'\'')
 
 
-def fetch(urls, dest, sha, limit, title):
-    opener = client()
+def network_parts(urls, size, title):
+    """Reabrir por la red disponible tras un corte. Conservar solo bytes contiguos."""
     last = None
-    for i, url in enumerate(urls):
+    offset = 0
+    full = False
+    for i in range(4):
+        url = urls[i % len(urls)]
         if not allowed(url):
             raise Stop('\''Dirección no permitida.'\'')
         if i:
-            print('\''Reintentando la descarga…'\'', flush=True)
+            print('\''\nReconectando por Wi-Fi o datos móviles…'\'', flush=True)
+            time.sleep(1 << (i-1))
+        headers = {'\''Accept-Encoding'\'': '\''identity'\'', '\''User-Agent'\'': '\''APEX-iOS-installer'\''}
+        if offset and not full:
+            headers['\''Range'\''] = '\''bytes=%d-'\'' % offset
+        req = urllib.request.Request(url, headers=headers)
         try:
-            with opener.open(url, timeout=50) as stream:
-                if stream.status != 200 or not allowed(stream.geturl()):
+            with client().open(req, timeout=35) as stream:
+                if not allowed(stream.geturl()):
+                    raise Stop('\''Dirección final desconocida.'\'')
+                if stream.status == 206:
+                    expected = '\''bytes %d-%d/%d'\'' % (offset, size-1, size)
+                    if '\''Range'\'' not in headers or stream.headers.get('\''Content-Range'\'') != expected:
+                        raise Stop('\''El servidor devolvió otra parte del archivo. Descarga cancelada.'\'')
+                    print('\''Reanudando %s desde %.1f MB…'\'' % (title, offset / 1e6), flush=True)
+                elif stream.status == 200:
+                    if offset:
+                        yield None
+                        offset = 0
+                else:
                     raise Stop('\''GitHub no devolvió el archivo solicitado.'\'')
-                from_stream(stream, dest, sha, limit, title)
-            return
+                last = None
+                for chunk in iter(lambda: stream.read(65536), b'\'''\''):
+                    offset += len(chunk)
+                    yield chunk
+                if offset == size:
+                    return
         except urllib.error.HTTPError as err:
             last = err.code
             err.close()
-        except (OSError, http.client.HTTPException) as err:
-            if getattr(err, '\''errno'\'', None) in (13, 28, 30):
-                raise
+            if last == 416:
+                full = True
+            if last in (403, 429):
+                raise Stop('\''Descarga limitada. Espera unos minutos y repite el comando.'\'')
+            if last in (404, 410) and i >= len(urls)-1:
+                break
+        except (OSError, http.client.HTTPException):
             last = None
     if last in (404, 410) and title == '\''APEX'\'':
         raise Stop('\''GitHub ya no ofrece este IPA. Vuelve a intentarlo en unos minutos.'\'')
-    raise Stop('\''Falló la descarga de '\'' + title + '\''. Revisa el Wi-Fi y repite el comando.'\'')
+    raise Stop('\''Falló la descarga de '\'' + title + '\''. Revisa el Wi-Fi o los datos y repite el comando.'\'')
+
+
+def fetch(urls, dest, sha, limit, title):
+    with contextlib.closing(network_parts(urls, limit, title)) as parts:
+        from_stream(parts, dest, sha, limit, title)
 
 
 def helper(cache):
@@ -391,6 +443,65 @@ def setup_wireguard(docs, wireguard, netinfo):
             return
 
 
+def prepare_connection(docs, wireguard, netinfo, flow):
+    """Elegir la preparación según el emparejamiento y la red actual.
+    siboot comprueba de nuevo la conexión en su interfaz si cambia la red.
+    """
+    record = flow.load_record()
+    links = netinfo.links()
+    if links.wifi:
+        print('\''Red disponible · Wi-Fi'\'', flush=True)
+    elif links.mobile_only:
+        print('\''Red disponible · Datos móviles'\'', flush=True)
+    elif not links.known:
+        print('\''siboot comprobará la conexión disponible.'\'', flush=True)
+    if record is None and not flow.can_self_pair():
+        print('\''Falta el emparejamiento de este equipo.'\'')
+        print('\''En siboot toca Tools → Pairing → Import pairing file.'\'')
+        print('\''Se crea una vez con iLoader en una computadora. No lo compartas.'\'')
+        if links.mobile_only:
+            print('\''Una vez importado, puedes probar Compartir Internet en este equipo.'\'', flush=True)
+        return '\''import'\''
+    if flow.opens_directly(record):
+        if links.wifi:
+            print('\''Emparejamiento directo por Wi-Fi.'\'', flush=True)
+        elif links.hotspot:
+            print('\''Compartir Internet activo. siboot probará la conexión directa.'\'', flush=True)
+        else:
+            print('\''Para usar tus datos, activa Configuración → Compartir Internet.'\'')
+            print('\''Regresa a siboot. También puedes conectarte a Wi-Fi.'\'', flush=True)
+        return
+    if links.mobile_only:
+        vpn = (netinfo.discover_vpn() or {}).get('\''kind'\'')
+        if record is None:
+            print('\''El primer emparejamiento en este equipo requiere Wi-Fi.'\'')
+            print('\''Puedes usar la red compartida de otro teléfono.'\'', flush=True)
+        elif vpn == '\''LocalDevVPN'\'':
+            print('\''Si siboot ofrece Mobile Data Mode (beta), sigue sus avisos.'\'', flush=True)
+        elif vpn == '\''WireGuard'\'':
+            print('\''WireGuard necesita Wi-Fi para instalar. Sirve la red de otro teléfono.'\'', flush=True)
+        else:
+            print('\''Si ya tienes LocalDevVPN, actívalo y elige Mobile Data Mode (beta).'\'')
+            print('\''Con WireGuard usa Wi-Fi o la red compartida de otro teléfono.'\'', flush=True)
+        # No pedir al usuario que importe un túnel incompatible con el modo móvil.
+        # La interfaz de siboot permite cambiar de red y activar el túnel allí.
+        return
+    setup_wireguard(docs, wireguard, netinfo)
+
+
+def prepare_import(ipa):
+    """En siboot 2.6.1, cargar APEX y abrir la importación antes de intentar firmar."""
+    from siboot import main, state
+    os.makedirs(state.home(), exist_ok=True)
+    def select(running):
+        request = {'\''action'\'': '\''custom_file'\'', '\''path'\'': str(ipa)}
+        return main.run_there(running, request, '\''No pude cargar APEX'\'', '\'''\'')
+    active = main.task_taker(main.Running.load())
+    if active:
+        return select(active)
+    return main.open_with('\''tools/pairing'\'', select)
+
+
 def system_release():
     """Preferir la versión que declara el sistema. Darwin solo da una estimación."""
     try:
@@ -417,8 +528,9 @@ def run():
     docs = Path.home() / '\''Documents'\''
     if not docs.is_dir():
         raise Stop('\''Abre a-Shell mini una vez y vuelve a intentarlo.'\'')
-    print('\''APEX  /  iPhone + iPad  ·  v2'\'', flush=True)
-    print('\''Usa Wi-Fi. Acepta solo tu propio emparejamiento.'\'', flush=True)
+    print('\''APEX  /  iPhone + iPad  ·  v3'\'', flush=True)
+    print('\''Descarga automática por Wi-Fi o datos móviles.'\'', flush=True)
+    print('\''Acepta solo tu propio emparejamiento.'\'', flush=True)
     cache = docs / '\''.apex-setup'\''
     cache.mkdir(mode=0o700, exist_ok=True)
     release = system_release()
@@ -442,19 +554,13 @@ def run():
         from siboot.pairing import flow, netinfo
         if not release:
             print('\''Versión estimada por siboot · '\'' + (ashell.ios_text() or '\''desconocida'\''), flush=True)
-        # Evitar el veto por versión. siboot comprueba qué permite este equipo
-        # y muestra la opción de importar si no hay emparejamiento guardado.
-        record = flow.load_record()
-        if record is None and not flow.can_self_pair():
-            print('\''Para firmar aquí, importa el emparejamiento de este dispositivo.'\'')
-            print('\''En siboot toca Tools → Pairing → Import pairing file.'\'')
-            print('\''Se crea una vez con iLoader en una computadora. No lo compartas.'\'', flush=True)
-        elif flow.opens_directly(record):
-            print('\''Emparejamiento disponible. siboot comprobará la conexión directa.'\'', flush=True)
-        else:
-            if netinfo.links().mobile_only:
-                print('\''Se detectaron datos móviles. Conecta el equipo a Wi-Fi.'\'', flush=True)
-            setup_wireguard(docs, wireguard, netinfo)
+        step = prepare_connection(docs, wireguard, netinfo, flow)
+        if step == '\''import'\'':
+            if ashell.updates_to_27():
+                print('\''Sin computadora, revisa si hay una actualización a iOS o iPadOS 27.'\'')
+            print('\''Después de importar, toca Install → Install APEX.'\'', flush=True)
+            prepare_import(ipa)
+            return
         print('\''Abriendo siboot para firmar APEX en este dispositivo.'\'', flush=True)
         print('\''Si iOS se reinicia, vuelve a pegar la misma línea.'\'')
         print('\''No compartas contraseñas ni códigos.'\'', flush=True)
