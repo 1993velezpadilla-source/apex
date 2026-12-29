@@ -115,13 +115,24 @@ def choose(name, evidence):
         return False
     wait(open_picker, 65, "real document picker")
     def navigate():
-        row = nodes()
-        if tap_node(row, name):
+        if "preparing sources=6" in projectlog():
             return True
-        if not tap_node(row, "Downloads"):
+        row = nodes()
+        if not any("documentsui" in n.get("package", "").lower() for n in row):
+            return False
+        # The drawer can expose the filename behind it via accessibility.
+        # Select an actual folder and confirm dispatch, not just a tap.
+        if any("roots_list" in n.get("resource-id", "") or
+               n.get("content-desc") == "Hide roots" for n in row):
+            if not tap_node(row, "Downloads"):
+                adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        elif tap_node(row, name):
+            print("Tapped", name, "waiting for APEX to confirm", flush=True)
+        elif not tap_node(row, "Download") and not tap_node(row, "Downloads"):
             tap_node(row, "Show roots") or tap_node(row, "Show navigation drawer")
+        time.sleep(1)
         return False
-    wait(navigate, 55, name)
+    wait(navigate, 105, "APEX media preparation for " + name)
 
 
 def projectlog():
