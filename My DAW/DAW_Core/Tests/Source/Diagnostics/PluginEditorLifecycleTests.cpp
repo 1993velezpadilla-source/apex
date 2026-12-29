@@ -377,6 +377,12 @@ public:
 
                 host = std::make_unique<DAW::PluginInstanceCore::PluginEditorWindow::SafeEditorHost>(
                     owner, new NestedDispatchEditor(probe));
+                // SafeEditorHost hydrates live data only within a visible hierarchy.
+                // Keep non-owning parentage so resetting the host still exercises teardown.
+                owner.setBounds(50, 50, 480, 320);
+                owner.addAndMakeVisible(*host);
+                host->setBounds(owner.getLocalBounds());
+                owner.setVisible(true);
 
                 juce::MessageManager::getInstance()->runDispatchLoopUntil(120);
                 expect(probe->timerCallbacks.load(std::memory_order_acquire) > 0,

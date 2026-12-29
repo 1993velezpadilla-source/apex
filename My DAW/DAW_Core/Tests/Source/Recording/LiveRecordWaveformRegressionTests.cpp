@@ -87,11 +87,14 @@ public:
                 waveform.pushPeak(-0.6f, 0.6f, juce::jmin(192, 167904 - i));
             const auto span = waveform.getRecordedSpan();
             juce::Image image(juce::Image::ARGB, 303, 60, true);
-            juce::Graphics g(image);
             const auto scale = 100.0 / sampleRate;
             const juce::Rectangle<float> bounds((float)(span.timelineStart * scale - 3017), 0.0f,
                                                  (float)(span.length * scale), 60.0f);
-            expect(waveform.draw(g, bounds.reduced(2.0f), juce::Colours::white, scale, (double)span.length));
+            // Direct2D publishes image pixels when the drawing context closes.
+            {
+                juce::Graphics g(image);
+                expect(waveform.draw(g, bounds.reduced(2.0f), juce::Colours::white, scale, (double)span.length));
+            }
             expect(image.getPixelAt(4, 30).getAlpha() > 0);
 
             seek.rateChanged(transport, 96000.0);
