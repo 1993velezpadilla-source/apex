@@ -6761,6 +6761,9 @@ void MainComponent::writePackage(const std::shared_ptr<ProjectWrite>& task)
                 if (task->local == juce::File())
                 {
                     auto name = DAW::ProjectDocumentIO::name(task->provider);
+                   #if JUCE_ANDROID
+                    DAW::ProjectPackageWriter::ensureNewProjectName(task->provider, name, error);
+                   #endif
                     if (name.isEmpty()) name = task->name;
                     const auto root = DAW::ProjectDocumentIO::storageRoot().getChildFile("Projects");
                     auto folder = root.getChildFile(juce::Uuid().toString());
@@ -6771,7 +6774,8 @@ void MainComponent::writePackage(const std::shared_ptr<ProjectWrite>& task)
                     }
                     task->local = folder.getChildFile(DAW::ProjectPackageWriter::projectName(name));
                 }
-                ok = DAW::ProjectPackageWriter::write(task->snapshot, task->local, task->provider, task->exported, error);
+                ok = error.isEmpty() && DAW::ProjectPackageWriter::write(
+                    task->snapshot, task->local, task->provider, task->exported, error);
                 if (ok && !task->provider.isEmpty() && task->action != Action::copy)
                     DAW::ProjectDocumentIO::rememberOrigin(task->local, task->provider);
             }
@@ -6946,6 +6950,17 @@ void MainComponent::openProjectDocument(const juce::URL& url)
        #if JUCE_ANDROID || JUCE_IOS
         else
         {
+            // Some providers expose a title without its suffix. Keep the
+            // actual provider URL, and give the local copy a discoverable name.
+            if (!file.hasFileExtension("apex;apexzip;zip;dawproj"))
+            {
+                auto in = file.createInputStream();
+                const bool package = in && in->readByte() == 'P' && in->readByte() == 'K';
+                in.reset();
+                const auto named = folder.getChildFile(package
+                    ? DAW::ProjectPackageWriter::projectName(name) : name + ".dawproj");
+                if (!named.exists() && file.moveFileTo(named)) file = named;
+            }
             const auto existing = DAW::ProjectDocumentIO::matchingWorkingCopy(file, url);
             if (existing != juce::File())
             {

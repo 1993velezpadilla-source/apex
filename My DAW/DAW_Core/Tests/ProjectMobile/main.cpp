@@ -355,6 +355,9 @@ static void archive(const juce::File& root)
     require(local.hasIdenticalContentTo(external) && revision == Package::checksum(other), "other project overwritten");
     const auto newRevision = Package::checksum(local);
     require(newRevision != revision, "latest changes missing");
+    const auto history = local.getParentDirectory().getChildFile(".backups/Voz.history")
+        .findChildFiles(juce::File::findFiles, false, "*.apex");
+    require(history.size() == 1 && history[0].hasIdenticalContentTo(other), "previous complete package missing");
     require(!Writer::write(edited, local, *origin, other, error), "mismatched Files export accepted");
     require(newRevision == Package::checksum(local), "mismatched export replaced project");
     require(Writer::write(edited, local, *origin, external, error), "verified Files export failed");

@@ -2,17 +2,34 @@
 // Include at the end of Main.cpp only. Keep the Windows SDK out of other
 // project/document translation units and out of cross-platform probes.
 #if JUCE_WINDOWS && __has_include(<winrt/Windows.ApplicationModel.DataTransfer.h>)
- #include <shobjidl.h>
+ #include <unknwn.h>
+ // The SDK 26100 projections include <experimental/coroutine> under
+ // /std:c++17, even for callback-only code. Limit this compatibility
+ // switch to those SDK headers. The share path does not use /await.
+ #pragma push_macro("_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")
+ #ifndef _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+  #define _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+ #endif
  #include <winrt/Windows.Foundation.h>
  #include <winrt/Windows.Foundation.Collections.h>
  #include <winrt/Windows.Storage.h>
  #include <winrt/Windows.ApplicationModel.DataTransfer.h>
+ #pragma pop_macro("_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")
  #pragma comment(lib, "windowsapp.lib")
 
 namespace DAW::ProjectShare
 {
 namespace Transfer = winrt::Windows::ApplicationModel::DataTransfer;
 namespace Storage = winrt::Windows::Storage;
+
+// HWND interop is a two-method COM interface outside the WinRT metadata.
+// Declare its documented ABI locally to keep unrelated shell declarations
+// (including the shell service IDs) out of JUCE's application entry point.
+struct __declspec(uuid("3A3DCD6C-3EAB-43DC-BCDE-45671CE800C8")) WindowShareInterop : ::IUnknown
+{
+    virtual HRESULT STDMETHODCALLTYPE GetForWindow(HWND, REFIID, void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ShowShareUIForWindow(HWND) = 0;
+};
 
 // JUCE initializes the GUI thread as an OLE STA. Pair each successful
 // WinRT initialization here with a release on that same thread.
@@ -25,7 +42,7 @@ void shutdown()
     if (manager && token.value != 0) manager.DataRequested(token);
     token = {};
     manager = nullptr;
-    if (initialized) RoUninitialize();
+    if (initialized) winrt::uninit_apartment();
     initialized = false;
 }
 
@@ -37,11 +54,11 @@ bool showNative(juce::Component& parent, const juce::File& package)
     if (!hwnd) return false;
     shutdown();
 
-    if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return false;
-    initialized = true;
     try
     {
-        const auto interop = winrt::get_activation_factory<Transfer::DataTransferManager, IDataTransferManagerInterop>();
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        initialized = true;
+        const auto interop = winrt::get_activation_factory<Transfer::DataTransferManager, WindowShareInterop>();
         winrt::check_hresult(interop->GetForWindow(hwnd, winrt::guid_of<Transfer::IDataTransferManager>(),
                                                   winrt::put_abi(manager)));
         token = manager.DataRequested([package](const auto&, const Transfer::DataRequestedEventArgs& args)
