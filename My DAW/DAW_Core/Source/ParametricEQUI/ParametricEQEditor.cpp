@@ -1,3 +1,4 @@
+#include "../BubblegumKnobCore/DialSlider.h"
 #include "../UICore/ApexSelectionSheet.h"
 #include "ParametricEQEditor.h"
 #include "../ParametricEQCore/ParametricEQSketchCore.h"
@@ -2784,7 +2785,7 @@ public:
         for (auto* slider : { &frequencySlider_, &gainSlider_, &qSlider_ })
         {
             slider->setSliderStyle (floating
-                ? juce::Slider::RotaryHorizontalVerticalDrag
+                ? juce::Slider::RotaryVerticalDrag
                 : juce::Slider::LinearHorizontal);
             // On phones, put the editable numeric field UNDER the slider:
             // all three primary controls can share a full-width quick-edit
@@ -3198,9 +3199,9 @@ private:
     juce::TextButton bypassButton_ { "In Path" };
     juce::TextButton closeButton_ { "X" };
     ::DAW::UI::ApexChoiceBox shapeCombo_;
-    juce::Slider frequencySlider_;
-    juce::Slider gainSlider_;
-    juce::Slider qSlider_;
+    ::DAW::DialSlider frequencySlider_;
+    ::DAW::DialSlider gainSlider_;
+    ::DAW::DialSlider qSlider_;
     juce::Slider slopeSlider_;
     juce::Label placementLabel_;
     ::DAW::UI::ApexChoiceBox placementCombo_;

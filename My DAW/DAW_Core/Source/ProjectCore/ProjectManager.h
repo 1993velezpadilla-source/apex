@@ -24,7 +24,7 @@ namespace DAW {
  * ProjectManager — save/load/autosave orchestration.
  *
  * Serializes all subsystem state into a single ValueTree.
- * Writes to XML with .dawproj extension.
+ * Manual documents use .apex packages. Internal recovery snapshots and legacy projects use XML.
  *
  * Features:
  *  - Save / Load (file path provided by caller — no UI dialogs here)
@@ -80,6 +80,7 @@ public:
         if (startupPreview_ && reason == "track_property") return;
         startupPreview_ = false;
         dirty_ = true;
+        ++editRevision_;
         if (onProjectEdited) onProjectEdited(reason);
     }
     std::function<void(const juce::String&)> onProjectEdited;
@@ -118,6 +119,22 @@ public:
         return lastUpgradeReport_;
     }
 
+    uint64_t editRevision() const noexcept { return editRevision_; }
+
+    // Only the message thread publishes the identity of a verified document.
+    // A later edit must survive the save and must not trigger a queued close.
+    bool finishPackageSave(const juce::File& file, uint64_t capturedRevision)
+    {
+        jassert(file.hasFileExtension("apex"));
+        projectFile_ = file;
+        projectName_ = file.getFileNameWithoutExtension();
+        startupPreview_ = false;
+        dirty_ = capturedRevision != editRevision_;
+        lastSaveError_.clear();
+        listeners_.call([](Listener& l) { l.projectSaved(); });
+        return !dirty_;
+    }
+
     /** Save current state to the active project file. Returns false if no file set. */
     bool save()
     {
@@ -144,6 +161,11 @@ public:
                     const std::function<bool(const juce::File&, juce::String&)>& publishDocument = {})
     {
         lastSaveError_.clear();
+        if (file.hasFileExtension("apex;apexzip;zip"))
+        {
+            lastSaveError_ = "Use the package writer for APEX documents.";
+            return false;
+        }
         if (!projectStateUsable_)
         {
             lastSaveError_ = "Project state is not usable; save was not published.";
@@ -380,6 +402,7 @@ private:
     juce::String lyrics_;
     juce::String projectName_       = "Untitled";
     bool         dirty_             = false;
+    uint64_t     editRevision_      = 0;
     bool         startupPreview_    = false;
     bool         autosaveEnabled_   = true;
     bool         externalAutosaveManaged_ = false;

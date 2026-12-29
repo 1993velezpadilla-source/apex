@@ -1,4 +1,5 @@
 #include "ProjectManager.h"
+#include "PortableProjectCore.h"
 #include "../AppCore/ApplicationCore.h"
 #include "../AutomationCore/AutomationManagerCore.h"
 #include "../Automation/AutomationLaneStoreCore.h"
@@ -270,14 +271,26 @@ bool ProjectManager::loadFromFile(const juce::File& file)
 ProjectManager::PreparedFile ProjectManager::readProjectFile(const juce::File& file)
 {
     PreparedFile prepared;
-    auto xml = juce::XmlDocument::parse(file);
-    if (!xml)
+    // Keep the outer document as the project identity. Only the state and
+    // media are read from the private unpacked workspace. This also handles
+    // Recents, Open Original and older transfers, without trusting a suffix.
+    juce::ValueTree state;
+    if (auto input = file.createInputStream(); input && input->readByte() == 'P' && input->readByte() == 'K')
     {
-        prepared.error = "Project XML could not be parsed";
-        return prepared;
+        input.reset();
+        if (!PortableProjectCore::openDocument(file, state, prepared.error)) return prepared;
     }
-
-    auto state = juce::ValueTree::fromXml(*xml);
+    else
+    {
+        auto xml = juce::XmlDocument::parse(file);
+        if (!xml)
+        {
+            prepared.error = "Project XML could not be parsed";
+            return prepared;
+        }
+        state = juce::ValueTree::fromXml(*xml);
+        prepared.relinkedMedia = ProjectMediaRelinkCore::relink(state, file.getParentDirectory());
+    }
     if (!state.isValid() || !state.hasType("DAWProject"))
     {
         prepared.error = "Project root is missing or invalid";
@@ -292,7 +305,6 @@ ProjectManager::PreparedFile ProjectManager::readProjectFile(const juce::File& f
         return prepared;
     }
 
-    prepared.relinkedMedia = ProjectMediaRelinkCore::relink(state, file.getParentDirectory());
     prepared.state = std::move(state);
     return prepared;
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "../BubblegumKnobCore/DialSlider.h"
 #include "../UICore/GraphicsQuality.h"
 #include "../UICore/VisualRepaint.h"
 #include "../PluginHostCore/ApexLitePluginPaint.h"
@@ -47,14 +48,14 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 
     // The artwork and the hit region remain independent so the whole tile
     // can be dragged even when the physical dial is small.
-    class Dial final : public juce::Slider
+    class Dial final : public ::DAW::DialSlider
     {
     public:
         void bind(State& state, const char* id, const char* caption, bool principal = false)
         {
             master = principal;
             setName(caption);
-            setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            setSliderStyle(juce::Slider::RotaryVerticalDrag);
             setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             setMouseDragSensitivity(principal ? 240 : 174);
             setVelocityBasedMode(false);

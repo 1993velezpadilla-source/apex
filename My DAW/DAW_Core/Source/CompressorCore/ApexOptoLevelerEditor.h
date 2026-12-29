@@ -111,7 +111,7 @@ public:
         configureSwitch(power_,Bypass,true,"POWER");
         meterMode_.setName("METER MODE");
         meterMode_.setTooltip("Meter mode: Gain Reduction, Output +4, Output +10");
-        meterMode_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        meterMode_.setSliderStyle(juce::Slider::RotaryVerticalDrag);
         meterMode_.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
         meterMode_.setRange(0.0,2.0,1.0);
         meterMode_.setValue(processor_.getMeterMode(),juce::dontSendNotification);
@@ -453,7 +453,7 @@ private:
     {
         slider.setName(name);
         slider.setTooltip(name+" (APEX automation)");
-        slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        slider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
         slider.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
         slider.setRange(low,high,index==ColorDrive ? 0.01 : 0.1);
         slider.setValue(processor_.getParameterAt(index).getUnits(),

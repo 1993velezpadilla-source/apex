@@ -35,7 +35,7 @@ public:
         }};
         for (std::size_t i=0; i<knobs_.size(); ++i) {
             auto& knob=knobs_[i];
-            knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
 #if JUCE_ANDROID
             knob.setTextBoxStyle(juce::Slider::TextBoxBelow,false,60,20);
 #else

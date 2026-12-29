@@ -1,4 +1,5 @@
 #pragma once
+#include "VocalTuneReplacementTests.h"
 #include "../../../Source/VocalTuneCore/ApexTuneAudition.h"
 #include "../../../Source/VocalTuneCore/ApexTuneProcessor.h"
 #include "../../../Source/AutomationCore/AutomationPencilGesture.h"
@@ -821,6 +822,12 @@ public:
                 std::unique_ptr<juce::Component> host;
                 std::vector<std::function<void()>> workers,messages;
                 int errors=0, loads=0;
+                std::function<void(bool)> confirm;
+                void confirmClipReplacement(juce::Component&, const juce::String&,
+                                            std::function<void(bool)> done) override
+                {
+                    confirm = std::move(done);
+                }
                 double introHz=220.;
                 ApexTuneAudioPayload loadClipMonoAudio(const juce::String& id) override
                 {
@@ -843,6 +850,8 @@ public:
                 void drain() { for(auto& j:workers) j(); workers.clear(); for(auto& j:messages) j(); messages.clear(); }
             } adapter;
             ApexTuneIntegrationCore engine(adapter);
+            ApexTuneIntegrationCore::EditSnapshot replacement;
+            engine.onReplaceClip = [&](auto snapshot, auto&) { replacement = std::move(snapshot); };
             const TuneTrackClip intro{"intro","Intro",0,.5}, outro{"outro","Outro",30,.5};
             ApexTuneClipState prior;
             prior.analyzed=true; prior.notes={note}; prior.notes[0].targetMidi=74;
@@ -909,11 +918,39 @@ public:
                     local.useOriginalAudio=false;
                     ++local.renderVersion;
                     s.onStateModified(s);
-                    s.cancelDeferredRender();
-                    s.onRenderRequested(s);
+                    beginTest("Cancel is inert and Replace waits for the latest edit on the active take");
+                    juce::TextButton* replace = nullptr;
+                    for (auto size : {juce::Point<int>{336,136}, {390,136}, {540,88}, {960,102}})
+                    {
+                        controls->setSize(size.x, size.y);
+                        for (auto* item : controls->getChildren())
+                        {
+                            auto* button = dynamic_cast<juce::TextButton*>(item);
+                            if (button && button->getButtonText().startsWith("Replace")) replace = button;
+                        }
+                        expect(replace && replace->isVisible() && replace->getWidth() >= 44);
+                        if (!replace) break;
+                        expect(controls->getLocalBounds().contains(replace->getBounds()));
+                        expect(!controls->zoomArea().intersects(replace->getBounds()));
+                        for (auto* item : controls->getChildren())
+                            if (item != replace && item->isVisible())
+                                expect(!item->getBounds().intersects(replace->getBounds()));
+                    }
+                    if (replace && replace->onClick)
+                    {
+                        replace->onClick();
+                        expect(bool(adapter.confirm));
+                        if (adapter.confirm) adapter.confirm(false);
+                        expect(!replacement.render.valid() && adapter.workers.empty());
+                        replace->onClick();
+                        if (adapter.confirm) adapter.confirm(true);
+                        expect(!replacement.render.valid() && !adapter.workers.empty());
+                    }
                     adapter.drain();
                     auto pcm=engine.getTunedAudioForClip("outro");
                     expect(pcm && !pcm->empty());
+                    expect(replacement.render.audio == pcm && replacement.state.clipId == "outro"
+                        && replacement.state.clipLocal && replacement.cachedRenderVersion == local.renderVersion);
                     ApexTuneClipState restored;
                     expect(ApexTuneProjectStateCore::fromXmlString(ApexTuneProjectStateCore::toXmlString(s.getState()),restored));
                     expect(restored.clipLocal && restored.scaleRoot=="D" && restored.alternate

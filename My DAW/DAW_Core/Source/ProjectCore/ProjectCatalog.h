@@ -41,12 +41,22 @@ struct ProjectCatalog
         std::set<juce::File> seen;
         const auto add = [&](const juce::File& file)
         {
-            if (!file.hasFileExtension("dawproj") || file.isSymbolicLink()
+            const bool package = file.hasFileExtension("apex;apexzip;zip");
+            if ((!package && !file.hasFileExtension("dawproj")) || file.isSymbolicLink()
                 || !file.existsAsFile() || file.isHidden() || file.getSize() <= 0
                 || !seen.insert(file).second) return;
             const auto dir = file.getParentDirectory();
             const bool local = file.isAChildOf(root);
-            if (local)
+            if (package)
+            {
+                // Autosaves can also end in .apex. Never list an internal XML
+                // snapshot or a random ZIP as a user project.
+                auto input = file.createInputStream();
+                if (!input || input->readByte() != 'P' || input->readByte() != 'K') return;
+                const juce::ZipFile zip(file);
+                if (zip.getIndexOfFileName("project.dawproj") < 0 || zip.getIndexOfFileName("manifest.xml") < 0) return;
+            }
+            else if (local)
             {
                 // Failed provider imports may leave an unrelated file behind.
                 // A bounded header check is enough for discovery. Open still

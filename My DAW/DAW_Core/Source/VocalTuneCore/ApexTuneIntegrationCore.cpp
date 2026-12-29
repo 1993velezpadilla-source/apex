@@ -372,6 +372,8 @@ std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const
         adapter_.audition(mono, sr, note, restart);
     };
 
+    if (onReplaceClip)
+        editor.setReplaceClipAction([this, owner = session.get()] { requestReplacement(*owner); });
     attachSessionCallbacks (*session);
 
     // Push the persisted bypass state into the editor so the toolbar reflects it.
@@ -399,7 +401,56 @@ std::unique_ptr<ApexTuneSessionCore> ApexTuneIntegrationCore::makeSession (const
 }
 
 // -----------------------------------------------------------------------------
-void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
+void ApexTuneIntegrationCore::requestReplacement(ApexTuneSessionCore& session)
+{
+    const auto& state = session.getState();
+    if (state.bypassed || state.useOriginalAudio || state.notes.empty())
+    {
+        adapter_.showError("Replace Clip", state.bypassed ? "Turn off Bypass to hear and apply your tuning."
+                                                          : "Make a tuning edit first.");
+        return;
+    }
+
+    auto& editor = session.getEditor();
+    const auto message = juce::String("Replace this clip with its tuned audio and remove ")
+        + (state.alternate ? "both sets of Vocal Tune edits?" : "its editable tuning?")
+        + "\n\nSaving removes the original audio file from the project package unless another clip uses it. "
+          "External recordings are untouched.\n\nUse Undo in the arrangement to restore the take and edits.";
+    adapter_.confirmClipReplacement(editor, message,
+        [this, safe = juce::Component::SafePointer<ApexTuneEditorComponent>(&editor),
+         owner = &session, version = state.renderVersion, local = state.clipLocal](bool confirmed)
+        {
+            if (!confirmed || !safe) return;
+            const auto& current = owner->getState();
+            if (current.bypassed || current.useOriginalAudio || current.clipLocal != local
+                || current.renderVersion != version || current.notes.empty()) return;
+            bool ready = false;
+            {
+                std::lock_guard<std::mutex> lock(recordsMutex_);
+                auto* rec = findRecord(owner->getClipId());
+                if (!rec || rec->activeSession != owner) return;
+                ready = rec->tunedAudio && rec->cachedRenderVersion == version;
+            }
+            // A tap can arrive during the note editor's render debounce. Never
+            // commit the previous revision just because it is still audible.
+            owner->cancelDeferredRender();
+            if (ready) replaceRenderedClip(*owner);
+            else renderForSession(*owner, true);
+        });
+}
+
+void ApexTuneIntegrationCore::replaceRenderedClip(ApexTuneSessionCore& session)
+{
+    EditSnapshot snapshot;
+    if (!onReplaceClip || !captureEditSnapshot(session.getClipId(), snapshot, true)
+        || snapshot.state.bypassed || snapshot.state.useOriginalAudio || !snapshot.render.valid()
+        || snapshot.render.audio->size() != session.getMono().size()
+        || snapshot.render.sampleRate != session.getSampleRate())
+        return;
+    onReplaceClip(std::move(snapshot), session.getEditor());
+}
+
+void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session, bool replaceWhenReady)
 {
     if (session.getState().useOriginalAudio) return;
     // Snapshot data on the message thread. Heavy buffers are shared_ptr so
@@ -423,8 +474,12 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
     }
     session.getEditor().setRenderInProgress (true);
 
+    // A new editor can attach to the same clip while this job runs.
+    // Confirmation belongs only to the window that requested this render.
+    juce::Component::SafePointer<ApexTuneEditorComponent> requester;
+    if (replaceWhenReady) requester = &session.getEditor();
     adapter_.scheduleBackgroundJob (
-        [this, clipId, sr, ver, notes, monoPtr, analysisPtr, sibilantsPtr, generation, ticket]
+        [this, clipId, sr, ver, notes, monoPtr, analysisPtr, sibilantsPtr, generation, ticket, requester]
         {
             auto res = ApexTuneProcessor::renderRegion (
                 monoPtr->data(), (int) monoPtr->size(), sr,
@@ -464,12 +519,19 @@ void ApexTuneIntegrationCore::renderForSession (ApexTuneSessionCore& session)
             // Publish snapshot outside recordsMutex_ to avoid deadlock with snapshotMutex_.
             publishAudioSnapshot();
 
-            adapter_.postToMessageThread ([this, clipId, generation, ticket]
+            adapter_.postToMessageThread ([this, clipId, generation, ticket, ver, requester]
             {
-                std::lock_guard<std::mutex> lock (recordsMutex_);
-                if (auto* rec = findRecord (clipId))
-                    if (rec->generation==generation && rec->renderTicket==ticket && rec->activeSession != nullptr)
-                        rec->activeSession->getEditor().setRenderInProgress (false);
+                ApexTuneSessionCore* active = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock (recordsMutex_);
+                    auto* rec = findRecord(clipId);
+                    if (!rec || rec->generation != generation || rec->renderTicket != ticket
+                        || rec->state.renderVersion != ver) return;
+                    active = rec->activeSession;
+                }
+                if (!active) return;
+                active->getEditor().setRenderInProgress(false);
+                if (requester.getComponent() == &active->getEditor()) replaceRenderedClip(*active);
             });
         });
 }
@@ -510,11 +572,12 @@ double ApexTuneIntegrationCore::getTunedAudioSampleRate (const juce::String& cli
     return readTunedAudio(clipId).sampleRate;
 }
 
-bool ApexTuneIntegrationCore::captureEditSnapshot(const juce::String& clipId, EditSnapshot& out) const
+bool ApexTuneIntegrationCore::captureEditSnapshot(const juce::String& clipId, EditSnapshot& out,
+                                                  bool allowOpenEditor) const
 {
     std::lock_guard<std::mutex> lock(recordsMutex_);
     const auto* rec=findRecord(clipId);
-    if(!rec || rec->analysisPending || rec->activeSession || !rec->state.analyzed) return false;
+    if(!rec || rec->analysisPending || (!allowOpenEditor && rec->activeSession) || !rec->state.analyzed) return false;
     TunedAudioRead render{rec->tunedAudio,rec->tunedSampleRate};
     // A non-bypassed edited clip must never become dry during copy/undo.
     if(!rec->bypassed && !rec->state.useOriginalAudio && !rec->state.notes.empty()
@@ -550,10 +613,11 @@ bool ApexTuneIntegrationCore::restoreEditSnapshot(const juce::String& clipId,con
 }
 
 bool ApexTuneIntegrationCore::matchesEditSnapshot(const juce::String& clipId,
-                                                  const EditSnapshot& snapshot) const
+                                                  const EditSnapshot& snapshot,
+                                                  bool allowOpenEditor) const
 {
     EditSnapshot current;
-    if (!captureEditSnapshot(clipId, current)) return false;
+    if (!captureEditSnapshot(clipId, current, allowOpenEditor)) return false;
     auto expected = snapshot.state;
     expected.clipId = clipId;
     return ApexTuneProjectStateCore::toValueTree(current.state).isEquivalentTo(

@@ -94,7 +94,7 @@ public:
                                   processor_(p),visual_(p,skin_){
         setOpaque(true);setLookAndFeel(&skin_);addAndMakeVisible(content_);content_.addAndMakeVisible(visual_);
         for(int i=0;i<6;++i){
-            auto& knob=knobs_[(size_t)i];knob.setName(labels_[i]);knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            auto& knob=knobs_[(size_t)i];knob.setName(labels_[i]);knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
             skin_.prepareDial(knob);knob.setViewportIgnoreDragFlag(true);content_.addAndMakeVisible(knob);
             attachments_[(size_t)i]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters(),Processor::ids[i],knob);
             knob.textFromValueFunction=[i](double v){

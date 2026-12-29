@@ -1,4 +1,5 @@
 #pragma once
+#include "../BubblegumKnobCore/DialSlider.h"
 #include "../ApexHoldRipple.h"
 #include "ApexSelectionSheet.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
@@ -188,7 +189,7 @@ public:
 class CPWKnobCell : public juce::Component
 {
 public:
-    juce::Slider slider;
+    ::DAW::DialSlider slider;
 
     CPWKnobCell(const juce::String& lbl, uint32_t col = CPW::kAccent)
         : label_(lbl)

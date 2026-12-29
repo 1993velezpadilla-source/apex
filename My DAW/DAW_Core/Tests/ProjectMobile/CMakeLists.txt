@@ -4,6 +4,7 @@ add_subdirectory("${JUCE_ROOT}" JUCE)
 juce_add_console_app(ApexProjectMobile PRODUCT_NAME "APEX Project Mobile")
 juce_generate_juce_header(ApexProjectMobile)
 target_sources(ApexProjectMobile PRIVATE main.cpp
+    ../../Source/ThemeCore/Theme.cpp
     ../../Source/UICore/CrashRecoveryDialogComponent.cpp
     ../../Source/AutomationSequence/AutomationSequenceDialogComponent.cpp)
 target_compile_features(ApexProjectMobile PRIVATE cxx_std_17)

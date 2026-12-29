@@ -1824,13 +1824,12 @@ private:
         }
     };
 
-    // ── Pan knob (touch uses horizontal intent, mouse/pen either axis) ─────────────────────────────────────────
+    // ── Pan knob (up increases value, down decreases it) ─────────────────────────────────────────
     struct PanKnob : public SwipeSurface
     {
         bool externalLabel = false;
         float value = 0.0f;  // -1..+1
         int activePointer_ = -1;
-        bool horizontal_ = false;
         float dragStartVal_ = 0.0f;
         bool panGesture_ = false;
         std::function<void(float,float)> onChanged;
@@ -1877,11 +1876,10 @@ private:
             if (activePointer_ >= 0) return;
             SwipeSurface::mouseDown(e);
             if (!e.source.isTouch()) tapPair.clear();
-            else if (!externalLabel && intent.mode == Intent::Mode::pending)
+            else if (externalLabel && intent.mode == Intent::Mode::pending)
                 hold.begin(e, Intent::holdMs, Intent::slop);
             activePointer_ = e.source.getIndex();
             dragStartVal_ = value;
-            horizontal_ = false;
             panGesture_ = false;
         }
 
@@ -1907,20 +1905,14 @@ private:
                     tapPair.clear();
                 }
                 if (decision != Intent::Mode::pan) return;
-                delta = intent.panDelta(d.x);
+                delta = intent.panDelta(d.y);
                 if (!panGesture_ && delta == 0) return;
             }
             else
             {
-                const int dx = e.getDistanceFromDragStartX();
-                const int dy = -e.getDistanceFromDragStartY();
-                if (!panGesture_)
-                {
-                    if ((!dx && !dy) || (ApexPointerPolicy::isDirect(e)
-                        && juce::jmax(std::abs(dx), std::abs(dy)) < 4)) return;
-                    horizontal_ = std::abs(dx) >= std::abs(dy);
-                }
-                delta = horizontal_ ? dx : dy;
+                delta = -e.getDistanceFromDragStartY();
+                if (!panGesture_ && (delta == 0 || (ApexPointerPolicy::isDirect(e)
+                    && std::abs(delta) < 4))) return;
             }
             const float next = juce::jlimit(-1.f, 1.f, dragStartVal_ + (float)delta / 80.f);
             if (next == value) return;

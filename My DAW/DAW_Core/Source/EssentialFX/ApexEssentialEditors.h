@@ -18,7 +18,7 @@ public:
         const auto& spec=profile(K);
         for(int i=0;i<spec.controls;++i) {
             const auto& c=spec.control[size_t(i)];auto& dial=dials[size_t(i)];
-            dial.setName(c.name);dial.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            dial.setName(c.name);dial.setSliderStyle(juce::Slider::RotaryVerticalDrag);
             skin.prepareDial(dial);dial.setViewportIgnoreDragFlag(true);
             dial.setTooltip(tooltip(i));
             auto* parameter=p.parameters().getParameter(c.id);

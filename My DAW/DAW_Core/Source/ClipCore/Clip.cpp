@@ -174,9 +174,10 @@ AudioClip::~AudioClip()
 {
 }
 
-void AudioClip::setSourceFile(const juce::File& file)
+void AudioClip::setSourceFile(const juce::File& file, bool printedVocalTune)
 {
     sourceFile_ = file;
+    printedVocalTune_.store(printedVocalTune, std::memory_order_relaxed);
     notifyPropertyChanged();
 }
 
@@ -289,6 +290,7 @@ juce::ValueTree AudioClip::getState() const
 
     // Add audio clip specific properties
     state.setProperty(IDs::SOURCE_FILE, sourceFile_.getFullPathName(), nullptr);
+    if (hasPrintedVocalTune()) state.setProperty("printedVocalTune", true, nullptr);
     state.setProperty("peakNormalizeActive", peakNormalizeActive_, nullptr);
     state.setProperty("peakNormalizeStartSample", (juce::int64)peakNormalizeStartSample_, nullptr);
     state.setProperty("peakNormalizeEndSample", (juce::int64)peakNormalizeEndSample_, nullptr);
@@ -319,6 +321,7 @@ void AudioClip::restoreState(const juce::ValueTree& state)
 {
     Clip::restoreState(state);
     sourceFile_ = juce::File(state.getProperty(IDs::SOURCE_FILE, ""));
+    printedVocalTune_.store(bool(state.getProperty("printedVocalTune", false)), std::memory_order_relaxed);
     peakNormalizeActive_ = static_cast<bool>(state.getProperty("peakNormalizeActive", false));
     peakNormalizeStartSample_ = juce::jmax((SamplePosition)0,
         (SamplePosition)(juce::int64)state.getProperty("peakNormalizeStartSample", (juce::int64)0));

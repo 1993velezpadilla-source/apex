@@ -9,6 +9,7 @@
 #include "UICore/ApexSelectionSheet.h"
 #include <JuceHeader.h>
 #include "MainComponent.h"
+#include "ProjectCore/ProjectShare.h"
 #if JUCE_IOS
  #import <UIKit/UIKit.h>
 
@@ -903,6 +904,7 @@ public:
     {
        #if JUCE_ANDROID
         apexAndroidBootLog ("01 JUCEApplication initialise entered");
+        juce::FileChooser::registerCustomMimeTypeForFileExtension("application/vnd.xziel.apex", "apex");
        #endif
        #if JUCE_ANDROID || JUCE_IOS
         // Let the system apply its rotation policy. The content adapts to
@@ -1101,8 +1103,15 @@ public:
        #endif
        #if JUCE_WINDOWS
         const auto executable = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
-        juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\.apexzip\\", "Apex.ProjectPackage");
-        juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\Apex.ProjectPackage\\", "APEX Portable Project");
+        for (const juce::String extension : { ".apex", ".apexzip" })
+        {
+            const auto key = "HKEY_CURRENT_USER\\Software\\Classes\\" + extension + "\\";
+            const auto current = juce::WindowsRegistry::getValue("HKEY_CLASSES_ROOT\\" + extension + "\\");
+            if (current.isEmpty() || current == "Apex.ProjectPackage")
+                juce::WindowsRegistry::setValue(key, "Apex.ProjectPackage");
+            juce::WindowsRegistry::setValue(key + "OpenWithProgids\\Apex.ProjectPackage", juce::String());
+        }
+        juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\Apex.ProjectPackage\\", "APEX Project");
         juce::WindowsRegistry::setValue("HKEY_CURRENT_USER\\Software\\Classes\\Apex.ProjectPackage\\shell\\open\\command\\",
             "\"" + executable.getFullPathName() + "\" \"%1\"");
        #endif
@@ -1115,7 +1124,7 @@ public:
             if (!arg.startsWithChar('-') && juce::File::isAbsolutePath(arg))
             {
                 const juce::File project(arg);
-                if (project.existsAsFile() && project.hasFileExtension("dawproj;apexzip"))
+                if (project.existsAsFile() && project.hasFileExtension("dawproj;apex;apexzip;zip"))
                     juce::MessageManager::callAsync([this, project]
                     {
                        #if JUCE_MAC || JUCE_IOS
@@ -1135,7 +1144,9 @@ public:
             if (mainWindow == nullptr)
                 return;
             mainWindow->mountDawAfterBoot();
-           #if JUCE_MAC || JUCE_IOS
+           #if JUCE_ANDROID
+            openAndroidLaunchDocument();
+           #elif JUCE_MAC || JUCE_IOS
             if (!pendingAppleProject_.isEmpty())
             {
                 const auto document = pendingAppleProject_;
@@ -1821,11 +1832,24 @@ public:
             }
     }
 
+   #if JUCE_ANDROID
+    void openAndroidLaunchDocument()
+    {
+        if (mainWindow)
+            if (auto* main = mainWindow->getMainComponent())
+                if (auto url = DAW::ProjectShare::takeLaunchDocument(); !url.isEmpty())
+                    main->openProjectURL(url);
+    }
+   #endif
+
     void resumed() override
     {
         if (mainWindow)
             if (auto* main = mainWindow->getMainComponent())
                 main->getAppCore().getAutosaveManager().applicationResumed();
+       #if JUCE_ANDROID
+        openAndroidLaunchDocument();
+       #endif
     }
 
     void shutdown() override
@@ -1834,7 +1858,7 @@ public:
         if (processMode_ != DAW::ApexProcessMode::NormalApex)
             return;
 
-        // Add your application's shutdown code here..
+        DAW::ProjectShare::shutdown();
 
         juce::Logger::writeToLog("[SESSION] DAW_Core clean shutdown");
 
@@ -1906,7 +1930,7 @@ public:
             if (juce::File::isAbsolutePath(path))
             {
                 const juce::File file(path);
-                if (file.hasFileExtension("apexzip;dawproj") && file.existsAsFile())
+                if (file.hasFileExtension("apex;apexzip;dawproj;zip") && file.existsAsFile())
                     openAppleProject(juce::URL(file));
             }
         }
@@ -2688,4 +2712,8 @@ Java_com_xziel_apex_mobileportrait_ApexImmersiveActivity_nativeNavigationState(J
     const auto state = DAW::androidUiBenchmarkSnapshot ? DAW::androidUiBenchmarkSnapshot(finishPhase == JNI_TRUE) : "{}";
     return env->NewStringUTF(state.toRawUTF8());
 }
+#endif
+
+#if JUCE_WINDOWS
+ #include "ProjectCore/WindowsProjectShare.h"
 #endif

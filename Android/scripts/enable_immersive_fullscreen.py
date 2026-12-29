@@ -22,8 +22,11 @@ JAVA_SOURCE = r"""package __APEX_PACKAGE__;
 
 import android.os.Build;
 import android.os.Bundle;
+import android.content.ClipData;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.view.View;
 import android.view.MotionEvent;
 import android.view.WindowInsets;
@@ -38,6 +41,47 @@ import android.view.WindowInsetsController;
  * system-bar visibility. Android's edge gestures still work normally.
  */
 public final class ApexImmersiveActivity extends com.rmsl.juce.JuceActivity {
+    private static final String PROJECT_MIME = "application/vnd.xziel.apex";
+    private Intent consumedProjectIntent;
+
+    // A unique URI for every snapshot, even on repeated shares of "Song.apex".
+    // The manifest grants access only to the private snapshot cache.
+    public static final class ApexProjectProvider extends androidx.core.content.FileProvider {
+        @Override public String getType(Uri uri) { return PROJECT_MIME; }
+    }
+
+    public boolean apexShareProject(String path) {
+        try {
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(this,
+                getPackageName() + ".projectshare", new java.io.File(path));
+            Intent send = new Intent(Intent.ACTION_SEND).setType(PROJECT_MIME);
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.setClipData(ClipData.newRawUri("APEX Project", uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send, "Share Project"));
+            return true;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    // Called once at boot, then on resume. JuceActivity sets the new intent
+    // before resuming. Returning from a chooser must not reopen the project.
+    public String apexTakeProjectUri() {
+        Intent intent = getIntent();
+        if (intent == null || intent == consumedProjectIntent
+                || !Intent.ACTION_VIEW.equals(intent.getAction())) return null;
+        consumedProjectIntent = intent;
+        Uri uri = intent.getData();
+        if (uri == null || !"content".equals(uri.getScheme()) || uri.getAuthority() == null
+                || (intent.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) return null;
+        String name = uri.getLastPathSegment();
+        if (!PROJECT_MIME.equals(intent.getType()) && (name == null
+                || !name.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(apex|apexzip|dawproj)")))
+            return null;
+        return uri.toString();
+    }
+
     // JUCE normalizes ACTION_CANCEL to mouseUp. Expose a genuine single-touch
     // lift only while JUCE dispatches it, without intercepting any event.
     private int apexReleasedPointer = -1;
@@ -325,6 +369,29 @@ def main() -> int:
     # Android 12+ requires an explicit exported launcher. An existing false
     # value also makes the home-screen entry unable to start this Activity.
     activity.set(f"{{{ANDROID_NS}}}exported", "true")
+    # Do not register APEX for generic ZIPs or unknown content. Legacy
+    # archives remain selectable in the in-app picker even with opaque URIs.
+    ns = f"{{{ANDROID_NS}}}"
+    provider_class = android_activity + "$ApexProjectProvider"
+    if not any(p.get(ns + "name") == provider_class for p in app.findall("provider")):
+        provider = ET.SubElement(app, "provider", {
+            ns + "name": provider_class, ns + "authorities": "${applicationId}.projectshare",
+            ns + "exported": "false", ns + "grantUriPermissions": "true"})
+        ET.SubElement(provider, "meta-data", {
+            ns + "name": "android.support.FILE_PROVIDER_PATHS", ns + "resource": "@xml/apex_project_paths"})
+    if not any(d.get(ns + "mimeType") == "application/vnd.xziel.apex"
+               for d in activity.findall("./intent-filter/data")):
+        for mime in ("application/vnd.xziel.apex", "application/octet-stream", "application/zip"):
+            view = ET.SubElement(activity, "intent-filter")
+            ET.SubElement(view, "action", {ns + "name": "android.intent.action.VIEW"})
+            ET.SubElement(view, "category", {ns + "name": "android.intent.category.DEFAULT"})
+            data = {ns + "scheme": "content", ns + "mimeType": mime}
+            if mime == "application/vnd.xziel.apex":
+                ET.SubElement(view, "data", data)
+            else:
+                for ext in ("apex", "apexzip", "dawproj"):
+                    ET.SubElement(view, "data", {**data, ns + "host": "*",
+                        ns + "pathPattern": r".*\\." + ext})
     # This comparison build uses an ephemeral signing key. Isolate its
     # storage so testing Apply never requires removing FullTest or Portrait.
     preview = {
@@ -377,6 +444,16 @@ def main() -> int:
                                      "com.xziel.apex.framecache",
                                      "com.xziel.apex.tunelivepreview"):
         activity.set(f"{{{ANDROID_NS}}}hardwareAccelerated", "true")
+    gradle = generated / "app/build.gradle"
+    if gradle.is_file():
+        config = gradle.read_text(encoding="utf-8")
+        if "androidx.core:core:" not in config:
+            gradle.write_text(config + "\ndependencies { implementation 'androidx.core:core:1.13.1' }\n",
+                              encoding="utf-8")
+    paths = generated / "app/src/main/res/xml/apex_project_paths.xml"
+    paths.parent.mkdir(parents=True, exist_ok=True)
+    paths.write_text('<paths><cache-path name="project" path="APEX-ProjectShares/" /></paths>\n',
+                     encoding="utf-8")
     tree.write(manifest, encoding="utf-8", xml_declaration=True)
     java.write_text(source, encoding="utf-8")
 

@@ -39,20 +39,42 @@ public:
     juce::Label* createSliderTextBox(juce::Slider& slider) override
     {
         auto* value = LookAndFeel_V4::createSliderTextBox(slider);
+        // The centred readout covers most of the dial on phones and is the
+        // entire visible Output control on desktop. Keep native tap-to-type.
+        value->addMouseListener(&slider, false);
         const bool primary = slider.getName()=="GAIN" || slider.getName()=="OUTPUT";
         value->setFont(juce::Font(juce::FontOptions(primary && slider.getTextBoxHeight()>=23 ? 18.0f : 11.0f,
                                                   primary ? juce::Font::bold : juce::Font::plain)));
         return value;
     }
 
+    static constexpr int captionHeight = 15;
+
     juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override
     {
         auto layout = LookAndFeel_V4::getSliderLayout(slider);
+        if (!slider.isRotary()) return layout;
+
+        // Include the caption in the hit area. At minimum phone sizes a
+        // stacked label used to leave just 6 px for the editable number.
+        auto body = slider.getLocalBounds().withTrimmedTop(captionHeight);
         if ((bool)slider.getProperties().getWithDefault("centreValue",false))
         {
-            layout.sliderBounds = slider.getLocalBounds();
-            layout.textBoxBounds = layout.sliderBounds.withSizeKeepingCentre(
-                juce::jmin(slider.getWidth(),102),slider.getTextBoxHeight());
+            layout.sliderBounds = body;
+            layout.textBoxBounds = body.withSizeKeepingCentre(
+                juce::jmin(body.getWidth(),102),juce::jmin(body.getHeight(),slider.getTextBoxHeight()));
+        }
+        else if (slider.getTextBoxPosition() == juce::Slider::TextBoxBelow
+                 && body.getHeight() < slider.getTextBoxHeight() + 24)
+        {
+            layout.sliderBounds = body.removeFromLeft(juce::jmin(26,body.getHeight(),body.getWidth()/3));
+            layout.textBoxBounds = body;
+        }
+        else
+        {
+            layout.sliderBounds.removeFromTop(captionHeight);
+            if (slider.getTextBoxPosition() == juce::Slider::TextBoxRight)
+                layout.textBoxBounds.setCentre(layout.textBoxBounds.getCentreX(),body.getCentreY());
         }
         return layout;
     }
@@ -350,7 +372,7 @@ public:
             auto output = area.removeFromRight(juce::jlimit(105,148,w/8));
             area.removeFromRight(gap);
             layoutSlider(gain_,gain.reduced(5,4),Slider::LinearVertical,Slider::TextBoxAbove,26);
-            layoutSlider(ceiling_,output.removeFromTop(54),Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxBelow,26,true);
+            layoutSlider(ceiling_,output.removeFromTop(54),Slider::RotaryVerticalDrag,Slider::TextBoxBelow,26,true);
             meters_ = output;
             loudness_ = meters_.withTrimmedTop(juce::jmax(0,meters_.getHeight()-46)).reduced(3,1);
         }
@@ -411,7 +433,8 @@ public:
         if (g.clipRegionIntersects(plot_.expanded(2))) paintPlot(g);
         if (g.clipRegionIntersects(meters_.expanded(2))) paintMeters(g);
         for (auto* slider : {&gain_,&ceiling_,&lookahead_,&attack_,&release_,&link_,&releaseLink_})
-            if (slider->isVisible()) caption(g,slider->getName(),*slider,slider==&gain_ || slider==&ceiling_);
+            if (slider->isVisible())
+                caption(g,slider->getName(),*slider,slider==&gain_ || slider==&ceiling_,slider->isRotary());
         draw(g,"STYLE",styleCaption_.toFloat(),10,muted);
         if (expanded_)
         {
@@ -451,7 +474,7 @@ private:
     void layoutSlider(juce::Slider& slider, juce::Rectangle<int> cell, juce::Slider::SliderStyle style,
                       juce::Slider::TextEntryBoxPosition pos, int textHeight, bool centred = false)
     {
-        cell.removeFromTop(15);
+        if (style == juce::Slider::LinearVertical) cell.removeFromTop(LimiterLookAndFeel::captionHeight);
         slider.setSliderStyle(style);
         slider.getProperties().set("centreValue",centred);
         const int textWidth = juce::jmin(104,pos==juce::Slider::TextBoxRight ? cell.getWidth()/2 : cell.getWidth());
@@ -463,8 +486,8 @@ private:
     {
         using juce::Slider;
         auto left = area.removeFromLeft(area.getWidth()/2);
-        layoutSlider(gain_,left,Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxBelow,25,true);
-        layoutSlider(ceiling_,area,Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxBelow,25,true);
+        layoutSlider(gain_,left,Slider::RotaryVerticalDrag,Slider::TextBoxBelow,25,true);
+        layoutSlider(ceiling_,area,Slider::RotaryVerticalDrag,Slider::TextBoxBelow,25,true);
     }
 
     void layoutShape(bool compact)
@@ -477,7 +500,7 @@ private:
             styleCaption_ = style.removeFromTop(17);
             style_.setBounds(style.removeFromTop(37));
             layoutSlider(link_,row.removeFromRight(row.getWidth()/4).reduced(2,3),
-                         Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxRight,22);
+                         Slider::RotaryVerticalDrag,Slider::TextBoxRight,22);
         }
         else
         {
@@ -489,7 +512,7 @@ private:
         autoRelease_.setBounds(autoCell.withSizeKeepingCentre(autoCell.getWidth(),juce::jmin(34,row.getHeight())));
         const int width = row.getWidth()/3;
         for (auto* slider : {&lookahead_,&attack_,&release_})
-            layoutSlider(*slider,row.removeFromLeft(width),Slider::RotaryHorizontalVerticalDrag,
+            layoutSlider(*slider,row.removeFromLeft(width),Slider::RotaryVerticalDrag,
                          desktop_ ? Slider::TextBoxRight : Slider::TextBoxBelow,compact ? 13 : 22);
     }
 
@@ -507,7 +530,7 @@ private:
                 at.x+controls_.getWidth()*col/columns,at.y+controls_.getHeight()*row/rows,
                 at.x+controls_.getWidth()*(col+1)/columns,at.y+controls_.getHeight()*(row+1)/rows).reduced(2,0);
             if (i==4 || i==5)
-                layoutSlider(*static_cast<Slider*>(items[i]),cell,Slider::RotaryHorizontalVerticalDrag,Slider::TextBoxBelow,15);
+                layoutSlider(*static_cast<Slider*>(items[i]),cell,Slider::RotaryVerticalDrag,Slider::TextBoxBelow,15);
             else
             {
                 if (i<4) cell.removeFromTop(14);
@@ -516,9 +539,11 @@ private:
         }
     }
 
-    void caption(juce::Graphics& g,const juce::String& text,const juce::Component& c,bool primary = false)
+    void caption(juce::Graphics& g,const juce::String& text,const juce::Component& c,
+                 bool primary = false, bool inside = false)
     {
-        draw(g,text,c.getBounds().translated(0,-15).withHeight(15).toFloat(),primary ? 12.0f : 10.0f,
+        constexpr int h = LimiterLookAndFeel::captionHeight;
+        draw(g,text,c.getBounds().translated(0,inside ? 0 : -h).withHeight(h).toFloat(),primary ? 12.0f : 10.0f,
              primary ? ink : muted,juce::Justification::centred,primary);
     }
 
@@ -765,12 +790,13 @@ private:
                double low,double high,double interval,bool vertical)
     {
         slider.setName(name);
-        slider.setTooltip(name+" (drag to adjust, or tap the value to type)");
-        slider.setScrollWheelEnabled(false);
+        slider.setTooltip(name+" (drag up/down or scroll to adjust, tap the value to type)");
+        slider.setScrollWheelEnabled(true);
+        slider.setViewportIgnoreDragFlag(true);
         slider.setMouseDragSensitivity(180);
         slider.setDoubleClickReturnValue(true,param(index).toUnits(param(index).getDefaultValue()));
         slider.setSliderStyle(vertical?juce::Slider::LinearVertical
-                                      :juce::Slider::RotaryHorizontalVerticalDrag);
+                                      :juce::Slider::RotaryVerticalDrag);
         slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,73,23);
         slider.setRange(low,high,interval);
         slider.setColour(juce::Slider::thumbColourId,juce::Colour(0xffee87bb));
@@ -852,7 +878,7 @@ private:
         // Detached editors can still render host previews and follow automation.
         if (getParentComponent() != nullptr && !isShowing()) return;
         auto reflect=[this](juce::Slider& slider,int i){
-            if (slider.isMouseButtonDown()) return;
+            if (slider.isMouseButtonDown(true)) return;
             for (auto* child : slider.getChildren())
                 if (auto* label = dynamic_cast<juce::Label*>(child); label && label->isBeingEdited())
                     return;

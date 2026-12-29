@@ -77,7 +77,7 @@ private:
 // APEX-native version of the quick dynamic range ring surrounding Gain.
 // Drag the OUTER ring to write the existing hosted per-band Range parameter;
 // drag the inner knob normally to change static gain. No audio-thread calls.
-class ApexQ4DynamicGainDial final : public juce::Slider
+class ApexQ4DynamicGainDial final : public ::DAW::DialSlider
 {
 public:
     std::function<void()> onRangeBegin, onRangeEnd, onRangeClear;
@@ -139,6 +139,7 @@ public:
                          const juce::MouseWheelDetails& wheel) override
     {
         if (isOnRangeRing (e.position)
+            && std::abs (wheel.deltaX) <= std::abs (wheel.deltaY)
             && std::abs (wheel.deltaY) > 1.0e-6f)
         {
             if (onRangeBegin) onRangeBegin();
@@ -148,7 +149,7 @@ public:
             if (onRangeEnd) onRangeEnd();
             return;
         }
-        juce::Slider::mouseWheelMove (e, wheel);
+        ::DAW::DialSlider::mouseWheelMove (e, wheel);
     }
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
@@ -1963,7 +1964,7 @@ private:
         juce::Slider::SliderLayout getSliderLayout (juce::Slider& slider) override
         {
             auto layout = juce::LookAndFeel_V4::getSliderLayout (slider);
-            if (slider.getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag
+            if (slider.getSliderStyle() == juce::Slider::RotaryVerticalDrag
                 && layout.sliderBounds.getHeight() < 64 && slider.getWidth() >= minInlineDialWidth)
             {
                 const int width = std::min (slider.getWidth() - 32, slider.getTitle() == "Q" ? 66 : 86);
@@ -2178,7 +2179,7 @@ private:
         output_.setComponentID ("peq.output.gain");
         output_.setTitle ("Output Gain");
         output_.setTooltip ("Output gain in dB. Double-tap to reset to 0 dB.");
-        output_.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        output_.setSliderStyle (juce::Slider::RotaryVerticalDrag);
         output_.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
         // Match the continuous hosted parameter. A decimal step measured from
         // -36 can round a double-tap reset just off zero on fused multiply-add.
@@ -2209,7 +2210,7 @@ private:
     void setupDial (juce::Slider& slider,
                     BandParameterOffset offset, const char* title)
     {
-        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        slider.setSliderStyle (juce::Slider::RotaryVerticalDrag);
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 96, 21);
         slider.setMouseDragSensitivity (220);
         slider.setRange (0.0, 1.0);
@@ -4015,7 +4016,7 @@ private:
     ApexQ4SoloHold soloHold_;
     ::DAW::NativeParameterSlider output_;
     bool outputGesture_ = false;
-    juce::Slider freq_, q_;
+    ::DAW::DialSlider freq_, q_;
     ApexQ4DynamicGainDial gain_;
     std::array<juce::Slider, 4> dynamicSliders_ {};
     std::array<juce::Label, 4> dynamicNames_ {};

@@ -66,6 +66,7 @@
 namespace apex { namespace vocaltune {
 
 class ApexTuneSessionCore;
+class ApexTuneEditorComponent;
 struct ApexTuneSourceScan;
 
 class ApexTuneIntegrationCore
@@ -119,9 +120,13 @@ public:
         TunedAudioRead render;
         int cachedRenderVersion = -1;
     };
-    bool captureEditSnapshot (const juce::String& clipId, EditSnapshot& out) const;
+    // Supplied only by the project host. Transfer plug-ins have no clip identity.
+    std::function<void(EditSnapshot, ApexTuneEditorComponent&)> onReplaceClip;
+    bool captureEditSnapshot (const juce::String& clipId, EditSnapshot& out,
+                              bool allowOpenEditor = false) const;
     bool restoreEditSnapshot (const juce::String& clipId, const EditSnapshot& snapshot);
-    bool matchesEditSnapshot (const juce::String& clipId, const EditSnapshot& snapshot) const;
+    bool matchesEditSnapshot (const juce::String& clipId, const EditSnapshot& snapshot,
+                              bool allowOpenEditor = false) const;
     // Clone only to an unused ID; do not overwrite a session or newer edits.
     bool cloneEditSnapshotForSplit (const juce::String& sourceId, const juce::String& destinationId,
                                     const EditSnapshot& snapshot);
@@ -234,7 +239,9 @@ private:
                            std::shared_ptr<const ApexTuneSourceScan> scan);
     void attachSessionCallbacks (ApexTuneSessionCore& session);
     void changeSource(const juce::String& id, bool local, bool keepPrevious=true);
-    void renderForSession (ApexTuneSessionCore& session);
+    void requestReplacement(ApexTuneSessionCore& session);
+    void replaceRenderedClip(ApexTuneSessionCore& session);
+    void renderForSession (ApexTuneSessionCore& session, bool replaceWhenReady = false);
     void handleSessionStateModified (ApexTuneSessionCore& session);
     void handleSessionRenderRequested (ApexTuneSessionCore& session);
     void handleSessionBypassChanged (ApexTuneSessionCore& session, bool bypassed);

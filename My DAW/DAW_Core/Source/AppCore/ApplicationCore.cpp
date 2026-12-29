@@ -11,6 +11,7 @@
 #include "../VocalTuneCore/IApexTuneEngineAdapter.h"
 #include "../VocalTuneUI/ApexTuneEditorComponent.h"
 #include "../VocalTuneCore/ApexTuneIntegrationCore.h"
+#include "../VocalTuneCore/ApexTuneReplaceClip.h"
 #include "../PluginScanCore/PluginScanAuditLogCore.h"
 #include "../Automation/AutomationLaneStoreCore.h"
 #include <unordered_map>
@@ -415,6 +416,54 @@ void ApplicationCore::initialize()
     };
     vocalTuneEngineAdapter_ = std::make_unique<ApplicationCoreVocalTuneAdapter>(*this);
     vocalTuneIntegration_ = std::make_unique<apex::vocaltune::ApexTuneIntegrationCore>(*vocalTuneEngineAdapter_);
+    vocalTuneIntegration_->onReplaceClip = [this, owner = std::weak_ptr<int>(vocalTuneOwner_)]
+        (ApexTuneReplaceClip::Snapshot snapshot, apex::vocaltune::ApexTuneEditorComponent& editor)
+    {
+        if (owner.expired()) return;
+        const auto canEdit = [this, owner]
+        {
+            return !owner.expired() && !projectStateRestoreSuspensionActive_.load()
+                && !isOfflineRendering_.load() && !getTransport().isRecording()
+                && !getRecordingEngine().isRecording();
+        };
+        if (!canEdit())
+        {
+            vocalTuneEngineAdapter_->showError("Replace Clip", "Finish recording or exporting before replacing a clip.");
+            return;
+        }
+        editor.setWritingClip(true);
+        juce::Component::SafePointer<apex::vocaltune::ApexTuneEditorComponent> safe(&editor);
+        vocalTuneEngineAdapter_->scheduleBackgroundJob([this, snapshot = std::move(snapshot), safe, canEdit]() mutable
+        {
+            const auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                .getChildFile("DAW_Core").getChildFile("Media").getChildFile("Vocal Tune");
+            std::shared_ptr<ApexTuneReplaceClip::Prepared> prepared;
+            try { prepared = ApexTuneReplaceClip::prepare(snapshot, folder); }
+            catch (const std::exception&) { /* Report allocation or decoder failures below. */ }
+            vocalTuneEngineAdapter_->postToMessageThread(
+                [this, safe, snapshot = std::move(snapshot), prepared = std::move(prepared), canEdit]() mutable
+                {
+                    if (!safe) return;
+                    safe->setWritingClip(false);
+                    if (!safe->isShowing()) return;
+                    if (!prepared)
+                    {
+                        vocalTuneEngineAdapter_->showError("Replace Clip",
+                            "Could not save and verify the tuned audio. Check storage space. The clip is unchanged.");
+                        return;
+                    }
+                    auto command = std::make_unique<ApexTuneReplaceClip>(*clipManager_, audioFileManager_,
+                        *vocalTuneIntegration_, std::move(snapshot), std::move(prepared), canEdit, [this]
+                        {
+                            tuneAudition().stop();
+                            markProjectDirty("vocal_tune_replace_clip");
+                        });
+                    if (!CommandManager::getInstance().executeChecked(std::move(command)))
+                        vocalTuneEngineAdapter_->showError("Replace Clip",
+                            "The clip changed or is busy. Review the tuning and try again.");
+                });
+        });
+    };
     appendStartupTrace("initialize.core-subsystems.ready");
 
     // Project manager — wired to all serializable subsystems

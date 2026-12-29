@@ -80,7 +80,7 @@ public:
         {
             auto& knob=knobs_[static_cast<size_t>(i)];
             knob.setName(captions[i]);
-            knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
             knob.setTextBoxStyle(juce::Slider::TextBoxBelow,false,132,28);
             knob.setRange(minValue[i],maxValue[i],i==1?0.01:(i==0?0.1:1.0));
             if(i==0) knob.setTextValueSuffix(" ms");

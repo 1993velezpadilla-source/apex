@@ -3,6 +3,9 @@
 #include <array>
 #include <optional>
 #include "FilePublicationCore.h"
+#if JUCE_ANDROID
+ #include "AndroidSharedDocument.h"
+#endif
 
 namespace DAW
 {
@@ -19,9 +22,9 @@ namespace ios
 struct ProjectDocumentIO final
 {
     enum class SaveTarget { chooseLocation, existingLocal, existingProvider };
-    static constexpr SaveTarget targetForSave(bool hasFile, bool hasProvider, bool unpackedArchive, bool recovered)
+    static constexpr SaveTarget targetForSave(bool hasFile, bool hasProvider, bool needsMigration, bool recovered)
     {
-        if (!hasFile || unpackedArchive || recovered) return SaveTarget::chooseLocation;
+        if (!hasFile || needsMigration || recovered) return SaveTarget::chooseLocation;
         return hasProvider ? SaveTarget::existingProvider : SaveTarget::existingLocal;
     }
 
@@ -36,7 +39,7 @@ struct ProjectDocumentIO final
     {
         const auto projects = apex.getChildFile("Projects");
         const auto parent = local.getParentDirectory();
-        if (parent.getParentDirectory() != projects || !local.hasFileExtension("dawproj")) return {};
+        if (parent.getParentDirectory() != projects || !local.hasFileExtension("dawproj;apex;apexzip;zip")) return {};
         return apex.getChildFile("DocumentOrigins").getChildFile(parent.getFileName() + ".xml");
     }
 
@@ -110,7 +113,7 @@ struct ProjectDocumentIO final
         if (url.getScheme() == "content")
         {
             const auto doc = juce::AndroidDocument::fromDocument(url);
-            return doc ? doc.createInputStream() : nullptr;
+            return doc ? doc.createInputStream() : AndroidSharedDocument::open(url);
         }
        #endif
         auto input = url.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress));
@@ -125,8 +128,10 @@ struct ProjectDocumentIO final
         if (url.getScheme() == "content")
         {
             const auto doc = juce::AndroidDocument::fromDocument(url);
-            return doc ? juce::File::createLegalFileName(doc.getInfo().getName()) : juce::String();
+            if (doc) return juce::File::createLegalFileName(doc.getInfo().getName());
         }
+       #else
+        if (url.isLocalFile()) return juce::File::createLegalFileName(url.getLocalFile().getFileName());
        #endif
         return juce::File::createLegalFileName(url.getFileName());
     }

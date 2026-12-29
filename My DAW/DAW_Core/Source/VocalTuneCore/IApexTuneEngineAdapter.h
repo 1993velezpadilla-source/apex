@@ -132,6 +132,16 @@ public:
     //  Current transport/playhead sample position for editor display. Returning
     //  a negative value hides the editor playhead.
     // -------------------------------------------------------------------------
+    virtual void confirmClipReplacement(juce::Component& editor, const juce::String& message,
+                                        std::function<void(bool)> done)
+    {
+        const auto options = juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withAssociatedComponent(&editor)
+            .withTitle("Replace Clip").withMessage(message)
+            .withButton("Replace Clip").withButton("Cancel");
+        juce::AlertWindow::showAsync(options, [done = std::move(done)](int result) { done(result == 1); });
+    }
     virtual void closeForShutdown() {}
     virtual void closeProjectEditors() {}
     virtual void revealEditor(juce::Component& child) { child.getTopLevelComponent()->toFront(true); }

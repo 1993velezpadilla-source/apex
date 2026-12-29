@@ -8,7 +8,7 @@
 
 namespace DAW
 {
-// .apexzip: a ZIP envelope containing project.dawproj, a versioned manifest,
+// .apex (formerly .apexzip) is a ZIP envelope containing project.dawproj, a versioned manifest,
 // and unmodified media. Plugin identities/state stay in the existing project XML.
 // All work here is non-realtime, on a document worker after GUI state capture.
 struct PortableProjectCore final
@@ -86,6 +86,11 @@ struct PortableProjectCore final
         juce::int64 total = 0;
         std::function<bool(juce::ValueTree)> collect = [&](juce::ValueTree node)
         {
+            if (node.hasType("AudioClip") && node.getProperty("sourceFile").toString().isEmpty())
+            {
+                error = "An audio clip has no source file. Relink its audio before saving.";
+                return false;
+            }
             // Includes inactive playlist takes and Vocal Tune source references.
             if (node.hasProperty("sourceFile"))
             {
@@ -97,6 +102,7 @@ struct PortableProjectCore final
                     {
                         if (!juce::File::isAbsolutePath(path)) { error = "Unresolved media: " + path; return false; }
                         juce::File file(path);
+                        if (file == destination) { error = "Cannot overwrite a project audio source."; return false; }
                         if (!file.existsAsFile() || file.getSize() <= 0) { error = "Missing or empty media: " + path; return false; }
                         total += file.getSize();
                         if (total > maxExpandedBytes || assets.size() >= maxEntries - 2)
@@ -147,8 +153,24 @@ struct PortableProjectCore final
         return valid && publishFileTransactionally(temp.getFile(), destination, error);
     }
 
+    // An open project, Undo and recovery can all reference extracted audio.
+    // Keep verified audio in private storage, reusing identical source bytes on
+    // every open. Never replace an existing source or trust a checksum alone.
+    static bool openDocument(const juce::File& archive, juce::ValueTree& state, juce::String& error,
+                             const juce::File& root = ProjectDocumentIO::storageRoot())
+    {
+        const auto store = root.getChildFile("PackageMedia");
+        if (store.isSymbolicLink() || store.createDirectory().failed())
+        { error = "Cannot create the project media folder."; return false; }
+        const auto folder = store.getChildFile(".open-" + juce::Uuid().toString());
+        juce::File ignored;
+        if (!unpack(archive, folder, ignored, error, &state)) return false;
+        folder.deleteRecursively();
+        return true;
+    }
+
     static bool unpack(const juce::File& archive, const juce::File& folder,
-                       juce::File& project, juce::String& error)
+                       juce::File& project, juce::String& error, juce::ValueTree* workingState = nullptr)
     {
         juce::ZipFile zip(archive);
         if (zip.getNumEntries() < 2 || zip.getNumEntries() > maxEntries)
@@ -202,6 +224,31 @@ struct PortableProjectCore final
                 || asset.getProperty("checksum").toString().isEmpty()
                 || checksum(folder.getChildFile(localEntryName(path))) != asset.getProperty("checksum").toString()) return fail("Package media does not match its manifest.");
         }
+        std::map<juce::String, juce::File> sources;
+        for (auto asset : manifest)
+        {
+            const auto path = asset.getProperty("path").toString();
+            const auto extracted = folder.getChildFile(localEntryName(path));
+            if (!workingState) { sources.emplace(path, extracted); continue; }
+            // The manifest value has already been checked against actual bytes.
+            const auto group = folder.getParentDirectory().getChildFile(asset.getProperty("checksum").toString());
+            if (group.isSymbolicLink() || group.createDirectory().failed()) return fail("Could not create project media storage.");
+            auto stored = group.getChildFile(extracted.getFileName());
+            if (stored.isSymbolicLink()) return fail("Invalid project media path.");
+            if (stored.exists())
+            {
+                auto a = extracted.createInputStream();
+                auto b = stored.createInputStream();
+                if (a && b && extracted.getSize() == stored.getSize() && ProjectDocumentIO::equal(*a,*b))
+                {
+                    sources.emplace(path, stored);
+                    continue;
+                }
+                stored = stored.getNonexistentSibling();
+            }
+            if (!extracted.moveFileTo(stored)) return fail("Could not keep project audio.");
+            sources.emplace(path, stored);
+        }
         auto state = juce::ValueTree::fromXml(*xml);
         std::function<bool(juce::ValueTree)> resolve = [&](juce::ValueTree node)
         {
@@ -214,13 +261,14 @@ struct PortableProjectCore final
                 if (path.isNotEmpty())
                 {
                     if (media.count(path) == 0) return false;
-                    node.setProperty("sourceFile", folder.getChildFile(localEntryName(path)).getFullPathName(), nullptr);
+                    node.setProperty("sourceFile", sources.at(path).getFullPathName(), nullptr);
                 }
             }
             for (auto child : node) if (!resolve(child)) return false;
             return true;
         };
         if (!resolve(state)) return fail("Package contains a media reference outside its manifest.");
+        if (workingState) { *workingState = std::move(state); return true; }
         project = folder.getChildFile(archive.getFileNameWithoutExtension() + ".dawproj");
         if (!state.createXml()->writeTo(project)) return fail("Could not prepare extracted project.");
         return true;

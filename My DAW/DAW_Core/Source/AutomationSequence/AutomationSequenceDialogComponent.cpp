@@ -2,6 +2,7 @@
 // AutomationSequenceDialogComponent.cpp  — v3 (Playground edition)
 // APEX · Create Sequence  |  Source/AutomationSequence/
 // ============================================================
+#include "../BubblegumKnobCore/DialSlider.h"
 #include "../UICore/ApexSelectionSheet.h"
 #include "AutomationSequenceDialogComponent.h"
 #include <random>
@@ -965,8 +966,8 @@ AutomationSequenceDialogComponent::makeKnob(const juce::String& name,
                                              double mn, double mx, double def)
 {
     LabeledKnob k;
-    k.slider = std::make_unique<juce::Slider>(
-        juce::Slider::RotaryHorizontalVerticalDrag,
+    k.slider = std::make_unique<::DAW::DialSlider>(
+        juce::Slider::RotaryVerticalDrag,
         juce::Slider::NoTextBox);
     k.slider->setRange(mn, mx);
     k.slider->setValue(def, juce::dontSendNotification);

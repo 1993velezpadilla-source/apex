@@ -1,4 +1,5 @@
 #pragma once
+#include "../BubblegumKnobCore/DialSlider.h"
 #include "../UICore/GraphicsQuality.h"
 #include "../UICore/VisualRepaint.h"
 #include "../UICore/ApexInstrumentSkin.h"
@@ -9,7 +10,7 @@ public:
     explicit Editor(Processor& p):AudioProcessorEditor(&p),proc(p),skin(juce::Colour(p.design.accent)),
         amountBind(p.state,"amount",amount),trimBind(p.state,"trim",trim),diffBind(p.state,"difference",diff),bypassBind(p.state,"bypass",bypass) {
         setOpaque(true);setLookAndFeel(&skin);
-        amount.setName(p.design.action);amount.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        amount.setName(p.design.action);amount.setSliderStyle(juce::Slider::RotaryVerticalDrag);
         amount.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
         trim.setName("Output gain");trim.setSliderStyle(juce::Slider::LinearHorizontal);
         trim.setColour(juce::Slider::textBoxTextColourId,juce::Colours::white);
@@ -100,7 +101,7 @@ public:
 private:
     DAW::graphics::VisualRepaint paintClock;
     Processor& proc;APEX::UI::InstrumentSkin skin;
-    juce::Slider amount,trim;juce::ToggleButton diff,bypass;
+    ::DAW::DialSlider amount;juce::Slider trim;juce::ToggleButton diff,bypass;
     juce::AudioProcessorValueTreeState::SliderAttachment amountBind,trimBind;
     juce::AudioProcessorValueTreeState::ButtonAttachment diffBind,bypassBind;
     juce::Rectangle<int> header,dialBox,screen,knobLabel,gainLabel;

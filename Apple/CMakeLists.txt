@@ -97,8 +97,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     target_link_libraries(APEX PRIVATE "-framework AVFoundation")
     get_filename_component(entry "${core}/Source/Main.cpp" ABSOLUTE)
     set_source_files_properties("${entry}" PROPERTIES LANGUAGE OBJCXX)
-    target_compile_definitions(APEX PRIVATE JUCE_PLUGINHOST_VST3=0 APEX_IOS_FILES_DELEGATE=1)
+    target_compile_definitions(APEX PRIVATE JUCE_PLUGINHOST_VST3=0 APEX_IOS_FILES_DELEGATE=1 JUCE_CONTENT_SHARING=1)
 else()
+    target_sources(APEX PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ProjectShare.mm")
     target_compile_definitions(APEX PRIVATE JUCE_PLUGINHOST_VST3=1)
     add_custom_command(TARGET APEX POST_BUILD
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/link_audio/package_tools.py"

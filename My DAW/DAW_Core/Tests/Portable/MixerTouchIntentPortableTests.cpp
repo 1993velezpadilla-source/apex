@@ -15,22 +15,22 @@ int main()
             for (int ms : { 0, 16, 80, 149, 150, 180, 500, 1500 })
             {
                 // Neither a slow start nor a direction reversal edits a pan
-                // once the contact was a vertical or diagonal navigation.
-                for (int x = -10; x <= 10; ++x)
+                // once the contact was a horizontal or diagonal navigation.
+                for (int y = -10; y <= 10; ++y)
                 {
                     Pan gesture;
                     VERIFY(gesture.move(2, -3, 1, true, portrait) == Mode::pending);
-                    VERIFY(gesture.move(x, 11 * sign, ms, true, portrait) == Mode::scroll);
-                    VERIFY(gesture.move(90, 0, ms + 420, true, portrait) == Mode::scroll);
+                    VERIFY(gesture.move(11 * sign, y, ms, true, portrait) == Mode::scroll);
+                    VERIFY(gesture.move(0, 90, ms + 420, true, portrait) == Mode::scroll);
                     VERIFY(gesture.panDelta(90) == 0);
                     VERIFY(!gesture.cleanTap(0, 0));
                 }
 
                 Pan drag;
-                const bool intended = portrait || ms >= Pan::holdMs;
-                VERIFY(drag.move(sign * 14, 2, ms, true, portrait) == (intended ? Mode::pan : Mode::scroll));
-                VERIFY(drag.panDelta(sign * 14) == (intended ? sign * 7 : 0));
-                VERIFY(drag.move(sign * 30, 140, ms + 250, true, portrait) == (intended ? Mode::pan : Mode::scroll));
+                const bool intended = !portrait || ms >= Pan::holdMs;
+                VERIFY(drag.move(2, sign * 14, ms, true, portrait) == (intended ? Mode::pan : Mode::scroll));
+                VERIFY(drag.panDelta(sign * 14) == (intended ? -sign * 7 : 0));
+                VERIFY(drag.move(140, sign * 30, ms + 250, true, portrait) == (intended ? Mode::pan : Mode::scroll));
                 VERIFY(!drag.cleanTap(0, 0));
                 drag.cancel();
                 VERIFY(drag.move(45, 0, 900, true, portrait) == Mode::cancelled);

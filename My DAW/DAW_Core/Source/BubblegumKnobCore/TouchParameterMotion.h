@@ -9,7 +9,7 @@ namespace DAW
 class TouchParameterMotion
 {
 public:
-    enum class Axis { horizontal, vertical, either };
+    enum class Axis { horizontal, vertical };
 
     void start(float x, float y, Axis axis) noexcept
     {
@@ -27,17 +27,13 @@ public:
         const float dx = x - startX_;
         const float dy = startY_ - y;
         if (!std::isfinite(dx) || !std::isfinite(dy)) return 0.f;
+        const float along = axis_ == Axis::horizontal ? dx : dy;
         if (!active_)
         {
-            const auto chosen = axis_ != Axis::either ? axis_
-                : (std::abs(dx) > std::abs(dy) ? Axis::horizontal : Axis::vertical);
-            const auto along = chosen == Axis::horizontal ? dx : dy;
             if (std::abs(along) <= slop) return 0.f;
-            axis_ = chosen;
             previous_ = std::copysign(slop, along);
             active_ = true;
         }
-        const float along = axis_ == Axis::horizontal ? dx : dy;
         const float across = axis_ == Axis::horizontal ? dy : dx;
         const float delta = along - previous_;
         previous_ = along;
@@ -50,7 +46,7 @@ public:
 private:
     static constexpr float slop = 5.f;
     float startX_ = 0, startY_ = 0, previous_ = 0;
-    Axis axis_ = Axis::either;
+    Axis axis_ = Axis::vertical;
     bool active_ = false;
 };
 }

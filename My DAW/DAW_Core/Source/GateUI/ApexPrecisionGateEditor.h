@@ -147,7 +147,7 @@ public:
         content_.addAndMakeVisible(history_);
         for(int i=0;i<9;++i){
             auto& knob=knobs_[(size_t)i];
-            knob.setName(labels_[i]);knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            knob.setName(labels_[i]);knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
             skin_.prepareDial(knob);knob.setViewportIgnoreDragFlag(true);
             knob.setTextBoxStyle(juce::Slider::TextBoxBelow,false,100,24);
             content_.addAndMakeVisible(knob);

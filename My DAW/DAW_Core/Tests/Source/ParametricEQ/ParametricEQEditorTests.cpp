@@ -1914,7 +1914,7 @@ private:
                 if (sizeCase.width >= 900 && sizeCase.height >= 500)
                 {
                     expect (dial->getSliderStyle()
-                            == juce::Slider::RotaryHorizontalVerticalDrag,
+                            == juce::Slider::RotaryVerticalDrag,
                             "floating HUD uses real interactive APEX rotary dial");
                     expect (dial->getHeight() >= 110,
                             "floating dial stays legible and touch safe");

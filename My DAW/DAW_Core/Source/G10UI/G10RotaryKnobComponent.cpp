@@ -16,9 +16,8 @@ constexpr float kFineWheelSensitivity = 0.025f / (kTrimMaxDb - kTrimMinDb);
 float normalizedWheelDelta (const juce::MouseEvent& e,
                             const juce::MouseWheelDetails& wheel) noexcept
 {
-    float amount = std::abs (wheel.deltaX) > std::abs (wheel.deltaY)
-        ? -wheel.deltaX
-        : wheel.deltaY;
+    if (std::abs (wheel.deltaX) > std::abs (wheel.deltaY)) return 0.0f;
+    float amount = wheel.deltaY;
 
     if (wheel.isReversed)
         amount = -amount;

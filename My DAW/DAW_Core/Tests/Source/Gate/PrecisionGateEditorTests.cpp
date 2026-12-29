@@ -35,7 +35,7 @@ public:
                 auto* knob=editor->getControl(i);
                 expect(knob!=nullptr,"control exists");
                 if(knob==nullptr)continue;
-                expect(knob->getSliderStyle()==juce::Slider::RotaryHorizontalVerticalDrag,"rotary gesture");
+                expect(knob->getSliderStyle()==juce::Slider::RotaryVerticalDrag,"rotary gesture");
                 expect(knob->getWidth()>=65 && knob->getHeight()>0,"control remains visible at "+caption);
                 if(size.second>=400 || size.first>=600 && size.second>=300)
                     expect(knob->getHeight()>=42,"usable control in the supported phone layout at "+caption);

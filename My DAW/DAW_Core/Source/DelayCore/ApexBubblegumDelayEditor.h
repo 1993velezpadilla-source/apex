@@ -155,7 +155,7 @@ private:
     {
         auto& s=knobs_[slot]; auto& p=processor_.getParameterAt(parameter);
         s.setName(p.getName(128));
-        s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setSliderStyle(juce::Slider::RotaryVerticalDrag);
         s.setTextBoxStyle(juce::Slider::TextBoxBelow,false,100,24);
         s.setRange(low,high,step);
         s.setValue(initial,juce::dontSendNotification);

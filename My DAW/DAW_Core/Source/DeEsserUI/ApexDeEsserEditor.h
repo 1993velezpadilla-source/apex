@@ -205,7 +205,7 @@ public:
         {
             auto& knob = knobs[size_t(i)];
             knob.setName(labels[i]);
-            knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
             skin.prepareDial(knob);
             knob.setViewportIgnoreDragFlag(true);
             addAndMakeVisible(knob);

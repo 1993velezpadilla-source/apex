@@ -115,8 +115,37 @@ class ImmersiveManifestTests(unittest.TestCase):
                 self.assertCountEqual(changes, required.union(previous))
                 self.assertEqual(patched.get(f"{{{ANDROID_NS}}}exported"),
                                  "true")
+                ns = f"{{{ANDROID_NS}}}"
+                providers = [node for node in root.findall("./application/provider")
+                             if node.get(ns + "authorities") == "${applicationId}.projectshare"]
+                self.assertEqual(len(providers), 1)
+                provider = providers[0]
+                self.assertEqual(provider.get(ns + "name"), bundle + ".ApexImmersiveActivity$ApexProjectProvider")
+                self.assertEqual(provider.get(ns + "exported"), "false")
+                self.assertEqual(provider.get(ns + "grantUriPermissions"), "true")
+                self.assertEqual(provider.find("meta-data").get(ns + "resource"), "@xml/apex_project_paths")
+                paths = ET.parse(generated / "app/src/main/res/xml/apex_project_paths.xml").getroot()
+                self.assertEqual([(p.tag, p.get("path")) for p in paths],
+                                 [("cache-path", "APEX-ProjectShares/")])
+                project_types = [d for f in patched.findall("intent-filter")
+                                 if any(a.get(ns + "name") == "android.intent.action.VIEW"
+                                        for a in f.findall("action")) for d in f.findall("data")]
+                self.assertEqual(len(project_types), 7)
+                self.assertTrue(all(d.get(ns + "scheme") == "content" for d in project_types))
+                self.assertEqual([d.get(ns + "mimeType") for d in project_types
+                                  if d.get(ns + "pathPattern") is None], ["application/vnd.xziel.apex"])
+                self.assertEqual({d.get(ns + "pathPattern") for d in project_types
+                                  if d.get(ns + "mimeType") == "application/octet-stream"},
+                                 {r".*\\.apex", r".*\\.apexzip", r".*\\.dawproj"})
                 self.assertTrue(java.is_file())
                 source = java.read_text(encoding="utf-8")
+                self.assertIn("Intent.createChooser(send", source)
+                self.assertIn("send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)", source)
+                self.assertNotIn("Intent.FLAG_GRANT_WRITE_URI_PERMISSION", source)
+                self.assertIn("intent == consumedProjectIntent", source)
+                gradle_config = generated / "app/build.gradle"
+                if gradle_config.is_file():
+                    self.assertEqual(gradle_config.read_text().count("androidx.core:core:"), 1)
                 self.assertIn("WindowInsetsController", source)
                 self.assertIn("public int apexReleasedPointerId()", source)
                 self.assertIn("action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1", source)

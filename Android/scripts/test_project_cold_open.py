@@ -1,5 +1,6 @@
 """Open full six-source projects via Android DocumentsUI after process death."""
 import argparse
+import io
 import os
 from pathlib import Path
 import re
@@ -89,7 +90,8 @@ def make_inputs(folder, package):
         archive.writestr("manifest.xml", ET.tostring(manifest))
     adb("shell", "chown", "-R", f"{uid}:{uid}", app_home+"/files/APEX")
     adb("shell", "restorecon", "-RF", app_home+"/files/APEX")
-    for name in ("ColdSession", "ColdTransfer.apexzip"):
+    (folder/"Vocal.apex").write_bytes((folder/"ColdTransfer.apexzip").read_bytes())
+    for name in ("ColdSession", "ColdTransfer.apexzip", "Vocal.apex"):
         adb("push", str(folder/name), "/sdcard/Download/"+name)
         adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
             "-d", "file:///sdcard/Download/"+name)
@@ -192,19 +194,31 @@ def main():
             make_inputs(Path(temporary), package)
             exercise(package, "ColdTransfer.apexzip", evidence)
             exercise(package, "ColdSession", evidence)
+            exercise(package, "Vocal.apex", evidence)
             # Save through APEX's normal shortcut into the selected content URI.
             # Check for serialized state absent from the input before stopping it.
             adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_S")
             def saved():
-                source = adb("exec-out", "cat", "/sdcard/Download/ColdSession", binary=True)
+                source = adb("exec-out", "cat", "/sdcard/Download/Vocal.apex", binary=True)
                 try:
-                    root = ET.fromstring(source)
-                except ET.ParseError:
+                    with zipfile.ZipFile(io.BytesIO(source)) as package_file:
+                        root = ET.fromstring(package_file.read("project.dawproj"))
+                        assets = ET.fromstring(package_file.read("manifest.xml"))
+                        if len(assets) != 6 or package_file.testzip() is not None:
+                            return False
+                        if any(clip.get("sourceFile") not in package_file.namelist()
+                               for clip in root.findall("./Clips/AudioClip")):
+                            return False
+                except (ET.ParseError, KeyError, zipfile.BadZipFile, EOFError):
                     return False
                 return root.get("savedAt") and len(root.findall("./Clips/AudioClip")) == 6
             wait(saved, 25, "real Save through the Android document provider")
-            exercise(package, "ColdSession", evidence)
-            original = adb("exec-out", "cat", "/sdcard/Download/ColdSession", binary=True)
+            # A fresh sandbox after a device update must not need any old
+            # recordings, extracted audio or private document mirror.
+            adb("shell", "am", "force-stop", package)
+            adb("shell", "pm", "clear", package)
+            exercise(package, "Vocal.apex", evidence)
+            original = adb("exec-out", "cat", "/sdcard/Download/Vocal.apex", binary=True)
             # Add a track through the production command, then leave for Settings.
             adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_T")
             adb("shell", "am", "start", "-a", "android.settings.SETTINGS")
@@ -217,7 +231,7 @@ def main():
                 xml = ET.fromstring(adb("exec-out", "cat", saved, binary=True))
                 return len(xml.findall("./Tracks/Track")) == 11 and len(xml.findall("./Clips/AudioClip")) == 6
             wait(checkpoint, 20, "the unsaved 11th track and six clips in the background checkpoint")
-            assert original == adb("exec-out", "cat", "/sdcard/Download/ColdSession", binary=True)
+            assert original == adb("exec-out", "cat", "/sdcard/Download/Vocal.apex", binary=True)
             adb("shell", "am", "force-stop", package)
             adb("shell", "wm", "user-rotation", "lock", "0")
             adb("logcat", "-c")

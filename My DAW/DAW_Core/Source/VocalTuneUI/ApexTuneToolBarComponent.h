@@ -39,6 +39,17 @@ public:
     std::function<void ()>      onSnapToScaleClicked;
     void setFollowProject(bool linked) { projectButton_.setToggleState(linked,juce::dontSendNotification); }
     std::function<void ()>      onRenderClicked;
+    void setReplaceClipAction(std::function<void()> action)
+    {
+        replaceButton_.onClick = std::move(action);
+        replaceButton_.setVisible(bool(replaceButton_.onClick));
+        resized();
+    }
+    void setWritingClip(bool busy)
+    {
+        replaceButton_.setEnabled(!busy);
+        resized();
+    }
     std::function<void (bool)>  onBypassToggled;
     std::function<void ()>      onGestureStarted;
     std::function<void ()>      onGestureEnded;
@@ -154,6 +165,7 @@ private:
     Action presetButton_ { "Presets" };
     Action snapButton_   { "Snap" };
     Action renderButton_ { "Render" };
+    Action replaceButton_ { "Replace Clip" };
     Action bypassButton_ { "Bypass" };
 
     void styleParameter (juce::Slider& s, double min, double max, double def, juce::String suffix);

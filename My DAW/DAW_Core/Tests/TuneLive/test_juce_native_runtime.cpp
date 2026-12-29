@@ -164,7 +164,7 @@ int main() {
                 return fail("unnecessary A4 reference slider visible in mobile editor");
             if(auto* slider=dynamic_cast<juce::Slider*>(component);
                 slider && slider->isVisible() &&
-                slider->getSliderStyle()==juce::Slider::RotaryHorizontalVerticalDrag) ++rotary;
+                slider->getSliderStyle()==juce::Slider::RotaryVerticalDrag) ++rotary;
             if(auto* toggle=dynamic_cast<juce::ToggleButton*>(component);
                 toggle && toggle->isVisible() && toggle->getButtonText().contains("ANTI-CLICK"))
                 return fail("obsolete anti-click research switch visible on mobile");

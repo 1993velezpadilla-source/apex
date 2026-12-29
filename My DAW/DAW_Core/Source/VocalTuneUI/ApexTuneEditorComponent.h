@@ -33,6 +33,8 @@ public:
 
     // ---- State / data injection (editor does NOT own these) ----------------
     void closeEditor();
+    void setReplaceClipAction(std::function<void()> action) { toolbar_->setReplaceClipAction(std::move(action)); }
+    void setWritingClip(bool busy) { toolbar_->setWritingClip(busy); }
     void setHostTransportOnly(bool hide)
     {
         hostTransportOnly_ = hide;

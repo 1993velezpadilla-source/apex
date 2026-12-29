@@ -2,6 +2,12 @@
 <plist version="1.0"><dict>
 <key>CFBundleDocumentTypes</key><array>
 <dict>
+  <key>CFBundleTypeName</key><string>APEX Project</string>
+  <key>CFBundleTypeRole</key><string>Editor</string>
+  <key>LSHandlerRank</key><string>Owner</string>
+  <key>LSItemContentTypes</key><array><string>com.xziel.apex.package</string></array>
+</dict>
+<dict>
   <key>CFBundleTypeName</key><string>APEX Portable Project</string>
   <key>CFBundleTypeRole</key><string>Editor</string>
   <key>LSHandlerRank</key><string>Owner</string>
@@ -15,6 +21,15 @@
 </dict>
 </array>
 <key>UTExportedTypeDeclarations</key><array>
+<dict>
+  <key>UTTypeIdentifier</key><string>com.xziel.apex.package</string>
+  <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+  <key>UTTypeDescription</key><string>APEX Project</string>
+  <key>UTTypeTagSpecification</key><dict>
+    <key>public.filename-extension</key><array><string>apex</string></array>
+    <key>public.mime-type</key><string>application/vnd.xziel.apex</string>
+  </dict>
+</dict>
 <dict>
   <key>UTTypeIdentifier</key><string>com.xziel.apex.portable-project</string>
   <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>

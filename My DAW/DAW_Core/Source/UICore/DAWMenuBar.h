@@ -36,7 +36,8 @@ public:
                              {"Notes", nullptr},
                              {"---"}, {"Import Audio...", nullptr, ActionID::ImportFiles},
                              {"---"}, {"Export Audio / Stems...", nullptr},
-                             {"Export to Other Platforms...", nullptr},
+                             {"Share Project...", nullptr},
+                             {"Save a Copy...", nullptr},
                              {"Exit APEX", nullptr}
                              } },
             { "Edit",     { {"Undo", nullptr, ActionID::EditUndo},

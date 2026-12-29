@@ -22,18 +22,18 @@ struct MixerTouchIntent
         if (mode != Mode::pending) return mode;
         const double x = std::abs(static_cast<double>(dx)), y = std::abs(static_cast<double>(dy));
         if (x < slop && y < slop) return mode;
-        // Across portrait rows, a horizontal drag is unambiguous. In the
-        // horizontal strip bank reserve fast horizontal motion for scrolling.
-        if (panControl && x >= slop && 2*x >= 3*y && (portrait || elapsedMs >= holdMs))
+        // A vertical knob drag is unambiguous across the horizontal bank.
+        // In portrait, reserve quick vertical swipes for scrolling rows.
+        if (panControl && y >= slop && 2*y >= 3*x && (!portrait || elapsedMs >= holdMs))
         {
-            origin = dx < 0 ? -slop : slop;
+            origin = dy < 0 ? -slop : slop;
             mode = Mode::pan;
         }
         else mode = Mode::scroll;
         return mode;
     }
 
-    int panDelta(int dx) const noexcept { return mode == Mode::pan ? dx - origin : 0; }
+    int panDelta(int dy) const noexcept { return mode == Mode::pan ? origin - dy : 0; }
     bool cleanTap(int dx, int dy) const noexcept
     {
         return mode == Mode::pending && dx > -slop && dx < slop && dy > -slop && dy < slop;

@@ -9,7 +9,8 @@
 #include "../../Builds/VisualStudio2026/ArrangementEditor/ArrangementToolCursor.h"
 #include "../../Builds/VisualStudio2026/ArrangementEditor/EditorToolCore.h"
 #include "../../Source/UICore/CursorThemeCore.h"
-#include "../../Source/ProjectCore/PortableProjectCore.h"
+#include "../../Source/ProjectCore/ProjectPackageWriter.h"
+#include "../../Source/ProjectCore/ProjectCatalog.h"
 #include "../../Source/UICore/ApexMessageDialog.h"
 #include "../../Source/UICore/CrashRecoveryDialogComponent.h"
 #include "../../Source/AutomationSequence/AutomationSequenceDialogComponent.h"
@@ -317,6 +318,54 @@ static void archive(const juce::File& root)
     require(restoredClip.getChild(0).getProperty("sourceFile")==restoredClip.getProperty("sourceFile"),"tune source not relocated");
     require(restored.getChildWithName("PluginChains").toXmlString()==plugin.toXmlString(),"opaque plugin state changed");
     require(juce::File(restored.getChildWithName("Playlists").getChild(0).getProperty("sourceFile").toString()).existsAsFile(),"inactive playlist take missing");
+    using Writer = DAW::ProjectPackageWriter;
+    using Package = DAW::PortableProjectCore;
+    using IO = DAW::ProjectDocumentIO;
+    const auto data = root.getChildFile("AppData");
+    const auto local = data.getChildFile("Projects").getChildFile(juce::Uuid().toString()).getChildFile("Voz.apex");
+    const auto external = root.getChildFile("Voz.apex");
+    const auto other = root.getChildFile("New Mix.apex");
+    const auto oldZip = root.getChildFile("Old.zip");
+    require(package.copyFileTo(oldZip), "zip legacy fixture");
+    require(Writer::projectName("Voz.apex") == "Voz.apex" && Writer::projectName("Voz.2") == "Voz.2.apex",
+            "extension handling");
+    require(Writer::write(restored, local, juce::URL(external), {}, error), "Save As with provider");
+    require(local.hasIdenticalContentTo(external), "private mirror did not match");
+    IO::rememberOrigin(local, juce::URL(external), data);
+    const auto origin = IO::recallOrigin(local, data);
+    require(origin && origin->getLocalFile() == external, "provider identity lost on relaunch");
+    require(Writer::write(restored, other, {}, {}, error), "independent copy failed");
+    const auto revision = Package::checksum(other);
+    auto edited = restored.createCopy();
+    edited.setProperty("lyrics", "Second session", nullptr);
+    require(Writer::write(edited, local, *origin, {}, error), "Save to same provider failed");
+    require(local.hasIdenticalContentTo(external) && revision == Package::checksum(other), "other project overwritten");
+    const auto newRevision = Package::checksum(local);
+    require(newRevision != revision, "latest changes missing");
+    require(!Writer::write(edited, local, *origin, other, error), "mismatched Files export accepted");
+    require(newRevision == Package::checksum(local), "mismatched export replaced project");
+    require(Writer::write(edited, local, *origin, external, error), "verified Files export failed");
+    require(!Writer::write(state, local, *origin, {}, error), "missing source saved");
+    auto emptySource = edited.createCopy();
+    emptySource.getChildWithName("Clips").getChild(0).removeProperty("sourceFile", nullptr);
+    require(!Writer::write(emptySource, local, *origin, {}, error), "empty audio clip saved");
+    require(newRevision == Package::checksum(local) && local.hasIdenticalContentTo(external), "failed Save changed project");
+    const auto clean = root.getChildFile("After Update");
+    juce::ValueTree reopened;
+    for (auto file : {package, oldZip, other, local, external})
+    {
+        require(Package::openDocument(file, reopened, error, clean), "fresh installation failed to open project");
+        auto c = reopened.getChildWithName("Clips").getChild(0);
+        require(juce::File(c.getProperty("sourceFile").toString()).loadFileAsString() == "real-source-a-123",
+                "open did not restore exact audio");
+        require(c.getProperty("sourceFile") == c.getChild(0).getProperty("sourceFile"), "tuner source lost");
+    }
+    require(reopened.getProperty("lyrics").toString() == "Second session", "Save lost edits");
+    require(clean.findChildFiles(juce::File::findFiles, true, "*.wav").size() == 2, "duplicate working media on reopen");
+    require(local.getSiblingFile("Voz.autosave.latest.apex").replaceWithText("<DAWProject/>"), "fixture");
+    const auto catalog = DAW::ProjectCatalog::read(data.getChildFile("Projects"), data.getChildFile("favourites.json"),
+                                                   {local, other, oldZip, package});
+    require(catalog.items.size() == 4, "package browser lost or duplicated an item");
     juce::MemoryBlock prior;
     require(package.loadFileAsData(prior),"could not capture original package bytes");
     auto unchanged=[&] { juce::MemoryBlock current;return package.loadFileAsData(current) && current==prior; };
@@ -405,7 +454,24 @@ int main(int argc,char** argv)
         }
         catch (const std::exception& e) { std::cerr << e.what() << std::endl; return 1; }
     }
-    const auto frames=argc>1?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):root.getChildFile("frames");frames.createDirectory();
-    try {mixerSendSockets();trackGroupTaps();documentStreams();providerReopen(root);archive(root);ui(frames);std::cout<<"PASS "<<checks<<" checks\n";root.deleteRecursively();return 0;}
+    const bool documentsOnly = argc == 2 && juce::String(argv[1]) == "--documents-only";
+    const auto frames = argc > 1 && !documentsOnly ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[1])
+                                                  : root.getChildFile("frames");
+    if (!documentsOnly) frames.createDirectory();
+    try
+    {
+        documentStreams();
+        providerReopen(root);
+        archive(root);
+        if (!documentsOnly)
+        {
+            mixerSendSockets();
+            trackGroupTaps();
+            ui(frames);
+        }
+        std::cout << "PASS " << checks << " checks\n";
+        root.deleteRecursively();
+        return 0;
+    }
     catch(const std::exception& e){std::cerr<<"FAIL after "<<checks<<": "<<e.what()<<"\n";return 1;}
 }

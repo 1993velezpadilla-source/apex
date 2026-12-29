@@ -143,6 +143,10 @@ ApexTuneToolBarComponent::ApexTuneToolBarComponent()
     };
     addAndMakeVisible (snapButton_);
     addAndMakeVisible (renderButton_);
+    // Only project clip sessions can commit a source. A transfer plug-in
+    // or the standalone editor has no arrangement clip to replace.
+    addChildComponent(replaceButton_);
+    replaceButton_.setTooltip("Replace this clip with its tuned audio and remove its live tuning. Undo restores both.");
     addAndMakeVisible (bypassButton_);
 
     snapButton_  .addListener (this);
@@ -375,9 +379,12 @@ void ApexTuneToolBarComponent::resized()
     place(modulationSlider_, modulationLabel_); place(formantSlider_, formantLabel_); place(gainSlider_, gainLabel_);
 
     lower.removeFromRight(zoomArea().getWidth());
-    const int actionWidth = narrow ? lower.getWidth()/4 : juce::jlimit(44,83,lower.getWidth()/8);
+    const bool canReplace = replaceButton_.isVisible();
+    const int actionWidth = narrow ? lower.getWidth()/4 : juce::jlimit(40,83,lower.getWidth()/(canReplace ? 9 : 8));
     if (!narrow) projectButton_.setBounds(lower.removeFromLeft(actionWidth).reduced(2,1));
     bypassButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
+    if (canReplace && !narrow)
+        replaceButton_.setBounds(lower.removeFromRight(actionWidth + actionWidth/3).reduced(2,1));
     renderButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
     snapButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
     presetButton_.setBounds(lower.removeFromRight(actionWidth).reduced(2,1));
@@ -385,7 +392,12 @@ void ApexTuneToolBarComponent::resized()
     {
         lower=choices;
         projectButton_.setBounds(lower.removeFromLeft(juce::jmin(90,getWidth()/4)).reduced(2,1));
+        if (canReplace)
+            replaceButton_.setBounds(lower.removeFromRight(juce::jmin(108, getWidth()/4)).reduced(2,1));
     }
+    if (canReplace)
+        replaceButton_.setButtonText(!replaceButton_.isEnabled() ? "Writing..." :
+                                     replaceButton_.getWidth() < 86 ? "Replace" : "Replace Clip");
     rootLabel_.setVisible(false);
     scaleLabel_.setVisible(false);
     rootBox_.setTitle("Scale root");

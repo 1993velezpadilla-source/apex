@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../My DAW/DAW_Core/Source/BubblegumKnobCore/DialSlider.h"
 #include "../../../My DAW/DAW_Core/Source/UICore/GraphicsQuality.h"
 #include "../../../My DAW/DAW_Core/Source/PluginHostCore/ApexLitePluginPaint.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -634,7 +635,7 @@ class ResearchEditor final : public juce::AudioProcessorEditor, private juce::Ti
     juce::TextButton resetNotes{"Reset Notes"};
     juce::RangedAudioParameter* noteMaskParameter=nullptr;
     void setNoteMask(int mask){if(noteMaskParameter){noteMaskParameter->beginChangeGesture();noteMaskParameter->setValueNotifyingHost(noteMaskParameter->convertTo0to1(float(mask)));noteMaskParameter->endChangeGesture();}pitchKeys.custom=mask;pitchKeys.repaint();}
-    std::array<juce::Slider,5> knobs;
+    std::array<::DAW::DialSlider,5> knobs;
     std::array<CompactChoice,3> choices;
     juce::TextButton styleButton{"Vocal Style"}, learnButton{"Learn Range"};
     std::array<juce::RangedAudioParameter*,3> styleParameters{};
@@ -828,7 +829,7 @@ public:
         const std::array<const char*,5> names{"Retune Speed","Humanize","Flex Tune","A4 Reference","Tracking"};
         for(size_t i=0;i<knobs.size();++i){
             auto& k=knobs[i];k.setName(names[i]);k.setTitle(names[i]);k.setComponentID(ids[i]);
-            k.setSliderStyle(i==3?juce::Slider::LinearHorizontal:juce::Slider::RotaryHorizontalVerticalDrag);
+            k.setSliderStyle(i==3?juce::Slider::LinearHorizontal:juce::Slider::RotaryVerticalDrag);
             k.setTextBoxStyle(i==3?juce::Slider::TextBoxRight:juce::Slider::NoTextBox,false,90,28);
             k.setDoubleClickReturnValue(true,i==0?20.:i==3?440.:i==4?50.:0.);
             if(i==0)k.setTextValueSuffix(" ms");

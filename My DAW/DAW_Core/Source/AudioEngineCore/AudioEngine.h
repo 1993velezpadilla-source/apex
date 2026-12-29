@@ -394,7 +394,7 @@ public:
                #endif
                 ? gainIt->second==gain
                 : SoundEngine::ApexClipGainFadeCore::initialGain(
-                    gain,clip.hasBakedStereoMix(),false)==gain;
+                    gain,clip.hasBakedStereoMix(),clip.hasPrintedVocalTune())==gain;
             const bool panSteady=panIt==clipPanRampMap_.end()
                 || !panIt->second.initialised || panIt->second.smoothedPan==targetPan;
             return Eligibility{true,gainSteady && panSteady};
@@ -5269,6 +5269,7 @@ private:
                     << " independentPitchMode=" << (independentPitchMode ? "true" : "false"));
 
                 const bool bakedStereo = ac != nullptr && ac->hasBakedStereoMix();
+                const bool vocalOnset = tuned.hasRenderedSource || (ac != nullptr && ac->hasPrintedVocalTune());
                 const auto clipPanGains = generateClipPanGainRamps(clip->getID(), clipPan, count, bakedStereo);
 
                 // Per-sample clip gain ramp — prevents zipper noise when clip
@@ -5280,13 +5281,13 @@ private:
                     auto gainIt = lastClipGain_.find(clip->getID());
                     if (gainIt == lastClipGain_.end())
                     {
-                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), SoundEngine::ApexClipGainFadeCore::initialGain(clipGain, bakedStereo, tuned.hasRenderedSource));
+                        auto [ins, _] = lastClipGain_.emplace(clip->getID(), SoundEngine::ApexClipGainFadeCore::initialGain(clipGain, bakedStereo, vocalOnset));
                         gainIt = ins;
                     }
                    #if APEX_DSP_OPTIMIZED
                     if (!gainIt->second.has_value())
                         gainIt->second = SoundEngine::ApexClipGainFadeCore::initialGain(
-                            clipGain, bakedStereo, tuned.hasRenderedSource);
+                            clipGain, bakedStereo, vocalOnset);
                     float& lastGain = *gainIt->second;
                    #else
                     float& lastGain = gainIt->second;

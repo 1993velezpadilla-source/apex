@@ -11,7 +11,7 @@ int main()
     Motion motion;
     int checks = 0;
     #define CHECK(x) do { ++checks; if (!(x)) { std::fprintf(stderr,"Failed at line %d\n",__LINE__); return 1; } } while (false)
-    for (auto axis : {Axis::either, Axis::horizontal, Axis::vertical})
+    for (auto axis : {Axis::horizontal, Axis::vertical})
     {
         motion.start(0,0,axis);
         for (int x=-5;x<=5;++x)
@@ -26,7 +26,9 @@ int main()
 
     for (float direction : {-1.f,1.f})
     {
-        motion.start(20,50,Axis::either);
+        motion.start(20,50,Axis::vertical);
+        CHECK(motion.move(20+80*direction,50)==0.f);
+        CHECK(!motion.active());
         CHECK(motion.move(22,50-25*direction)==20*direction);
         CHECK(motion.active());
         CHECK(motion.move(40,50-25*direction)==0.f);
@@ -36,7 +38,7 @@ int main()
         CHECK(motion.move(20,50-36*direction)==0.f);
         CHECK(motion.move(20,50-35*direction)==-direction);
 
-        motion.start(20,50,Axis::either);
+        motion.start(20,50,Axis::horizontal);
         CHECK(!motion.active());
         CHECK(motion.move(20+25*direction,54)==20*direction);
         CHECK(motion.move(20+25*direction,25)==0.f);

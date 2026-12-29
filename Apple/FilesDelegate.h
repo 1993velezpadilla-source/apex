@@ -57,7 +57,7 @@ static std::shared_ptr<void> beginAutosaveBackgroundTask()
 {
     if (![file isFileURL]) return NO;
     const auto ext = juce::String::fromUTF8([[file pathExtension] UTF8String]);
-    if (!ext.equalsIgnoreCase("apexzip") && !ext.equalsIgnoreCase("dawproj")) return NO;
+    if (!ext.equalsIgnoreCase("apex") && !ext.equalsIgnoreCase("apexzip") && !ext.equalsIgnoreCase("dawproj")) return NO;
     auto* app = dynamic_cast<DAW_CoreApplication*>(juce::JUCEApplication::getInstance());
     if (app == nullptr) return NO;
     const BOOL scoped = [file startAccessingSecurityScopedResource];

@@ -297,13 +297,13 @@ private:
     std::unique_ptr<DAW::ProjectLoadingOverlay> loadingOverlay_;
     struct ProjectSavedNotice final : juce::Component, private juce::Timer
     {
-        void showOn(juce::Component& host)
+        void showOn(juce::Component& host, const juce::String& notice = "Project saved")
         {
             setInterceptsMouseClicks(false, false);
             setWantsKeyboardFocus(false);
             setAlwaysOnTop(true);
             if (getParentComponent() != &host) host.addChildComponent(this);
-            setName("Project saved");
+            setName(notice);
             parentSizeChanged();
             setVisible(true);
             toFront(false);
@@ -601,21 +601,22 @@ private:
     void beginContinuousTopologyGesture(const juce::String& description);
     void commitContinuousTopologyGesture(const juce::String& description);
     void saveCurrentProject(std::function<void()> afterSave = {});
-    void chooseProjectSaveLocation(std::function<void()> afterSave = {});
-    bool saveProjectToFile(const juce::File& file);
-    bool saveProjectToDocument(const juce::URL& url);
+    enum class ProjectAction { save, saveAs, copy, share };
+    struct ProjectWrite;
+    void beginProjectWrite(ProjectAction, std::function<void()> afterSave = {});
+    void choosePackageDestination(const std::shared_ptr<ProjectWrite>&);
+    void writePackage(const std::shared_ptr<ProjectWrite>&);
     void showProjectBrowser();
     void openLocalProject(const juce::File& file);
     void confirmProjectSwitch(std::function<void()> open);
     void openProjectDocument(const juce::URL& url);
-    void exportPortableProject();
     juce::ThreadPool projectDocumentWorkers_ { 1 };
     std::unique_ptr<DAW::UI::ProjectBrowser> projectBrowser_;
     bool projectDocumentBusy_ = false;
     bool applyingPreparedProject_ = false;
     std::unique_ptr<juce::URL> projectDocumentURL_;
     juce::File projectDocumentLocalFile_;
-    bool projectOpenedFromArchive_ = false;
+    bool projectNeedsLocation_ = false;
     bool augmentProjectStateForSave(juce::ValueTree& state, juce::String& error);
     void refreshBubblegumFeedback();
     void refreshPreFaderStates();

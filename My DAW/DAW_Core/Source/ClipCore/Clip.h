@@ -181,7 +181,10 @@ public:
     
     // Audio file
     juce::File getSourceFile() const { return sourceFile_; }
-    void setSourceFile(const juce::File& file);
+    void setSourceFile(const juce::File& file, bool printedVocalTune = false);
+    // A printed take keeps the live tuner's unity onset, including after a split.
+    // This is independent of baked stereo pan or user-authored clip fades.
+    bool hasPrintedVocalTune() const noexcept { return printedVocalTune_.load(std::memory_order_relaxed); }
 
     // Peak Normalize is an audio-cache transform, so its desired state and
     // exact source range must live on the clip model and survive project reload.
@@ -410,6 +413,7 @@ public:
 
 private:
     juce::File sourceFile_;
+    std::atomic<bool> printedVocalTune_{false};
     // Persist the desired cache transform separately from the source audio.
     // start/end are source-file samples; end==0 means legacy/unspecified range.
     bool peakNormalizeActive_{false};
