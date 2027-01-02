@@ -1,0 +1,67 @@
+name: APEX Apple Silicon cross-build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/macos-shortcuts-20270102]
+    paths: [.github/workflows/apex-macos-arm64-cross.yml]
+
+permissions:
+  contents: read
+
+# Fallback when a native arm64 host is unavailable. Only a native run of
+# apex-macos-shortcuts.yml can establish that the Mac app actually launches.
+jobs:
+  cross:
+    name: Compile and inspect the arm64 app on Intel
+    runs-on: macos-26-intel
+    timeout-minutes: 100
+    env:
+      APEX_MAC_TARGET_ARCH: arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Configure Xcode for Apple Silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
+          cmake -S Apple -B desktop-build -G Xcode -DJUCE_ROOT="$PWD/third_party/JUCE" \
+            -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR="$APEX_MAC_TARGET_ARCH" \
+            -DCMAKE_OSX_ARCHITECTURES="$APEX_MAC_TARGET_ARCH" -DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_APEX_MAC_TARGET_ARCH="$APEX_MAC_TARGET_ARCH" \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+      - name: Cross-compile the release app and package native helpers
+        run: |
+          set -euo pipefail
+          cmake --build desktop-build --config Release --target APEX --parallel 3 > "$RUNNER_TEMP/desktop.log" 2>&1 || {
+            grep -E 'error:|Undefined symbols' "$RUNNER_TEMP/desktop.log" | head -40 || true
+            tail -60 "$RUNNER_TEMP/desktop.log"
+            exit 1
+          }
+      - name: Verify all architectures, the local signature and the archive
+        run: |
+          set -euo pipefail
+          app="$(find desktop-build -name APEX.app -type d -print -quit)"
+          test -n "$app"
+          plutil -lint "$app/Contents/Info.plist"
+          tools="$app/Contents/Resources/LinkTools"
+          for bin in "$app/Contents/MacOS/APEX" "$tools/deno" "$tools/ffmpeg" "$tools/yt-dlp"; do
+            test -x "$bin"
+            lipo -info "$bin"
+            lipo "$bin" -verify_arch "$APEX_MAC_TARGET_ARCH"
+          done
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          zip="APEX-macOS-arm64-${GITHUB_SHA:0:8}.zip"
+          ditto -c -k --keepParent "$app" "$zip"
+          unzip -tq "$zip"
+          shasum -a 256 "$zip" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: APEX-macOS-arm64-*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

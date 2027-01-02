@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import io
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -43,7 +44,12 @@ def install(target, folder):
         (folder / "ytdlp").write_bytes(download("yt-dlp"))
         return
     windows = target == "windows"
-    arch = "win" if windows else ("mac-arm" if platform.machine() == "arm64" else "mac-intel")
+    # A cross-build needs helpers for the target Mac, independent of the host.
+    if windows:
+        arch = "win"
+    else:
+        cpu = os.environ.get("APEX_MAC_TARGET_ARCH") or platform.machine()
+        arch = {"arm64": "mac-arm", "x86_64": "mac-intel"}[cpu]
     suffix = ".exe" if windows else ""
     extractor = folder / ("yt-dlp" + suffix)
     extractor.write_bytes(download("yt-dlp.exe" if windows else "yt-dlp_macos"))
