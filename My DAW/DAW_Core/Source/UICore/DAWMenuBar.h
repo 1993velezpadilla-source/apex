@@ -73,7 +73,7 @@ public:
                              {"Interface: Standard", nullptr},
                              {"Interface: Immersive 3D", nullptr},
                              {"---"},
-                             {"Keybinding Profile", nullptr},
+                             {"Keyboard Shortcuts", nullptr},
                              {"---"},
                              {"Link Converter", nullptr},
                              {"Preferences...", nullptr},
@@ -494,6 +494,7 @@ private:
             if (!action || (!project && (page == "Settings"
                     ? item.label != "Audio Device..." && item.label != "Graphics Quality..."
                         && item.label != "Link Converter" && item.label != "Project Settings"
+                        && item.label != "Keyboard Shortcuts"
                     : item.label != "Reset Project...")))
                 continue;
 
@@ -672,7 +673,7 @@ private:
         {
             if (item.label == "---") { pm.addSeparator(); continue; }
 
-            // Settings menu — special handling for depth mode ticks + profile submenu
+            // Settings menu — special handling for depth mode ticks
             if (isSettings)
             {
                 if (item.label.startsWith("Tools: ") && !phoneMode_) continue;
@@ -722,25 +723,6 @@ private:
                     pi.isEnabled = true;
                     pi.action = item.action;
                     pm.addItem(pi);
-                    continue;
-                }
-                if (item.label == "Keybinding Profile")
-                {
-                    // Add profile items directly (avoids JUCE 8 submenu action issues)
-                    auto profileNames = km.getProfileNames();
-                    auto activeProfile = km.getActiveProfile().name;
-                    pm.addSeparator();
-                    for (auto& name : profileNames)
-                    {
-                        juce::PopupMenu::Item pi(name);
-                        pi.isTicked = name.equalsIgnoreCase(activeProfile);
-                        pi.isEnabled = true;
-                        pi.action = [name] {
-                            KeyBindingManager::getInstance().loadProfile(name);
-                        };
-                        pm.addItem(pi);
-                    }
-                    pm.addSeparator();
                     continue;
                 }
             }

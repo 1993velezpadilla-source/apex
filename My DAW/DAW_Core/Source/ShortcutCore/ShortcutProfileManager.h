@@ -1,6 +1,7 @@
 #pragma once
 #include "ShortcutModels.h"
 #include "ShortcutProfileData.h"
+#include "ShortcutPersistenceManager.h"
 
 namespace DAW {
 
@@ -36,6 +37,22 @@ public:
     /** Get all registered profiles. */
     const std::vector<ShortcutProfile>& getProfiles() const { return profiles_; }
 
+    const KeyBindingProfile& activeBindings() const { return bindings_[(size_t)activeIndex_]; }
+
+    void setCustom(KeyBindingProfile profile)
+    {
+        profile.id = "custom";
+        if (bindings_.back().id != profile.id)
+        {
+            bindings_.emplace_back();
+            profiles_.emplace_back();
+        }
+        bindings_.back() = std::move(profile);
+        profiles_.back() = ShortcutProfileData::reference(bindings_.back());
+        activeIndex_ = (int) profiles_.size() - 1;
+        notifyListeners();
+    }
+
     /** Get the currently active profile. */
     const ShortcutProfile& getActiveProfile() const { return profiles_[activeIndex_]; }
 
@@ -57,6 +74,9 @@ public:
         if (index < 0 || index >= (int)profiles_.size()) return false;
         if (index == activeIndex_) return true;
         activeIndex_ = index;
+        if (activeBindings().id != "custom")
+            ShortcutPersistenceManager::getInstance().set(
+                ShortcutPersistenceManager::kActiveProfileId, activeBindings().id);
         notifyListeners();
         return true;
     }
@@ -94,8 +114,17 @@ public:
 private:
     ShortcutProfileManager()
     {
-        profiles_ = ShortcutProfileData::createAllProfiles();
-        activeIndex_ = 0;
+        using P = KeyBindingProfile;
+        bindings_ = {P::createDefault(), P::createFLStudio(), P::createAbletonLive(), P::createProTools(),
+                     P::createLogicPro(), P::createReaper(), P::createStudioOne(), P::createCubase(),
+                     P::createCakewalk()};
+        const auto saved = ShortcutPersistenceManager::getInstance().get(
+            ShortcutPersistenceManager::kActiveProfileId);
+        for (const auto& profile : bindings_)
+        {
+            if (profile.id == saved) activeIndex_ = (int) profiles_.size();
+            profiles_.push_back(ShortcutProfileData::reference(profile));
+        }
     }
 
     void notifyListeners()
@@ -105,6 +134,7 @@ private:
             l->shortcutProfileChanged(active);
     }
 
+    std::vector<KeyBindingProfile> bindings_;
     std::vector<ShortcutProfile> profiles_;
     int                          activeIndex_ = 0;
     std::vector<Listener*>       listeners_;

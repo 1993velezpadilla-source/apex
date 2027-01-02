@@ -107,7 +107,12 @@ enum class ActionID
     Custom3,
     Custom4,
 
-    None
+    None,
+
+    // Keep the previous numeric IDs stable for existing input sources.
+    ClipCopy, ClipCut, ClipPaste, ClipDeselect, ClipGlue,
+    ToolSelect, ToolSplit, ToolEraser, ToolDraw, ToolStretch, ToolMute, ToolZoom, ToolScrub,
+    CycleMetronome, ZoomVerticalIn, ZoomVerticalOut
 };
 
 } // namespace DAW

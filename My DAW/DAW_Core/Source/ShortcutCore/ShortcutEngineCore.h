@@ -51,16 +51,11 @@ public:
     void switchProfile(int index)
     {
         ShortcutProfileManager::getInstance().setActiveByIndex(index);
-        auto& p = ShortcutProfileManager::getInstance().getActiveProfile();
-        ShortcutPersistenceManager::getInstance().set(
-            ShortcutPersistenceManager::kActiveProfileId, p.profileId);
     }
 
     void switchProfile(const juce::String& id)
     {
         ShortcutProfileManager::getInstance().setActiveById(id);
-        ShortcutPersistenceManager::getInstance().set(
-            ShortcutPersistenceManager::kActiveProfileId, id);
     }
 
     // ── Search ───────────────────────────────────────────────────────────────
@@ -83,7 +78,7 @@ public:
         if (savedId.isNotEmpty())
             spm.setActiveById(savedId);
 
-        auto savedPlatform = pm.get(ShortcutPersistenceManager::kShortcutPlatform, "windows");
+        auto savedPlatform = pm.get(ShortcutPersistenceManager::kShortcutPlatform, psm.isAppleKeys() ? "apple" : "windows");
         psm.setShortcutStyle(savedPlatform == "apple"
             ? PlatformStyleManager::ShortcutStyle::Apple
             : PlatformStyleManager::ShortcutStyle::Windows);

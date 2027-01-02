@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <deque>
 #include "ArrangementClipModel.h"
+#include "../../../Source/ActionCore/ActionID.h"
 #include "ArrangementClipStateCore.h"
 #include "ArrangementSelectionCore.h"
 #include "ArrangementZoomCore.h"
@@ -480,6 +481,7 @@ namespace ArrangementEditor
         void handleCommandMessage(int command) override;
        #endif
         bool keyPressed(const juce::KeyPress& key) override;
+        void performKeyboardEdit(DAW::ActionID action);
 
         // CommandManager::Listener — refresh timeline immediately on undo/redo
         void undoHistoryChanged() override;

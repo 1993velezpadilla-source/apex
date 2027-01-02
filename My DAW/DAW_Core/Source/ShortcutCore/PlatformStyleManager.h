@@ -83,7 +83,11 @@ public:
 private:
     PlatformStyleManager() = default;
 
+   #if JUCE_MAC || JUCE_IOS
+    ShortcutStyle         shortcutStyle_ = ShortcutStyle::Apple;
+   #else
     ShortcutStyle         shortcutStyle_ = ShortcutStyle::Windows;
+   #endif
     GUIStyle              guiStyle_      = GUIStyle::Windows;
     std::vector<Listener*> listeners_;
 

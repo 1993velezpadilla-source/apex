@@ -443,6 +443,8 @@ private:
     DAW::ActionManager::ActionRegistration regRecord_;
     DAW::ActionManager::ActionRegistration regSettings_;
     DAW::ActionManager::ActionRegistration regMixer_;
+    std::vector<DAW::ActionManager::ActionRegistration> shortcutActions_;
+    DAW::ActionManager::ActionRegistration regJumpStart_;
     DAW::ActionManager::ActionRegistration regMarkerAdd_;
     DAW::ActionManager::ActionRegistration regMarkerNext_;
     DAW::ActionManager::ActionRegistration regMarkerPrev_;
@@ -597,6 +599,8 @@ private:
     void syncBubblegumSourceSelection(const DAW::TrackID& trackId);
     void syncTrackSelectionVisuals();
     std::vector<DAW::TrackID> getSelectedTrackIdsInProjectOrder() const;
+    void requestDuplicateTrack(DAW::TrackID id);
+    void finishDuplicateTrack(const DAW::TrackID&, std::shared_ptr<DAW::PluginChainCore>, double deadline);
     bool deleteTracksAsOneTopologyTransaction(const std::vector<DAW::TrackID>& requestedIds);
     void beginContinuousTopologyGesture(const juce::String& description);
     void commitContinuousTopologyGesture(const juce::String& description);

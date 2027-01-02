@@ -31,6 +31,7 @@
 #include "MidiCore/MidiClip.h"
 #include "CommandCore/CommandManager.h"
 #include "CommandCore/GeneralCommands.h"
+#include "UICore/DuplicateTrackChoice.h"
 #include "RenderCore/ExportProgressWindow.h"
 #include "UICore/CrashRecoveryDialogComponent.h"
 #include "UICore/BeatMakingFeaturePolicy.h"
@@ -1212,6 +1213,8 @@ MainComponent::MainComponent()
     // native plugin editor HWNDs whose keys never reach JUCE's keyPressed
     // dispatch. Routes through KeyBindingManager, same as the timeline.
     DAW::GlobalTransportSpaceHook::install();
+    setWantsKeyboardFocus(true);
+    DAW::ShortcutEngineCore::getInstance().restorePersistedState();
     addKeyListener(this);  // Mixer selection + Arrange/Timeline zoom policy
 
     // Install VEH crash guard EARLY — before any plugin operations.
@@ -1468,6 +1471,15 @@ MainComponent::MainComponent()
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::EditRedo);
     });
+    const auto bindEdit = [this](const juce::String& label, DAW::ActionID id)
+    {
+        menuBar_->setMenuItemActionID("Edit", label, id);
+        menuBar_->setMenuAction("Edit", label, [id] { DAW::ActionManager::getInstance().dispatch(id); });
+    };
+    bindEdit("Cut", DAW::ActionID::ClipCut);
+    bindEdit("Copy", DAW::ActionID::ClipCopy);
+    bindEdit("Paste", DAW::ActionID::ClipPaste);
+    bindEdit("Deselect", DAW::ActionID::ClipDeselect);
     menuBar_->setMenuAction("Edit", "Duplicate", []
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ClipDuplicate);
@@ -1654,6 +1666,14 @@ MainComponent::MainComponent()
                 juce::Desktop::getInstance().getComponent(0)))
             mc->repaint();
     });
+    menuBar_->setMenuAction("Settings", "Keyboard Shortcuts", [this]
+    {
+        if (!settingsPanel_) return;
+        fitSettingsWindow();
+        settingsPanel_->setVisible(true);
+        settingsPanel_->toFront(false);
+        settingsPanel_->showKeyboardShortcuts();
+    });
     menuBar_->setMenuAction("Settings", "Preferences...", [this]
     {
         DAW::ActionManager::getInstance().dispatch(DAW::ActionID::ViewToggleSettings);
@@ -1711,6 +1731,7 @@ MainComponent::MainComponent()
     menuBar_->setMenuItemActionID("File",  "Save Project",      DAW::ActionID::ProjectSave);
     menuBar_->setMenuItemActionID("File",  "Save As...",        DAW::ActionID::ProjectSaveAs);
     menuBar_->setMenuItemActionID("File",  "Import Audio...",   DAW::ActionID::ImportFiles);
+    menuBar_->setMenuItemActionID("File",  "Export Audio / Stems...", DAW::ActionID::RenderExportMix);
     menuBar_->setMenuItemActionID("Edit",  "Undo",              DAW::ActionID::EditUndo);
     menuBar_->setMenuItemActionID("Edit",  "Redo",              DAW::ActionID::EditRedo);
     menuBar_->setMenuItemActionID("Edit",  "Select All",        DAW::ActionID::EditSelectAll);
@@ -2125,9 +2146,7 @@ MainComponent::MainComponent()
     };
     trackList_->onDuplicateTrackRequested = [this](const DAW::TrackID& id)
     {
-        if (auto* track = appCore_.getTrackManager().getTrack(id))
-            DAW::CommandManager::getInstance().execute(std::make_unique<DAW::AddTrackCommand>(
-                appCore_.getTrackManager(), track->getName() + " (copy)", track->getRole()));
+        requestDuplicateTrack(id);
     };
     trackList_->onToggleMuteRequested = [this](const DAW::TrackID& id)
     {
@@ -6003,11 +6022,7 @@ MainComponent::MainComponent()
         }
     };
 
-    settingsPanel_->onProfileApplied = [this]
-    {
-        grabKeyboardFocus();
-        DBG("[PROFILE] Applied: " + DAW::KeyBindingManager::getInstance().getActiveProfile().name);
-    };
+    settingsPanel_->onKeyboardDone = [this] { grabKeyboardFocus(); };
 
     // -- Action handler registrations -----------------------------------------
     auto& am = DAW::ActionManager::getInstance();
@@ -6128,9 +6143,57 @@ MainComponent::MainComponent()
         appCore_.getTransport().stop();
     });
 
-    regMarkerAdd_ = am.scoped(DAW::ActionID::TransportJumpStart, [this]
+    regJumpStart_ = am.scoped(DAW::ActionID::TransportJumpStart, [this]
     {
         appCore_.getTransport().returnToZero();
+    });
+
+    using KeyAction = DAW::ActionID;
+    for (const auto action : {KeyAction::ClipCut, KeyAction::ClipCopy, KeyAction::ClipPaste,
+                              KeyAction::ClipDeselect, KeyAction::ClipDuplicate, KeyAction::ClipSplit,
+                              KeyAction::ClipGlue, KeyAction::ToolSelect, KeyAction::ToolSplit,
+                              KeyAction::ToolEraser, KeyAction::ToolDraw, KeyAction::ToolStretch,
+                              KeyAction::ToolMute, KeyAction::ToolZoom, KeyAction::ToolScrub})
+        shortcutActions_.push_back(am.scoped(action, [this, action]
+        {
+            if (arrangement_ && arrangement_->getCore())
+                arrangement_->getCore()->performKeyboardEdit(action);
+        }));
+
+    shortcutActions_.push_back(am.scoped(KeyAction::ZoomOut, [this] { applyTimelineZoom(false, false); }));
+    shortcutActions_.push_back(am.scoped(KeyAction::ZoomIn, [this] { applyTimelineZoom(false, true); }));
+    shortcutActions_.push_back(am.scoped(KeyAction::ZoomVerticalIn, [this] { applyTimelineZoom(true, true); }));
+    shortcutActions_.push_back(am.scoped(KeyAction::ZoomVerticalOut, [this] { applyTimelineZoom(true, false); }));
+    shortcutActions_.push_back(am.scoped(KeyAction::TrackPrevious, [this] { cycleMixerSelection(-1); }));
+    shortcutActions_.push_back(am.scoped(KeyAction::TrackNext, [this] { cycleMixerSelection(1); }));
+    shortcutActions_.push_back(am.scoped(KeyAction::RenderExportMix, [this] { showExportAudioDialog(); }));
+    shortcutActions_.push_back(am.scoped(KeyAction::TransportJumpEnd, [this]
+    {
+        if (transportBar_) appCore_.getTransport().setPosition(transportBar_->arrangementEnd);
+    }));
+    shortcutActions_.push_back(am.scoped(KeyAction::CycleMetronome, [this]
+    {
+        if (clickState_)
+            clickState_->activeMode.store(((int) clickState_->getActiveMode() + 1) % 3, std::memory_order_relaxed);
+    }));
+    regMarkerAdd_ = am.scoped(KeyAction::MarkerAdd, [this]
+    {
+        auto& markers = appCore_.getMarkerManager();
+        markers.addMarker("Marker " + juce::String(markers.getNumMarkers() + 1), "custom",
+                          appCore_.getTransport().getPosition());
+        appCore_.markProjectDirty("marker_added");
+    });
+    regMarkerPrev_ = am.scoped(KeyAction::MarkerPrevious, [this]
+    {
+        auto& transport = appCore_.getTransport();
+        if (auto* marker = appCore_.getMarkerManager().findPreviousBefore(transport.getPosition()))
+            transport.setPosition(marker->position);
+    });
+    regMarkerNext_ = am.scoped(KeyAction::MarkerNext, [this]
+    {
+        auto& transport = appCore_.getTransport();
+        if (auto* marker = appCore_.getMarkerManager().findNextAfter(transport.getPosition()))
+            transport.setPosition(marker->position);
     });
 
     regRecord_ = am.scoped(DAW::ActionID::TransportRecord, [this]
@@ -6236,16 +6299,9 @@ MainComponent::MainComponent()
         // be re-enabled without code archaeology.
     });
 
-    regTrackDuplicate_ = am.scoped(DAW::ActionID::TrackDuplicate, [this, &tm]
+    regTrackDuplicate_ = am.scoped(DAW::ActionID::TrackDuplicate, [this]
     {
-        auto selId = appCore_.getState().selectedTrackID.getValue().toString();
-        if (auto* track = tm.getTrack(selId))
-            DAW::CommandManager::getInstance().execute(
-                std::make_unique<DAW::AddTrackCommand>(tm, track->getName() + " (copy)", track->getRole()));
-        resized();
-        if (bubblegumPanel_ && bubblegumPanel_->isVisible()) bubblegumPanel_->refresh();
-        refreshBubblegumOffscreenState();
-        cableOverlay_.repaint();
+        requestDuplicateTrack(appCore_.getState().selectedTrackID.getValue().toString());
     });
 
     regClipDelete_ = am.scoped(DAW::ActionID::ClipDelete, [this]
@@ -6426,7 +6482,7 @@ MainComponent::MainComponent()
         {
             bool vis = !settingsPanel_->isVisible();
             settingsPanel_->setVisible(vis);
-            if (vis) { fitSettingsWindow(); settingsPanel_->toFront(false); }
+            if (vis) { fitSettingsWindow(); settingsPanel_->toFront(true); }
         }
     });
 
@@ -7902,6 +7958,85 @@ void MainComponent::setFolderCollapsed(const DAW::TrackID& folderId, bool collap
         collapsedFolderTrackIds_.erase(folderId);
 
     syncFolderCollapseState();
+}
+
+void MainComponent::requestDuplicateTrack(DAW::TrackID id)
+{
+    auto* track = appCore_.getTrackManager().getTrack(id);
+    if (!track || track->isMaster()) return;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    DAW::UI::chooseDuplicateTrackPlugins(*this, *track,
+        [safe, id, session = projectSession_](bool withPlugins)
+        {
+            if (!safe || safe->projectSession_ != session) return;
+            auto* source = safe->appCore_.getTrackManager().getTrack(id);
+            if (!source || source->isMaster()) return;
+            std::shared_ptr<DAW::PluginChainCore> staged;
+            if (withPlugins)
+            {
+                auto* chain = source->getPluginChain();
+                juce::String error;
+                if (safe->appCore_.getTransport().isRecording())
+                    error = "Stop recording before copying plugins.";
+                else if (chain)
+                    staged = DAW::prepareDuplicatePlugins(*chain,
+                        safe->appCore_.getPluginScanner().getFormatManager(), error);
+                if (!staged)
+                {
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                        "Duplicate Track", error.isEmpty() ? "Could not copy the FX chain." : error);
+                    return;
+                }
+            }
+            safe->finishDuplicateTrack(id, std::move(staged), juce::Time::getMillisecondCounterHiRes() + 60000.0);
+        });
+}
+
+void MainComponent::finishDuplicateTrack(const DAW::TrackID& id,
+    std::shared_ptr<DAW::PluginChainCore> staged, double deadline)
+{
+    auto& tracks = appCore_.getTrackManager();
+    auto* source = tracks.getTrack(id);
+    if (!source || source->isMaster()) return;
+    juce::String error;
+    if (staged)
+    {
+        if (appCore_.getTransport().isRecording())
+            error = "Stop recording before copying plugins.";
+        else if (staged->pendingPresetUnits())
+        {
+            if (juce::Time::getMillisecondCounterHiRes() < deadline)
+            {
+                juce::Component::SafePointer<MainComponent> safe(this);
+                juce::Timer::callAfterDelay(50, [safe, id, staged, deadline, session = projectSession_]
+                {
+                    if (safe && safe->projectSession_ == session)
+                        safe->finishDuplicateTrack(id, staged, deadline);
+                });
+                return;
+            }
+            error = "Audio Unit timed out. No track was added.";
+        }
+        else if (!staged->canCapturePreset(error))
+            error = "A plugin could not load. No track was added.";
+    }
+    if (error.isEmpty())
+    {
+        auto command = std::make_unique<DAW::DuplicateTrackCommand>(
+            tracks, appCore_.getPluginScanner().getFormatManager(),
+            [this](const DAW::TrackID& key) { return appCore_.findPresetChain(key); },
+            *source, std::move(staged));
+        if (DAW::CommandManager::getInstance().executeChecked(std::move(command)))
+        {
+            resized();
+            if (bubblegumPanel_ && bubblegumPanel_->isVisible()) bubblegumPanel_->refresh();
+            refreshBubblegumOffscreenState();
+            cableOverlay_.repaint();
+            return;
+        }
+        error = "Could not duplicate the track. Check the audio device and try again.";
+    }
+    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Duplicate Track", error);
 }
 
 bool MainComponent::deleteTracksAsOneTopologyTransaction(
@@ -12143,6 +12278,7 @@ bool MainComponent::requestQuitFromWindowClose()
 
 bool MainComponent::keyPressed(const juce::KeyPress& key)
 {
+    if (!DAW::KeyBindingManager::focusAcceptsShortcuts(key)) return false;
     // Space is handled exclusively through KeyBindingManager -> ActionID::TransportPlayStop
     // to avoid double-firing (direct call + action dispatch in same keyPressed).
 
@@ -12221,34 +12357,12 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
 
 bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
 {
-    const bool mixerOpen = isMixerOpen();
-    const bool mixerFocus = mixerOpen && hasMixerKeyboardFocus();
-    const auto action = DAW::MixerKeyboardRoutingCore::resolve(key, mixerOpen, mixerFocus);
-
-    switch (action)
-    {
-        case DAW::MixerKeyboardAction::ZoomHorizontalOut:
-            applyTimelineZoom(false, false);
-            return true;
-        case DAW::MixerKeyboardAction::ZoomHorizontalIn:
-            applyTimelineZoom(false, true);
-            return true;
-        case DAW::MixerKeyboardAction::ZoomVerticalIn:
-            applyTimelineZoom(true, true);
-            return true;
-        case DAW::MixerKeyboardAction::ZoomVerticalOut:
-            applyTimelineZoom(true, false);
-            return true;
-        case DAW::MixerKeyboardAction::SelectPrevious:
-            cycleMixerSelection(-1);
-            return true;
-        case DAW::MixerKeyboardAction::SelectNext:
-            cycleMixerSelection(1);
-            return true;
-        case DAW::MixerKeyboardAction::None:
-        default:
-            return false;
-    }
+    using K = juce::KeyPress;
+    const int code = key.getKeyCode();
+    if (code != K::leftKey && code != K::rightKey && code != K::upKey && code != K::downKey)
+        return false;
+    const bool inMixer = isMixerOpen() && hasMixerKeyboardFocus();
+    return DAW::KeyBindingManager::getInstance().handleKeyPress(key, inMixer ? "mixer" : "global");
 }
 
 bool MainComponent::hasMixerKeyboardFocus() const

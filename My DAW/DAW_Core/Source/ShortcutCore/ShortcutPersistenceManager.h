@@ -24,25 +24,27 @@ public:
     /** Save a string setting. */
     void set(const juce::String& key, const juce::String& value)
     {
-        props_.setValue(key, value);
+        juce::PropertiesFile prefs(options());
+        prefs.setValue(key, value);
+        if (!prefs.saveIfNeeded()) juce::Logger::writeToLog("Could not save APEX keyboard preferences");
     }
 
     /** Read a string setting. */
     juce::String get(const juce::String& key, const juce::String& fallback = {}) const
     {
-        return props_.getValue(key, fallback);
+        return juce::PropertiesFile(options()).getValue(key, fallback);
     }
 
     /** Save an int setting. */
     void setInt(const juce::String& key, int value)
     {
-        props_.setValue(key, value);
+        set(key, juce::String(value));
     }
 
     /** Read an int setting. */
     int getInt(const juce::String& key, int fallback = 0) const
     {
-        return props_.getIntValue(key, fallback);
+        return get(key, juce::String(fallback)).getIntValue();
     }
 
     // Convenience keys
@@ -75,7 +77,16 @@ public:
 private:
     ShortcutPersistenceManager() = default;
 
-    juce::PropertySet props_;
+    static juce::PropertiesFile::Options options()
+    {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "APEX Keyboard";
+        o.folderName = "APEX";
+        o.filenameSuffix = "settings";
+        o.osxLibrarySubFolder = "Application Support";
+        o.millisecondsBeforeSaving = -1;
+        return o;
+    }
 
     JUCE_DECLARE_NON_COPYABLE(ShortcutPersistenceManager)
 };

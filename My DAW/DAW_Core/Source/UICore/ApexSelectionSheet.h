@@ -73,7 +73,9 @@ public:
         matchOverlayLayer(*sheet, anchor, *root);
         sheet->setBounds(root->getLocalBounds());
        #endif
-        sheet->toFront(true);sheet->enterModalState(true,nullptr,true);
+        const bool takeFocus = sheet->isShowing();
+        sheet->toFront(takeFocus);
+        sheet->enterModalState(takeFocus, nullptr, true);
         sheet->startTimerHz(5);
     }
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "GraphicsQuality.h"
 #include "ApexSelectionSheet.h"
+#include "KeyboardShortcutsPage.h"
 #include <JuceHeader.h>
 #include <array>
 #include "../ThemeCore/Theme.h"
@@ -355,7 +356,7 @@ public:
         generalTabBtn_->onClick = [this]() { setCurrentTab(Tab::General); };
         bubblegumTabBtn_->onClick = [this]() { setCurrentTab(Tab::Bubblegum); };
         workflowTabBtn_->onClick = [this]() { setCurrentTab(Tab::Workflow); };
-        shortcutsTabBtn_->onClick = [this]() { setCurrentTab(Tab::Shortcuts); };
+        shortcutsTabBtn_->onClick = [this]() { showKeyboardShortcuts(); };
         linkTabBtn_ = std::make_unique<SettingsTabButton>("Link Converter", SettingsTabButton::Icon::Workflow);
         addAndMakeVisible(linkTabBtn_.get());
         linkTabBtn_->onClick = [this] { if (onOpenLinkAudio) onOpenLinkAudio(); };
@@ -543,31 +544,17 @@ public:
         };
         addContentComponent(autoFadeOnSplitToggle_.get());
 
-        profileCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
-        auto profileNames = KeyBindingManager::getInstance().getProfileNames();
-        for (int i = 0; i < profileNames.size(); ++i)
-            profileCombo_->addItem(profileNames[i], i + 1);
-        profileCombo_->setSelectedItemIndex(0, juce::dontSendNotification);
-        styleComboBox(*profileCombo_);
-        addContentComponent(profileCombo_.get());
-
-        applyProfileBtn_ = std::make_unique<juce::TextButton>("Apply");
-        applyProfileBtn_->onClick = [this]()
+        keyboardPage_.onBack = [this] { setCurrentTab(Tab::General); };
+        keyboardPage_.onDone = [this]
         {
-            int idx = profileCombo_->getSelectedItemIndex();
-            auto names = KeyBindingManager::getInstance().getProfileNames();
-            if (idx >= 0 && idx < names.size())
-            {
-                KeyBindingManager::getInstance().loadProfile(names[idx]);
-                ShortcutProfileManager::getInstance().setActiveByName(names[idx]);
-                profileAppliedName_ = names[idx];
-                profileAppliedTimer_ = 90;
-                updateProfileAppliedLabel();
-            }
-            if (onProfileApplied) onProfileApplied();
+            setVisible(false);
+            if (onKeyboardDone) onKeyboardDone();
         };
-        styleActionButton(*applyProfileBtn_, true);
-        addContentComponent(applyProfileBtn_.get());
+        addChildComponent(keyboardPage_);
+        keyboardPageButton_ = std::make_unique<juce::TextButton>("Keyboard Shortcuts");
+        keyboardPageButton_->onClick = [this] { showKeyboardShortcuts(); };
+        styleActionButton(*keyboardPageButton_, true);
+        addContentComponent(keyboardPageButton_.get());
 
         shortcutHelpBtn_ = std::make_unique<juce::TextButton>("?");
         shortcutHelpBtn_->onClick = [this]() { if (onOpenShortcutHelp) onOpenShortcutHelp(); };
@@ -577,13 +564,15 @@ public:
         shortcutStyleCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         shortcutStyleCombo_->addItem("Windows", 1);
         shortcutStyleCombo_->addItem("Apple", 2);
-        shortcutStyleCombo_->setSelectedItemIndex(0, juce::dontSendNotification);
+        shortcutStyleCombo_->setSelectedItemIndex(PlatformStyleManager::getInstance().isAppleKeys() ? 1 : 0, juce::dontSendNotification);
         shortcutStyleCombo_->onChange = [this]()
         {
             auto& psm = PlatformStyleManager::getInstance();
             psm.setShortcutStyle(shortcutStyleCombo_->getSelectedItemIndex() == 1
                 ? PlatformStyleManager::ShortcutStyle::Apple
                 : PlatformStyleManager::ShortcutStyle::Windows);
+            ShortcutPersistenceManager::getInstance().set(ShortcutPersistenceManager::kShortcutPlatform,
+                psm.isAppleKeys() ? "apple" : "windows");
         };
         styleComboBox(*shortcutStyleCombo_);
         addContentComponent(shortcutStyleCombo_.get());
@@ -591,13 +580,15 @@ public:
         guiStyleCombo_ = std::make_unique<::DAW::UI::ApexChoiceBox>();
         guiStyleCombo_->addItem("Windows", 1);
         guiStyleCombo_->addItem("Apple", 2);
-        guiStyleCombo_->setSelectedItemIndex(0, juce::dontSendNotification);
+        guiStyleCombo_->setSelectedItemIndex(PlatformStyleManager::getInstance().isAppleGUI() ? 1 : 0, juce::dontSendNotification);
         guiStyleCombo_->onChange = [this]()
         {
             auto& psm = PlatformStyleManager::getInstance();
             psm.setGUIStyle(guiStyleCombo_->getSelectedItemIndex() == 1
                 ? PlatformStyleManager::GUIStyle::Apple
                 : PlatformStyleManager::GUIStyle::Windows);
+            ShortcutPersistenceManager::getInstance().set(ShortcutPersistenceManager::kGUIVisualStyle,
+                psm.isAppleGUI() ? "apple" : "windows");
         };
         styleComboBox(*guiStyleCombo_);
         addContentComponent(guiStyleCombo_.get());
@@ -617,9 +608,8 @@ public:
         createLabel(folderDropComboLabel_, "Drop Behavior", false, addContentComponent);
         createLabel(shortcutsHeaderLabel_, "Key Binding Profile", true, addContentComponent);
         createLabel(shortcutsDescriptionLabel_, "Match shortcuts to your previous DAW", false, addContentComponent);
-        createLabel(profileAppliedLabel_, {}, false, addContentComponent);
         createLabel(interfaceHeaderLabel_, "Interface & Shortcuts", true, addContentComponent);
-        createLabel(shortcutStyleLabel_, "Shortcut Platform Style", false, addContentComponent);
+        createLabel(shortcutStyleLabel_, "Key labels in menus and floating help", false, addContentComponent);
         createLabel(guiStyleLabel_, "GUI Visual Style", false, addContentComponent);
         createLabel(aboutHeaderLabel_, "About", true, addContentComponent);
         createLabel(aboutTextLabel_, "DAW Core v0.1 | Modular Architecture", false, addContentComponent);
@@ -685,9 +675,17 @@ public:
 
     ~SettingsPanel() override { stopTimer(); }
 
+    void showKeyboardShortcuts()
+    {
+        searchEditor_->setText({}, false);
+        searchQuery_.clear();
+        setCurrentTab(Tab::Shortcuts);
+    }
+
     void paint(juce::Graphics& g) override
     {
         auto& t = Theme::getInstance();
+        if (currentTab_ == Tab::Shortcuts) return;
         auto bounds = getLocalBounds().toFloat().reduced(1.0f);
         if (::DAW::graphics::isLite())
         {
@@ -762,6 +760,7 @@ public:
 
     void resized() override
     {
+        keyboardPage_.setBounds(getLocalBounds());
         auto shell = getLocalBounds().reduced(10);
         auto titleRow = shell.removeFromTop(40);
         auto searchRow = shell.removeFromTop(42);
@@ -908,6 +907,7 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
+        if (currentTab_ == Tab::Shortcuts) return false;
         if (key.getModifiers().isCommandDown() && (key.getTextCharacter() == 'f' || key.getTextCharacter() == 'F'))
         {
             if (searchEditor_)
@@ -975,9 +975,8 @@ public:
     /** Callback fired when user clicks the [?] help button beside profile. */
     std::function<void()> onOpenShortcutHelp;
 
-    /** Callback fired after Apply button applies a profile (grab focus). */
     std::function<void()> onOpenLinkAudio;
-    std::function<void()> onProfileApplied;
+    std::function<void()> onKeyboardDone;
 
     void mouseMove(const juce::MouseEvent&) override { repaint(); }
 
@@ -1024,6 +1023,11 @@ private:
     void setCurrentTab(Tab tab)
     {
         currentTab_ = tab;
+        const bool keyboard = tab == Tab::Shortcuts;
+        for (auto* component : getChildren())
+            if (component != &keyboardPage_) component->setVisible(!keyboard);
+        if (keyboard) keyboardPage_.open();
+        else keyboardPage_.setVisible(false);
         generalTabBtn_->setSelected(tab == Tab::General);
         bubblegumTabBtn_->setSelected(tab == Tab::Bubblegum);
         workflowTabBtn_->setSelected(tab == Tab::Workflow);
@@ -1152,6 +1156,7 @@ private:
 
     void layoutCurrentTab()
     {
+        if (currentTab_ == Tab::Shortcuts) return;
         hideAllContentComponents();
         cardBounds_.clear();
 
@@ -1313,45 +1318,25 @@ private:
             y = endCard(y);
         }
 
-        if ((searching || currentTab_ == Tab::Shortcuts)
-            && matchesSearch({ "shortcuts", "profile", "key binding", "help" }))
+        if ((searching || currentTab_ == Tab::General)
+            && matchesSearch({ "keyboard", "shortcuts", "profile", "key binding", "help" }))
         {
             anythingShown = true;
             beginCard(x, y, w, 40, searching);
             y = layoutSectionTitle(shortcutsHeaderLabel_.get(), shortcutsDescriptionLabel_.get(), shortcutsCollapseBtn_.get(), SectionId::ShortcutsProfile, searching, x, y, w);
             if (!isSectionCollapsed(SectionId::ShortcutsProfile))
             {
-            const bool compactActions = insetW < 250;
-            profileCombo_->setVisible(true);
-            applyProfileBtn_->setVisible(true);
-            shortcutHelpBtn_->setVisible(true);
-            if (compactActions)
-            {
-                profileCombo_->setBounds(insetX, y, insetW, 26);
-                y += 32;
-                applyProfileBtn_->setBounds(insetX, y, insetW - 34, 26);
-                shortcutHelpBtn_->setBounds(insetX + insetW - 28, y, 28, 26);
-                y += 36;
-            }
-            else
-            {
-                profileCombo_->setBounds(insetX, y, insetW - 104, 26);
-                applyProfileBtn_->setBounds(insetX + insetW - 100, y, 66, 26);
-                shortcutHelpBtn_->setBounds(insetX + insetW - 30, y, 28, 26);
-                y += 36;
-            }
-            if (!profileAppliedName_.isEmpty() && profileAppliedTimer_ > 0)
-            {
-                profileAppliedLabel_->setVisible(true);
-                profileAppliedLabel_->setBounds(insetX, y, insetW, 18);
-                y += 24;
-            }
+                keyboardPageButton_->setVisible(true);
+                keyboardPageButton_->setBounds(insetX, y, insetW - 50, 44);
+                shortcutHelpBtn_->setVisible(true);
+                shortcutHelpBtn_->setBounds(insetX + insetW - 44, y, 44, 44);
+                y += 50;
             }
             y = endCard(y);
 
         }
 
-        if ((searching || currentTab_ == Tab::Shortcuts)
+        if ((searching || currentTab_ == Tab::General)
             && matchesSearch({ "interface", "shortcut platform", "gui visual style", "windows", "apple" }))
         {
             anythingShown = true;
@@ -1402,13 +1387,6 @@ private:
         content_.repaint();
     }
 
-    void updateProfileAppliedLabel()
-    {
-        if (profileAppliedLabel_)
-            profileAppliedLabel_->setText(juce::String(juce::CharPointer_UTF8("\xe2\x9c\x93")) + " Applied: " + profileAppliedName_, juce::dontSendNotification);
-        layoutCurrentTab();
-    }
-
     // Interaction mode
     std::unique_ptr<ModeButton> touchBtn_, hybridBtn_, desktopBtn_;
     InteractionModeManager* interactionManager_ = nullptr;
@@ -1434,8 +1412,8 @@ private:
     std::unique_ptr<ToggleButton> allTracksFullDepthToggle_;
     std::unique_ptr<juce::ComboBox> folderDropModeCombo_;
     std::unique_ptr<ToggleButton> autoFadeOnSplitToggle_;
-    std::unique_ptr<juce::ComboBox> profileCombo_;
-    std::unique_ptr<juce::TextButton> applyProfileBtn_;
+    KeyboardShortcutsPage keyboardPage_;
+    std::unique_ptr<juce::TextButton> keyboardPageButton_;
     std::unique_ptr<juce::TextButton> audioDeviceBtn_;
     std::unique_ptr<juce::TextButton> controlRoomBtn_;
     std::unique_ptr<juce::Label> contextMenuStyleLabel_;
@@ -1464,8 +1442,6 @@ private:
     std::function<void(juce::Colour, juce::Colour)> onMixerBubbleColourChanged;
     std::unique_ptr<juce::TextButton> bubblegumRoutingCollapseBtn_, bubblegumAppearanceCollapseBtn_;
     std::unique_ptr<juce::TextButton> workflowCollapseBtn_, shortcutsCollapseBtn_, interfaceCollapseBtn_, aboutCollapseBtn_;
-    juce::String profileAppliedName_;
-    int profileAppliedTimer_ = 0;
     std::unique_ptr<juce::ComboBox> shortcutStyleCombo_;
     std::unique_ptr<juce::ComboBox> guiStyleCombo_;
     GamepadManager* gamepadManager_ = nullptr;
@@ -1491,7 +1467,7 @@ private:
     std::unique_ptr<juce::Label> bubblegumRoutingHeaderLabel_, bubblegumRoutingDescriptionLabel_;
     std::unique_ptr<juce::Label> bubblegumAppearanceHeaderLabel_, bubblegumAppearanceDescriptionLabel_;
     std::unique_ptr<juce::Label> folderHeaderLabel_, folderDescriptionLabel_, folderDropComboLabel_;
-    std::unique_ptr<juce::Label> shortcutsHeaderLabel_, shortcutsDescriptionLabel_, profileAppliedLabel_;
+    std::unique_ptr<juce::Label> shortcutsHeaderLabel_, shortcutsDescriptionLabel_;
     std::unique_ptr<juce::Label> interfaceHeaderLabel_, shortcutStyleLabel_, guiStyleLabel_;
     std::unique_ptr<juce::Label> aboutHeaderLabel_, aboutTextLabel_;
     std::unique_ptr<juce::Label> noResultsLabel_;
@@ -1513,13 +1489,6 @@ private:
 
     void timerCallback() override
     {
-        if (profileAppliedTimer_ > 0)
-        {
-            --profileAppliedTimer_;
-            if (profileAppliedTimer_ == 0)
-                updateProfileAppliedLabel();
-        }
-
         if (std::abs(contentTargetAlpha_ - contentAlpha_) > 0.001f)
         {
             contentAlpha_ += (contentTargetAlpha_ - contentAlpha_) * 0.24f;

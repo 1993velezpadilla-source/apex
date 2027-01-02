@@ -5,6 +5,7 @@
 #include "../../../Source/UICore/GraphicsQuality.h"
 #include "../../../Source/TrackCore/TrackPlaylistCompCore.h"
 #include "ArrangementViewCore.h"
+#include "../../../Source/KeyBindingCore/KeyBindingManager.h"
 #include "ArrangementToolCursor.h"
 #include "RecordedAutomationLane.h"
 #include "AutomationPanelGeometry.h"
@@ -4468,84 +4469,64 @@ namespace ArrangementEditor
             return true;
         }
 
-        // Undo/redo
-        if ((key.getKeyCode() == 'y' || key.getKeyCode() == 'Y') && key.getModifiers().isCtrlDown())
-        {
-            DAW::ActionManager::getInstance().dispatch(DAW::ActionID::EditRedo);
-            return true;
-        }
-
-        if ((key.getKeyCode() == 'z' || key.getKeyCode() == 'Z') && key.getModifiers().isCtrlDown() && key.getModifiers().isShiftDown())
-        {
-            DAW::ActionManager::getInstance().dispatch(DAW::ActionID::EditRedo);
-            return true;
-        }
-
-        if ((key.getKeyCode() == 'z' || key.getKeyCode() == 'Z') && key.getModifiers().isCtrlDown())
-        {
-            DAW::ActionManager::getInstance().dispatch(DAW::ActionID::EditUndo);
-            return true;
-        }
-
-        char c = (char)std::toupper(key.getTextCharacter());
-
-        // Tool shortcuts are single-key only; modified shortcuts belong to the command layer.
-        if (!key.getModifiers().isAnyModifierKeyDown())
-        {
-            if (c == 'S') { m_toolState.setActiveTool(EditorTool::Select); return true; }
-            if (c == 'B') { m_toolState.setActiveTool(EditorTool::Split); return true; }
-            if (c == 'R') { m_toolState.setActiveTool(EditorTool::Select); return true; }
-            if (c == 'E') { m_toolState.setActiveTool(EditorTool::Eraser); return true; }
-            if (c == 'D') { m_toolState.setActiveTool(EditorTool::Draw); return true; }
-            if (c == 'G') { requestGlueSelected(); return true; }
-            if (c == 'X') { m_toolState.setActiveTool(EditorTool::Stretch); return true; }
-            if (c == 'M') { m_toolState.setActiveTool(EditorTool::Mute); return true; }
-            if (c == 'Z') { m_toolState.setActiveTool(EditorTool::Zoom); return true; }
-            if (c == 'T') { m_toolState.setActiveTool(EditorTool::TimeScrub); return true; }
-        }
-
-        // Copy / Cut / Paste / Duplicate
-        if (key == juce::KeyPress('c', juce::ModifierKeys::ctrlModifier, 0))
-        {
-            copySelectedClipsToClipboard(false);
-            return true;
-        }
-        if (key == juce::KeyPress('x', juce::ModifierKeys::ctrlModifier, 0))
-        {
-            copySelectedClipsToClipboard(true);
-            return true;
-        }
-        if (key == juce::KeyPress('v', juce::ModifierKeys::ctrlModifier, 0))
-        {
-            // Paste the whole clipboard group right after the group's original
-            // span, preserving relative positions and tracks.
-            if (!m_clipboardClips.empty())
-            {
-                double groupEnd = 0.0;
-                int    anchorTrack = std::numeric_limits<int>::max();
-                for (const auto& c : m_clipboardClips)
-                {
-                    groupEnd = juce::jmax(groupEnd, c.endTime());
-                    anchorTrack = juce::jmin(anchorTrack, c.trackIndex);
-                }
-                onClipPaste(groupEnd, anchorTrack);
-            }
-            return true;
-        }
-        if (key == juce::KeyPress('d', juce::ModifierKeys::ctrlModifier, 0))
-        {
-            duplicateSelectedClips();
-            return true;
-        }
-
-        // Delete selected clips
+        // Let MainComponent give Quick Send and multiple tracks priority.
         if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
-        {
-            deleteSelectedRegions();
-            return true;
-        }
+            return false;
+        return DAW::KeyBindingManager::getInstance().handleKeyPress(key, "arrangement");
+    }
 
-        return false;
+    void ArrangementViewCore::performKeyboardEdit(DAW::ActionID action)
+    {
+        using A = DAW::ActionID;
+        switch (action)
+        {
+            case A::ToolSelect:  m_toolState.setActiveTool(EditorTool::Select); return;
+            case A::ToolSplit:   m_toolState.setActiveTool(EditorTool::Split); return;
+            case A::ToolEraser:  m_toolState.setActiveTool(EditorTool::Eraser); return;
+            case A::ToolDraw:    m_toolState.setActiveTool(EditorTool::Draw); return;
+            case A::ToolStretch: m_toolState.setActiveTool(EditorTool::Stretch); return;
+            case A::ToolMute:    m_toolState.setActiveTool(EditorTool::Mute); return;
+            case A::ToolZoom:    m_toolState.setActiveTool(EditorTool::Zoom); return;
+            case A::ToolScrub:   m_toolState.setActiveTool(EditorTool::TimeScrub); return;
+            case A::ClipDeselect:
+                m_selection.deselectAll();
+                if (onEngineClipSelectionCleared) onEngineClipSelectionCleared();
+                return;
+            case A::ClipCopy: copySelectedClipsToClipboard(false); return;
+            default: break;
+        }
+        if (m_viewOnlyMode || !canEditClipsNow()) return;
+        switch (action)
+        {
+            case A::ClipGlue: requestGlueSelected(); break;
+            case A::ClipCut: copySelectedClipsToClipboard(true); break;
+            case A::ClipDuplicate: duplicateSelectedClips(); break;
+            case A::ClipPaste:
+                if (!m_clipboardClips.empty())
+                {
+                    double end = 0.0;
+                    int anchor = std::numeric_limits<int>::max();
+                    for (const auto& clip : m_clipboardClips)
+                    {
+                        end = juce::jmax(end, clip.endTime());
+                        anchor = juce::jmin(anchor, clip.trackIndex);
+                    }
+                    onClipPaste(end, anchor);
+                }
+                break;
+            case A::ClipSplit:
+            {
+                // One split may invalidate selection iterators and renderers.
+                const auto selected = m_selection.getSelectedIds();
+                const auto time = m_playheadTimeSeconds;
+                for (const auto& id : selected)
+                    if (auto* clip = m_clipState.findClip(id))
+                        if (!clip->locked && time > clip->startTime && time < clip->endTime())
+                            performSplit(ArrangementClipModel(*clip), time);
+                break;
+            }
+            default: break;
+        }
     }
 
     // -----------------------------------------------------------------------
