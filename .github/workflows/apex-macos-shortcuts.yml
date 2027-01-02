@@ -1,0 +1,117 @@
+name: APEX macOS keyboard and track duplication
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/macos-shortcuts-20270102]
+    paths:
+      - .github/workflows/apex-macos-shortcuts.yml
+      - 'My DAW/DAW_Core/Tests/KeyboardAndDuplicate/**'
+      - 'My DAW/DAW_Core/Source/**'
+      - 'My DAW/DAW_Core/Builds/VisualStudio2026/ArrangementEditor/**'
+      - 'Apple/**'
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: macos-26, arch: arm64 }
+          - { host: macos-26-intel, arch: x86_64 }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 120
+    env:
+      ARCH: ${{ matrix.arch }}
+      JUCE_ROOT: ${{ github.workspace }}/third_party/JUCE
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Check native host and fetch pinned JUCE
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$ARCH"
+          sw_vers
+          xcodebuild -version
+          git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git "$JUCE_ROOT"
+      - name: Build the native keyboard, picker and FX regression
+        run: |
+          set -euo pipefail
+          cmake -S 'My DAW/DAW_Core/Tests/KeyboardAndDuplicate' -B keyboard-build \
+            -DJUCE_ROOT="$JUCE_ROOT" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_EXE_LINKER_FLAGS="-Wl,-dead_strip"
+          cmake --build keyboard-build --config Release --parallel 2
+      - name: Verify nine profiles, search, duplicate choices and Prism EQ state
+        run: |
+          set -euo pipefail
+          exe=keyboard-build/ApexKeyboardAndDuplicate_artefacts/Release/ApexKeyboardAndDuplicate
+          lipo "$exe" -verify_arch "$ARCH"
+          mkdir -p evidence/frames "$RUNNER_TEMP/apex-test-home"
+          export HOME="$RUNNER_TEMP/apex-test-home" APEX_KEYBOARD_FRAMES="$PWD/evidence/frames"
+          "$exe" 2>&1 | tee evidence/checks.log
+          "$exe" --print-apex > evidence/keys.txt
+          python3 - <<'PY'
+          import pathlib, re
+          root = pathlib.Path('evidence')
+          log = (root / 'checks.log').read_text()
+          profiles = {k: int(v) for k,v in re.findall(r'^(.+) (\d+) keys$',log,re.M)}
+          expected = {'APEX':55, 'FL Studio':36, 'Ableton Live':32, 'Pro Tools':32,
+                      'Logic Pro':33, 'REAPER':31, 'Studio One':31, 'Cubase':33, 'Cakewalk':30}
+          if profiles != expected or not re.search(r'^PASS \d+ checks$', log, re.M):
+              raise SystemExit(f'Unexpected macOS bindings or incomplete suite: {profiles}')
+          keys = (root / 'keys.txt').read_text()
+          for label in ['Cmd+Shift+D    Duplicate track','Cmd+D    Duplicate clips','Option+R    Arm selected tracks']:
+              if label not in keys: raise SystemExit(f'Missing Mac command: {label}')
+          for frame in ('keyboard-1060', 'live-f9', 'duplicate'):
+              if not (root / 'frames' / (frame+'.png')).read_bytes().startswith(b'\x89PNG'):
+                  raise SystemExit(f'Invalid capture: {frame}')
+          print(f'Validated {sum(profiles.values())} bindings across {len(profiles)} profiles')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('evidence/checks.log') != ''
+        with:
+          name: Mac-keyboard-checks-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 14
+      - name: Build the native macOS app and bundled tools
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          cmake -S Apple -B desktop-build -G Xcode \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DJUCE_ROOT="$JUCE_ROOT"
+          cmake --build desktop-build --config Release --target APEX --parallel 3 > "$RUNNER_TEMP/desktop.log" 2>&1 || {
+            grep -E 'error:|Undefined symbols' "$RUNNER_TEMP/desktop.log" | head -40 || true
+            tail -60 "$RUNNER_TEMP/desktop.log"
+            exit 1
+          }
+      - name: Check app architecture, sign locally and test the real startup window
+        run: |
+          set -euo pipefail
+          app="$(find desktop-build -name APEX.app -type d -print -quit)"
+          bin="$app/Contents/MacOS/APEX"
+          test -x "$bin"
+          lipo "$bin" -verify_arch "$ARCH"
+          plutil -lint "$app/Contents/Info.plist"
+          for tool in deno ffmpeg yt-dlp; do test -x "$app/Contents/Resources/LinkTools/$tool"; done
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          python3 - "$bin" <<'PY'
+          import subprocess,sys
+          subprocess.run([sys.argv[1], '--apex-ci-launch-smoke'], check=True, timeout=150)
+          PY
+          zip="APEX-macOS-$ARCH-${GITHUB_SHA:0:8}.zip"
+          ditto -c -k --keepParent "$app" "$zip"
+          unzip -tq "$zip"
+          shasum -a 256 "$zip" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: APEX-macOS-*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
