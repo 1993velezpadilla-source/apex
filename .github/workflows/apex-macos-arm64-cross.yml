@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 100
     env:
       APEX_MAC_TARGET_ARCH: arm64
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,6 +31,7 @@ jobs:
           git clone --quiet --depth 1 --branch 8.0.12 https://github.com/juce-framework/JUCE.git third_party/JUCE
           cmake -S Apple -B desktop-build -G Xcode -DJUCE_ROOT="$PWD/third_party/JUCE" \
             -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR="$APEX_MAC_TARGET_ARCH" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
             -DCMAKE_OSX_ARCHITECTURES="$APEX_MAC_TARGET_ARCH" -DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH=NO \
             -DCMAKE_XCODE_ATTRIBUTE_APEX_MAC_TARGET_ARCH="$APEX_MAC_TARGET_ARCH" \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
@@ -47,6 +49,7 @@ jobs:
           app="$(find desktop-build -name APEX.app -type d -print -quit)"
           test -n "$app"
           plutil -lint "$app/Contents/Info.plist"
+          test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = "$MACOSX_DEPLOYMENT_TARGET"
           tools="$app/Contents/Resources/LinkTools"
           for bin in "$app/Contents/MacOS/APEX" "$tools/deno" "$tools/ffmpeg" "$tools/yt-dlp"; do
             test -x "$bin"

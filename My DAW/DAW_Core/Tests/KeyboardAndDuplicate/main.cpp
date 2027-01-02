@@ -267,6 +267,15 @@ int main(int argc, char* argv[])
     try
     {
         juce::ScopedJuceInitialiser_GUI juce;
+        if (argc == 2 && juce::String(argv[1]) == "--print-profiles")
+        {
+            for (const auto& profile : ShortcutProfileManager::getInstance().getProfiles())
+                for (const auto& entry : profile.entries)
+                    std::cout << profile.displayName << '\t' << entry.category << '\t' << entry.command
+                              << '\t' << KeyboardShortcutsPage::nativeKey(entry.shortcut) << '\t'
+                              << entry.context << '\n';
+            return 0;
+        }
         if (argc == 2 && juce::String(argv[1]) == "--print-apex")
         {
             std::cout << KeyboardShortcutsPage::referenceText(
