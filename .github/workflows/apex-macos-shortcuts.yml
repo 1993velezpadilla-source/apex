@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { host: xcode-27, arch: arm64 }
+          - { host: macos-26, arch: arm64 }
           - { host: macos-15-intel, arch: x86_64 }
     runs-on: ${{ matrix.host }}
     timeout-minutes: 120
@@ -99,7 +99,7 @@ jobs:
             tail -60 "$RUNNER_TEMP/desktop.log"
             exit 1
           }
-      - name: Check app architecture, sign locally and test the real startup window
+      - name: Check architecture, sign locally and launch the extracted Mac preview
         run: |
           set -euo pipefail
           app="$(find desktop-build -name APEX.app -type d -print -quit)"
@@ -115,13 +115,17 @@ jobs:
           done
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
-          python3 - "$bin" <<'PY'
-          import subprocess,sys
-          subprocess.run([sys.argv[1], '--apex-ci-launch-smoke'], check=True, timeout=150)
-          PY
           zip="APEX-macOS-$ARCH-${GITHUB_SHA:0:8}.zip"
           ditto -c -k --keepParent "$app" "$zip"
           unzip -tq "$zip"
+          dest="$(mktemp -d)"
+          ditto -x -k "$zip" "$dest"
+          codesign --verify --strict "$dest/APEX.app"
+          cmp "$bin" "$dest/APEX.app/Contents/MacOS/APEX"
+          python3 - "$dest/APEX.app/Contents/MacOS/APEX" <<'PY'
+          import subprocess,sys
+          subprocess.run([sys.argv[1], '--apex-ci-launch-smoke'], check=True, timeout=150)
+          PY
           shasum -a 256 "$zip" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
